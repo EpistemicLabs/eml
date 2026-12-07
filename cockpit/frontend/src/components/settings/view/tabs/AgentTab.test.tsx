@@ -37,8 +37,8 @@ const SACHI = {
   signedIn: { claude: true, codex: false, qwen: false }, problem: null,
 };
 const OLD = {
-  id: 'old', name: 'Old', brainId: 'b-old', spaces: [], ownRuntime: false, chrome: null, skills: null, signedIn: null, problem: null,
-  use: null, start: null, ask: null, ready: null, accounts: null,
+  id: 'old', name: 'Old', brainId: 'b-old', spaces: [{ id: 'old-id', name: 'Old work' }], ownRuntime: false, chrome: null, skills: null, signedIn: null, problem: null,
+  use: null, start: 'qwen', ask: true, codex: null, ready: null, accounts: null,
 };
 
 const SUBS = [
@@ -69,7 +69,23 @@ beforeEach(async () => {
     const url = String(input);
     const method = init?.method ?? 'GET';
     calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : null });
-    if (url.startsWith('/api/spaces')) return Response.json({ spaces: [{ id: 'main-id', name: 'Main', main: true, shared: false, agent: 'juno', ownRuntime: true, login: null }] });
+    if (url.startsWith('/api/spaces')) {
+      return Response.json({ spaces: [
+        { id: 'main-id', name: 'Main', main: true, shared: false, agent: 'juno', ownRuntime: true, login: null },
+        { id: 'old-id', name: 'Old work', main: false, shared: false, agent: 'old', ownRuntime: false, login: { id: 'work', label: 'Work' } },
+      ] });
+    }
+    if (url.startsWith('/api/providers') && url.includes('login=work') && (method === 'GET' || method === 'PATCH')) {
+      const provider = (id: string, signedIn: boolean, settings: Record<string, unknown> | null = null) => ({ id, label: id, version: '1', problem: null, problemHint: '', runtime: {}, signedIn, isDefault: false, settings });
+      return Response.json({ providers: [
+        provider('claude', true),
+        provider('codex', false),
+        provider('qwen', true, { baseUrl: 'https://h.example/v1', model: 'qwen3', apiKeySet: true, permissionMode: 'auto' }),
+      ] });
+    }
+    if (url.startsWith('/api/providers/claude/sign-in') && method === 'POST') {
+      return Response.json({ id: 'c1', state: 'waiting', url: 'https://example.com/oauth', userCode: null, takesCode: true, error: null });
+    }
     if (url === '/api/subscriptions') return Response.json({ subscriptions: SUBS });
     if (url.includes('/brain/')) return Response.json({ count: 0, engrams: [] });
     if (url === '/api/runtime-migration/undo') {
@@ -285,12 +301,36 @@ describe('Settings › Agents › Tools', () => {
     expect(await screen.findByText(/Its record cannot be read as JSON\./)).toBeTruthy();
   });
 
-  it('says an agent without its own environment runs on its space\'s, with nothing to switch', async () => {
+  it('shows an agent without its own environment the sign-ins of its space, to sign in there', async () => {
     showAgentInSettings('old');
     await renderTab();
-    expect(await screen.findByText(/runs on what the space it works in runs on/)).toBeTruthy();
+    expect(await screen.findByText(/Old runs on the sign-ins of the spaces it works in/)).toBeTruthy();
     expect(screen.queryByRole('switch', { name: 'Chrome for Old' })).toBeNull();
     expect(screen.queryByRole('combobox', { name: 'Claude Code subscription for Old' })).toBeNull();
+    expect(await screen.findByRole('button', { name: 'Sign in again to Claude Code for Old' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in to Codex for Old' }));
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.url === '/api/providers/codex/sign-in?login=work')).toBe(true));
+    expect(document.body.textContent).not.toMatch(/\blogins?\b|\baccounts?\b/i);
+  });
+
+  it('sets the Qwen Code endpoint an agent without its own environment runs on', async () => {
+    showAgentInSettings('old');
+    await renderTab();
+    expect(await screen.findByText('qwen3 · h.example')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Change the Qwen Code API for Old' }));
+    fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'qwen-max' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save' })); });
+    expect(calls.find((c) => c.method === 'PATCH' && c.url === '/api/providers/qwen/settings?login=work')?.body).toEqual({ baseUrl: 'https://h.example/v1', model: 'qwen-max' });
+  });
+
+  it('sets how an agent without its own environment works, for every such agent', async () => {
+    showAgentInSettings('old');
+    await renderTab();
+    const group = await screen.findByRole('radiogroup', { name: 'Starts with' });
+    expect(within(group).getByRole('radio', { name: 'Qwen Code' }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByText(/Holds for every agent not yet in its own environment\./)).toBeTruthy();
+    fireEvent.click(within(group).getByRole('radio', { name: 'Codex' }));
+    await waitFor(() => expect(patches()).toEqual([{ url: '/api/agents/old', method: 'PATCH', body: { start: 'codex' } }]));
   });
 });
 

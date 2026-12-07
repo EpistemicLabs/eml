@@ -9,9 +9,11 @@ import { AlertTriangle, Loader2, Plus } from 'lucide-react';
 
 import AgentSignIn from '@/components/sign-in/AgentSignIn';
 import { useRuntimeMigration, useUndoMigration } from '@/lib/runtime-migration';
-import { CLI_NAMES, planLine, planName, useSubscriptions, type SubscriptionCli } from '@/lib/subscriptions';
+import { useLoginProviders, useProviders, useSetLoginProviderSettings, useSetProviderSettings } from '@/lib/providers';
+import { CLI_NAMES, endpointHost, planLine, planName, useSubscriptions, type SubscriptionCli } from '@/lib/subscriptions';
 import { cn } from '@/lib/utils';
-import { Button, LINK, Select, Switch } from '@/shared/view/ui';
+import { useSpaces } from '@/stores/useSpaceStore';
+import { Button, Input, LINK, Select, Switch } from '@/shared/view/ui';
 import { SETTINGS_INPUT_CLASS } from '../../constants/constants';
 import { cantStart, createAgent, showAddInSettings, updateAgent, type AgentChange, type AgentInfo } from '../../hooks/useAgents';
 import SettingsCard from '../SettingsCard';
@@ -72,18 +74,7 @@ export function AgentRuntimeSection({ agent, onChanged, onOpenSubscriptions }: {
   const [chosen, setChosen] = useState(listed !== null);
   const [skillsDraft, setSkillsDraft] = useState(listed?.join(', ') ?? '');
 
-  if (!agent.ownRuntime) {
-    return (
-      <SettingsSection title="Subscriptions & APIs">
-        <SettingsCard>
-          <SettingsRow
-            label="Runs on"
-            description={`${agent.name} runs on what the space it works in runs on, until it moves to its own environment.`}
-          />
-        </SettingsCard>
-      </SettingsSection>
-    );
-  }
+  if (!agent.ownRuntime) return <SpaceRuntimeSection agent={agent} onChanged={onChanged} />;
 
   const change = async (where: Where, next: AgentChange) => {
     setBusy(true);
@@ -148,8 +139,6 @@ export function AgentRuntimeSection({ agent, onChanged, onOpenSubscriptions }: {
     );
   };
 
-  const network = agent.codex?.sandboxNetwork === true;
-  const effort = EFFORTS.find((option) => option.value === agent.codex?.reasoningEffort) ?? EFFORTS[0];
   const codexSigned = agent.signedIn?.codex === true;
   const codexAccount = agent.accounts?.codex ?? null;
   const codexWho = planLine(planName('codex', codexAccount?.plan), codexAccount?.email);
@@ -184,55 +173,13 @@ export function AgentRuntimeSection({ agent, onChanged, onOpenSubscriptions }: {
         </SettingsCard>
       </SettingsSection>
 
-      <SettingsSection title="How it works">
-        <SettingsCard divided>
-          <SettingsRow label="Starts with" description={`The CLI ${agent.name}'s new sessions use. A running session keeps its CLI.`}>
-            <SettingsSegmented
-              value={agent.start ?? 'claude'}
-              options={CLIS.map((cli) => ({
-                value: cli,
-                label: agent.ready?.[cli] === false
-                  ? <>{CLI_NAMES[cli]}<span className="font-normal text-(--color-v2-faint)">{` · ${NEEDS[cli]}`}</span></>
-                  : CLI_NAMES[cli],
-              }))}
-              onChange={(start) => void change('how', { start })}
-              ariaLabel="Starts with"
-              disabled={busy}
-            />
-          </SettingsRow>
-          <SettingsRow
-            inline
-            label="Ask before risky actions"
-            description={`${agent.ask !== false
-              ? 'On (recommended): its sessions do what is judged safe and ask before risky actions.'
-              : 'Off: its sessions act without asking. Only for an agent you trust with everything it can reach.'} Sessions started by another session always ask.`}
-          >
-            <Switch checked={agent.ask !== false} disabled={busy} onChange={(on) => void change('how', { ask: on })} ariaLabel={`Ask before risky actions for ${agent.name}`} />
-          </SettingsRow>
-          <div className="pt-2.5 text-ui font-medium text-muted-foreground">Codex</div>
-          <SettingsRow
-            inline
-            label="Network in the sandbox"
-            description={network
-              ? 'On: commands in Codex\'s sandbox can reach the network (package installs, git push, any other host) without asking.'
-              : 'Off: commands in Codex\'s sandbox have no network; one that needs it asks first.'}
-          >
-            <Switch checked={network} disabled={busy} onChange={(on) => void change('how', { codex: { sandboxNetwork: on } })} ariaLabel={`Network in the Codex sandbox for ${agent.name}`} />
-          </SettingsRow>
-          <SettingsRow label="Reasoning effort" description={`${effort.description} What a chat session starts with; it can choose its own next to the model.`}>
-            <Select
-              aria-label={`Codex reasoning effort for ${agent.name}`}
-              value={effort.value}
-              disabled={busy}
-              onChange={(e) => void change('how', { codex: { reasoningEffort: e.target.value } })}
-              className={cn(SETTINGS_INPUT_CLASS, 'w-auto max-w-full')}
-            >
-              {EFFORTS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-            </Select>
-          </SettingsRow>
-          {errorIn('how')}
-        </SettingsCard>
-      </SettingsSection>
+      <HowItWorks
+        agent={agent}
+        busy={busy}
+        onChange={(next) => void change('how', next)}
+        codex={{ ...(agent.codex ?? { sandboxNetwork: false, reasoningEffort: 'default' }), set: (patch) => void change('how', { codex: patch }) }}
+        error={errorIn('how')}
+      />
 
       <SettingsSection title="Tools">
         <SettingsCard divided>
@@ -267,6 +214,202 @@ export function AgentRuntimeSection({ agent, onChanged, onOpenSubscriptions }: {
           {errorIn('tools')}
         </SettingsCard>
       </SettingsSection>
+    </>
+  );
+}
+
+type CodexSettings = { sandboxNetwork: boolean; reasoningEffort: string; set: (patch: { sandboxNetwork?: boolean; reasoningEffort?: string }) => void };
+
+/**
+ * How an agent works: the CLI its new sessions start with, whether they ask before risky actions, and Codex's network
+ * in the sandbox and reasoning effort. `note`: what the choices hold for (an agent without its own environment).
+ */
+function HowItWorks({ agent, busy, onChange, codex, error, note }: {
+  agent: AgentInfo; busy: boolean; onChange: (next: AgentChange) => void; codex: CodexSettings; error?: ReactNode; note?: string;
+}) {
+  const effort = EFFORTS.find((option) => option.value === codex.reasoningEffort) ?? EFFORTS[0];
+  return (
+    <SettingsSection title="How it works" description={note}>
+      <SettingsCard divided>
+        <SettingsRow label="Starts with" description={`The CLI ${agent.name}'s new sessions use. A running session keeps its CLI.`}>
+          <SettingsSegmented
+            value={agent.start ?? 'claude'}
+            options={CLIS.map((cli) => ({
+              value: cli,
+              label: agent.ready?.[cli] === false
+                ? <>{CLI_NAMES[cli]}<span className="font-normal text-(--color-v2-faint)">{` · ${NEEDS[cli]}`}</span></>
+                : CLI_NAMES[cli],
+            }))}
+            onChange={(start) => onChange({ start })}
+            ariaLabel="Starts with"
+            disabled={busy}
+          />
+        </SettingsRow>
+        <SettingsRow
+          inline
+          label="Ask before risky actions"
+          description={`${agent.ask !== false
+            ? 'On (recommended): its sessions do what is judged safe and ask before risky actions.'
+            : 'Off: its sessions act without asking. Only for an agent you trust with everything it can reach.'} Sessions started by another session always ask.`}
+        >
+          <Switch checked={agent.ask !== false} disabled={busy} onChange={(on) => onChange({ ask: on })} ariaLabel={`Ask before risky actions for ${agent.name}`} />
+        </SettingsRow>
+        <div className="pt-2.5 text-ui font-medium text-muted-foreground">Codex</div>
+        <SettingsRow
+          inline
+          label="Network in the sandbox"
+          description={codex.sandboxNetwork
+            ? 'On: commands in Codex\'s sandbox can reach the network (package installs, git push, any other host) without asking.'
+            : 'Off: commands in Codex\'s sandbox have no network; one that needs it asks first.'}
+        >
+          <Switch checked={codex.sandboxNetwork} disabled={busy} onChange={(on) => codex.set({ sandboxNetwork: on })} ariaLabel={`Network in the Codex sandbox for ${agent.name}`} />
+        </SettingsRow>
+        <SettingsRow label="Reasoning effort" description={`${effort.description} What a chat session starts with; it can choose its own next to the model.`}>
+          <Select
+            aria-label={`Codex reasoning effort for ${agent.name}`}
+            value={effort.value}
+            disabled={busy}
+            onChange={(e) => codex.set({ reasoningEffort: e.target.value })}
+            className={cn(SETTINGS_INPUT_CLASS, 'w-auto max-w-full')}
+          >
+            {EFFORTS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+          </Select>
+        </SettingsRow>
+        {error}
+      </SettingsCard>
+    </SettingsSection>
+  );
+}
+
+/** The Qwen Code endpoint of a space's sign-ins: shown as model and host, changed inline (base URL, model, key). */
+function SpaceQwen({ agentName, login }: { agentName: string; login: string }) {
+  const { data } = useLoginProviders(login);
+  const save = useSetLoginProviderSettings('qwen', login);
+  const settings = data?.find((p) => p.id === 'qwen')?.settings ?? null;
+  const baseUrl = typeof settings?.baseUrl === 'string' ? settings.baseUrl : '';
+  const model = typeof settings?.model === 'string' ? settings.model : '';
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState({ baseUrl: '', model: '', apiKey: '' });
+  const line = planLine(model, endpointHost(baseUrl)) || 'No API set';
+  const open = () => { save.reset(); setDraft({ baseUrl, model, apiKey: '' }); setEditing(true); };
+  const field = (label: string, key: 'baseUrl' | 'model' | 'apiKey', placeholder: string) => (
+    <label className="flex flex-col gap-1 text-ui text-muted-foreground">
+      {label}
+      <Input
+        value={draft[key]}
+        onChange={(e) => setDraft({ ...draft, [key]: e.target.value })}
+        type={key === 'apiKey' ? 'password' : undefined}
+        placeholder={placeholder}
+        spellCheck={false}
+        autoComplete="off"
+        disabled={save.isPending}
+        className="font-code text-ui"
+      />
+    </label>
+  );
+  return (
+    <div>
+      <SettingsRow label="Qwen Code" description={line} inline>
+        {!editing && (
+          <Button variant="outline" size="sm" aria-label={`${baseUrl ? 'Change' : 'Set'} the Qwen Code API for ${agentName}`} onClick={open}>{baseUrl ? 'Change' : 'Set API'}</Button>
+        )}
+      </SettingsRow>
+      {editing && (
+        <form
+          className="space-y-3 pb-2.5"
+          onSubmit={(e) => {
+            e.preventDefault();
+            save.mutate(
+              { baseUrl: draft.baseUrl.trim(), model: draft.model.trim(), ...(draft.apiKey.trim() ? { apiKey: draft.apiKey.trim() } : {}) },
+              { onSuccess: () => setEditing(false) },
+            );
+          }}
+        >
+          {field('Base URL', 'baseUrl', 'https://…/v1')}
+          {field('Model', 'model', 'qwen3-coder-plus')}
+          {field('API key', 'apiKey', 'Leave empty to keep the one set')}
+          {save.isError && <Problem>{save.error.message}</Problem>}
+          <div className="flex items-center gap-2">
+            <Button type="submit" size="sm" disabled={save.isPending || !draft.baseUrl.trim() || !draft.model.trim()}>Save</Button>
+            <Button variant="ghost" size="sm" disabled={save.isPending} onClick={() => setEditing(false)}>Cancel</Button>
+          </div>
+        </form>
+      )}
+    </div>
+  );
+}
+
+/** The sign-ins of the spaces an agent without its own environment works in: Claude Code and Codex, and Qwen Code's API. */
+function SpaceSignIns({ agent, login }: { agent: AgentInfo; login: string }) {
+  const { data, refetch } = useLoginProviders(login);
+  const signedIn = (cli: 'claude' | 'codex') => data?.find((p) => p.id === cli)?.signedIn === true;
+  const row = (cli: 'claude' | 'codex') => {
+    const label = signedIn(cli) ? 'Sign in again' : 'Sign in';
+    return (
+      <SettingsRow key={cli} label={CLI_NAMES[cli]} description={!data ? '…' : signedIn(cli) ? 'Signed in' : 'Not signed in'} inline>
+        <AgentSignIn provider={cli} label={label} ariaLabel={`${label} to ${CLI_NAMES[cli]} for ${agent.name}`} login={login} quiet onDone={() => void refetch()} />
+      </SettingsRow>
+    );
+  };
+  return (
+    <>
+      {row('claude')}
+      {row('codex')}
+      <SpaceQwen agentName={agent.name} login={login} />
+    </>
+  );
+}
+
+/**
+ * An agent not yet in its own environment: it runs on the sign-ins of the spaces it works in, and on the cockpit-wide
+ * start, ask and Codex settings, which hold for every such agent.
+ */
+function SpaceRuntimeSection({ agent, onChanged }: { agent: AgentInfo; onChanged: () => Promise<void> }) {
+  const spaces = useSpaces();
+  const { data: providers } = useProviders();
+  const setCodex = useSetProviderSettings('codex');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const mine = spaces.filter((space) => agent.spaces.some((s) => s.id === space.id) && space.login);
+  const groups = [...new Map(mine.map((space) => [space.login!.id, mine.filter((s) => s.login!.id === space.login!.id).map((s) => s.name)])).entries()];
+  const codexSettings = providers?.find((p) => p.id === 'codex')?.settings ?? null;
+  const change = async (next: AgentChange) => {
+    setBusy(true);
+    setError(null);
+    const answer = await updateAgent(agent.id, next);
+    setBusy(false);
+    if ('error' in answer) { setError(answer.error); return; }
+    await onChanged();
+  };
+  return (
+    <>
+      <SettingsSection
+        title="Subscriptions & APIs"
+        description={`${agent.name} runs on the sign-ins of the spaces it works in, until it moves to its own environment.`}
+      >
+        <SettingsCard divided>
+          {groups.length === 0 && <div className="py-2.5 text-ui leading-4.5 text-(--color-v2-faint)">It works in no space yet.</div>}
+          {groups.map(([login, names]) => (
+            <div key={login}>
+              {groups.length > 1 && <div className="pt-2.5 text-ui font-medium text-muted-foreground">In {names.join(', ')}</div>}
+              <SpaceSignIns agent={agent} login={login} />
+            </div>
+          ))}
+        </SettingsCard>
+      </SettingsSection>
+
+      <HowItWorks
+        agent={agent}
+        busy={busy || setCodex.isPending}
+        onChange={(next) => void change(next)}
+        codex={{
+          sandboxNetwork: codexSettings?.sandboxNetwork === true,
+          reasoningEffort: typeof codexSettings?.reasoningEffort === 'string' ? codexSettings.reasoningEffort : 'default',
+          set: (patch) => setCodex.mutate(patch),
+        }}
+        note="Holds for every agent not yet in its own environment."
+        error={error ? <Problem>{error}</Problem> : setCodex.isError ? <Problem>{setCodex.error.message}</Problem> : null}
+      />
     </>
   );
 }
