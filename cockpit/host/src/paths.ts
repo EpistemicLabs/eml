@@ -135,8 +135,8 @@ export const HOOK_LIST_AGENTS_JS = stableAppPath(path.join(HOST_ROOT, 'dist', 'l
 export const HOOK_TASK_JS = stableAppPath(path.join(HOST_ROOT, 'dist', 'task-hook.js'))
 export const HOOK_NODE = path.join(COCKPIT_HOME, 'bin', 'node')
 export const CONFIG_FILE = path.join(COCKPIT_HOME, 'config')     // { token } chmod 600 (local loopback token)
-// Optional setup-token (once Settings › Models › Advanced), injected per session only
-// in token mode. chmod 600, never sent back to the browser.
+// Optional setup-token of the home login, injected in token mode into the sessions of an
+// agent without a runtime of its own (an agent's own runs on its subscriptions). chmod 600, never sent back to the browser.
 export const CLAUDE_LOGIN_FILE = path.join(COCKPIT_HOME, 'claude-login')
 // The subscriptions and APIs agents run on (domain/subscription.ts), with their tokens and keys: chmod 600, never
 // sent to the page (infrastructure/subscription-store.ts).

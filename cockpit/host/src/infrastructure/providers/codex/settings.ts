@@ -3,8 +3,8 @@ import { DEFAULT_EFFORT, EFFORT_ID, type CodexChoices } from '../../../domain/ag
 import { readAgentSettings, writeAgentSettings } from '../../../provider-settings.js'
 
 /**
- * How much a Codex session may do without asking (Settings › Agents, for an agent
- * without its own environment: Ask before risky actions), kept in agents.json. Applies to sessions started from now on.
+ * The cockpit-wide Codex settings an agent without a runtime of its own runs on (Settings › Agents, How it works of
+ * such an agent), kept in agents.json. Applies to sessions started from now on.
  *
  *   permissionMode
  *     auto (default)  Codex's sandbox — writes stay in the project folder —
@@ -79,8 +79,8 @@ export const codexSettings: AgentSettings = {
 
 /**
  * The mode a session of an agent starts in: its record's "Ask before risky actions" (on: auto, the sandbox with the
- * reviewer; off: off, no sandbox and no questions); the cockpit-wide setting of before for a space whose agent has
- * no v2 record.
+ * reviewer; off: off, no sandbox and no questions); the cockpit-wide setting for a space whose agent has no v2
+ * record.
  */
 export function codexModeOf(runtime: Pick<SessionAgentRuntime, 'ask'> | null | undefined): CodexPermissionMode {
   if (runtime?.ask === undefined) return readCodexSettings().permissionMode
@@ -89,7 +89,7 @@ export function codexModeOf(runtime: Pick<SessionAgentRuntime, 'ask'> | null | u
 
 /**
  * The network and the reasoning effort a session of an agent runs with: its record's (Settings › Agents › How it works);
- * the cockpit-wide settings of before for a space whose agent has no v2 record.
+ * the cockpit-wide settings for a space whose agent has no v2 record.
  */
 export function codexChoicesOf(runtime: Pick<SessionAgentRuntime, 'codex'> | null | undefined): CodexChoices {
   if (runtime?.codex) return runtime.codex

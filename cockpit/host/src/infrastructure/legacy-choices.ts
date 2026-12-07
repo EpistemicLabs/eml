@@ -13,18 +13,19 @@ import { qwenEndpointSet, qwenSettings, readQwenApiKey, readQwenSettings } from 
 import { agentRuntimeFile, writeAgentRuntime } from './agent-records.js'
 
 /**
- * The move from the cockpit-wide settings and the logins to per-agent choices and subscriptions (domain/subscription.ts):
+ * The cockpit-wide settings (agents.json) and the logins, carried into per-agent choices and subscriptions
+ * (domain/subscription.ts):
  *
- *   - the CLI new sessions started with and the permission modes (Settings › Models of before, agents.json) become each agent's
- *     `start` and `ask` (off only when every CLI acted without asking), Codex's network in the sandbox and reasoning effort (Settings › About) its `codex`;
+ *   - the CLI new sessions start with becomes each agent's `start`; the permission modes its `ask` (off only when every
+ *     CLI acts without asking); Codex's network in the sandbox and reasoning effort its `codex`;
  *   - the home login's setup-token in token mode becomes a Claude Code subscription, and the Qwen Code endpoint of each
  *     login an API: the agents on that login run on them.
  *
- * Each carried-over subscription remembers its login (`fromLogin`), so carrying over again adds nothing. The old files
- * stay as they are: the migration's undo and a space whose agent has no runtime of its own still read them.
+ * Each is carried over once per login (`fromLogin`, and the store's `carried` marks). The cockpit-wide settings stay:
+ * the migration's undo and an agent without a runtime of its own run on them.
  */
 
-/** The cockpit-wide choices of before, with a subscription per login for what its sign-in or endpoint was. */
+/** The cockpit-wide choices, with a subscription per login for its setup-token or its Qwen Code endpoint. */
 export function carryOverChoices(store: SubscriptionStore, logins: SessionLogin[], options: { write: boolean } = { write: true }): MigrationChoices {
   // Once per login and CLI: what was carried over is its subscription, or nothing once the user removed it. A look
   // (`write` false) plans the same in memory: the subscription it would make, by an id it would not keep.
@@ -54,8 +55,9 @@ export function carryOverChoices(store: SubscriptionStore, logins: SessionLogin[
 }
 
 /**
- * "Ask before risky actions" from the permission modes of before, the safer way: it is off only when every agent CLI
- * acted without asking (Claude Code bypassPermissions, Codex and Qwen Code off), so no CLI that asked stops asking.
+ * "Ask before risky actions" for an agent's record, from the cockpit-wide permission modes, the safer way: off only when
+ * every agent CLI acts without asking (Claude Code bypassPermissions, Codex and Qwen Code off), so no CLI that asks
+ * stops asking.
  */
 function askedBefore(): boolean {
   const bypassed = readPermissionMode() === 'bypassPermissions' && readCodexSettings().permissionMode === 'off' && readQwenSettings().permissionMode === 'off'
@@ -64,9 +66,8 @@ function askedBefore(): boolean {
 
 /**
  * Writes `use`, `start` and `ask` into each v2 record that has none yet (one made before them): what its login's
- * carried-over subscriptions and the choices of before say, but its own Claude Code sign-in (its sessions ran in its
- * own folders); and `codex` into one without it, the Codex settings of
- * before (`codexBefore`). A record that names them, a v1 record and one that can't be read are left as they are.
+ * carried-over subscriptions and the cockpit-wide choices say, but its own Claude Code sign-in (a v2 record's sessions
+ * run in its own folders); and `codex` into one without it, the cockpit-wide Codex settings (`codexBefore`). A record that names them, a v1 record and one that can't be read are left as they are.
  * Returns the ids of the agents settled.
  */
 export function settleAgentChoices(agentIds: string[], carry: () => MigrationChoices, codexBefore: () => CodexChoices = () => codexChoicesOf(null)): string[] {

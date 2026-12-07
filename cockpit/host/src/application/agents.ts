@@ -157,7 +157,7 @@ export function moveSpaceSessions(
 }
 
 /**
- * The cockpit-wide choices of before, which an agent without a runtime of its own still runs on: the CLI new sessions
+ * The cockpit-wide choices an agent without a runtime of its own runs on: the CLI new sessions
  * start with, and whether they ask before risky actions (off only when every agent CLI acts without asking).
  */
 export interface CockpitWideChoices {
