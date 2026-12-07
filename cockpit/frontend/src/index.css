@@ -320,6 +320,8 @@ html.dark {
   /* Room at the chat column's start for the margin icons beside a message's paragraphs (ReplyBlocks). */
   --pad-chat-margin: calc(var(--target-min) + var(--spacing));
   --size-chat-menu-max: 80vw;
+  /* The rewind menu over the message box: at most this much of the viewport, then its list scrolls. */
+  --size-rewind-menu: 60vh;
   /* The outline around the current search match. */
   --width-chat-current: 1px;
   /* Layers inside a chat: the phone fade under the composer, the "Jump to latest" button above both. */
