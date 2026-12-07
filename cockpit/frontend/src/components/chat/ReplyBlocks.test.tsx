@@ -599,9 +599,33 @@ describe('the blocks of a message as one tab stop', () => {
     key(question(1), { key: 'Home' });
     expect(document.activeElement).toBe(paragraph());
     expect(stops()).toEqual([paragraph()]);
-    // ↑ on the first block stays there.
-    key(paragraph(), { key: 'ArrowUp' });
+    // ↑ on the first block stays there and is left to the view, which scrolls.
+    expect(key(paragraph(), { key: 'ArrowUp' })).toBe(true);
     expect(document.activeElement).toBe(paragraph());
+    act(() => question(2).focus());
+    expect(key(question(2), { key: 'End' })).toBe(true);
+    expect(key(question(2), { key: 'ArrowDown' })).toBe(true);
+  });
+
+  it('leaves E, C and the arrows alone on a paragraph a click focused; a question still answers by key', () => {
+    const sessionId = setup();
+    // A click focuses the paragraph without the keyboard's focus mark.
+    const matches = Element.prototype.matches;
+    const spy = vi.spyOn(Element.prototype, 'matches').mockImplementation(function (this: Element, selector: string) {
+      return selector === ':focus-visible' ? false : matches.call(this, selector);
+    });
+    try {
+      act(() => paragraph().focus());
+      for (const name of ['e', 'c', 'ArrowDown', 'End']) expect(key(paragraph(), { key: name })).toBe(true);
+      expect(document.activeElement).toBe(paragraph());
+      expect(readReply(sessionId).items).toEqual([]);
+      expect(screen.queryByRole('textbox', { name: 'Your comment' })).toBeNull();
+      act(() => question(1).focus());
+      key(question(1), { key: 'y' });
+      expect(question(1).getAttribute('aria-label')).toBe('Question 1, answered: Yes');
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('reveals the block it moves to', () => {

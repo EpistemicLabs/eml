@@ -37,16 +37,22 @@ describe('rovingStop', () => {
 });
 
 describe('rovedTo', () => {
-  it('moves one block down or up, and stops at either end', () => {
+  it('moves one block down or up', () => {
     expect(rovedTo('ArrowDown', 0, 3)).toBe(1);
     expect(rovedTo('ArrowUp', 2, 3)).toBe(1);
-    expect(rovedTo('ArrowDown', 2, 3)).toBe(2);
-    expect(rovedTo('ArrowUp', 0, 3)).toBe(0);
   });
 
   it('goes to the first block on Home and the last on End', () => {
     expect(rovedTo('Home', 2, 3)).toBe(0);
     expect(rovedTo('End', 0, 3)).toBe(2);
+  });
+
+  it('is null where the key would stay on the block, so the key scrolls the view as it does elsewhere', () => {
+    expect(rovedTo('ArrowDown', 2, 3)).toBeNull();
+    expect(rovedTo('ArrowUp', 0, 3)).toBeNull();
+    expect(rovedTo('Home', 0, 3)).toBeNull();
+    expect(rovedTo('End', 2, 3)).toBeNull();
+    expect(rovedTo('ArrowDown', 0, 1)).toBeNull();
   });
 
   it('is null for any other key', () => {

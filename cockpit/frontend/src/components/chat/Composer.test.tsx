@@ -148,6 +148,16 @@ describe('the keys to the questions in the empty box', () => {
     expect(box().hasAttribute('aria-describedby')).toBe(false);
   });
 
+  it('names them under the box again once the box holds text, which hides the placeholder', () => {
+    show();
+    fireEvent.change(box(), { target: { value: 'Half a thought' } });
+    const hint = screen.getByText(QUESTION_KEYS_HINT);
+    expect(box().getAttribute('aria-describedby')).toBe(hint.id);
+    fireEvent.change(box(), { target: { value: '' } });
+    expect(screen.queryByText(QUESTION_KEYS_HINT)).toBeNull();
+    expect(box().hasAttribute('aria-describedby')).toBe(false);
+  });
+
   it('is in the colour of quiet text that still reads (4.5:1)', () => {
     show();
     expect(box().className.split(' ')).toContain('placeholder:text-(--color-v2-faint)');

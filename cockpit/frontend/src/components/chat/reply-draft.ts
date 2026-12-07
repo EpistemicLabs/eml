@@ -42,6 +42,21 @@ function keyOf(at: { messageId: string; block: number; offset: number; question:
   return at.question === null ? `${at.messageId}/${at.block}/${at.offset}` : `${at.messageId}/q${at.question}`;
 }
 
+/** A short hash of a text, the same on every load: djb2, in base 36. */
+function hashOf(text: string): string {
+  let hash = 5381;
+  for (let at = 0; at < text.length; at++) hash = ((hash * 33) ^ text.charCodeAt(at)) >>> 0;
+  return hash.toString(36);
+}
+
+/**
+ * An Explain's id: its passage's place and words, so a selection at a block's start and the whole block are two items,
+ * and never the id of a comment on the same passage.
+ */
+export function explainId(at: { messageId: string; block: number; offset: number; quote: string }): string {
+  return `${keyOf({ ...at, question: null })}/explain/${hashOf(at.quote)}`;
+}
+
 function withoutKey(drafts: Record<string, string>, key: string): Record<string, string> {
   if (!(key in drafts)) return drafts;
   const rest = { ...drafts };
@@ -64,8 +79,8 @@ export function reduceReply(draft: ReplyDraft, action: ReplyAction): ReplyDraft 
     case 'explain': {
       const { messageId, block, offset, quote } = action;
       const at = { messageId, block, offset, quote, question: null };
-      // Its own id, so it never takes the place of a comment on the same passage; added again, it changes nothing.
-      const id = `${keyOf(at)}/explain`;
+      // Added again on the same passage, it changes nothing.
+      const id = explainId(at);
       if (draft.items.some((one) => one.id === id)) return draft;
       return { ...draft, items: put(draft.items, { id, ...at, kind: 'explain', text: '' }) };
     }

@@ -18,11 +18,15 @@ export function rovingStop(parts: RovingPart[], last: number | null, inside: boo
   return parts[0]?.block ?? null;
 }
 
-/** The key that moves the focus between the blocks, to the index it moves to; null for any other key. No wrapping. */
+/**
+ * The key that moves the focus between the blocks, to the index it moves to. Null for any other key, and where the key
+ * would stay on the block (no wrapping): the key is left to the view then, which scrolls.
+ */
 export function rovedTo(key: string, at: number, count: number): number | null {
-  if (key === 'ArrowDown') return Math.min(at + 1, count - 1);
-  if (key === 'ArrowUp') return Math.max(at - 1, 0);
-  if (key === 'Home') return 0;
-  if (key === 'End') return count - 1;
-  return null;
+  const to = key === 'ArrowDown' ? Math.min(at + 1, count - 1)
+    : key === 'ArrowUp' ? Math.max(at - 1, 0)
+      : key === 'Home' ? 0
+        : key === 'End' ? count - 1
+          : null;
+  return to === at ? null : to;
 }

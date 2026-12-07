@@ -156,6 +156,15 @@ function nextOpen(current: Element): HTMLElement | null {
   return open.find((element) => current.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING) ?? open[0] ?? null;
 }
 
+/** The element holds the keyboard's focus, not one a click gave it; true where the browser cannot tell them apart. */
+function keyboardFocused(element: Element): boolean {
+  try {
+    return element.matches(':focus-visible');
+  } catch {
+    return true;
+  }
+}
+
 /** Focus back on the block itself, which every block takes. */
 function focusBlock(block: HTMLElement | null) {
   if (block?.isConnected) block.focus({ preventScroll: true });
@@ -484,9 +493,12 @@ function ReplyBlock({ state, as: Element, elementProps, children }: {
     if (from instanceof HTMLElement && from !== document.body && from.isConnected) from.focus({ preventScroll: true });
     else focusBlock(ref.current);
   };
-  // Keys on the block itself only: a control inside (the toolbar, the comment box) and a nested block keep theirs.
+  // Keys on the block itself only: a control inside (the toolbar, the comment box) and a nested block keep theirs. A
+  // paragraph a click focused (to select its text) takes none: a key typed then must not add to the reply, and the
+  // arrows scroll. A question takes its keys either way, as it did before every block took the focus.
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.target !== event.currentTarget || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+    if (!isQuestion && !keyboardFocused(event.currentTarget)) return;
     const to = roving.target(event.currentTarget, event.key);
     const key = event.key.toLowerCase();
     const answer = isQuestion ? answers.find((one) => one.key === key) : undefined;

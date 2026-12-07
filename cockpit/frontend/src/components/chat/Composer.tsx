@@ -551,7 +551,8 @@ export function Composer({
   // a keyboard can take it, and under the box where none is expected (a phone, a touch screen) or a turn runs.
   const questionHint = onToQuestions && open.length > 0 ? QUESTION_KEYS_HINT : null;
   const keysInBox = !!questionHint && items.length === 0 && !running && !compact && !isTouchScreen();
-  const hintUnder = !!questionHint && items.length === 0 && !keysInBox;
+  // Under the box whenever the placeholder does not say it: also once the box holds text, which hides the placeholder.
+  const hintUnder = !!questionHint && items.length === 0 && !(keysInBox && !draft);
   const describedBy = [along ? noteId : null, hintUnder ? hintId : null].filter(Boolean).join(' ') || undefined;
   // --size-tab (28 px) to see; on a phone the ::after keeps the tap area at --target-touch.
   const iconButton = cn("relative flex size-(--size-tab) flex-shrink-0 items-center justify-center rounded-full after:absolute after:-inset-2 after:content-[''] md:after:hidden", FOCUS);

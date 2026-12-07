@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 
 import { ReplyTray } from './ReplyTray';
-import { dispatchReply, useReplyDraft, type ReplyItem } from './reply-draft';
+import { dispatchReply, explainId, useReplyDraft, type ReplyItem } from './reply-draft';
 
 afterEach(() => { cleanup(); localStorage.clear(); });
 
@@ -11,7 +11,8 @@ const yes: ReplyItem = { id: 'm1/q1', messageId: 'm1', block: 1, offset: 0, ques
 const no: ReplyItem = { id: 'm1/q2', messageId: 'm1', block: 2, offset: 0, question: 2, quote: 'Delete the old drafts?', kind: 'no', text: '' };
 const decide: ReplyItem = { id: 'm1/q3', messageId: 'm1', block: 3, offset: 0, question: 3, quote: 'Which layout?', kind: 'decide', text: '' };
 const option: ReplyItem = { id: 'm1/q5', messageId: 'm1', block: 5, offset: 0, question: 5, quote: 'Which colour?', kind: 'option', text: 'Blue' };
-const explain: ReplyItem = { id: 'm1/6/0/explain', messageId: 'm1', block: 6, offset: 0, question: null, quote: 'The cache is warm.', kind: 'explain', text: '' };
+const explainAt = { messageId: 'm1', block: 6, offset: 0, quote: 'The cache is warm.' };
+const explain: ReplyItem = { id: explainId(explainAt), ...explainAt, question: null, kind: 'explain', text: '' };
 const note: ReplyItem = { id: 'm1/4/0', messageId: 'm1', block: 4, offset: 0, question: null, quote: 'The import runs every hour.', kind: 'comment', text: 'Once a day is enough.' };
 
 let next = 0;
