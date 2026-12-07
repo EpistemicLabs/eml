@@ -16,7 +16,7 @@ import { COCKPIT_HOME } from '../paths.js'
 import type { SplitRelation, SplitWhen } from '../domain/split.js'
 import { trackWaits } from './task-waits.js'
 import { journaledSince } from './task-router.js'
-import { reviewsOn, SNOOZED_OPEN, waitsBody, withoutWaits, type WaitRef } from '../domain/task-waits.js'
+import { parkWaits, reviewsOn, SNOOZED_OPEN, undoParkWaits, unparkWaits, waitsBody, withoutWaits, type ParkChange, type WaitRef } from '../domain/task-waits.js'
 
 /**
  * The task board's direct actions (decision cockpit-views-read-only-changes-via-ai, 1b): Hand over,
@@ -77,13 +77,13 @@ const KEEP_MS = 7 * 24 * 60 * 60 * 1000
 export const TOGETHER_GRACE_MS = 10 * 60 * 1000
 
 /** 'split' and 'sort' are a session's, not the board's: application/split-session.ts and sort-session.ts carry them out. */
-export type CommandKind = 'hand_over' | 'review' | 'snooze' | 'close' | 'end_schedule' | 'pause_schedule' | 'resume_schedule' | 'run_now' | 'remove_time' | 'remove_wake' | 'reschedule_wake' | 'set_wake' | 'done' | 'got_it' | 'tell' | 'take' | 'add_step' | 'reopen' | 'follow_up' | 'split' | 'sort'
+export type CommandKind = 'hand_over' | 'review' | 'snooze' | 'close' | 'end_schedule' | 'pause_schedule' | 'resume_schedule' | 'run_now' | 'remove_time' | 'remove_wake' | 'reschedule_wake' | 'set_wake' | 'done' | 'got_it' | 'tell' | 'take' | 'add_step' | 'reopen' | 'follow_up' | 'park' | 'remove_wait' | 'split' | 'sort'
 
 /** The schedule's controls on the task: they act at once, without an undo window. */
 const SCHEDULE_CONTROLS: readonly CommandKind[] = ['pause_schedule', 'resume_schedule', 'run_now', 'remove_time', 'remove_wake', 'reschedule_wake', 'set_wake']
 
 /** What acts at once and has no undo window: the schedule's controls, Done, Got it, what the owner tells the agent, Take it and Add step. */
-const AT_ONCE: readonly CommandKind[] = [...SCHEDULE_CONTROLS, 'done', 'got_it', 'tell', 'take', 'add_step']
+const AT_ONCE: readonly CommandKind[] = [...SCHEDULE_CONTROLS, 'done', 'got_it', 'tell', 'take', 'add_step', 'remove_wait']
 
 /** The longest message a closed task's chat takes for Send or As follow-up. */
 export const MESSAGE_MAX = 20_000
@@ -116,8 +116,12 @@ export interface CommandInput {
   cron?: string
   /** Reschedule the wake-up: its new time (an instant, ISO). */
   at?: string
-  /** Done: the id of the do wait the owner did (the Inbox item's waitId). Got it: the review or question they saw. Snooze: the wait to park (none: by the key). */
+  /** Done: the id of the do wait the owner did (the Inbox item's waitId). Got it: the review or question they saw. Snooze: the wait to park (none: by the key). Remove wait: the outside wait to take off. */
   waitId?: string
+  /** Park: until when the whole task is parked: an ISO date, "open" (no date), or "now" to bring it back. */
+  until?: string
+  /** Park, Remove wait: the agent that acts at the owner's word in its chat (the task_hold tool); absent: the owner on the board. */
+  by?: string
 }
 
 /** You decide on an open question, Try again on a stopped agent, or a message on a task without an open session. */
@@ -179,6 +183,8 @@ export interface TaskCommand extends CommandInput {
   approves?: WaitRef[]
   /** A snooze: the waits it changed and what each was parked until before, for Undo. */
   parked?: ParkedWait[]
+  /** Park: the wait it added (a task without waits) or took off (bringing it back), for Undo. */
+  parkedTask?: Pick<ParkChange, 'added' | 'removed'>
   /** A reopen that was applied: what closed with the task and comes back only through the chat, and the steps that stay closed. */
   reopened?: { items: ReopenItem[]; closedSteps: number }
   /** Where a reopen's message went: the session that got it, or the one started with it. Done: where its wake went. */
@@ -554,6 +560,12 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
     return deps.viewer && owner && owner !== deps.viewer ? { ok: false, refusal: 'not_owner', message: `Only its owner (${owner}) can ${action}.` } : null
   }
 
+  /** Who acts, for the journal: the owner on the board, or an agent at the owner's word in its chat. */
+  const actor = (by: string | undefined) => {
+    const owner = deps.viewer ?? 'the owner'
+    return by ? `${by} at ${owner}'s word` : owner
+  }
+
   /** Check a hand-over against the task as it is now and plan it. */
   const plan = async (space: BrainSpace, brain: Pick<EmlApi, 'get'>, taskId: string, req: HandOverRequest) => {
     const task = await taskOf(brain, taskId)
@@ -805,6 +817,62 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
         done: { wait: { who: wait.who, ...(wait.why ? { why: wait.why } : {}), ...(wait.session_id ? { session_id: wait.session_id } : {}), delegated: Boolean(task.properties?.delegate) } },
       })
       return runDone(brain, command)
+    }
+
+    if (input.kind === 'park') {
+      const until = input.until
+      if (!input.taskId || !until || (until !== SNOOZED_OPEN && until !== UNPARK && !Number.isFinite(Date.parse(until)))) {
+        return { ok: false, refusal: 'invalid', message: 'until is a date, "open" (no date) or "now" (bring it back).' }
+      }
+      const task = await taskOf(brain, input.taskId)
+      if (!task) return { ok: false, refusal: 'unknown_task' }
+      if (!OPEN.has(task.status)) return { ok: false, refusal: 'task_closed' }
+      const notOwner = ownerRefusal(task, until === UNPARK ? 'bring it back' : 'park it')
+      if (notOwner) return notOwner
+      const owner = task.properties?.assignee_ids?.[0] ?? deps.viewer ?? 'owner'
+      const who = actor(input.by)
+      const text = until === UNPARK ? `Brought back by ${who}.` : until === SNOOZED_OPEN ? `Parked by ${who} until further notice.` : `Parked by ${who} until ${until}.`
+      let change: ParkChange | null = null
+      try {
+        await trackWaits(brain, task.id, (fresh) => {
+          const waits = waitsOf(fresh.properties)
+          change = until === UNPARK ? unparkWaits(waits) : parkWaits(waits, { until, owner, now: iso(now) })
+          return change.changed.length > 0 || change.added || change.removed ? { ...waitsBody(change.waits), text } : null
+        })
+      } catch (err) {
+        deps.log(`[commands] ${input.opId.slice(0, 8)} park failed: ${(err as Error).message}`)
+        return { ok: false, refusal: 'no_brain', message: `The task could not be written (${(err as Error).message}); try again.` }
+      }
+      const done = change as ParkChange | null
+      if (!done || (done.changed.length === 0 && !done.added && !done.removed)) {
+        return { ok: false, refusal: 'unknown_wait', message: until === UNPARK ? 'It is not parked.' : 'It is parked like that already.' }
+      }
+      return { ok: true, command: save({ ...base, state: 'applied', parked: done.changed, parkedTask: { ...(done.added ? { added: done.added } : {}), ...(done.removed ? { removed: done.removed } : {}) } }) }
+    }
+
+    if (input.kind === 'remove_wait') {
+      if (!input.taskId || !input.waitId) return { ok: false, refusal: 'invalid', message: 'Name the task and the wait (waitId) to remove.' }
+      const task = await taskOf(brain, input.taskId)
+      if (!task) return { ok: false, refusal: 'unknown_task' }
+      if (!OPEN.has(task.status)) return { ok: false, refusal: 'task_closed' }
+      const notOwner = ownerRefusal(task, 'remove a wait from it')
+      if (notOwner) return notOwner
+      // Only a wait on someone outside: the others have their own answers (Done, Got it, the reply), which tell the agent.
+      const outside = (w: Wait) => w.id === input.waitId && waitKind(w) === 'outside'
+      const wait = waitsOf(task.properties).find(outside)
+      if (!wait) return { ok: false, refusal: 'unknown_wait', message: 'The task has no wait on someone outside with that id.' }
+      const said = `${actor(input.by)} removed the wait on ${wait.who}${wait.why?.trim() ? `: ${wait.why.trim().replace(/\.$/, '')}` : ''}.`
+      try {
+        await trackWaits(brain, task.id, (fresh) => {
+          const waits = waitsOf(fresh.properties)
+          const left = waits.filter((w) => !outside(w))
+          return left.length === waits.length ? null : { ...waitsBody(left), text: said }
+        })
+      } catch (err) {
+        deps.log(`[commands] ${input.opId.slice(0, 8)} remove wait failed: ${(err as Error).message}`)
+        return { ok: false, refusal: 'no_brain', message: `The task could not be written (${(err as Error).message}); try again.` }
+      }
+      return { ok: true, command: save({ ...base, undoUntil: base.createdAt, state: 'applied' }) }
     }
 
     if (input.kind === 'got_it') {
@@ -1304,6 +1372,20 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
         if (restored === 'gone' || restored.length === 0) return { ok: false, refusal: 'unknown_wait' }
         // A snooze from before parking lived in the local store; one since then is on the wait.
         deps.store.setSnoozes(deps.store.snoozes(now).filter((s) => s.key !== command.snooze!.key))
+      } else if (command.kind === 'park') {
+        const space = deps.space(command.spaceId)
+        const brain = space ? deps.brain(space) : null
+        if (!brain) return { ok: false, refusal: 'no_brain' }
+        try {
+          await trackWaits(brain, command.taskId!, (task) => {
+            const waits = waitsOf(task.properties)
+            const next = undoParkWaits(waits, { changed: command.parked ?? [], ...command.parkedTask })
+            return { ...waitsBody(next), text: command.until === UNPARK ? 'Bringing it back undone.' : 'Parking undone.' }
+          })
+        } catch (err) {
+          deps.log(`[commands] ${opId.slice(0, 8)} park undo failed: ${(err as Error).message}`)
+          return { ok: false, refusal: (err as { status?: number }).status === 404 ? 'unknown_task' : 'no_brain' }
+        }
       } else if (command.kind === 'hand_over' && command.state === 'applied') {
         const space = deps.space(command.spaceId)
         const brain = space ? deps.brain(space) : null

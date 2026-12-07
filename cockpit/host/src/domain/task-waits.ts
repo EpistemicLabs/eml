@@ -182,3 +182,65 @@ function storable(w: Wait): Wait {
 
 /** The track body that stores `waits`: the list, or null for none. */
 export const waitsBody = (waits: readonly Wait[]) => ({ waits: waits.length > 0 ? waits.map(storable) : null })
+
+/** The wait parking adds to a task that has none: the owner's step to pick it up again once it comes back. */
+export const PARK_WAIT_ID = 'parked'
+export const PARK_WAIT_WHY = 'Pick this up again'
+
+/** A wait parking changed, with what it was parked until before (none: it was not parked). */
+export interface ParkedRef extends WaitRef { until?: string }
+
+/** What parking or unparking a whole task does to its waits. */
+export interface ParkChange {
+  waits: Wait[]
+  /** The waits whose snooze changed, each as it was before. */
+  changed: ParkedRef[]
+  /** The wait parking added (a task without waits), or the one unparking took off. */
+  added?: Wait
+  removed?: Wait
+}
+
+/**
+ * Parks the whole task until `until` (an ISO date or "open"): every wait on it, of every kind, so the task shows as
+ * Parked whatever it waits on (turnOf reads the most urgent wait, and an unparked one outranks a parked one). A task
+ * without waits gets the owner's step to pick it up again, parked: it is what comes back at the date.
+ */
+export function parkWaits(waits: readonly Wait[], park: { until: string; owner: string; now: string }): ParkChange {
+  if (waits.length === 0) {
+    const added: Wait = { id: PARK_WAIT_ID, who: park.owner, kind: 'do', why: PARK_WAIT_WHY, since: park.now, snoozed_until: park.until }
+    return { waits: [added], changed: [], added }
+  }
+  const changed: ParkedRef[] = []
+  const next = waits.map((w) => {
+    if (w.snoozed_until === park.until) return w
+    changed.push({ id: w.id, ...(w.since ? { since: w.since } : {}), ...(w.snoozed_until ? { until: w.snoozed_until } : {}) })
+    return { ...w, snoozed_until: park.until }
+  })
+  return { waits: next, changed }
+}
+
+const isParkStep = (w: Wait) => w.id === PARK_WAIT_ID && w.kind === 'do' && w.why === PARK_WAIT_WHY
+
+/** Brings the whole task back now: every snooze on its waits goes, and the step parking added goes with it. */
+export function unparkWaits(waits: readonly Wait[]): ParkChange {
+  const removed = waits.find(isParkStep)
+  const changed: ParkedRef[] = []
+  const next = waits.filter((w) => w !== removed).map((w) => {
+    if (w.snoozed_until === undefined) return w
+    changed.push({ id: w.id, ...(w.since ? { since: w.since } : {}), until: w.snoozed_until })
+    const { snoozed_until: _was, ...rest } = w
+    return rest
+  })
+  return { waits: next, changed, ...(removed ? { removed } : {}) }
+}
+
+/** Undoes a ParkChange on the waits as they stand now: each changed wait gets its snooze back, an added one goes, a removed one returns. */
+export function undoParkWaits(waits: readonly Wait[], change: Pick<ParkChange, 'changed' | 'added' | 'removed'>): Wait[] {
+  const next = waits.filter((w) => !(change.added && isWaitOf(w, change.added))).map((w) => {
+    const was = change.changed.find((p) => isWaitOf(w, p))
+    if (!was) return w
+    const { snoozed_until: _now, ...rest } = w
+    return was.until ? { ...rest, snoozed_until: was.until } : rest
+  })
+  return change.removed && !next.some((w) => isWaitOf(w, change.removed!)) ? [...next, change.removed] : next
+}

@@ -806,10 +806,14 @@ describe('the panel\'s bar (panelBar)', () => {
     expect(offers(bar({}, item({ kind: 'review' })))).toEqual(['Approve', false, true, true, true]);
     expect(offers(bar({}, item({ kind: 'stopped' })))).toEqual(['Try again', false, false, true, false]);
     expect(offers(bar({}, item({ kind: 'stalled', waitId: undefined })))).toEqual(['Start', false, false, true, false]);
-    expect(offers(bar({ place: 'not_started' }, null))).toEqual(['Start', false, false, false, false]);
+    expect(offers(bar({ place: 'not_started' }, null))).toEqual(['Start', false, false, true, true]);
+    expect(offers(bar({ place: 'not_started', owner: 'kim' }, null))).toEqual(['Start', false, false, false, false]);
     expect(offers(bar({}, { ...item({}), parked: true }))).toEqual(['Bring back', false, false, false, false]);
-    for (const quiet of [{ turn: 'agent_working' as const, group: undefined }, { turn: 'agent_scheduled' as const, group: 'steps' as const }, { turn: 'waiting_on_others' as const, group: undefined }, { place: 'nobody' as const }]) {
-      expect(offers(bar(quiet, null))).toEqual([null, false, false, false, false]);
+    // Without an ask, Later parks the whole task: its owner's, and not while its agent works on it.
+    expect(offers(bar({ turn: 'agent_working', group: undefined }, null))).toEqual([null, false, false, false, false]);
+    for (const quiet of [{ turn: 'agent_scheduled' as const, group: 'steps' as const }, { turn: 'waiting_on_others' as const, group: undefined }, { place: 'nobody' as const }]) {
+      expect(offers(bar(quiet, null))).toEqual([null, false, false, true, true]);
+      expect(offers(bar({ ...quiet, owner: 'kim' }, null))).toEqual([null, false, false, false, false]);
     }
   });
 
@@ -843,6 +847,8 @@ describe('the panel\'s bar (panelBar)', () => {
     expect(ownItem(task({ id: 't', turn: 'agent_working' }), { inbox: [], snoozed })).toBeNull();
     expect(ownItem(task({ id: 't', turn: 'parked' }), { inbox: [], snoozed })?.parked).toBe(true);
     expect(bar({ turn: 'parked', group: undefined, waitingOn: { who: 'kim' } }, null).main).toBeNull();
+    // A task parked as a whole on a wait on someone outside: its owner brings it back.
+    expect(bar({ turn: 'parked', group: undefined, waitingOn: { who: 'acme', kind: 'outside' } }, null).main).toBe('bring_back');
   });
 
   it('a put-off stalled step stands for its step wherever it opens, so the panel offers Bring back', () => {
