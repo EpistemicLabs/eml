@@ -161,17 +161,17 @@ export function subscriptionRemovalProblem(usedBy: string[]): string | null {
 }
 
 /**
- * What a new agent runs on: per CLI the subscription most agents use now (the first added on a tie), else its own
- * sign-in where the CLI has one, else none; it starts with the CLI most agents start with (Claude Code on a tie).
+ * What a new agent runs on: per CLI what most agents use now, a subscription or their own sign-in (the first added
+ * subscription on a tie, the own sign-in after them), else none; it starts with the CLI most agents start with (Claude Code on a tie).
  */
 export function usualChoices(subscriptions: Pick<Subscription, 'id' | 'cli' | 'since'>[], agents: Pick<SubscriptionAgent, 'use' | 'start'>[]): { use: AgentUse; start: ProviderId } {
   const pick = (cli: ProviderId): string | null => {
-    const counted = subscriptions
-      .filter((s) => s.cli === cli)
-      .map((s, order) => ({ id: s.id, order, n: agentsUsing(s.id, agents).length }))
+    // The agents' own sign-in counts like a subscription, after them on a tie (a subscription runs without signing in).
+    const ids = [...subscriptions.filter((s) => s.cli === cli).map((s) => s.id), ...(OWN_SIGN_IN[cli] ? [OWN] : [])]
+    const counted = ids
+      .map((id, order) => ({ id, order, n: agents.filter((a) => a.use?.[cli] === id).length }))
       .sort((a, b) => b.n - a.n || a.order - b.order)
-    if (counted[0]) return counted[0].id
-    return OWN_SIGN_IN[cli] ? OWN : null
+    return counted[0]?.id ?? null
   }
   const starts = new Map<ProviderId, number>()
   for (const a of agents) if (a.start) starts.set(a.start, (starts.get(a.start) ?? 0) + 1)

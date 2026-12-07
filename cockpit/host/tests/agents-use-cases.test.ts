@@ -133,8 +133,9 @@ describe('creating an agent', () => {
     expect(await f.uses.createAgent({ name: ' Kira ', login: 'work' })).toEqual({ id: 'kira', name: 'Kira' })
     expect(f.records.get('kira')).toEqual({
       version: 2, agentId: 'kira', login: 'work', skills: 'all', chrome: true, codex: { sandboxNetwork: false, reasoningEffort: 'default' }, tempDir: '/home/agents/kira/tmp',
-      // The usual subscriptions: the Claude Code one (no agent on it yet), Codex's own sign-in, the API Juno runs on.
-      use: { claude: 'sub-claude', codex: 'own', qwen: 'sub-qwen01' }, start: 'claude', ask: true,
+      // The usual subscriptions: Claude Code's own sign-in (Juno's, over a subscription no agent uses), Codex's own
+      // sign-in, the API Juno runs on.
+      use: { claude: 'own', codex: 'own', qwen: 'sub-qwen01' }, start: 'claude', ask: true,
       harnesses: { claude: { configDir: '/home/agents/kira/claude-config' }, codex: { configDir: '/home/agents/kira/codex-config' }, qwen: { configDir: '/home/agents/kira/qwen-config' } },
     })
     // Folders and record first: what can be undone on the disk comes before the brain.

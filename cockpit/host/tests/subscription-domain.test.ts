@@ -79,6 +79,15 @@ describe('the subscriptions', () => {
     expect(usualChoices([], [])).toEqual({ use: { claude: 'own', codex: 'own', qwen: null }, start: 'claude' })
   })
 
+  it('counts the agents on their own sign-in too: an unused subscription does not beat what most agents use', () => {
+    const subs = [{ id: 'sub-aaaaaa', cli: 'claude' as const, since: '1' }]
+    const own = { use: { claude: 'own', codex: 'own', qwen: null }, start: 'claude' as const }
+    expect(usualChoices(subs, [own, own]).use.claude).toBe('own')
+    // On a tie the subscription: it runs without a sign-in of its own.
+    expect(usualChoices(subs, []).use.claude).toBe('sub-aaaaaa')
+    expect(usualChoices(subs, [own, { ...own, use: { ...own.use, claude: 'sub-aaaaaa' } }]).use.claude).toBe('sub-aaaaaa')
+  })
+
   it('says why a CLI can\'t start for what the record names', () => {
     const use = { claude: 'sub-gone00', codex: 'own', qwen: null }
     expect(useProblem('claude', 'Claude Code', use, () => false)).toBe('its Claude Code subscription is gone; pick another one in Settings › Agents')
