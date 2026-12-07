@@ -5,10 +5,12 @@
  * the journal says where it came up). When decides whether a session starts now or the task waits in
  * Plan. This file plans the change; application/split-session.ts carries it out and keeps it undoable.
  *
- * A session without a task: starting now writes nothing to the brain (the new session only remembers
- * the one it came from), and parking makes one ordinary task that holds the brief.
+ * A split always makes a task (or goes onto one that exists): from a session without a task it is an ordinary task
+ * that holds the brief, and starting now starts its session on it. How it relates to the session's task is the shared
+ * rule of domain/task-link.ts.
  */
 
+import { planLink } from './task-link.js'
 import { displayTitleOf, kebabTitle } from './task-title.js'
 
 export type SplitRelation = 'spun' | 'sub' | 'unrelated'
@@ -45,6 +47,8 @@ export interface SplitRequest {
   owners: string[]
   /** An open task the topic already has: the split goes there instead of making a new one. */
   existing?: { id: string; title: string }
+  /** The new task is handed to an agent alone (now or at a time): no session starts here, it stays planned. */
+  handedOver?: boolean
 }
 
 export interface SplitPlan {
@@ -85,11 +89,11 @@ export function planSplit(source: SplitSource, request: SplitRequest): { ok: tru
     }
   }
   if (request.relation === 'sub' && !hasTask) return { ok: false, refusal: 'sub_needs_task' }
-  const spawn = request.when === 'now'
+  // Handed to an agent alone: the runner or its schedule starts it, not a session here.
+  const spawn = request.when === 'now' && !request.handedOver
   const status = spawn ? 'active' as const : 'planned' as const
   const body = `${title}\n\n${brief}`
 
-  if (!hasTask && spawn) return { ok: true, plan: { task: null, originLink: false, journal: {}, spawn: true } }
   // A new task belongs to a project of the brain.
   const scope = request.scope
   if (scope === null) return { ok: false, refusal: 'no_project' }
@@ -102,22 +106,18 @@ export function planSplit(source: SplitSource, request: SplitRequest): { ok: tru
         task: { title: anchor, ...named, content: `${body}\n\nCame up in session ${source.sessionTitle}.`, ...owned, status },
         originLink: false,
         journal: {},
-        spawn: false,
+        spawn,
       },
     }
   }
 
-  const journal = request.relation === 'spun'
-    ? { created: `Spun off from ${from}.`, source: `${title} was spun off here as its own task.` }
-    : request.relation === 'sub'
-      ? { created: `Split off from ${from} as a sub-task.`, source: `${title} was split off here as a sub-task; this task can't close before it.` }
-      : { created: `Came up in ${from}; not part of that task.`, source: `${title} came up here and moved to a task of its own.` }
+  const link = planLink(request.relation, { taskId: source.taskId!, label: from }, title)
   return {
     ok: true,
     plan: {
-      task: { title: anchor, ...named, content: body, ...owned, status, ...(request.relation === 'sub' ? { parent_id: source.taskId! } : {}) },
-      originLink: request.relation === 'spun',
-      journal,
+      task: { title: anchor, ...named, content: body, ...owned, status, ...(link.parentId ? { parent_id: link.parentId } : {}) },
+      originLink: link.originLink,
+      journal: link.journal,
       spawn,
     },
   }

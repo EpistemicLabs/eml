@@ -21,6 +21,10 @@ const deps = {
   commands: {
     submit: async (input: CommandInput) => {
       submitted.push(input)
+      if (input.kind === 'create') {
+        if (input.create!.projectId === 'p-folder') return { ok: false, refusal: 'no_project', message: 'That project has no project in the brain to hold the task: pick another.' }
+        return { ok: true, command: { ...input, state: 'applied', undoUntil: '2026-11-19T10:00:08.000Z', createdAt: '', created: { taskId: 't-made', ...(input.create!.mode === 'with_me' ? { sessionId: 's-me' } : {}) } } }
+      }
       if (input.taskId === 'closed') return { ok: false, refusal: 'task_closed' }
       if (input.taskId === 'daily' && input.kind === 'close') return { ok: false, refusal: 'scheduled' }
       if (input.taskId === 'plain' && input.kind === 'end_schedule') return { ok: false, refusal: 'not_scheduled' }
@@ -43,6 +47,7 @@ const deps = {
     submit: async (input: Record<string, unknown>) => {
       splits.push(input)
       if (input.relation === 'sub') return { ok: false, refusal: 'sub_needs_task' }
+      if (input.handOver && input.title === 'No goal') return { ok: false, refusal: 'not_ready' }
       // A split onto a task the lease refuses: the title names the refusal, the brief its message.
       if (String(input.title).startsWith('task_')) return { ok: false, refusal: input.title, message: input.brief, ...(input.title === 'task_held' ? { retry: input.projectId === 'busy' } : {}) }
       if (input.existingTaskId === 't-held') return { ok: true, command: { opId: input.opId, state: 'applied', undoUntil: '2026-11-22T10:05:00.000Z', split: { createdTaskId: null, existingTaskId: 't-held', spawnedSessionId: 's-task', routed: true } } }
@@ -329,5 +334,62 @@ describe('task board routes', () => {
     expect(await r.json()).toEqual({ items: [{ id: 'd-t1', type: 'decision', title: 'fresh-session-per-day' }] })
     expect((await fetch(`${base}/api/v1/tasks/t1/bound?spaceId=other`)).status).toBe(503)
     expect((await fetch(`${base}/api/v1/tasks/t1/bound`)).status).toBe(400)
+  })
+
+  describe('the New task window', () => {
+    it('makes a task: the command gets the body as read, and the answer names the task and a with_me session', async () => {
+      const r = await post('/api/v1/tasks', {
+        opId: 'nt-1', spaceId: 'main', text: '  Check the export  ', projectId: 'p-ui', mode: 'with_me', name: 'Export', goal: 'It has VAT.',
+        handOver: { mode: 'together', desk: 'd-1' }, priority: 'high', dueDate: '2026-12-20', partOf: { taskId: 't-root', relation: 'sub' },
+        derivedFrom: 'e-1', dependsOn: ['t-a'], provider: 'claude', model: 'claude-opus-5-5', deskId: 'd-1', sameSession: false,
+      })
+      expect(r).toEqual({ status: 202, body: { opId: 'nt-1', state: 'applied', undoUntil: '2026-11-19T10:00:08.000Z', taskId: 't-made', sessionId: 's-me' } })
+      expect(submitted.at(-1)).toEqual({
+        opId: 'nt-1', spaceId: 'main', kind: 'create',
+        create: {
+          text: 'Check the export', projectId: 'p-ui', mode: 'with_me', name: 'Export', goal: 'It has VAT.',
+          handOver: { mode: 'together', delegate: '', checkpoint: undefined, schedule: undefined, desk: 'd-1' },
+          priority: 'high', dueDate: '2026-12-20', partOf: { taskId: 't-root', relation: 'sub' }, derivedFrom: 'e-1', dependsOn: ['t-a'],
+          provider: 'claude', model: 'claude-opus-5-5', deskId: 'd-1', sameSession: false,
+        },
+      })
+      const only = await post('/api/v1/tasks', { opId: 'nt-2', spaceId: 'main', text: 'Later', projectId: 'p-ui', mode: 'only' })
+      expect(only.body).toMatchObject({ taskId: 't-made' })
+      expect(only.body).not.toHaveProperty('sessionId')
+    })
+
+    it('reads an alone hand-over\'s schedule as the hand-over route does', async () => {
+      await post('/api/v1/tasks', { opId: 'nt-3', spaceId: 'main', text: 'Weekly', projectId: 'p-ui', mode: 'alone', goal: 'g', handOver: { mode: 'schedule', delegate: 'atlas', schedule: { cron: '0 9 * * 1', timeZone: 'UTC' } } })
+      expect(submitted.at(-1)!.create!.handOver).toMatchObject({ mode: 'schedule', delegate: 'atlas', schedule: { cron: '0 9 * * 1', timeZone: 'UTC' } })
+    })
+
+    it('says what is wrong with a body before anything is submitted, and passes a refusal on', async () => {
+      const count = submitted.length
+      const bad = async (body: Record<string, unknown>) => (await post('/api/v1/tasks', { opId: 'nt-bad', spaceId: 'main', text: 'x', projectId: 'p-ui', mode: 'only', ...body }))
+      for (const body of [{ text: ' ' }, { projectId: undefined }, { mode: 'later' }, { priority: 'asap' }, { dueDate: 'Friday' }, { partOf: { taskId: 't1', relation: 'unrelated' } },
+        { dependsOn: 't-a' }, { provider: 'gpt' }, { model: 'a b' }, { sameSession: 'yes' }, { handOver: { mode: 'soon' } }, { handOver: { mode: 'schedule', schedule: { at: 'never', timeZone: 'UTC' } } }]) {
+        const r = await bad(body)
+        expect(r.status, JSON.stringify(body)).toBe(400)
+        expect(r.body.error.code).toBe('invalid')
+      }
+      expect(submitted.length).toBe(count)
+      expect(await bad({ projectId: 'p-folder' })).toMatchObject({ status: 422, body: { error: { code: 'no_project' } } })
+    })
+
+    it('starts a session on a task with the agent and model picked, and refuses one it does not know', async () => {
+      await post('/api/v1/tasks/t1/start', { spaceId: 'main', provider: 'codex', model: 'gpt-5.5' })
+      expect(starts.at(-1)).toMatchObject({ taskId: 't1', provider: 'codex', model: 'gpt-5.5' })
+      await post('/api/v1/tasks/t1/start', { spaceId: 'main' })
+      expect(starts.at(-1)).not.toHaveProperty('provider')
+      expect((await post('/api/v1/tasks/t1/start', { spaceId: 'main', provider: 'gpt' })).status).toBe(400)
+    })
+
+    it('a split carries a hand-over, and a hand-over\'s refusal comes back as the hand-over route says it', async () => {
+      await post('/api/v1/sessions/s1/split', { opId: 'split-h', title: 'Media viewer', brief: 'Goal: files.', relation: 'spun', when: 'now', projectId: 'p-ui', handOver: { mode: 'now', delegate: 'atlas', checkpoint: 'after', goal: 'Files open.' } })
+      expect(splits.at(-1)!.handOver).toMatchObject({ mode: 'now', delegate: 'atlas', checkpoint: 'after', goal: 'Files open.' })
+      const refused = await post('/api/v1/sessions/s1/split', { opId: 'split-ng', title: 'No goal', brief: 'b', relation: 'spun', when: 'now', projectId: 'p-ui', handOver: { mode: 'now', delegate: 'atlas', checkpoint: 'after' } })
+      expect(refused).toMatchObject({ status: 400, body: { error: { code: 'not_ready', message: expect.stringContaining('a name and a goal') } } })
+      expect((await post('/api/v1/sessions/s1/split', { opId: 'split-bad', title: 'T', brief: 'b', relation: 'spun', when: 'now', projectId: 'p-ui', handOver: { mode: 'now' } })).body.error.code).toBe('invalid')
+    })
   })
 })

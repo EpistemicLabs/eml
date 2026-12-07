@@ -15,6 +15,8 @@ import { ownerOf, ownersFor } from '../domain/task-owner.js'
 import { COCKPIT_HOME } from '../paths.js'
 import type { SplitRelation, SplitWhen } from '../domain/split.js'
 import { trackWaits } from './task-waits.js'
+import { planLink } from '../domain/task-link.js'
+import { displayTitleOf, kebabTitle } from '../domain/task-title.js'
 import { journaledSince } from './task-router.js'
 import { parkWaits, reviewsOn, SNOOZED_OPEN, undoParkWaits, unparkWaits, waitsBody, withoutWaits, type ParkChange, type WaitRef } from '../domain/task-waits.js'
 
@@ -76,8 +78,8 @@ const KEEP_MS = 7 * 24 * 60 * 60 * 1000
 /** Work on it now whose session never opened (the page failed): the agent is released after this. */
 export const TOGETHER_GRACE_MS = 10 * 60 * 1000
 
-/** 'split' and 'sort' are a session's, not the board's: application/split-session.ts and sort-session.ts carry them out. */
-export type CommandKind = 'hand_over' | 'review' | 'snooze' | 'close' | 'end_schedule' | 'pause_schedule' | 'resume_schedule' | 'run_now' | 'remove_time' | 'remove_wake' | 'reschedule_wake' | 'set_wake' | 'done' | 'got_it' | 'tell' | 'take' | 'add_step' | 'reopen' | 'follow_up' | 'park' | 'remove_wait' | 'split' | 'sort'
+/** 'split' and 'sort' are a session's, not the board's: application/split-session.ts and sort-session.ts carry them out. 'create' is the New task window's. */
+export type CommandKind = 'create' | 'hand_over' | 'review' | 'snooze' | 'close' | 'end_schedule' | 'pause_schedule' | 'resume_schedule' | 'run_now' | 'remove_time' | 'remove_wake' | 'reschedule_wake' | 'set_wake' | 'done' | 'got_it' | 'tell' | 'take' | 'add_step' | 'reopen' | 'follow_up' | 'park' | 'remove_wait' | 'split' | 'sort'
 
 /** The schedule's controls on the task: they act at once, without an undo window. */
 const SCHEDULE_CONTROLS: readonly CommandKind[] = ['pause_schedule', 'resume_schedule', 'run_now', 'remove_time', 'remove_wake', 'reschedule_wake', 'set_wake']
@@ -88,6 +90,46 @@ const AT_ONCE: readonly CommandKind[] = [...SCHEDULE_CONTROLS, 'done', 'got_it',
 /** The longest message a closed task's chat takes for Send or As follow-up. */
 export const MESSAGE_MAX = 20_000
 const MESSAGE_RULE = `Write a message of at most ${MESSAGE_MAX} characters.`
+
+/**
+ * The New task window's three modes: with_me (the owner works on it now with the space's agent, in a session of
+ * theirs), alone (handed to an agent, now or at a time) and only (a planned task, nothing starts).
+ */
+export type CreateMode = 'with_me' | 'alone' | 'only'
+export const CREATE_MODES: readonly CreateMode[] = ['with_me', 'alone', 'only']
+export type TaskPriority = 'urgent' | 'high' | 'normal' | 'low'
+export const TASK_PRIORITIES: readonly TaskPriority[] = ['urgent', 'high', 'normal', 'low']
+
+/** What the New task window makes (POST /api/v1/tasks). */
+export interface CreateRequest {
+  /** What the owner wrote: the task's content, and the first message of a with_me session. */
+  text: string
+  /** Its name; without one it is taken from the text's first line (domain/task-title.ts). */
+  name?: string
+  goal?: string
+  /** The registry project the task belongs to: its brain project is the task's scope, and a with_me session runs in it. */
+  projectId: string
+  mode: CreateMode
+  /** alone: mode now or schedule, delegate and checkpoint. with_me: the delegate and desk of the together hand-over. */
+  handOver?: HandOverRequest
+  priority?: TaskPriority
+  /** ISO date. */
+  dueDate?: string
+  /** A step of a task (sub) or a follow-up of one (spun). */
+  partOf?: { taskId: string; relation: 'sub' | 'spun' }
+  /** An engram the task was made from (a review's "New task"): linked derived_from. */
+  derivedFrom?: string
+  dependsOn?: string[]
+  /** alone: the agent CLI its runs use. with_me: the session's agent CLI, with its model. */
+  provider?: string
+  model?: string
+  /** with_me: the desk its session opens in. */
+  deskId?: string
+  /** Set by the host from projectId: the brain scope the task is made in. */
+  scope?: string
+  /** alone with a repeating time: its runs continue the same session (true) or each run starts a new one (false). */
+  sameSession?: boolean
+}
 
 export interface CommandInput {
   opId: string
@@ -122,6 +164,10 @@ export interface CommandInput {
   until?: string
   /** Park, Remove wait: the agent that acts at the owner's word in its chat (the task_hold tool); absent: the owner on the board. */
   by?: string
+  /** Create: what the New task window makes. */
+  create?: CreateRequest
+  /** A scheduled hand-over with a repeating time: its runs continue the same session, or each starts a new one (the task's record here). */
+  sameSession?: boolean
 }
 
 /** You decide on an open question, Try again on a stopped agent, or a message on a task without an open session. */
@@ -171,6 +217,8 @@ export interface TaskCommand extends CommandInput {
     routed?: boolean
     /** Steps done so far, so a retry after a failure part-way does each once. */
     linked?: boolean
+    /** Its hand-over to an agent alone was submitted. */
+    handedOver?: boolean
     journaled?: { created?: boolean; source?: boolean; existing?: boolean }
   }
   /** A sort of a drifted session: what it did. */
@@ -199,6 +247,8 @@ export interface TaskCommand extends CommandInput {
   step?: { taskId: string }
   /** The task a follow-up made, and whether it is linked to the one it follows (a retry skips what is done). */
   followUp?: { taskId: string; linked?: boolean; journaled?: boolean }
+  /** Create: the task it made and each step done since, so a retry after a failure part-way does each once. */
+  created?: { taskId: string; linked?: boolean; journaled?: boolean; handedOver?: boolean; sessionId?: string }
   error?: string
 }
 
@@ -344,8 +394,17 @@ export interface TaskCommandsDeps {
    * so it never starts beside the session the owner works in.
    */
   supersedeRunner?(taskId: string): void
-  /** Start a session of the owner's own on the task with this prompt (a task without a session to wake). */
-  startOnTask?(spaceId: string, taskId: string, prompt: string, promptBy: MessageOrigin): Promise<string | null>
+  /**
+   * Start a session of the owner's own on the task with this prompt (a task without a session to wake). Create with_me
+   * names its project, desk, agent CLI and model.
+   */
+  startOnTask?(spaceId: string, taskId: string, prompt: string, promptBy: MessageOrigin, opts?: StartOptions): Promise<string | null>
+  /** The brain project of a registry project of the space; undefined when the space has no such project. Without it a create's projectId is the brain project. */
+  brainProject?(space: BrainSpace, projectId: string): string | null | undefined
+  /** End a session and put it away (Undo of a create with_me). */
+  endSession?(sessionId: string): Promise<void>
+  /** The task's record here: its repeating runs continue the same session or start a new one (application/task-record.ts). */
+  setSameSession?(spaceId: string, taskId: string, same: boolean): void
   /**
    * Start a session of the space's agent beside the task now, with no pane and no delegate: its id once it runs and has
    * the prompt, or why it could not. Nothing is queued: a start that is not made here is not made later.
@@ -399,6 +458,9 @@ export interface TaskCommandsDeps {
   log(line: string): void
 }
 
+/** Where and how a session of the owner's own starts on a task. */
+export interface StartOptions { projectId?: string; deskId?: string; provider?: string; model?: string; title?: string }
+
 const asHandOverTask = (t: BrainTask): HandOverTask => ({
   id: t.id,
   status: t.status,
@@ -420,6 +482,16 @@ export const TASK_NAME_MAX = 80
 export const TASK_GOAL_MAX = 500
 /** A step's anchor from its name: kebab, "step" when nothing of it is left. */
 const slugOf = (title: string) => title.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80) || 'step'
+
+/** A new task's name as people read it (null: only its anchor), and its kebab anchor: the name given, else the text's first line. */
+export function newTaskName(text: string, name?: string): { display: string | null; anchor: string; name: string } {
+  const source = name?.trim() || firstLine(text)
+  const display = displayTitleOf(source)
+  return { display, anchor: kebabTitle(source) ?? kebabTitle(text) ?? 'task', name: display ?? source }
+}
+
+/** The opId of the hand-over a create or a split makes inside its own operation. */
+export const innerHandOver = (opId: string) => `${opId}:hand`
 
 /**
  * What a tell answers and says: the waits as they stand, the text for the agent and the journal line; null when the ask
@@ -576,6 +648,33 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
   }
 
   /**
+   * The hand-over a create makes inside it: none for only; with_me works on it together in a session of the owner's own
+   * in its desk; alone hands it over now or at a time, with checkpoint after unless one is given. Without a delegate the
+   * space's agent is it. The goal and name are the create's own, not the hand-over's.
+   */
+  const handOverOf = async (space: BrainSpace, req: CreateRequest): Promise<HandOverRequest | null | { ok: false; refusal: CommandRefusal; message: string }> => {
+    if (req.mode === 'only') return null
+    const delegate = req.handOver?.delegate || space.agent || (await deps.agentsOf(space))[0]
+    if (!delegate) return { ok: false, refusal: 'delegate_not_in_space', message: 'The space has no agent to work on it.' }
+    if (req.mode === 'with_me') {
+      const desk = req.deskId ?? req.handOver?.desk
+      if (!desk) return { ok: false, refusal: 'invalid', message: 'With me starts a session: name the desk it opens in (deskId).' }
+      return { mode: 'together', delegate, desk }
+    }
+    const given = req.handOver
+    if (!given || (given.mode !== 'now' && given.mode !== 'schedule')) return { ok: false, refusal: 'invalid', message: 'An agent alone starts now or at a time: handOver.mode is now or schedule.' }
+    const { goal: _goal, name: _name, desk: _desk, ...rest } = given
+    return { ...rest, delegate, checkpoint: given.checkpoint ?? 'after', ...(req.provider !== undefined ? { provider: req.provider } : {}) }
+  }
+
+  /** What a hand-over of a task not made yet would refuse: checked against the task as it will be. */
+  const checkDraft = async (space: BrainSpace, named: { display: string | null; anchor: string }, goal: string | undefined, req: HandOverRequest): Promise<{ ok: true } | { ok: false; refusal: CommandRefusal; message?: string }> => {
+    const draft: HandOverTask = { id: 'new', status: 'planned', title: named.anchor, ...(named.display ? { displayTitle: named.display } : {}), ...(deps.viewer ? { owner: deps.viewer } : {}), ...(goal ? { goal } : {}) }
+    const planned = planHandOver(draft, req, { agents: await deps.agentsOf(space), now: iso(deps.now()), ownSession: null })
+    return planned.ok ? { ok: true } : planned
+  }
+
+  /**
    * Whether a closed task may be reopened from the board, by the rules of note reopen-closed-task-cause-and-proposal:
    * the owner only; not an open task; not one another task replaced (the refusal names it); not under a closed parent.
    * Closed steps stay closed: their count goes into the journal.
@@ -702,6 +801,12 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
       if (!brain) return { ok: false, refusal: 'no_brain' }
       return existing.kind === 'tell' ? runTell(brain, existing, false) : runAddStep(brain, existing, true)
     }
+    // A create that did not finish goes on where it stopped, by the same click.
+    if (existing?.kind === 'create' && (existing.state === 'pending' || existing.state === 'failed')) {
+      const space = deps.space(existing.spaceId)
+      const brain = space ? deps.brain(space) : null
+      return brain ? runCreate(brain, existing, true) : { ok: false, refusal: 'no_brain' }
+    }
     if (existing) return { ok: true, command: existing }
     const space = deps.space(input.spaceId)
     if (!space) return { ok: false, refusal: 'unknown_space' }
@@ -709,6 +814,41 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
     if (!brain) return { ok: false, refusal: 'no_brain' }
     const now = deps.now()
     const base: TaskCommand = { ...input, createdAt: iso(now), undoUntil: iso(now + UNDO_WINDOW_MS), state: 'pending' }
+
+    if (input.kind === 'create') {
+      const req = input.create
+      const text = req?.text?.trim()
+      if (!req || !text || text.length > MESSAGE_MAX || !CREATE_MODES.includes(req.mode) || !req.projectId?.trim()) {
+        return { ok: false, refusal: 'invalid', message: `Write what the task is (at most ${MESSAGE_MAX} characters) and name its project and mode (${CREATE_MODES.join(' · ')}).` }
+      }
+      if ((req.name?.trim().length ?? 0) > TASK_NAME_MAX) return { ok: false, refusal: 'invalid', message: `name has at most ${TASK_NAME_MAX} characters` }
+      if ((req.goal?.trim().length ?? 0) > TASK_GOAL_MAX) return { ok: false, refusal: 'invalid', message: `goal has at most ${TASK_GOAL_MAX} characters` }
+      if (req.priority !== undefined && !TASK_PRIORITIES.includes(req.priority)) return { ok: false, refusal: 'invalid', message: `priority is one of ${TASK_PRIORITIES.join(', ')}` }
+      // A brain project: the registry project's, or the id itself without a registry to ask.
+      const brainProject = deps.brainProject ? deps.brainProject(space, req.projectId) : req.projectId
+      if (brainProject === undefined) return { ok: false, refusal: 'invalid', message: 'No such project in this space.' }
+      if (brainProject === null) return { ok: false, refusal: 'no_project', message: 'That project has no project in the brain to hold the task: pick another.' }
+      if (req.partOf) {
+        const from = await taskOf(brain, req.partOf.taskId)
+        if (!from) return { ok: false, refusal: 'unknown_task' }
+        // A step goes under an open task only; a follow-up may follow a closed one.
+        if (req.partOf.relation === 'sub' && !OPEN.has(from.status)) return { ok: false, refusal: 'task_closed', message: 'A step goes under an open task, and this one is closed.' }
+      }
+      const handOver = await handOverOf(space, req)
+      if (handOver && 'refusal' in handOver) return handOver
+      const goal = req.goal?.trim()
+      if (handOver) {
+        // Everything a hand-over could refuse is refused now, before anything is written.
+        const checked = await checkDraft(space, newTaskName(text, req.name), goal, handOver)
+        if (!checked.ok) return checked
+      }
+      const create: CreateRequest = {
+        ...req, text, scope: `project.${brainProject}`,
+        ...(req.name?.trim() ? { name: req.name.trim() } : {}), ...(goal ? { goal } : {}),
+        ...(handOver ? { handOver } : {}),
+      }
+      return runCreate(brain, save({ ...base, create }), false)
+    }
 
     if (input.kind === 'hand_over') {
       if (!input.taskId || !input.handOver) return { ok: false, refusal: 'invalid' }
@@ -1200,6 +1340,86 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
     }
   }
 
+  /**
+   * Create from its command, each step recorded once done so a retry by the same click goes on where it stopped: the
+   * task (a retry after a create whose answer was lost finds it by its anchor in its project), its links (a step under
+   * its task, a follow-up's origin, what it was made from), the journals, then the hand-over inside it (alone: now or
+   * at a time, through the hand-over's own path and undo window; with_me: together) and, for with_me, the owner's
+   * session on it, bound to the task from its start. A failure part-way leaves it failed with what is done.
+   */
+  const runCreate = async (brain: Pick<EmlApi, 'get' | 'post'>, command: TaskCommand, retried: boolean): Promise<Submitted> => {
+    const req = command.create!
+    const named = newTaskName(req.text, req.name)
+    let current = command
+    const record = (patch: Partial<NonNullable<TaskCommand['created']>>) => { current = save({ ...current, created: { ...current.created!, ...patch } }) }
+    const failed = (refusal: CommandRefusal, message: string): Submitted => {
+      save({ ...current, state: 'failed', error: message })
+      deps.log(`[commands] ${current.opId.slice(0, 8)} create stopped: ${message}`)
+      return { ok: false, refusal, message }
+    }
+    try {
+      const from = req.partOf ? await taskOf(brain, req.partOf.taskId) : null
+      if (req.partOf && !from) return failed('unknown_task', 'The task it belongs to is gone.')
+      const link = req.partOf && from ? planLink(req.partOf.relation, { taskId: from.id, label: nameOf(from) }, named.name, 'create') : null
+      if (!current.created) {
+        let made: string | undefined
+        if (retried) {
+          // A read that fails ends the retry: only a task known not to be there is made.
+          const listed = await brain.get('/list', { type: 'task', scope: req.scope, limit: 50 }) as { engrams?: Array<{ id: string; title?: string | null; created_at?: string }> } | null
+          made = (listed?.engrams ?? []).find((e) => e.title === named.anchor && Date.parse(e.created_at ?? '') >= Date.parse(current.createdAt))?.id
+        }
+        made ??= (await brain.post('/engram/task', {
+          title: named.anchor, ...(named.display ? { display_title: named.display } : {}), content: req.text, scope: req.scope, status: 'planned',
+          ...(deps.viewer ? { assignee_ids: ownersFor(null, deps.viewer) } : {}),
+          ...(req.goal ? { goal: req.goal } : {}),
+          ...(req.priority ? { priority: req.priority } : {}),
+          ...(req.dueDate ? { due_date: req.dueDate } : {}),
+          ...(link?.parentId ? { parent_id: link.parentId } : {}),
+          ...(req.dependsOn?.length ? { depends_on: req.dependsOn } : {}),
+        }) as { id: string }).id
+        current = save({ ...current, created: { taskId: made } })
+      }
+      const taskId = current.created!.taskId
+      if (!current.created!.linked) {
+        if (link?.originLink) await brain.post('/relate', { source_id: taskId, target_id: from!.id, relation: 'derived_from', detection_method: 'manual', explanation: 'follow-up of' })
+        if (req.derivedFrom && req.derivedFrom !== from?.id) await brain.post('/relate', { source_id: taskId, target_id: req.derivedFrom, relation: 'derived_from', detection_method: 'manual', explanation: 'made from' })
+        record({ linked: true })
+      }
+      if (!current.created!.journaled) {
+        await track(brain, taskId, {}, [`Made by ${deps.viewer ?? 'the owner'} in the New task window.`, link?.journal.created].filter(Boolean).join(' '))
+        if (link && from) await track(brain, from.id, {}, `${link.journal.source} (${taskId})`)
+        record({ journaled: true })
+      }
+      if (req.handOver && !current.created!.handedOver) {
+        const handed = await submit({ opId: innerHandOver(current.opId), kind: 'hand_over', spaceId: current.spaceId, taskId, handOver: req.handOver, ...(req.sameSession !== undefined ? { sameSession: req.sameSession } : {}) })
+        if (!handed.ok) return failed(handed.refusal, handed.message ?? `The hand-over was refused (${handed.refusal}).`)
+        record({ handedOver: true })
+      }
+      if (req.mode === 'with_me' && !current.created!.sessionId) {
+        const prompt = `${req.text}\n\nThis is task ${taskId} ("${named.name}"), just made in the New task window. You work on it together with ${deps.viewer ?? 'the user'}, who owns it.`
+        const sessionId = deps.startOnTask
+          ? await deps.startOnTask(current.spaceId, taskId, prompt, 'user', { projectId: req.projectId, deskId: req.deskId ?? req.handOver?.desk, title: named.name, ...(req.provider ? { provider: req.provider } : {}), ...(req.model ? { model: req.model } : {}) }).catch(() => null)
+          : null
+        if (!sessionId) return failed('not_delivered', 'The task is made, but its session could not start; try again.')
+        record({ sessionId })
+      }
+      deps.log(`[commands] ${current.opId.slice(0, 8)} create ${req.mode}: task ${taskId.slice(0, 8)}${current.created!.sessionId ? ` session ${current.created!.sessionId.slice(0, 8)}` : ''}`)
+      return { ok: true, command: save({ ...current, state: 'applied' }) }
+    } catch (err) {
+      return failed('no_brain', `The task could not be made (${(err as Error).message}); try again.`)
+    }
+  }
+
+  /**
+   * Drop the hand-over a create or a split made inside it, whose task the caller closes: one still in its window is not
+   * written; one written (together) stays written, since its task closes. Nothing when there is none.
+   */
+  const withdraw = (opId: string) => {
+    const inner = deps.store.get(opId)
+    if (!inner || inner.kind !== 'hand_over' || inner.state === 'undone' || inner.state === 'failed') return
+    save({ ...inner, state: 'undone' })
+  }
+
   /** A reopened task's message: to its newest session (resumed when stopped), or a new session started with it. */
   const continueIn = async (spaceId: string, taskId: string, message: string, origin: MessageOrigin): Promise<NonNullable<TaskCommand['continued']>> => {
     const newest = deps.newestSessionOn?.(taskId) ?? null
@@ -1262,7 +1482,11 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
         if (!planned.ok) return fail(planned.refusal)
         // A scheduled hand-over is this one write too: the plan's delegation carries the task's new schedule.
         await track(brain, planned.task.id, { ...planned.plan.patch }, planned.plan.journal)
-        if (command.handOver!.mode === 'schedule') deps.keepRecord?.(command.spaceId, planned.task.id)
+        if (command.handOver!.mode === 'schedule') {
+          deps.keepRecord?.(command.spaceId, planned.task.id)
+          // "Each run": whether its repeating runs continue one session; the record kept above holds it.
+          if (command.handOver!.schedule?.cron !== undefined && command.sameSession !== undefined) deps.setSameSession?.(command.spaceId, planned.task.id, command.sameSession)
+        }
         save({ ...command, state: 'applied' })
       } else if (command.kind === 'review') {
         const task = await taskOf(brain, command.taskId!)
@@ -1347,6 +1571,15 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
   return {
     submit,
 
+    /** What a hand-over of a task about to be made (a split's) would refuse, before anything is written. */
+    async checkHandOver(spaceId: string, draft: { title: string; goal?: string }, req: HandOverRequest): Promise<{ ok: true } | { ok: false; refusal: CommandRefusal; message?: string }> {
+      const space = deps.space(spaceId)
+      if (!space) return { ok: false, refusal: 'unknown_space' }
+      return checkDraft(space, newTaskName(draft.title, draft.title), draft.goal?.trim() || undefined, req)
+    },
+
+    withdraw,
+
     async undo(opId: string): Promise<{ ok: true } | { ok: false; refusal: CommandRefusal }> {
       const command = deps.store.get(opId)
       if (!command || command.state === 'undone') return { ok: false, refusal: 'unknown_command' }
@@ -1386,6 +1619,20 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
           deps.log(`[commands] ${opId.slice(0, 8)} park undo failed: ${(err as Error).message}`)
           return { ok: false, refusal: (err as { status?: number }).status === 404 ? 'unknown_task' : 'no_brain' }
         }
+      } else if (command.kind === 'create') {
+        const space = deps.space(command.spaceId)
+        const brain = space ? deps.brain(space) : null
+        if (!brain) return { ok: false, refusal: 'no_brain' }
+        const made = command.created
+        // The task goes first, so nothing starts on it; then the hand-over inside it and the session it opened.
+        if (made?.taskId) {
+          await track(brain, made.taskId, { status: 'invalidated', outcome: 'Undone right after it was made', waits: null }, 'Undone by the owner right after it was made in the New task window.')
+          if (command.create?.partOf && made.journaled) {
+            await track(brain, command.create.partOf.taskId, {}, `The new task ${made.taskId} was undone.`).catch((err: Error) => deps.log(`[commands] ${opId.slice(0, 8)} create undo: the line on its task failed: ${err.message}`))
+          }
+        }
+        withdraw(innerHandOver(opId))
+        if (made?.sessionId) await deps.endSession?.(made.sessionId).catch((err: Error) => deps.log(`[commands] ${opId.slice(0, 8)} create undo: its session did not end: ${err.message}`))
       } else if (command.kind === 'hand_over' && command.state === 'applied') {
         const space = deps.space(command.spaceId)
         const brain = space ? deps.brain(space) : null
@@ -1436,7 +1683,8 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
       const run = async () => {
         const now = deps.now()
         // A session's split or sort pending here is one that failed part-way: its retry resumes it, not the tick.
-        for (const command of deps.store.commands().filter((c) => c.state === 'pending' && c.kind !== 'split' && c.kind !== 'sort' && Date.parse(c.undoUntil) < now)) {
+        // A create pending here stopped part-way too: its retry by the same click resumes it.
+        for (const command of deps.store.commands().filter((c) => c.state === 'pending' && c.kind !== 'split' && c.kind !== 'sort' && c.kind !== 'create' && Date.parse(c.undoUntil) < now)) {
           // A Done left pending (a crash, a brain that did not answer) goes on, unless a call carries it out right now.
           if (command.kind === 'done' || command.kind === 'add_step') await submit({ opId: command.opId, kind: command.kind, spaceId: command.spaceId })
           else if (command.kind === 'tell') {

@@ -1401,10 +1401,18 @@ async function main() {
       .sort((a, b) => Date.parse(b.lastAttached ?? b.createdAt) - Date.parse(a.lastAttached ?? a.createdAt))[0]?.sessionId ?? null,
     deliver: (sessionId, text, origin) => delivered(sessionId, text, origin),
     supersedeRunner: taskLease.supersedeRunner,
-    startOnTask: async (spaceId, taskId, prompt, promptBy) => {
-      const started = await startOnTask({ spaceId, taskId, prompt, promptBy })
+    startOnTask: async (spaceId, taskId, prompt, promptBy, opts) => {
+      const { provider, ...where } = opts ?? {}
+      const started = await startOnTask({ spaceId, taskId, prompt, promptBy, ...where, ...(provider ? { provider: provider as ProviderId } : {}) })
       return started.ok ? started.sessionId : null
     },
+    // The New task window's project: a registry project of the space and its brain project.
+    brainProject: (space, projectId) => {
+      const project = space.registry.get(projectId)
+      return project ? project.brainProjectId : (brainIdFromProjectId(projectId) ?? undefined)
+    },
+    endSession: (sessionId) => endAndPutAway(sessionId, 'new task undone'),
+    setSameSession: (spaceId, taskId, same) => { taskRecords.setSameSession(spaceId, taskId, same) },
     // What the owner said on a task without an open session: a session of theirs beside it, no pane (as a goal check starts).
     startBeside: async (spaceId, taskId, prompt) => {
       const space = spaces.get(spaceId)
@@ -1467,7 +1475,7 @@ async function main() {
   }
   // A session of the user's own on a task, started from the page (a task row, Advance task): the host binds the
   // task and queues it; the page claims it and opens it in chat when that is the user's view (application/start-worker.ts).
-  type StartInput = { spaceId: string; taskId: string; projectId?: string; prompt?: string; promptBy?: MessageOrigin; title?: string; deskId?: string }
+  type StartInput = { spaceId: string; taskId: string; projectId?: string; prompt?: string; promptBy?: MessageOrigin; title?: string; deskId?: string; provider?: ProviderId; model?: string }
   // One start per task and prompt at a time (application/start-gate.ts): several clients asking at once get one session.
   const startGate = createStartGate<Awaited<ReturnType<typeof startOnTaskOnce>>>()
   const startOnTask = (input: StartInput) => startGate(`${input.spaceId}:${input.taskId}:${input.prompt ?? ''}`, () => startOnTaskOnce(input))
@@ -1488,6 +1496,9 @@ async function main() {
       prompt: input.prompt ?? `Work on task ${input.taskId} ("${title}") together with the user, who owns it. Start by saying where it stands and what you would do next.`,
       ...(input.promptBy ? { promptBy: input.promptBy } : {}),
       ...(input.deskId ? { deskId: input.deskId } : {}),
+      // The agent picker's choice; without one the user's default.
+      ...(input.provider ? { provider: input.provider } : {}),
+      ...(input.model ? { model: input.model } : {}),
       ...(space.main ? {} : { spaceId: space.id }),
     })
     return { ok: true as const, sessionId: request.id }
@@ -1579,6 +1590,8 @@ async function main() {
     now: () => Date.now(),
     log,
     me: owner,
+    // A split handed to an agent alone: its hand-over runs as a task command inside it.
+    handOvers: taskCommands,
   })
 
   const brainMcp = createBrainMcpHandler({ spaces, agents, ledger, providers, serverVersion: ABOUT.version })

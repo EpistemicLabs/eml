@@ -1945,3 +1945,136 @@ describe('the panel\'s buttons (release 1 of the new Inbox)', () => {
     expect(w.byId.get('has')!.properties.goal).toBe('Done')
   })
 })
+
+describe('create (the New task window)', () => {
+  type StartCall = { spaceId: string; taskId: string; prompt: string; promptBy: string; opts?: Record<string, unknown> }
+  /** A world with the New task window's deps: projects p-ui (brain project ui) and p-folder (none). */
+  const createWorld = (tasks: Task[] = []) => {
+    const w = world(tasks)
+    const starts: StartCall[] = []
+    const ended: string[] = []
+    const same: Array<[string, boolean]> = []
+    w.deps.brainProject = (_space, projectId) => (projectId === 'p-ui' ? 'ui' : projectId === 'p-folder' ? null : undefined)
+    w.deps.startOnTask = async (spaceId, taskId, prompt, promptBy, opts) => { starts.push({ spaceId, taskId, prompt, promptBy, opts }); return 's-with-me' }
+    w.deps.endSession = async (id) => { ended.push(id) }
+    w.deps.setSameSession = (_spaceId, taskId, value) => { same.push([taskId, value]) }
+    return { ...w, starts, ended, same }
+  }
+  const create = (opId: string, patch: Record<string, unknown> = {}) => ({
+    opId, kind: 'create' as const, spaceId: 'main',
+    create: { text: 'Check the invoice export\nIt drops the VAT line.', projectId: 'p-ui', mode: 'only' as const, ...patch },
+  })
+
+  it('only: a planned task named from the text\'s first line, owned by the viewer, journaled; nothing starts', async () => {
+    const w = createWorld()
+    const r = await w.commands.submit(create('op-only', { goal: 'The export has the VAT line.', priority: 'high', dueDate: '2026-12-20', dependsOn: ['t-a'] }))
+    expect(r).toMatchObject({ ok: true, command: { kind: 'create', state: 'applied', created: { taskId: 'new-0', linked: true, journaled: true } } })
+    expect(w.posts).toEqual([
+      { path: '/engram/task', body: { title: 'check-the-invoice-export', display_title: 'Check the invoice export', content: 'Check the invoice export\nIt drops the VAT line.', scope: 'project.ui', status: 'planned', assignee_ids: ['lara'], goal: 'The export has the VAT line.', priority: 'high', due_date: '2026-12-20', depends_on: ['t-a'] } },
+      { path: '/task/new-0/track', body: { text: 'Made by lara in the New task window.' } },
+    ])
+    w.later(UNDO_WINDOW_MS + 1)
+    await w.commands.tick()
+    expect(w.posts).toHaveLength(2)
+  })
+
+  it('takes the name given over the text, and refuses what it cannot make before anything is written', async () => {
+    const w = createWorld()
+    await w.commands.submit(create('op-named', { name: 'VAT line in the export' }))
+    expect(w.posts[0].body).toMatchObject({ title: 'vat-line-in-the-export', display_title: 'VAT line in the export' })
+    const before = w.posts.length
+    expect(await w.commands.submit(create('op-x1', { text: '  ' }))).toMatchObject({ ok: false, refusal: 'invalid' })
+    expect(await w.commands.submit(create('op-x2', { projectId: 'p-nope' }))).toMatchObject({ ok: false, refusal: 'invalid' })
+    expect(await w.commands.submit(create('op-x3', { projectId: 'p-folder' }))).toMatchObject({ ok: false, refusal: 'no_project' })
+    expect(await w.commands.submit(create('op-x4', { mode: 'alone', handOver: { mode: 'now', delegate: 'atlas' } }))).toMatchObject({ ok: false, refusal: 'not_ready' })
+    expect(await w.commands.submit(create('op-x5', { mode: 'alone', goal: 'g', handOver: { mode: 'now', delegate: 'nobody' } }))).toMatchObject({ ok: false, refusal: 'delegate_not_in_space' })
+    expect(await w.commands.submit(create('op-x6', { mode: 'alone', goal: 'g' }))).toMatchObject({ ok: false, refusal: 'invalid' })
+    expect(await w.commands.submit(create('op-x7', { mode: 'with_me' }))).toMatchObject({ ok: false, refusal: 'invalid' })
+    expect(await w.commands.submit(create('op-x8', { partOf: { taskId: 'gone', relation: 'sub' } }))).toMatchObject({ ok: false, refusal: 'unknown_task' })
+    expect(w.posts).toHaveLength(before)
+  })
+
+  it('alone now: the hand-over inside it goes the hand-over\'s own way, checkpoint after and the provider with it', async () => {
+    const w = createWorld()
+    const r = await w.commands.submit(create('op-alone', { mode: 'alone', goal: 'The export has the VAT line.', provider: 'codex', handOver: { mode: 'now', delegate: 'atlas' } }))
+    expect(r).toMatchObject({ ok: true, command: { state: 'applied', created: { taskId: 'new-0', handedOver: true } } })
+    expect(w.store.get('op-alone:hand')).toMatchObject({ kind: 'hand_over', state: 'pending', taskId: 'new-0', handOver: { mode: 'now', delegate: 'atlas', checkpoint: 'after', provider: 'codex' } })
+    expect(w.commands.held('new-0')).toBe(true)
+    w.later(UNDO_WINDOW_MS + 1)
+    await w.commands.tick()
+    expect(w.posts.at(-1)).toEqual({ path: '/task/new-0/track', body: { provider: 'codex', delegation: { agent: 'atlas', checkpoint: 'after', requested_at: new Date(w.clock.now).toISOString() }, text: 'Handed to atlas with checkpoint after; the owner stays. Its runs use codex.' } })
+  })
+
+  it('alone on a repeating time: "each run" goes to the task\'s record once the hand-over is written', async () => {
+    const w = createWorld()
+    await w.commands.submit(create('op-routine', { mode: 'alone', goal: 'g', sameSession: true, handOver: { mode: 'schedule', delegate: 'atlas', checkpoint: 'none', schedule: { cron: '0 9 * * 1', timeZone: 'UTC' } } }))
+    expect(w.same).toEqual([])
+    w.later(UNDO_WINDOW_MS + 1)
+    await w.commands.tick()
+    expect(w.same).toEqual([['new-0', true]])
+  })
+
+  it('with me: worked on together at once, and the owner\'s session starts bound to the task, in its desk, on the agent and model picked', async () => {
+    const w = createWorld()
+    const r = await w.commands.submit(create('op-me', { mode: 'with_me', deskId: 'd-2', provider: 'claude', model: 'claude-opus-5-5' }))
+    expect(r).toMatchObject({ ok: true, command: { state: 'applied', created: { taskId: 'new-0', handedOver: true, sessionId: 's-with-me' } } })
+    // The space's agent works on it with the owner; the task is active from its first write after it was made.
+    expect(w.store.get('op-me:hand')).toMatchObject({ state: 'applied', handOver: { mode: 'together', delegate: 'atlas', desk: 'd-2' } })
+    expect(w.byId.get('new-0')!.status).toBe('active')
+    expect(w.starts).toEqual([{ spaceId: 'main', taskId: 'new-0', promptBy: 'user', prompt: expect.stringContaining('Check the invoice export'), opts: { projectId: 'p-ui', deskId: 'd-2', title: 'Check the invoice export', provider: 'claude', model: 'claude-opus-5-5' } }])
+    expect(w.commands.together('new-0')).toBe(true)
+  })
+
+  it('a step goes under its task and a follow-up is linked to it; both journals say so, and what it was made from is linked', async () => {
+    const w = createWorld([owned('t-root', { display_title: 'Invoice export' }, 'active')])
+    await w.commands.submit(create('op-step', { partOf: { taskId: 't-root', relation: 'sub' } }))
+    expect(w.posts[0].body).toMatchObject({ parent_id: 't-root' })
+    expect(w.posts.slice(1)).toEqual([
+      { path: '/task/new-1/track', body: { text: 'Made by lara in the New task window. A step of Invoice export.' } },
+      { path: '/task/t-root/track', body: { text: 'Check the invoice export was added here as a step; this task can\'t close before it. (new-1)' } },
+    ])
+    w.posts.length = 0
+    await w.commands.submit(create('op-follow', { partOf: { taskId: 't-root', relation: 'spun' }, derivedFrom: 'e-review' }))
+    expect(w.posts[0].body).not.toHaveProperty('parent_id')
+    expect(w.posts.filter((p) => p.path === '/relate').map((p) => [p.body.target_id, p.body.relation])).toEqual([['t-root', 'derived_from'], ['e-review', 'derived_from']])
+    expect(w.posts.find((p) => p.path === '/task/new-2/track')!.body.text).toBe('Made by lara in the New task window. Follow-up of Invoice export.')
+  })
+
+  it('a retry by the same click after a failure part-way does each step once', async () => {
+    const w = createWorld([owned('t-root', {}, 'active')])
+    const brain = w.deps.brain(null as never)!
+    let fail = true
+    w.deps.brain = () => ({ get: brain.get, post: async (path: string, body: Record<string, unknown>) => { if (path === '/relate' && fail) { fail = false; throw new Error('brain went away') } return brain.post(path, body) } }) as never
+    const input = create('op-retry', { partOf: { taskId: 't-root', relation: 'spun' } })
+    expect(await w.commands.submit(input)).toMatchObject({ ok: false, refusal: 'no_brain' })
+    expect(w.store.get('op-retry')).toMatchObject({ state: 'failed', created: { taskId: 'new-1' } })
+    // The tick leaves it to the click.
+    w.later(UNDO_WINDOW_MS + 1)
+    await w.commands.tick()
+    expect(w.posts.filter((p) => p.path === '/relate')).toEqual([])
+    expect(await w.commands.submit(input)).toMatchObject({ ok: true, command: { state: 'applied', created: { taskId: 'new-1', linked: true, journaled: true } } })
+    expect(w.posts.filter((p) => p.path === '/engram/task')).toHaveLength(1)
+    expect(w.posts.filter((p) => p.path === '/relate')).toHaveLength(1)
+  })
+
+  it('undo inside the window drops the task first, then the hand-over inside it (never written) and the session it opened', async () => {
+    const w = createWorld()
+    await w.commands.submit(create('op-u1', { mode: 'alone', goal: 'g', handOver: { mode: 'now', delegate: 'atlas' } }))
+    expect(await w.commands.undo('op-u1')).toEqual({ ok: true })
+    expect(w.byId.get('new-0')!.status).toBe('invalidated')
+    expect(w.store.get('op-u1:hand')!.state).toBe('undone')
+    w.later(UNDO_WINDOW_MS + 1)
+    await w.commands.tick()
+    expect(w.posts.some((p) => p.body.delegation)).toBe(false)
+
+    await w.commands.submit(create('op-u2', { mode: 'with_me', deskId: 'd-1' }))
+    expect(await w.commands.undo('op-u2')).toEqual({ ok: true })
+    expect(w.byId.get('new-1')!.status).toBe('invalidated')
+    expect(w.ended).toEqual(['s-with-me'])
+    expect(w.commands.together('new-1')).toBe(false)
+
+    await w.commands.submit(create('op-u3'))
+    w.later(UNDO_WINDOW_MS + 1)
+    expect(await w.commands.undo('op-u3')).toEqual({ ok: false, refusal: 'undo_expired' })
+  })
+})

@@ -31,10 +31,23 @@ describe('splitting off a topic', () => {
     expect(plan.ok && plan.plan.task).not.toHaveProperty('parent_id')
   })
 
-  it('without the task system, starting now writes nothing to the brain', () => {
-    expect(planSplit(noTask, { ...request, relation: 'spun', when: 'now' })).toEqual({
-      ok: true, plan: { task: null, originLink: false, journal: {}, spawn: true },
+  it('from a session without a task, starting now still makes a task, and its session starts on it', () => {
+    const plan = planSplit(noTask, { ...request, relation: 'spun', when: 'now' })
+    expect(plan.ok && plan.plan).toEqual({
+      task: { title: 'media-viewer', display_title: 'Media viewer', content: 'Media viewer\n\nGoal: open files in the cockpit.\n\nCame up in session Session review.', scope: 'project.ui', assignee_ids: ['lara'], status: 'active' },
+      originLink: false, journal: {}, spawn: true,
     })
+  })
+
+  it('handed to an agent alone: the task stays planned and no session starts here, whenever it was asked for', () => {
+    for (const source of [withTask, noTask]) {
+      const plan = planSplit(source, { ...request, relation: 'unrelated', when: 'now', handedOver: true })
+      expect(plan.ok && plan.plan).toMatchObject({ task: { status: 'planned' }, spawn: false })
+    }
+  })
+
+  it('a split from a session without a task and no project to put it in is refused, now as well as parked', () => {
+    expect(planSplit(noTask, { ...request, scope: null, relation: 'spun', when: 'now' })).toEqual({ ok: false, refusal: 'no_project' })
   })
 
   it('without the task system, parking makes one ordinary task that says where it came up', () => {
