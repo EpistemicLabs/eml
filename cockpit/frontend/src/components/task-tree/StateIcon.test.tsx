@@ -18,6 +18,8 @@ describe('stateIconOf', () => {
     expect(stateIconOf(task({ turn: 'review' }))).toBe('you');
     expect(stateIconOf(task({ turn: 'agent_working' }))).toBe('working');
     expect(stateIconOf(task({ status: 'planned' }))).toBe('planned');
+    // A planned main task with a step under way is in progress.
+    expect(stateIconOf(task({ status: 'planned', turn: 'waiting_on_others', group: 'steps', stepStarted: true }))).toBe('quiet');
     expect(stateIconOf(task({ turn: 'waiting_on_others' }))).toBe('quiet');
   });
 

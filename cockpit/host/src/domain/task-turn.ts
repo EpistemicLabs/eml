@@ -18,11 +18,11 @@ export type WaitKind = 'question' | 'go' | 'review' | 'stopped' | 'do' | 'outsid
 export const WAIT_KINDS: readonly WaitKind[] = ['question', 'go', 'review', 'stopped', 'do', 'outside']
 
 /**
- * Groups inside a turn, in the order the board shows them. Needs you: asked, failed, own, parent, nobody. Waiting on
+ * Groups inside a turn, in the order the board shows them. Needs you: asked, failed, own, nobody. Waiting on
  * others, for what it waits on when no person is named: steps (its own open steps), depends (a step it depends on),
  * mission (a check-back a session set). Agent scheduled: routine, at_time, runner, blocked. Agent working: stale.
  */
-export type TurnGroup = 'asked' | 'failed' | 'own' | 'parent' | 'nobody' | 'steps' | 'depends' | 'mission' | 'routine' | 'at_time' | 'runner' | 'blocked' | 'stale'
+export type TurnGroup = 'asked' | 'failed' | 'own' | 'nobody' | 'steps' | 'depends' | 'mission' | 'routine' | 'at_time' | 'runner' | 'blocked' | 'stale'
 
 export type NobodyReason = 'stopped' | 'idle' | 'no_checkpoint' | 'not_handed_over' | 'no_owner' | 'no_project' | 'step_dropped'
 
@@ -50,8 +50,11 @@ export interface TaskFacts {
   due?: string
   /** When it was resolved (its last update), for Done · 24 h. */
   closedAt?: string
-  /** null: no parent. false: its parent is not active, so the runner won't start it. */
-  parentActive: boolean | null
+  /**
+   * One of its open steps was started (is active): a planned task with a step under way is in progress, not "Not
+   * started" (decision runner-starts-steps-regardless-of-parent). Derived, never written to the brain.
+   */
+  stepStarted?: boolean
   /** Its delegation has an open request (domain/delegation.ts): the runner is to start it, whatever its status. */
   requested?: boolean
   /**
@@ -153,14 +156,14 @@ export function turnOf(task: TaskFacts, live: LiveFacts, viewer: string, now: nu
     if (routine) return { turn: 'agent_scheduled', group: 'routine' }
     // Handed over to start (an open request, no check-back): an outside wait does not hold the runner back
     // (domain/runner-gate.ts), so the runner starts the agent to work on it.
-    if (task.delegate && !live.nextRunAt && task.checkpoint && task.requested && task.parentActive !== false) return runnerTurn(task.runner ?? null)
+    if (task.delegate && !live.nextRunAt && task.checkpoint && task.requested) return runnerTurn(task.runner ?? null)
     return { turn: 'waiting_on_others' }
   }
   if (wait && wait.who) return { turn: 'waiting_on_others' }
   if (routine) return { turn: 'agent_scheduled', group: 'routine' }
   // A session set a check-back on it and nothing else waits: it waits for what that session checks then. A task of the
-  // viewer's own that nobody is on is theirs to move otherwise; a parent not in progress or no owner come first.
-  if (checksBack(live) && (task.delegate || (task.owner === viewer && task.parentActive !== false))) return { turn: 'waiting_on_others', group: 'mission' }
+  // viewer's own that nobody is on is theirs to move otherwise; no owner comes first.
+  if (checksBack(live) && (task.delegate || task.owner === viewer)) return { turn: 'waiting_on_others', group: 'mission' }
   if (task.delegate) {
     if (live.nextRunAt) return { turn: 'agent_scheduled', group: 'at_time' }
     if (!task.checkpoint) return { turn: 'needs_you', group: 'nobody', reason: 'no_checkpoint' }
@@ -172,12 +175,10 @@ export function turnOf(task: TaskFacts, live: LiveFacts, viewer: string, now: nu
       if (task.owner && task.owner !== viewer) return { turn: 'waiting_on_others' }
       return { turn: 'needs_you', group: 'nobody', reason: live.sessions > 0 ? 'idle' : 'stopped' }
     }
-    if (task.parentActive === false) return { turn: 'needs_you', group: 'parent' }
     // v0.23: delegated but never handed over (no request, no schedule): nothing starts it until the owner does.
     if (!task.requested) return { turn: 'needs_you', group: 'nobody', reason: 'not_handed_over' }
     return runnerTurn(task.runner ?? null)
   }
-  if (task.parentActive === false) return { turn: 'needs_you', group: 'parent' }
   if (!task.owner) return { turn: 'needs_you', group: 'nobody', reason: 'no_owner' }
   if (task.owner !== viewer) return { turn: 'waiting_on_others' }
   return { turn: 'needs_you', group: 'own' }
@@ -188,21 +189,18 @@ export type Place = 'not_started' | 'nobody'
 
 /**
  * The place of a task in Needs you that asks nothing: a planned one was never started, an active one has nobody on it
- * (no agent, no session, no check). Its turn stays needs_you. A task with a wait, a failed run or a parent in the way
- * has no place: it is where its turn puts it.
+ * (no agent, no session, no check). Its turn stays needs_you. A planned one with a step under way counts as in
+ * progress. A task with a wait or a failed run has no place: it is where its turn puts it.
  */
-export function placeOf(task: Pick<TaskFacts, 'status'>, turn: TurnResult | null): Place | undefined {
+export function placeOf(task: Pick<TaskFacts, 'status' | 'stepStarted'>, turn: TurnResult | null): Place | undefined {
   if (turn?.turn !== 'needs_you') return undefined
-  const planned = task.status === 'planned'
-  if (turn.group === 'parent') return planned ? 'not_started' : undefined
   if (turn.group !== 'own' && turn.group !== 'nobody') return undefined
-  return planned ? 'not_started' : 'nobody'
+  return task.status === 'planned' && !task.stepStarted ? 'not_started' : 'nobody'
 }
 
 /** A planned delegated task's turn from the runner's reason not to start it (or none). */
 function runnerTurn(block: RunnerBlock | null): TurnResult {
   if (!block || block.kind === 'other_member') return { turn: 'agent_scheduled', group: 'runner' }
-  if (block.kind === 'parent') return { turn: 'needs_you', group: 'parent' }
   if (block.kind === 'no_project') return { turn: 'needs_you', group: 'nobody', reason: 'no_project' }
   // A step it depends on that was dropped, replaced or is gone never resolves: someone has to change the plan.
   if (block.kind === 'depends' && (block.status === null || block.status === 'invalidated' || block.status === 'superseded')) {
@@ -221,7 +219,7 @@ export type CoverageGroup = 'ask' | 'review' | 'due' | 'high' | 'blocked' | 'idl
 
 export type Coverage =
   | { ok: true; how: 'working' | 'at_time' | 'checks_back' | 'runner' | 'parked' | 'steps'; at?: string }
-  | { ok: false; group: CoverageGroup; reason?: NobodyReason | 'parent' | 'steps_wait'; steps?: number }
+  | { ok: false; group: CoverageGroup; reason?: NobodyReason }
 
 export const DUE_SOON_DAYS = 14
 
@@ -232,7 +230,7 @@ export const daysUntil = (due: string, now: number) => Math.floor((Date.parse(`$
  * Whether something will move the task without the viewer: a session working, a job's next run,
  * or the runner would start it. Otherwise the group says what has to happen.
  */
-export function coverageOf(task: TaskFacts, live: LiveFacts, viewer: string, now: number, stepsWaiting = 0): Coverage {
+export function coverageOf(task: TaskFacts, live: LiveFacts, viewer: string, now: number): Coverage {
   const t = turnOf(task, live, viewer, now)
   if (t?.turn === 'parked') return { ok: true, how: 'parked', ...(task.waitingOn?.snoozed_until && task.waitingOn.snoozed_until !== 'open' ? { at: task.waitingOn.snoozed_until } : {}) }
   if (live.working) return { ok: true, how: 'working' }
@@ -240,8 +238,6 @@ export function coverageOf(task: TaskFacts, live: LiveFacts, viewer: string, now
   if (t?.group === 'asked') return { ok: false, group: 'ask' }
   if (t?.turn === 'review') return { ok: false, group: 'review' }
   if (t?.reason === 'stopped' || t?.reason === 'idle') return { ok: false, group: 'stopped', reason: t.reason }
-  if (t?.group === 'parent') return { ok: false, group: 'blocked', reason: 'parent' }
-  if (stepsWaiting > 0 && task.status !== 'active') return { ok: false, group: 'blocked', reason: 'steps_wait', steps: stepsWaiting }
   const othersMove = Boolean(task.waitingOn?.who) && !isViewersMove(task.waitingOn, viewer)
   // Waits on someone outside but its delegate is next in line to start: the runner moves it.
   if (!live.nextRunAt && othersMove && task.delegate && task.requested && t?.turn === 'agent_scheduled') return { ok: true, how: 'runner' }

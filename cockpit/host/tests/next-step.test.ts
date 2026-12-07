@@ -73,8 +73,8 @@ describe('next triggers', () => {
     expect(mod.nextTriggers(facts({ steps: [step({ status: 'active', checkpoint: undefined })] }))).toEqual(['step'])
     expect(mod.nextTriggers(facts({ steps: [step({})] }))).toEqual(['step'])
     expect(mod.nextTriggers(facts({ steps: [step({ checkpoint: undefined }), step({ delegated: false }), step({ depsCanResolve: false })] }))).toEqual([])
-    // A planned step under a task that is not active waits with its plan.
-    expect(mod.nextTriggers(facts({ task: { status: 'planned', properties: {} }, steps: [step({})] }))).toEqual([])
+    // A planned step under a planned task runs all the same (decision runner-starts-steps-regardless-of-parent).
+    expect(mod.nextTriggers(facts({ task: { status: 'planned', properties: {} }, steps: [step({})] }))).toEqual(['step'])
   })
 })
 

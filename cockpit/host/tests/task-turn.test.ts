@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { coverageOf, isHeldReview, isImportant, placeOf, turnOf, urgencyOf, waitKind, type LiveFacts, type TaskFacts } from '../src/domain/task-turn.js'
 
 const NOW = Date.parse('2026-11-19T10:00:00Z')
-const task = (patch: Partial<TaskFacts> = {}): TaskFacts => ({ status: 'active', owner: 'lara', parentActive: null, ...patch })
+const task = (patch: Partial<TaskFacts> = {}): TaskFacts => ({ status: 'active', owner: 'lara', ...patch })
 const live = (patch: Partial<LiveFacts> = {}): LiveFacts => ({ working: false, sessions: 0, nextRunAt: null, ...patch })
 const turn = (t: Partial<TaskFacts> = {}, l: Partial<LiveFacts> = {}) => turnOf(task(t), live(l), 'lara', NOW)
 
@@ -31,7 +31,6 @@ describe('whose turn a task is', () => {
     ['someone outside has to answer and a start time is set', { delegate: 'atlas', checkpoint: 'after', waitingOn: { who: 'kim@acme', kind: 'outside' } }, { nextRunAt: '2026-11-26T02:00:00Z', schedule: { at: '2026-11-26T02:00:00Z' } }, { turn: 'waiting_on_others' }],
     ['someone outside has to answer, delegated, nothing checks back', { delegate: 'atlas', checkpoint: 'after', waitingOn: { who: 'lara', kind: 'outside' } }, {}, { turn: 'waiting_on_others' }],
     ['someone outside has to answer, handed over to start: the runner starts it', { delegate: 'atlas', checkpoint: 'after', requested: true, waitingOn: { who: 'lara', kind: 'outside' } }, {}, { turn: 'agent_scheduled', group: 'runner' }],
-    ['someone outside has to answer, handed over, its parent parked', { delegate: 'atlas', checkpoint: 'after', requested: true, parentActive: false, waitingOn: { who: 'lara', kind: 'outside' } }, {}, { turn: 'waiting_on_others' }],
     ['a member has to answer and a job checks back', { delegate: 'atlas', checkpoint: 'after', waitingOn: { who: 'dominik', kind: 'question' } }, { nextRunAt: '2026-11-26T02:00:00Z' }, { turn: 'waiting_on_others' }],
     ['a job starts the delegate at a time', { delegate: 'atlas', checkpoint: 'after' }, { nextRunAt: '2026-11-20T09:00:00Z' }, { turn: 'agent_scheduled', group: 'at_time' }],
     ['the runner will start it', { delegate: 'atlas', checkpoint: 'after', status: 'planned', requested: true }, {}, { turn: 'agent_scheduled', group: 'runner' }],
@@ -40,16 +39,13 @@ describe('whose turn a task is', () => {
     ['the runner is at its cap', { delegate: 'atlas', checkpoint: 'after', status: 'planned', requested: true, runner: { kind: 'cap', running: 5, max: 5, standalone: true } }, {}, { turn: 'agent_scheduled', group: 'blocked' }],
     ['its hand-over can still be undone', { delegate: 'atlas', checkpoint: 'after', status: 'planned', requested: true, runner: { kind: 'held' } }, {}, { turn: 'agent_scheduled', group: 'blocked' }],
     ['a session is open on it', { delegate: 'atlas', checkpoint: 'after', status: 'planned', requested: true, runner: { kind: 'busy' } }, {}, { turn: 'agent_scheduled', group: 'blocked' }],
-    ['the runner finds its parent not active', { delegate: 'atlas', checkpoint: 'after', status: 'planned', requested: true, runner: { kind: 'parent', parentId: 'p', status: 'planned' } }, {}, { turn: 'needs_you', group: 'parent' }],
     ['it is in no project', { delegate: 'atlas', checkpoint: 'after', status: 'planned', requested: true, runner: { kind: 'no_project', scope: 'global' } }, {}, { turn: 'needs_you', group: 'nobody', reason: 'no_project' }],
     ['another member\'s cockpit starts it', { delegate: 'atlas', checkpoint: 'after', status: 'planned', requested: true, owner: 'dominik', runner: { kind: 'other_member', owner: 'dominik' } }, {}, { turn: 'agent_scheduled', group: 'runner' }],
     ['delegated without a checkpoint', { delegate: 'atlas', status: 'planned' }, {}, { turn: 'needs_you', group: 'nobody', reason: 'no_checkpoint' }],
     ['delegated but never handed over (v0.23: no request)', { delegate: 'atlas', checkpoint: 'after', status: 'planned' }, {}, { turn: 'needs_you', group: 'nobody', reason: 'not_handed_over' }],
     ['a run on it went silent for over an hour', { delegate: 'atlas', checkpoint: 'after' }, { sessions: 1, stale: true }, { turn: 'agent_working', group: 'stale' }],
-    ['a delegated step whose parent is not active', { delegate: 'atlas', checkpoint: 'after', status: 'planned', parentActive: false }, {}, { turn: 'needs_you', group: 'parent' }],
     ['delegated without a checkpoint, in progress', { delegate: 'atlas', status: 'active' }, {}, { turn: 'needs_you', group: 'nobody', reason: 'no_checkpoint' }],
     ['the owner\'s own task', {}, {}, { turn: 'needs_you', group: 'own' }],
-    ['a step of the owner\'s whose parent is not active', { parentActive: false }, {}, { turn: 'needs_you', group: 'parent' }],
     ['nobody owns it', { owner: undefined }, {}, { turn: 'needs_you', group: 'nobody', reason: 'no_owner' }],
     ['someone else owns it', { owner: 'dominik' }, {}, { turn: 'waiting_on_others' }],
   ] as const)('%s', (_label, t, l, expected) => {
@@ -143,8 +139,6 @@ describe('coverage: does anything move an important task without the owner', () 
     expect(cover({ waitingOn: { who: 'lara', kind: 'question' } })).toEqual({ ok: false, group: 'ask' })
     expect(cover({ delegate: 'atlas', waitingOn: { who: 'lara', kind: 'review' } })).toEqual({ ok: false, group: 'review' })
     expect(cover({ waitingOn: { who: 'lara', kind: 'stopped' } })).toEqual({ ok: false, group: 'stopped', reason: 'stopped' })
-    expect(cover({ parentActive: false })).toEqual({ ok: false, group: 'blocked', reason: 'parent' })
-    expect(cover({ status: 'planned' }, {}, 3)).toEqual({ ok: false, group: 'blocked', reason: 'steps_wait', steps: 3 })
     expect(cover({ waitingOn: { who: 'kim', kind: 'outside' } })).toEqual({ ok: false, group: 'nofollow' })
     expect(cover({ delegate: 'atlas', status: 'planned' })).toEqual({ ok: false, group: 'idle', reason: 'no_checkpoint' })
     expect(cover({ delegate: 'atlas', checkpoint: 'after' })).toEqual({ ok: false, group: 'stopped', reason: 'stopped' })
@@ -210,10 +204,12 @@ describe('a step the person takes themselves (do, "Your move")', () => {
 })
 
 describe('where Now shows what asks nobody (placeOf)', () => {
-  it('a planned task was never started, also one whose parent is in the way; an active one has nobody on it', () => {
-    const place = (status: string, group: 'own' | 'nobody' | 'parent' | 'asked' | 'failed') => placeOf({ status }, { turn: 'needs_you', group })
-    expect(['own', 'nobody', 'parent'].map((g) => place('planned', g as 'own'))).toEqual(['not_started', 'not_started', 'not_started'])
-    expect(['own', 'nobody', 'parent'].map((g) => place('active', g as 'own'))).toEqual(['nobody', 'nobody', undefined])
+  it('a planned task was never started, unless a step of it was; an active one has nobody on it', () => {
+    const place = (status: string, group: 'own' | 'nobody' | 'asked' | 'failed') => placeOf({ status }, { turn: 'needs_you', group })
+    expect(['own', 'nobody'].map((g) => place('planned', g as 'own'))).toEqual(['not_started', 'not_started'])
+    expect(['own', 'nobody'].map((g) => place('active', g as 'own'))).toEqual(['nobody', 'nobody'])
+    // A planned main task with a step under way is in progress (decision runner-starts-steps-regardless-of-parent).
+    expect(placeOf({ status: 'planned', stepStarted: true }, { turn: 'needs_you', group: 'own' })).toBe('nobody')
     expect(['asked', 'failed'].map((g) => place('planned', g as 'asked'))).toEqual([undefined, undefined])
     expect(placeOf({ status: 'planned' }, { turn: 'agent_scheduled', group: 'runner' })).toBeUndefined()
   })

@@ -22,7 +22,6 @@ describe('what covers a step', () => {
     [{ turn: 'needs_you', group: 'failed', reason: 'stopped' }, 'asked'],
     [{ turn: 'needs_you', group: 'nobody', reason: 'idle' }, null],
     [{ turn: 'needs_you', group: 'own' }, null],
-    [{ turn: 'needs_you', group: 'parent' }, null],
   ] as const)('%o → %s', (turn, how) => {
     expect(coverOf({ turn: turn as TurnResult, nextRunAt: null }, NOW)).toBe(how)
   })
@@ -31,7 +30,7 @@ describe('what covers a step', () => {
 it('a step its own schedule brings back is covered and does not stall, whoever is on it; not one overdue for long', () => {
   const at = '2026-12-04T03:00:00Z'
   const idle = '2026-11-01T00:00:00Z'
-  for (const turn of [{ turn: 'needs_you', group: 'own' }, { turn: 'needs_you', group: 'nobody', reason: 'no_owner' }, { turn: 'needs_you', group: 'parent' }, { turn: 'waiting_on_others' }, { turn: 'agent_working', group: 'stale' }] as TurnResult[]) {
+  for (const turn of [{ turn: 'needs_you', group: 'own' }, { turn: 'needs_you', group: 'nobody', reason: 'no_owner' }, { turn: 'waiting_on_others' }, { turn: 'agent_working', group: 'stale' }] as TurnResult[]) {
     for (const nextRunAt of [at, '2026-11-28T05:00:00Z']) {
       expect(coverOf({ turn, nextRunAt }, NOW)).toBe('checks_back')
       expect(stallOf(step(turn, { nextRunAt, lastActivity: idle }), NOW)).toBeNull()

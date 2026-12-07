@@ -100,7 +100,7 @@ describe('all steps done on a real brain', () => {
     expect(w.came()).toBe(1)
   })
 
-  it('settles nothing while it cannot answer yet: an open step that leaves, a main task not started, a working session', async () => {
+  it('settles nothing while it cannot answer yet: an open step that leaves, a working session', async () => {
     const left = world(); const a = left.task('step-a', left.p); const b = left.task('step-b', left.p)
     left.close(a); await left.check()
     expect(left.came()).toBe(0)
@@ -112,12 +112,13 @@ describe('all steps done on a real brain', () => {
     expect(busy.came()).toBe(0)
     busy.state.working = false; await busy.check()
     expect(busy.came()).toBe(1)
+  })
 
-    const later = world(); const d = later.task('step-d', later.p); later.close(d)
-    later.track(later.p, { status: 'planned', text: 'put back' }); await later.check()
-    expect(later.came()).toBe(0)
-    later.track(later.p, { status: 'active', text: 'started' }); await later.check()
-    expect(later.came()).toBe(1)
+  it('brings a planned main task back too: its steps ran whatever its status', async () => {
+    // Decision runner-starts-steps-regardless-of-parent.
+    const planned = world(); const d = planned.task('step-d', planned.p)
+    planned.track(planned.p, { status: 'planned', text: 'put back' }); planned.close(d); await planned.check()
+    expect(planned.came()).toBe(1)
   })
 
   it('replaces its own wait on a previous owner', async () => {

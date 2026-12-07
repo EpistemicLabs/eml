@@ -277,8 +277,8 @@ describe('Show done in the tasks card tree', () => {
     expect(deskTaskProjects({ board: { ...board([])!, closed }, sessions: [session('a', { taskId: 'old' })], desk: desk('a'), projects: [] })).toEqual([{ spaceId: 'main', project: 'ui' }]);
   });
 
-  it('marks a step whose parent is closed as the viewer\'s turn, and nothing that only lacks an agent', () => {
-    const tree = [task('root', { sessionIds: ['s'], status: 'resolved', turn: 'done' }), task('step', { parentId: 'root', group: 'parent' }), task('stopped', { parentId: 'root', turn: 'needs_you', group: 'nobody', place: 'nobody' })];
+  it('marks a step of a closed parent that is the viewer\'s turn, and nothing that only lacks an agent', () => {
+    const tree = [task('root', { sessionIds: ['s'], status: 'resolved', turn: 'done' }), task('step', { parentId: 'root', group: 'asked' }), task('stopped', { parentId: 'root', turn: 'needs_you', group: 'nobody', place: 'nobody' })];
     const [ui] = buildTaskTree(input({ board: board(tree), sessions: [session('s', { taskId: 'root' })], desk: desk('s') }));
     expect(ui.nodes[0].children.map((n) => [n.id, n.needsYou]).sort()).toEqual([['step', true], ['stopped', false]]);
   });
