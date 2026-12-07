@@ -16,7 +16,7 @@ import {
   type Turn, type TurnStartParams, type UserInput,
 } from './protocol.js'
 import { codexRuntime } from './runtime.js'
-import { CODEX_PERMISSION_MODES, DEFAULT_EFFORT, codexModeOf, readCodexSettings, type CodexPermissionMode } from './settings.js'
+import { CODEX_PERMISSION_MODES, DEFAULT_EFFORT, codexChoicesOf, codexModeOf, type CodexPermissionMode } from './settings.js'
 
 /**
  * Codex through `codex app-server` as a SessionRuntime: one app-server process per
@@ -183,7 +183,7 @@ class CodexChatRuntime implements SessionRuntime {
   private exitReported = false
 
   constructor(private request: SessionRuntimeStart, spawnProcess: SpawnAppServer, private host: CodexChatHost) {
-    const settings = readCodexSettings()
+    const settings = codexChoicesOf(request.space.runtime)
     this.mode = startingMode(request.mode, codexModeOf(request.space.runtime))
     this.model = request.model
     this.effort = request.effort ?? (settings.reasoningEffort === DEFAULT_EFFORT ? null : settings.reasoningEffort)
@@ -232,7 +232,7 @@ class CodexChatRuntime implements SessionRuntime {
 
   /** The settings a thread starts or resumes with. A space's plugin servers and the network are config overrides, as on the terminal's command line. */
   private threadSettings(): ThreadStartParams {
-    const settings = readCodexSettings()
+    const settings = codexChoicesOf(this.request.space.runtime)
     const permissions = threadPermissions(this.mode)
     const config: Record<string, unknown> = {
       ...(this.mode !== 'off' && settings.sandboxNetwork ? { 'sandbox_workspace_write.network_access': true } : {}),
@@ -450,7 +450,7 @@ class CodexChatRuntime implements SessionRuntime {
       overrides.sandboxPolicy = this.mode === 'off' ? { type: 'dangerFullAccess' } : this.workspace ?? {
         type: 'workspaceWrite',
         writableRoots: this.host.writableDirs?.() ?? [],
-        networkAccess: readCodexSettings().sandboxNetwork,
+        networkAccess: codexChoicesOf(this.request.space.runtime).sandboxNetwork,
         excludeTmpdirEnvVar: false,
         excludeSlashTmp: false,
       }

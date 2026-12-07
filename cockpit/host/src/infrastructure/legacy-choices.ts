@@ -1,11 +1,12 @@
 import * as fs from 'node:fs'
-import { choicesStored, parseAgentRecord } from '../domain/agent-runtime.js'
+import { choicesStored, codexStored, parseAgentRecord, type CodexChoices } from '../domain/agent-runtime.js'
 import type { SessionLogin } from '../domain/login.js'
 import { migratedChoices, type MigrationChoices } from '../domain/runtime-migration.js'
 import { KIND_NAMES, endpointHost, nameOf } from '../domain/subscription.js'
 import type { SubscriptionStore } from '../application/subscriptions.js'
 import { readDefaultProvider } from '../provider-settings.js'
 import { readClaudeLogin, readLoginMode, readPermissionMode } from './providers/claude/login.js'
+import { codexChoicesOf } from './providers/codex/settings.js'
 import { qwenEndpointSet, readQwenApiKey, readQwenSettings } from './providers/qwen/settings.js'
 import { agentRuntimeFile, writeAgentRuntime } from './agent-records.js'
 
@@ -13,7 +14,7 @@ import { agentRuntimeFile, writeAgentRuntime } from './agent-records.js'
  * The move from the cockpit-wide settings and the logins to per-agent choices and subscriptions (domain/subscription.ts):
  *
  *   - the CLI new sessions started with and the permission mode (Settings › Models, agents.json) become each agent's
- *     `start` and `ask`;
+ *     `start` and `ask`, Codex's network in the sandbox and reasoning effort (Settings › About) its `codex`;
  *   - the home login's setup-token in token mode becomes a Claude Code subscription, and the Qwen Code endpoint of each
  *     login an API: the agents on that login run on them.
  *
@@ -41,15 +42,16 @@ export function carryOverChoices(store: SubscriptionStore, logins: SessionLogin[
         apiKey ? { apiKey } : {},
       ).id
   }
-  return { start: readDefaultProvider() ?? 'claude', ask: readPermissionMode() !== 'bypassPermissions', claudeByLogin, qwenByLogin }
+  return { start: readDefaultProvider() ?? 'claude', ask: readPermissionMode() !== 'bypassPermissions', codex: codexChoicesOf(null), claudeByLogin, qwenByLogin }
 }
 
 /**
  * Writes `use`, `start` and `ask` into each v2 record that has none yet (one made before them): what its login's
- * carried-over subscriptions and the choices of before say. A record that names them, a v1 record and one that can't
- * be read are left as they are. Returns the ids of the agents settled.
+ * carried-over subscriptions and the choices of before say; and `codex` into one without it, the Codex settings of
+ * before (`codexBefore`). A record that names them, a v1 record and one that can't be read are left as they are.
+ * Returns the ids of the agents settled.
  */
-export function settleAgentChoices(agentIds: string[], carry: () => MigrationChoices): string[] {
+export function settleAgentChoices(agentIds: string[], carry: () => MigrationChoices, codexBefore: () => CodexChoices = () => codexChoicesOf(null)): string[] {
   const settled: string[] = []
   // Carried over only when a record needs it: a subscription the user removed later is not made again.
   let choices: MigrationChoices | null = null
@@ -61,11 +63,16 @@ export function settleAgentChoices(agentIds: string[], carry: () => MigrationCho
     } catch {
       continue
     }
-    if (choicesStored(raw)) continue
+    const needsChoices = !choicesStored(raw)
+    if (!needsChoices && codexStored(raw)) continue
     const parsed = parseAgentRecord(raw, agentId, file)
     if ('problem' in parsed || parsed.record.version !== 2) continue
-    choices ??= carry()
-    writeAgentRuntime({ ...parsed.record, ...migratedChoices(choices, parsed.record.login) })
+    if (needsChoices) {
+      choices ??= carry()
+      writeAgentRuntime({ ...parsed.record, ...migratedChoices(choices, parsed.record.login) })
+    } else {
+      writeAgentRuntime({ ...parsed.record, codex: codexBefore() })
+    }
     settled.push(agentId)
   }
   return settled

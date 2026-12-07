@@ -35,7 +35,7 @@ describe('provisioning a home', () => {
     expect(config?.agents?.[0].runtime).toBe(true)
     const agentFolder = join(home, 'agents', 'juno')
     expect(JSON.parse(readFileSync(join(agentFolder, 'agent.json'), 'utf8'))).toEqual({
-      version: 2, use: { claude: 'own', codex: 'own', qwen: null }, start: 'claude', ask: true, agentId: 'juno', login: 'home', skills: 'all', chrome: true, tempDir: join(agentFolder, 'tmp'),
+      version: 2, use: { claude: 'own', codex: 'own', qwen: null }, start: 'claude', ask: true, codex: { sandboxNetwork: false, reasoningEffort: 'default' }, agentId: 'juno', login: 'home', skills: 'all', chrome: true, tempDir: join(agentFolder, 'tmp'),
       harnesses: { claude: { configDir: join(agentFolder, 'claude-config') }, codex: { configDir: join(agentFolder, 'codex-config') }, qwen: { configDir: join(agentFolder, 'qwen-config') } },
     })
     for (const folder of ['claude-config', 'codex-config', 'qwen-config', 'tmp']) {

@@ -20,7 +20,7 @@ import { platform } from '../../platform/index.js'
 import { readRolloutSummary } from './session-summary.js'
 import { asAgentRuntime } from '../managed-runtime.js'
 import { codexRuntime } from './runtime.js'
-import { codexModeOf, codexSettings, readCodexSettings } from './settings.js'
+import { codexChoicesOf, codexModeOf, codexSettings, readCodexSettings } from './settings.js'
 import { hasTable, removeTables, setTopLevelKey, tomlString, upsertTables, type TomlTable } from './toml.js'
 import { codexPluginArgs, codexPluginTables } from './plugin-servers.js'
 import { hooksSourcePath, trustOwnHooks, type CodexHooks } from './hook-trust.js'
@@ -383,7 +383,8 @@ class CodexProvider implements AgentProvider {
 
   launch(req: LaunchRequest): LaunchSpec {
     const codexHome = codexHomeOf(req.space)
-    const settings = readCodexSettings()
+    // The agent's network in the sandbox (Settings › Agents › How it works); a space whose agent has no v2 record: the setting of before.
+    const settings = codexChoicesOf(req.space.runtime)
     // The agent's "Ask before risky actions" (Settings › Agents); a space whose agent has no v2 record: the setting of before.
     const permissionMode = codexModeOf(req.space.runtime)
     const sandbox = ['--sandbox', 'workspace-write']

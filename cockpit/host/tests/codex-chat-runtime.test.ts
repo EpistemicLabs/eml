@@ -762,6 +762,16 @@ describe('the Codex chat runtime, reasoning effort', () => {
   })
 })
 
+describe('the Codex chat runtime, per agent', () => {
+  it('starts with its agent\'s reasoning effort and sandbox network, not the cockpit-wide ones', async () => {
+    const runtime = { id: 'nova', configDirs: {}, tempDir: '/t', chrome: false, ask: true, codex: { sandboxNetwork: true, reasoningEffort: 'high' }, problem: () => null, setProblem: () => {} }
+    const set = start({ space: { id: 'space', mcpToken: 't', login: WORK, runtime, files: { mcpConfig: '/m.json', settings: '/s.json', emlConfig: '/e' } } })
+    await flush()
+    expect(set.server.requestsOf('thread/start')[0]).toMatchObject({ config: { model_reasoning_effort: 'high', 'sandbox_workspace_write.network_access': true } })
+    await set.runtime.close()
+  })
+})
+
 describe('the Codex chat runtime, subagents', () => {
   it('shows a subagent on its card, keeps its turns apart from the session\'s, and stops it', async () => {
     const { runtime, events, server } = start({}, (fake) => {

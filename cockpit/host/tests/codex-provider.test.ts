@@ -420,6 +420,18 @@ describe('Codex provider', () => {
       expect(args(false, true)).not.toContain('--dangerously-bypass-approvals-and-sandbox')
     })
 
+    it('opens the sandbox\'s network by its agent\'s Codex setting, not the cockpit-wide one', () => {
+      const network = ['--config', 'sandbox_workspace_write.network_access=true']
+      const args = (sandboxNetwork: boolean) => provider.launch({ sessionId: 'c-9', address: 'x-c9', space: { ...novaSpace, runtime: { ...nova, ask: true, codex: { sandboxNetwork, reasoningEffort: 'default' } } }, providerSessionId: null, resume: false, initialPrompt: null, unattended: false }).args.join(' ')
+      expect(provider.settings?.write({ sandboxNetwork: true })).toBeNull()
+      try {
+        expect(args(false)).not.toContain(network.join(' '))
+      } finally {
+        provider.settings?.write({ sandboxNetwork: false })
+      }
+      expect(args(true)).toContain(network.join(' '))
+    })
+
     it('writes its Codex files into the folder its record names, and leaves a folder that is not there alone', () => {
       for (const dir of [novaHome, miraHome]) mkdirSync(dir, { recursive: true })
       provider.prepareRuntime?.(nova)

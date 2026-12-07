@@ -1,6 +1,6 @@
 import * as path from 'node:path'
 import { PROVIDER_IDS, type ProviderId } from './agent-provider.js'
-import { AGENT_ID, newAgentRecord, type AgentRecord, type AgentRecordV2 } from './agent-runtime.js'
+import { AGENT_ID, DEFAULT_CODEX, newAgentRecord, type AgentRecord, type AgentRecordV2, type CodexChoices } from './agent-runtime.js'
 import { loginIdFor, startedOn } from './login.js'
 import { OWN, type AgentUse } from './subscription.js'
 
@@ -111,6 +111,8 @@ export interface MigrationHome {
 export interface MigrationChoices {
   start: ProviderId
   ask: boolean
+  /** Codex's network in the sandbox and reasoning effort of before (Settings › About), now each agent's. */
+  codex?: CodexChoices
   /** The Claude Code subscription each login's setup-token became. */
   claudeByLogin: Record<string, string>
   /** The API each login's Qwen Code endpoint became. */
@@ -118,7 +120,7 @@ export interface MigrationChoices {
 }
 
 /** What a migrated agent on a login runs on: the subscriptions carried over from it, else its own sign-ins. */
-export function migratedChoices(choices: MigrationChoices | undefined, loginId: string | null): { use: AgentUse; start: ProviderId; ask: boolean } {
+export function migratedChoices(choices: MigrationChoices | undefined, loginId: string | null): { use: AgentUse; start: ProviderId; ask: boolean; codex: CodexChoices } {
   return {
     use: {
       claude: (loginId && choices?.claudeByLogin[loginId]) || OWN,
@@ -127,6 +129,7 @@ export function migratedChoices(choices: MigrationChoices | undefined, loginId: 
     },
     start: choices?.start ?? 'claude',
     ask: choices?.ask ?? true,
+    codex: { ...(choices?.codex ?? DEFAULT_CODEX) },
   }
 }
 

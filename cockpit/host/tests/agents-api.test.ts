@@ -142,6 +142,8 @@ describe('agents API', () => {
     expect(calls.at(-1)).toEqual(['choices', 'juno', { use: { claude: 'sub-abcdef' }, start: 'codex', ask: false }])
     await send('PATCH', '/api/agents/juno', { ask: true })
     expect(calls.at(-1)).toEqual(['choices', 'juno', { ask: true }])
+    await send('PATCH', '/api/agents/juno', { codex: { sandboxNetwork: true } })
+    expect(calls.at(-1)).toEqual(['choices', 'juno', { codex: { sandboxNetwork: true } }])
     expect(await errorOf(await send('PATCH', '/api/agents/juno', { start: 'gemini' }))).toEqual([400, 'INVALID_INPUT'])
     expect(await errorOf(await send('PATCH', '/api/agents/juno', { use: { claude: 'sub-gone00' } }))).toEqual([400, 'NO_SUCH_SUBSCRIPTION'])
   })

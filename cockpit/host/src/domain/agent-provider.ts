@@ -2,6 +2,7 @@ import type { ModelOption, SessionRuntimeFactory, SessionRuntimeKind } from './s
 import type { ToolProfile, McpServerSpec } from './tool-profile.js'
 import type { LoginAccount, SessionLogin } from './login.js'
 import type { FolderSet } from './folder-set.js'
+import type { CodexChoices } from './agent-runtime.js'
 
 /**
  * The agent CLI a cockpit session runs, as the host sees it (ARCHITECTURE.md,
@@ -96,6 +97,8 @@ export interface SessionAgentRuntime extends FolderSet {
   ask?: boolean
   /** The agent CLI its new sessions start with; absent: the cockpit's default. */
   start?: ProviderId
+  /** How its Codex sessions run (network, reasoning effort); absent: the cockpit-wide settings of before. */
+  codex?: CodexChoices
   /**
    * What a session of this CLI signs in with, read when it launches (domain/subscription.ts): its own folder's
    * sign-in, a shared subscription's token, or an API. Null when it names none or the subscription is gone (then

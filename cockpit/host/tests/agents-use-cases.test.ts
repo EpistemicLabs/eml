@@ -113,7 +113,7 @@ function fakes() {
     loginFolders: (id) => loginOf(id),
     slugify: (name) => name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''),
   })
-  records.set('juno', { version: 2, agentId: 'juno', login: HOME_LOGIN_ID, use: { claude: 'own', codex: 'own', qwen: 'sub-qwen01' }, start: 'claude', ask: true, skills: 'all', chrome: true, tempDir: '/home/agents/juno/tmp', harnesses: { claude: { configDir: '/home/agents/juno/claude-config' } } })
+  records.set('juno', { version: 2, agentId: 'juno', login: HOME_LOGIN_ID, use: { claude: 'own', codex: 'own', qwen: 'sub-qwen01' }, start: 'claude', ask: true, codex: { sandboxNetwork: false, reasoningEffort: 'default' }, skills: 'all', chrome: true, tempDir: '/home/agents/juno/tmp', harnesses: { claude: { configDir: '/home/agents/juno/claude-config' } } })
   return {
     uses, loginAgents, subscriptionAgents, subs, records, removed, log, brains, live, spaces, running, bound, moves, setLogins, sessions,
     failCreate: () => { failCreate = true }, failProvision: () => { failProvision = true }, failOpen: () => { failOpen = true }, failBind: () => { failBind = true },
@@ -132,7 +132,7 @@ describe('creating an agent', () => {
   it('makes its folders and v2 record, its brain with the runtime marked in the config, and opens it live', async () => {
     expect(await f.uses.createAgent({ name: ' Kira ', login: 'work' })).toEqual({ id: 'kira', name: 'Kira' })
     expect(f.records.get('kira')).toEqual({
-      version: 2, agentId: 'kira', login: 'work', skills: 'all', chrome: true, tempDir: '/home/agents/kira/tmp',
+      version: 2, agentId: 'kira', login: 'work', skills: 'all', chrome: true, codex: { sandboxNetwork: false, reasoningEffort: 'default' }, tempDir: '/home/agents/kira/tmp',
       // The usual subscriptions: the Claude Code one (no agent on it yet), Codex's own sign-in, the API Juno runs on.
       use: { claude: 'sub-claude', codex: 'own', qwen: 'sub-qwen01' }, start: 'claude', ask: true,
       harnesses: { claude: { configDir: '/home/agents/kira/claude-config' }, codex: { configDir: '/home/agents/kira/codex-config' }, qwen: { configDir: '/home/agents/kira/qwen-config' } },
@@ -229,12 +229,13 @@ describe('an agent\'s login and switches', () => {
       ownRuntime: true, login: HOME_LOGIN_ID, chrome: true, skills: 'all', signedIn: { claude: true, codex: false },
       qwenEndpoint: { baseUrl: 'https://h.example/v1', model: 'qwen3' },
       use: { claude: 'own', codex: 'own', qwen: 'sub-qwen01' }, start: 'claude', ask: true,
+      codex: { sandboxNetwork: false, reasoningEffort: 'default' },
       // Only the CLIs its record has a folder for.
       ready: { claude: true },
       accounts: { claude: { email: 'juno@example.test', plan: 'max' } },
       problem: null,
     })
-    expect(await f.uses.details('old')).toEqual({ ownRuntime: false, login: null, chrome: null, skills: null, signedIn: null, qwenEndpoint: null, use: null, start: null, ask: null, ready: null, accounts: null, problem: null })
+    expect(await f.uses.details('old')).toEqual({ ownRuntime: false, login: null, chrome: null, skills: null, signedIn: null, qwenEndpoint: null, use: null, start: null, ask: null, codex: null, ready: null, accounts: null, problem: null })
     f.records.delete('juno')
     expect(await f.uses.details('juno')).toMatchObject({ ownRuntime: true, login: null, signedIn: null, qwenEndpoint: null, use: null, problem: '/home/agents/juno/agent.json is missing' })
   })
@@ -259,7 +260,10 @@ describe('what an agent runs on', () => {
     expect(f.records.get('juno')).toMatchObject({ use: { claude: 'sub-claude', codex: 'own', qwen: null }, start: 'codex', ask: false })
     await f.uses.setAgentChoices('juno', { use: { claude: 'own' } })
     expect(f.records.get('juno')).toMatchObject({ use: { claude: 'own' } })
-    expect(f.live.reopened).toEqual(['juno', 'juno', 'juno'])
+    await f.uses.setAgentChoices('juno', { codex: { sandboxNetwork: true } })
+    await f.uses.setAgentChoices('juno', { codex: { reasoningEffort: 'high' } })
+    expect(f.records.get('juno')).toMatchObject({ codex: { sandboxNetwork: true, reasoningEffort: 'high' } })
+    expect(f.live.reopened).toEqual(['juno', 'juno', 'juno', 'juno', 'juno'])
   })
 
   it('refuses what it can\'t take: a subscription of another CLI or none, Codex on a subscription, Qwen Code on its own', async () => {
@@ -271,6 +275,10 @@ describe('what an agent runs on', () => {
     expect(await code(f.uses.setAgentChoices('juno', { start: 'gemini' }))).toBe('INVALID_INPUT')
     expect(await code(f.uses.setAgentChoices('juno', { ask: 'yes' }))).toBe('INVALID_INPUT')
     expect(await code(f.uses.setAgentChoices('juno', {}))).toBe('INVALID_INPUT')
+    expect(await code(f.uses.setAgentChoices('juno', { codex: { sandboxNetwork: 'yes' } }))).toBe('INVALID_INPUT')
+    expect(await code(f.uses.setAgentChoices('juno', { codex: { reasoningEffort: 'Very High' } }))).toBe('INVALID_INPUT')
+    expect(await code(f.uses.setAgentChoices('juno', { codex: { other: 1 } }))).toBe('INVALID_INPUT')
+    expect(await code(f.uses.setAgentChoices('juno', { codex: 'on' }))).toBe('INVALID_INPUT')
     expect(await code(f.uses.setAgentChoices('old', { ask: true }))).toBe('NO_OWN_RUNTIME')
     expect(f.live.reopened).toEqual([])
   })

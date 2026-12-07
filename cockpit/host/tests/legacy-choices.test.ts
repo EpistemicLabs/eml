@@ -28,7 +28,7 @@ beforeEach(() => {
 
 describe('carrying the settings of before over', () => {
   it('on a home that set nothing: Claude Code, asking, no subscription', () => {
-    expect(carryOverChoices(store(), [loginById('home')])).toEqual({ start: 'claude', ask: true, claudeByLogin: {}, qwenByLogin: {} })
+    expect(carryOverChoices(store(), [loginById('home')])).toEqual({ start: 'claude', ask: true, codex: { sandboxNetwork: false, reasoningEffort: 'default' }, claudeByLogin: {}, qwenByLogin: {} })
     expect(store().list()).toEqual([])
   })
 
@@ -51,18 +51,19 @@ describe('carrying the settings of before over', () => {
 
 describe('settling the records made before their choices', () => {
   it('writes what each runs on into a v2 record without it, and leaves the others', () => {
-    writeFileSync(AGENTS_FILE, JSON.stringify({ permissionMode: 'bypassPermissions', qwenBaseUrl: 'https://h/v1', qwenModel: 'm' }))
+    writeFileSync(AGENTS_FILE, JSON.stringify({ permissionMode: 'bypassPermissions', qwenBaseUrl: 'https://h/v1', qwenModel: 'm', codexSandboxNetwork: true, codexReasoningEffort: 'high' }))
     writeRecord('ada', record('ada'))
     writeRecord('bo', record('bo', { use: { claude: null, codex: 'own', qwen: null }, start: 'codex', ask: true }))
     writeRecord('cy', { agentId: 'cy', mcpServers: [], skills: [], tempDir: '/t', harnesses: {} })
     let carried = 0
     const settled = settleAgentChoices(['ada', 'bo', 'cy', 'ghost'], () => { carried += 1; return carryOverChoices(store(), [loginById('home')]) })
-    expect(settled).toEqual(['ada'])
+    expect(settled).toEqual(['ada', 'bo'])
     expect(carried).toBe(1)
     const api = store().list()[0]
-    expect(readAgentRuntime('ada')).toMatchObject({ use: { claude: 'own', codex: 'own', qwen: api.id }, start: 'claude', ask: false })
+    expect(readAgentRuntime('ada')).toMatchObject({ use: { claude: 'own', codex: 'own', qwen: api.id }, start: 'claude', ask: false, codex: { sandboxNetwork: true, reasoningEffort: 'high' } })
     expect(JSON.parse(readFileSync(join(AGENTS_DIR, 'ada', 'agent.json'), 'utf8'))).toHaveProperty('use')
-    expect(readAgentRuntime('bo')).toMatchObject({ use: { claude: null }, start: 'codex' })
+    // One that names its choices but not its Codex settings gets the cockpit-wide ones of before, nothing else.
+    expect(readAgentRuntime('bo')).toMatchObject({ use: { claude: null }, start: 'codex', codex: { sandboxNetwork: true, reasoningEffort: 'high' } })
     // Nothing left to settle: nothing is carried over again, so a subscription removed later stays removed.
     expect(settleAgentChoices(['ada', 'bo'], () => { carried += 1; return carryOverChoices(store(), []) })).toEqual([])
     expect(carried).toBe(1)

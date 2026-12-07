@@ -1,4 +1,5 @@
 import type { AgentSettings, SessionAgentRuntime } from '../../../domain/agent-provider.js'
+import { DEFAULT_EFFORT, EFFORT_ID, type CodexChoices } from '../../../domain/agent-runtime.js'
 import { readAgentSettings, writeAgentSettings } from '../../../provider-settings.js'
 
 /**
@@ -35,9 +36,7 @@ export interface CodexSettings {
   reasoningEffort: string
 }
 
-/** The model's own default effort; any other value is an effort id as `model/list` names them. */
-export const DEFAULT_EFFORT = 'default'
-const EFFORT_ID = /^[a-z][a-z0-9_-]{0,31}$/
+export { DEFAULT_EFFORT }
 
 const MODE_KEY = 'codexPermissionMode'
 const NETWORK_KEY = 'codexSandboxNetwork'
@@ -86,4 +85,14 @@ export const codexSettings: AgentSettings = {
 export function codexModeOf(runtime: Pick<SessionAgentRuntime, 'ask'> | null | undefined): CodexPermissionMode {
   if (runtime?.ask === undefined) return readCodexSettings().permissionMode
   return runtime.ask ? 'auto' : 'off'
+}
+
+/**
+ * The network and the reasoning effort a session of an agent runs with: its record's (Settings › Agents › How it works);
+ * the cockpit-wide settings of before for a space whose agent has no v2 record.
+ */
+export function codexChoicesOf(runtime: Pick<SessionAgentRuntime, 'codex'> | null | undefined): CodexChoices {
+  if (runtime?.codex) return runtime.codex
+  const { sandboxNetwork, reasoningEffort } = readCodexSettings()
+  return { sandboxNetwork, reasoningEffort }
 }

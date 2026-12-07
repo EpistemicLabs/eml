@@ -49,7 +49,25 @@ interface AgentRecordBase {
   start: ProviderId
   /** Ask before risky actions: each CLI's ask/auto mode when on, its full-access mode when off. Workers always auto. */
   ask: boolean
+  /** How its Codex sessions run: the sandbox's network and the reasoning effort a chat starts with. */
+  codex: CodexChoices
 }
+
+/**
+ * An agent's Codex settings (Settings › Agents › How it works):
+ *   sandboxNetwork   off: shell commands in Codex's sandbox have no network; on: they do. Codex knows no narrower setting.
+ *   reasoningEffort  'default' (each model's own) or an effort id ("low", "high", …) a chat session starts with, unless
+ *                    it chose its own; a model that does not take it runs with its default.
+ */
+export interface CodexChoices {
+  sandboxNetwork: boolean
+  reasoningEffort: string
+}
+
+/** The model's own default effort; any other value is an effort id as Codex's `model/list` names them. */
+export const DEFAULT_EFFORT = 'default'
+export const EFFORT_ID = /^[a-z][a-z0-9_-]{0,31}$/
+export const DEFAULT_CODEX: CodexChoices = Object.freeze({ sandboxNetwork: false, reasoningEffort: DEFAULT_EFFORT })
 
 /**
  * agent.json from before version 2 (it names no version), as read: its config folders hold its own sign-in, so it
@@ -87,8 +105,10 @@ export const BRAIN_MCP_SERVER = 'eml_brain'
 const isStringList = (value: unknown): value is string[] => Array.isArray(value) && value.every((v) => typeof v === 'string' && v.length > 0)
 const isSkills = (value: unknown): value is 'all' | string[] => value === 'all' || isStringList(value)
 
+type Choices = { use: AgentUse; start: ProviderId; ask: boolean; codex: CodexChoices }
+
 /** What a record from before `use`, `start` and `ask` runs on until the boot settles it: its own sign-ins, Claude Code, asking. */
-export const DEFAULT_CHOICES: { use: AgentUse; start: ProviderId; ask: boolean } = Object.freeze({
+export const DEFAULT_CHOICES: Omit<Choices, 'codex'> = Object.freeze({
   use: Object.freeze({ claude: OWN, codex: OWN, qwen: null }) as AgentUse,
   start: 'claude' as ProviderId,
   ask: true,
@@ -96,8 +116,21 @@ export const DEFAULT_CHOICES: { use: AgentUse; start: ProviderId; ask: boolean }
 
 /** Whether a record file names its choices (`use`); one that doesn't is settled at boot. */
 export const choicesStored = (raw: unknown): boolean => !!raw && typeof raw === 'object' && 'use' in raw
+/** Whether a record file names its Codex settings; one that doesn't gets the cockpit-wide ones of before at boot. */
+export const codexStored = (raw: unknown): boolean => !!raw && typeof raw === 'object' && 'codex' in raw
 
-function parseChoices(parsed: Record<string, unknown>, file: string): { use: AgentUse; start: ProviderId; ask: boolean } | { problem: string } {
+/** Codex settings as given (whole or a part of them, over `base`), or what is wrong with them. */
+export function parseCodexChoices(raw: unknown, base: CodexChoices = DEFAULT_CODEX, where = 'codex'): { codex: CodexChoices } | { problem: string } {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { problem: `${where} must be an object` }
+  const given = raw as Record<string, unknown>
+  const unknown = Object.keys(given).find((key) => key !== 'sandboxNetwork' && key !== 'reasoningEffort')
+  if (unknown) return { problem: `${where}.${unknown} is not a Codex setting` }
+  if (given.sandboxNetwork !== undefined && typeof given.sandboxNetwork !== 'boolean') return { problem: `${where}.sandboxNetwork must be true or false` }
+  if (given.reasoningEffort !== undefined && (typeof given.reasoningEffort !== 'string' || !EFFORT_ID.test(given.reasoningEffort))) return { problem: `${where}.reasoningEffort must be "default" or an effort id` }
+  return { codex: { sandboxNetwork: (given.sandboxNetwork as boolean | undefined) ?? base.sandboxNetwork, reasoningEffort: (given.reasoningEffort as string | undefined) ?? base.reasoningEffort } }
+}
+
+function parseChoices(parsed: Record<string, unknown>, file: string): Choices | { problem: string } {
   let use: AgentUse = { ...DEFAULT_CHOICES.use }
   if (parsed.use !== undefined) {
     const raw = parsed.use
@@ -109,7 +142,13 @@ function parseChoices(parsed: Record<string, unknown>, file: string): { use: Age
   }
   if (parsed.start !== undefined && !(PROVIDER_IDS as readonly unknown[]).includes(parsed.start)) return { problem: `${file}: start must be one of ${PROVIDER_IDS.join(', ')}` }
   if (parsed.ask !== undefined && typeof parsed.ask !== 'boolean') return { problem: `${file}: ask must be true or false` }
-  return { use, start: (parsed.start as ProviderId | undefined) ?? DEFAULT_CHOICES.start, ask: (parsed.ask as boolean | undefined) ?? DEFAULT_CHOICES.ask }
+  let codex: CodexChoices = { ...DEFAULT_CODEX }
+  if (parsed.codex !== undefined) {
+    const read = parseCodexChoices(parsed.codex, DEFAULT_CODEX, `${file}: codex`)
+    if ('problem' in read) return read
+    codex = read.codex
+  }
+  return { use, start: (parsed.start as ProviderId | undefined) ?? DEFAULT_CHOICES.start, ask: (parsed.ask as boolean | undefined) ?? DEFAULT_CHOICES.ask, codex }
 }
 
 /** The record of an agent out of its parsed agent.json (`file` names it in the problem), or what is wrong with it. */
@@ -130,7 +169,7 @@ export function parseAgentRecord(raw: unknown, agentId: string, file: string): {
     if (typeof harness?.configDir !== 'string' || !path.isAbsolute(harness.configDir)) return { problem: `${file}: configDir must be an absolute path` }
   }
   const named = harnesses as Partial<Record<string, { configDir: string }>>
-  const choices = v2 ? parseChoices(parsed, file) : { ...DEFAULT_CHOICES, use: { ...DEFAULT_CHOICES.use } }
+  const choices = v2 ? parseChoices(parsed, file) : { ...DEFAULT_CHOICES, use: { ...DEFAULT_CHOICES.use }, codex: { ...DEFAULT_CODEX } }
   if ('problem' in choices) return choices
   const base = {
     agentId,
@@ -148,7 +187,7 @@ export function parseAgentRecord(raw: unknown, agentId: string, file: string): {
 export function agentRecordFile(record: AgentRecord): Record<string, unknown> {
   if (record.version === 2) {
     return {
-      version: 2, agentId: record.agentId, login: record.login, use: record.use, start: record.start, ask: record.ask,
+      version: 2, agentId: record.agentId, login: record.login, use: record.use, start: record.start, ask: record.ask, codex: record.codex,
       skills: record.skills, chrome: record.chrome, tempDir: record.tempDir, harnesses: record.harnesses,
     }
   }
@@ -161,7 +200,7 @@ export function agentRecordFile(record: AgentRecord): Record<string, unknown> {
  */
 export function newAgentRecord(input: {
   agentId: string; login: string; folder: string; skills: 'all' | string[]; chrome?: boolean
-  use?: AgentUse; start?: ProviderId; ask?: boolean
+  use?: AgentUse; start?: ProviderId; ask?: boolean; codex?: CodexChoices
 }): AgentRecordV2 {
   if (!AGENT_ID.test(input.agentId)) throw new Error(`agent id "${input.agentId}" is not valid`)
   if (!isLoginId(input.login)) throw new Error(`login "${input.login}" is not a login's id`)
@@ -177,6 +216,7 @@ export function newAgentRecord(input: {
     use,
     start: input.start ?? DEFAULT_CHOICES.start,
     ask: input.ask ?? DEFAULT_CHOICES.ask,
+    codex: { ...(input.codex ?? DEFAULT_CODEX) },
     skills: input.skills,
     chrome: input.chrome ?? true,
     tempDir: path.join(input.folder, 'tmp'),

@@ -1,4 +1,4 @@
-import { AGENT_ID, newAgentRecord, type AgentRecord, type AgentRecordV2 } from '../domain/agent-runtime.js'
+import { AGENT_ID, newAgentRecord, parseCodexChoices, type AgentRecord, type AgentRecordV2, type CodexChoices } from '../domain/agent-runtime.js'
 import type { ProviderId } from '../domain/agent-provider.js'
 import type { FolderSet } from '../domain/folder-set.js'
 import { startedOn, type LoginAccount, type SessionLogin } from '../domain/login.js'
@@ -188,6 +188,8 @@ export interface AgentDetails {
   start: ProviderId | null
   /** Ask before risky actions; null without a v2 record. */
   ask: boolean | null
+  /** Its Codex network in the sandbox and reasoning effort; null without a v2 record. */
+  codex: CodexChoices | null
   /** Per agent CLI whether a session can start on what it names now; null without a v2 record. */
   ready: Partial<Record<ProviderId, boolean>> | null
   /** Per agent CLI the sign-in in its own folder (Claude Code, Codex); null without a readable record. */
@@ -201,6 +203,8 @@ export interface AgentChoices {
   use?: unknown
   start?: unknown
   ask?: unknown
+  /** A part or all of its Codex settings. */
+  codex?: unknown
 }
 
 export interface Agents {
@@ -344,7 +348,7 @@ export function createAgents(deps: AgentsDeps): Agents {
     async details(agentId) {
       const agent = agentOf(agentId)
       if (!agent) throw new AgentError('NO_SUCH_AGENT', 'No such agent')
-      const none = { use: null, start: null, ask: null, ready: null, accounts: null }
+      const none = { use: null, start: null, ask: null, codex: null, ready: null, accounts: null }
       if (!agent.ownRuntime) return { ownRuntime: false, login: null, chrome: null, skills: null, signedIn: null, qwenEndpoint: null, ...none, problem: null }
       let record: AgentRecord
       try {
@@ -364,6 +368,7 @@ export function createAgents(deps: AgentsDeps): Agents {
         use: v2?.use ?? null,
         start: v2?.start ?? null,
         ask: v2?.ask ?? null,
+        codex: v2?.codex ?? null,
         ready: v2 ? readyOf(v2, signedIn) : null,
         accounts,
         problem: null,
@@ -411,12 +416,14 @@ export function createAgents(deps: AgentsDeps): Agents {
     },
 
     async setAgentChoices(agentId, choices) {
-      const { use, start, ask } = choices
-      if (use === undefined && start === undefined && ask === undefined) throw new AgentError('INVALID_INPUT', 'Give use, start, ask or more.')
+      const { use, start, ask, codex } = choices
+      if (use === undefined && start === undefined && ask === undefined && codex === undefined) throw new AgentError('INVALID_INPUT', 'Give use, start, ask, codex or more.')
       if (start !== undefined && !(PROVIDER_IDS as readonly unknown[]).includes(start)) throw new AgentError('INVALID_INPUT', `start must be one of ${PROVIDER_IDS.join(', ')}.`)
       if (ask !== undefined && typeof ask !== 'boolean') throw new AgentError('INVALID_INPUT', 'ask must be true or false.')
       if (use !== undefined && (!use || typeof use !== 'object' || Array.isArray(use))) throw new AgentError('INVALID_INPUT', 'use must name what each agent CLI runs on.')
       const record = v2Record(deps, agentId)
+      const nextCodex = codex === undefined ? { codex: record.codex } : parseCodexChoices(codex, record.codex)
+      if ('problem' in nextCodex) throw new AgentError('INVALID_INPUT', `${nextCodex.problem}.`)
       const next: AgentUse = { ...record.use }
       for (const [cli, value] of Object.entries((use ?? {}) as Record<string, unknown>)) {
         if (!(PROVIDER_IDS as readonly string[]).includes(cli)) throw new AgentError('INVALID_INPUT', `There is no agent CLI "${cli}".`)
@@ -429,7 +436,7 @@ export function createAgents(deps: AgentsDeps): Agents {
         if (typeof value === 'string' && value !== OWN && deps.subscriptions.get(value)?.cli !== id) throw new AgentError('NO_SUCH_SUBSCRIPTION', 'There is no such subscription.')
         next[id] = value
       }
-      deps.records.write({ ...record, use: next, ...(start !== undefined ? { start: start as ProviderId } : {}), ...(ask !== undefined ? { ask: ask as boolean } : {}) })
+      deps.records.write({ ...record, use: next, codex: nextCodex.codex, ...(start !== undefined ? { start: start as ProviderId } : {}), ...(ask !== undefined ? { ask: ask as boolean } : {}) })
       await deps.live.reopen(agentId)
     },
 

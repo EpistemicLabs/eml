@@ -18,7 +18,7 @@ const configDir = join(dir, 'claude-config')
 // A v1 record as it is on disk today (no version), and as the cockpit reads it.
 const valid = () => ({ agentId: AGENT, mcpServers: ['alpha'], skills: ['mine'], tempDir: join(dir, 'tmp'), harnesses: { claude: { configDir } } })
 // What a record from before `use`, `start` and `ask` runs on until the boot settles it.
-const choices = () => ({ use: { claude: 'own', codex: 'own', qwen: null }, start: 'claude' as const, ask: true })
+const choices = () => ({ use: { claude: 'own', codex: 'own', qwen: null }, start: 'claude' as const, ask: true, codex: { sandboxNetwork: false, reasoningEffort: 'default' } })
 const validRead = (chrome = false): AgentRecordV1 => ({ version: 1, ...valid(), login: null, chrome, ...choices() })
 const v2 = (): AgentRecordV2 => ({
   version: 2, agentId: AGENT, login: 'work', ...choices(), skills: 'all', chrome: true, tempDir: join(dir, 'tmp'),
@@ -128,6 +128,9 @@ describe('the agent record', () => {
     ['a Qwen Code own sign-in', { ...v2(), use: { claude: 'own', codex: 'own', qwen: 'own' } }, `${recordFile}: use.qwen must be a subscription's id, "own" or null`],
     ['an unknown start', { ...v2(), start: 'gemini' }, `${recordFile}: start must be one of claude, codex, qwen`],
     ['an ask that is not a switch', { ...v2(), ask: 'yes' }, `${recordFile}: ask must be true or false`],
+    ['Codex settings that are not an object', { ...v2(), codex: true }, `${recordFile}: codex must be an object`],
+    ['a Codex network that is not a switch', { ...v2(), codex: { sandboxNetwork: 'yes', reasoningEffort: 'default' } }, `${recordFile}: codex.sandboxNetwork must be true or false`],
+    ['a Codex effort that is no effort id', { ...v2(), codex: { sandboxNetwork: false, reasoningEffort: 'Very High!' } }, `${recordFile}: codex.reasoningEffort must be "default" or an effort id`],
   ])('refuses a v2 record with %s', (_name, record, message) => {
     writeRecord(record)
     expect(() => readAgentRuntime(AGENT)).toThrow(new Error(message))
@@ -142,15 +145,23 @@ describe('what a v2 record runs on', () => {
     expect(JSON.parse(readFileSync(recordFile, 'utf8'))).toEqual(record)
   })
 
+  it('reads its Codex network and reasoning effort, per agent', () => {
+    const record = { ...v2(), codex: { sandboxNetwork: true, reasoningEffort: 'high' } }
+    writeRecord(record)
+    expect(readAgentRuntime(AGENT)).toEqual(record)
+    writeAgentRuntime(readAgentRuntime(AGENT))
+    expect(JSON.parse(readFileSync(recordFile, 'utf8')).codex).toEqual({ sandboxNetwork: true, reasoningEffort: 'high' })
+  })
+
   it('reads a record from before them with its own sign-ins, Claude Code and asking', () => {
-    const { use: _use, start: _start, ask: _ask, ...older } = v2()
+    const { use: _use, start: _start, ask: _ask, codex: _codex, ...older } = v2()
     writeRecord(older)
     expect(readAgentRuntime(AGENT)).toEqual(v2())
   })
 
   it('makes a new record on the choices given', () => {
-    const made = newAgentRecord({ agentId: AGENT, login: 'work', folder: dir, skills: 'all', use: { claude: 'sub-abcdef', codex: 'own', qwen: null }, start: 'codex', ask: false })
-    expect(made).toMatchObject({ use: { claude: 'sub-abcdef', codex: 'own', qwen: null }, start: 'codex', ask: false })
+    const made = newAgentRecord({ agentId: AGENT, login: 'work', folder: dir, skills: 'all', use: { claude: 'sub-abcdef', codex: 'own', qwen: null }, start: 'codex', ask: false, codex: { sandboxNetwork: true, reasoningEffort: 'low' } })
+    expect(made).toMatchObject({ use: { claude: 'sub-abcdef', codex: 'own', qwen: null }, start: 'codex', ask: false, codex: { sandboxNetwork: true, reasoningEffort: 'low' } })
     expect(() => newAgentRecord({ agentId: AGENT, login: 'work', folder: dir, skills: 'all', use: { claude: 'own', codex: 'own', qwen: 'own' } })).toThrow('use.qwen')
   })
 })
@@ -274,15 +285,16 @@ describe('a space\'s runtime', () => {
 
   it('hands a v2 record\'s start, ask and API to its sessions', () => {
     const store = fileSubscriptionStore(join(dir, '..', 'subscriptions.json'))
-    const api = store.add({ cli: 'qwen', kind: 'api', label: 'm', who: 'h', endpoint: { baseUrl: 'https://h/v1', model: 'm' } }, { apiKey: 'k' })
-    writeRecord({ ...v2(), use: { claude: 'own', codex: 'own', qwen: api.id }, start: 'qwen', ask: false })
+    const api = store.add({ cli: 'qwen', kind: 'api', name: 'm · h', label: 'm', who: 'h', endpoint: { baseUrl: 'https://h/v1', model: 'm' } }, { apiKey: 'k' })
+    writeRecord({ ...v2(), use: { claude: 'own', codex: 'own', qwen: api.id }, start: 'qwen', ask: false, codex: { sandboxNetwork: true, reasoningEffort: 'high' } })
     const runtime = openSpaceRuntime(AGENT, generated, store)
-    expect(runtime).toMatchObject({ start: 'qwen', ask: false })
+    expect(runtime).toMatchObject({ start: 'qwen', ask: false, codex: { sandboxNetwork: true, reasoningEffort: 'high' } })
     expect(runtime.credential?.('qwen')).toEqual({ kind: 'api', baseUrl: 'https://h/v1', model: 'm', apiKey: 'k' })
     // A v1 record: its own folders' sign-ins, the cockpit-wide start and mode.
     writeRecord(valid())
     const v1 = openSpaceRuntime(AGENT, generated, store)
     expect(v1.ask).toBeUndefined()
+    expect(v1.codex).toBeUndefined()
     expect(v1.credential?.('qwen')).toEqual({ kind: 'own' })
   })
 
@@ -299,7 +311,7 @@ describe('a space\'s runtime', () => {
 
   it('runs Codex and Qwen Code in the folders a v2 record names, once the cockpit wrote their files there', () => {
     const store = fileSubscriptionStore(join(dir, '..', 'subscriptions.json'))
-    const api = store.add({ cli: 'qwen', kind: 'api', label: 'm', who: 'h', endpoint: { baseUrl: 'https://h/v1', model: 'm' } }, {})
+    const api = store.add({ cli: 'qwen', kind: 'api', name: 'm · h', label: 'm', who: 'h', endpoint: { baseUrl: 'https://h/v1', model: 'm' } }, {})
     writeRecord({ ...v2(), use: { claude: 'own', codex: 'own', qwen: api.id } })
     const runtime = openSpaceRuntime(AGENT, generated, store)
     for (const cli of ['codex', 'qwen'] as const) {

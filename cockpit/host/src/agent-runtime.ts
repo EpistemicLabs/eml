@@ -81,7 +81,7 @@ export function openSpaceRuntime(agentId: string, generated: (provider: Provider
     configDirs: record ? Object.fromEntries(Object.entries(record.harnesses).map(([id, h]) => [id, h.configDir])) : {},
     tempDir: record?.tempDir ?? '',
     chrome: record?.chrome ?? false,
-    ...(record?.version === 2 ? { ask: record.ask, start: record.start } : {}),
+    ...(record?.version === 2 ? { ask: record.ask, start: record.start, codex: record.codex } : {}),
     credential: (provider) => credentialOf(record, provider, store),
     setProblem(why) { bootProblem = why },
     problem(provider) {
@@ -121,7 +121,7 @@ export function agentSignInTarget(agentId: string): LoginTarget {
     configDirs,
     tempDir: record?.tempDir ?? '',
     chrome: record?.chrome ?? false,
-    ...(record?.version === 2 ? { ask: record.ask, start: record.start } : {}),
+    ...(record?.version === 2 ? { ask: record.ask, start: record.start, codex: record.codex } : {}),
     credential: (provider) => credentialOf(record, provider),
     setProblem(why) { problem = why },
     problem(provider) {
