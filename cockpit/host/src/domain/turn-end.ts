@@ -95,6 +95,22 @@ export const MAIN_TASK = 'main task'
 /** Every open step of the task is covered: it waits on them, and that brings it back up as a check would. */
 export const waitsOnSteps = (ctx: Pick<TurnContext, 'steps'>): boolean => (ctx.steps?.open ?? 0) > 0 && ctx.steps!.covered === true
 
+/** Where a session's task stands at a stop without a call (application/task-standing.ts). */
+export interface TaskStanding {
+  open: boolean
+  /** The task's waits, on anyone. */
+  waits: number
+  /** Something brings the task back: a run coming from its schedule, or this cockpit's record of it (application/next-step.ts). */
+  nextRun: boolean
+  steps?: TurnContext['steps']
+}
+
+/**
+ * Nobody has a move on the task: it is open, waits on nobody, and nothing brings it back, neither a next run nor covered
+ * open steps. A stop without a call leaves it as missingOf finds next for a call without an ask or a check.
+ */
+export const nobodysMove = (task: TaskStanding): boolean => task.open && task.waits === 0 && !task.nextRun && !waitsOnSteps(task)
+
 export interface TurnWait {
   who: string
   kind: WaitKind
@@ -122,8 +138,11 @@ export function wakeEditOf(check: EndTurn['check'] | undefined): WakeEdit {
   return { kind: 'keep' }
 }
 
-/** What a reminder can name. missingOf finds call and next (no ask or check) and when (an ask for others without a check); the chat finds reply and questions. */
-export type Missing = 'call' | 'reply' | 'questions' | 'next' | 'when'
+/**
+ * What a reminder can name. missingOf finds call and next (no ask or check) and when (an ask for others without a check);
+ * the chat finds move (no call, watched, and the task with nobody's move), reply and questions.
+ */
+export type Missing = 'call' | 'move' | 'reply' | 'questions' | 'next' | 'when'
 
 export const END_TURN_TOOL = 'end_turn'
 
@@ -479,17 +498,19 @@ export function endTurnDescription(zone?: string | null): string {
 export const END_TURN_DESCRIPTION = endTurnDescription()
 
 const CALL_WITH_NEXT = `Call ${END_TURN_TOOL} with an ask, a check, questions or failed.`
+const CALL_NOW = `Call ${END_TURN_TOOL} now.`
 
 /** What a reminder or the tool's answer says about each missing thing. */
 const MISSING: Record<Missing, string> = {
-  call: `You stopped without an ${END_TURN_TOOL} call, and nobody is watching this session. Call ${END_TURN_TOOL} now.`,
+  call: `You stopped without an ${END_TURN_TOOL} call, and nobody is watching this session. ${CALL_NOW}`,
+  move: `You stopped without an ${END_TURN_TOOL} call, and the task is still open with nothing that says who moves next: no ask, no check, and no next run from its schedule. ${CALL_NOW}`,
   reply: `No visible reply follows your call. Write it now, as text, not in thinking: what was asked, what you did, what changed.`,
   questions: `Your ${END_TURN_TOOL} call has questions, but your reply does not ask them. Write them in your reply as a numbered list.`,
   next: `The task is still open, and nothing says who moves next: no ask, no check, and no next run from its schedule. ${CALL_WITH_NEXT}`,
   when: `An ask for anyone but the user needs something that brings the task back up, and this task has no check and no next run from its schedule. Call ${END_TURN_TOOL} with check.when: ${FIELD.when}.`,
 }
 
-const MISSING_ORDER: readonly Missing[] = ['call', 'reply', 'questions', 'next', 'when']
+const MISSING_ORDER: readonly Missing[] = ['call', 'move', 'reply', 'questions', 'next', 'when']
 
 function missingText(missing: readonly Missing[]): string {
   // Without a call there is nothing an ask or a check could be missing from.

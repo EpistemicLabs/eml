@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { parseHandoff } from '../src/domain/handoff.js'
 import {
   BEFORE_IDLE_STOP, END_SCHEDULE_FIRST, END_TURN_DESCRIPTION, END_TURN_TOOL, FOR_REVIEW, endTurnDescription, JOB_HEADER_STATUS, askAndCheckOf, checkPrompt, deriveTurn, endTurnAnswer,
-  fromHandoff, handoffBlock, missingOf, passedWhen, readAskLine, readCheckLine, readEndTurn, reminder, resultOfTurn, shortQuestion, storedDue, turnEndRules, untilDoneRules, wakeEditOf, whoOf, withoutOutside, type EndTurn, type Missing, userZoneLine,
+  fromHandoff, handoffBlock, missingOf, nobodysMove, passedWhen, readAskLine, readCheckLine, readEndTurn, reminder, resultOfTurn, shortQuestion, storedDue, turnEndRules, untilDoneRules, wakeEditOf, whoOf, withoutOutside, type EndTurn, type Missing, type TaskStanding, userZoneLine,
 } from '../src/domain/turn-end.js'
 import { zoneLabel } from '../src/domain/schedule.js'
 
@@ -227,6 +227,18 @@ describe('what a stop still lacks', () => {
     expect(missingOf({ result: 'x', check: 'none' }, open)).toEqual(['next'])
   })
 
+  it('sees nobody\'s move on an open task that nobody is waited on and nothing brings back', () => {
+    const open: TaskStanding = { open: true, waits: 0, nextRun: false }
+    expect(nobodysMove(open)).toBe(true)
+    expect(nobodysMove({ ...open, open: false })).toBe(false)
+    expect(nobodysMove({ ...open, waits: 1 })).toBe(false)
+    expect(nobodysMove({ ...open, nextRun: true })).toBe(false)
+    // Covered open steps bring it back, as they count in place of a check for missingOf.
+    expect(nobodysMove({ ...open, steps: { open: 2, covered: true } })).toBe(false)
+    expect(nobodysMove({ ...open, steps: { open: 2, covered: false } })).toBe(true)
+    expect(nobodysMove({ ...open, steps: { open: 0, covered: true } })).toBe(true)
+  })
+
   it('asks for a check whenever the ask is not the owner\'s', () => {
     for (const who of ['sam', 'echo', 'outside:Acme', 'the supplier']) {
       expect(missingOf({ result: 'x', ask: { who, what: 'does it' } }, open), who).toEqual(['when'])
@@ -396,7 +408,7 @@ describe('the texts', () => {
   const answer = (c: EndTurn, opts?: Parameters<typeof endTurnAnswer>[2], context = ctx) => endTurnAnswer(c, deriveTurn(c, context), opts)
 
   it('the reminder names each missing thing, and only that', () => {
-    const parts: Record<Missing, string> = { call: 'without an end_turn call', reply: 'No visible reply follows your call', questions: 'does not ask them', next: 'nothing says who moves next', when: 'needs something that brings the task back up' }
+    const parts: Record<Missing, string> = { call: 'nobody is watching this session', move: 'nothing that says who moves next', reply: 'No visible reply follows your call', questions: 'does not ask them', next: 'nothing says who moves next', when: 'needs something that brings the task back up' }
     for (const one of Object.keys(parts) as Missing[]) {
       const text = reminder([one])
       for (const [other, part] of Object.entries(parts)) expect(text.includes(part), `${one} names ${other}`).toBe(other === one)
@@ -412,6 +424,13 @@ describe('the texts', () => {
     expect(reminder(['next'], { tool: mcp })).toBe(`${reminder(['next'])} The tool is mcp__cockpit__end_turn, from the MCP server cockpit.`)
     expect(reminder(['reply'], { tool: mcp })).toBe(reminder(['reply']))
     expect(reminder(['next'], { tool: true })).toBe(reminder(['next']))
+  })
+
+  it('reminds a task handed to an agent that stopped without a call and with nobody\'s move, watched or not', () => {
+    const move = 'You stopped without an end_turn call, and the task is still open with nothing that says who moves next: no ask, no check, and no next run from its schedule. Call end_turn now.'
+    expect(reminder(['move'])).toBe(move)
+    expect(reminder(['move'], { tool: true })).toBe(move)
+    expect(reminder(['move'], { tool: { mcpServer: 'cockpit' } })).toBe(`${move} The tool is mcp__cockpit__end_turn, from the MCP server cockpit.`)
   })
 
   it('the tool answers with what it recorded, and always ends with the reply that comes after the call', () => {
@@ -510,7 +529,7 @@ describe('the texts', () => {
   it('end a turn with end_turn, never with session_status or the block', () => {
     const texts = [
       END_TURN_DESCRIPTION, JOB_HEADER_STATUS, BEFORE_IDLE_STOP, turnEndRules({ owner: 'kim', tool: true }),
-      ...(['call', 'reply', 'questions', 'next', 'when'] as Missing[]).map((m) => reminder([m])),
+      ...(['call', 'move', 'reply', 'questions', 'next', 'when'] as Missing[]).map((m) => reminder([m])),
       endTurnAnswer(call, deriveTurn(call, ctx), { missing: ['next'] }),
       checkPrompt({ planned: 'Look at the deploy.' }, ctx),
     ]
