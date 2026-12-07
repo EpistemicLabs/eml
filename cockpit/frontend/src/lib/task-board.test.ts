@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { activeGrants, changeRecord, cronWords, fetchTaskRecord, isDue, isLastTime, nextRunText, pauseSchedule, recordShows, removeTime, resumeSchedule, runLine, runNow, scheduleDone, scheduleZone, timeText, type TaskRecord, type TaskRun, modeWords, takeOver, taskMode, cardLine, closeTask, earlierRunLine, endSchedule, isScheduled, panelBar, reviewOutcome, messageHint, ownAgent, ownItem, repeatsText, sessionState, waitingLine, continueMode, REOPEN_DAYS, dueLabel, fetchClosedTasks, hueOf, inFilter, readable, resolveFilter, snoozeLabel, snoozeTimes, startTaskSession, taskSessionsKey, when, whenDay, type BoardTask, askDueLabel, checkBackText, checkBackWho, markDone, removeWake, repeats, rescheduleWake, agoShort, boardColumnOf, boardColumns, boardTime, parkedUntil, putOffUntil, cardStatus, cardWaiting, doneOf, doneTasks, isBacklog, inPeople, isMine, lastActive, peopleOf, routineRows, stuckHelp, stuckNote, workerOf, type TaskFilter } from './task-board';
+import { activeGrants, changeRecord, cronWords, fetchTaskRecord, isDue, isLastTime, nextRunText, pauseSchedule, recordShows, removeTime, resumeSchedule, runLine, runNow, scheduleDone, scheduleZone, timeText, type TaskRecord, type TaskRun, modeWords, takeOver, taskMode, cardLine, closeTask, earlierRunLine, endSchedule, isScheduled, panelBar, reviewOutcome, messageHint, ownAgent, ownItem, repeatsText, sessionState, waitingLine, continueMode, REOPEN_DAYS, dueLabel, fetchClosedTasks, hueOf, inFilter, readable, resolveFilter, snoozeLabel, snoozeTimes, startTaskSession, taskSessionsKey, when, whenDay, type BoardTask, askDueLabel, checkBackText, checkBackWho, checkWhy, markDone, removeWake, repeats, rescheduleWake, agoShort, boardColumnOf, boardColumns, boardTime, parkedUntil, putOffUntil, cardStatus, cardWaiting, doneOf, doneTasks, isBacklog, inPeople, isMine, lastActive, peopleOf, routineRows, stuckHelp, stuckNote, workerOf, type TaskFilter } from './task-board';
 import { DAY_MS } from './time';
 import { setTimeZoneForTest } from './time-zone';
 
@@ -178,7 +178,15 @@ describe('the Tasks page', () => {
     expect(col({ turn: 'review', group: undefined })).toBe('waiting');
     expect(col({ group: 'failed', reason: 'stopped' })).toBe('waiting');
     expect(col({ turn: 'waiting_on_others', group: undefined, waitingOn: { who: 'kim' } })).toBe('waiting');
-    expect(col({ turn: 'waiting_on_others', group: undefined })).toBe('open');
+    // Waiting means waiting (decision task-waiting-column-means-waiting): another member's task, its own steps, a step
+    // it depends on, a check-back a session set, and a wait with a check-back.
+    expect(col({ turn: 'waiting_on_others', group: undefined })).toBe('waiting');
+    expect(col({ turn: 'waiting_on_others', group: 'steps' })).toBe('waiting');
+    expect(col({ turn: 'waiting_on_others', group: 'depends' })).toBe('waiting');
+    expect(col({ turn: 'waiting_on_others', group: 'mission', nextRunAt: new Date(NOW + DAY_MS).toISOString() })).toBe('waiting');
+    expect(col({ turn: 'waiting_on_others', group: undefined, waitingOn: { who: 'kim', kind: 'outside' }, nextRunAt: new Date(NOW + DAY_MS).toISOString() })).toBe('waiting');
+    expect(col({ turn: 'agent_scheduled', group: 'at_time', nextRunAt: new Date(NOW + DAY_MS).toISOString() })).toBe('scheduled');
+    expect(col({ turn: 'agent_scheduled', group: 'blocked', runner: { kind: 'cap', running: 5, max: 5, standalone: true } })).toBe('scheduled');
     expect(col({ group: 'asked', waitingOn: { who: 'lara', kind: 'question' }, commands: [{ id: 'c', command: 'npm test', since: local(19, 10) }] as never })).toBe('waiting');
     expect(col({ turn: 'agent_working', group: undefined })).toBe('running');
     expect(col({ turn: 'needs_you', group: 'own', place: 'nobody', commands: [{ id: 'c', command: 'npm test', since: local(19, 10) }] as never })).toBe('running');
@@ -289,6 +297,14 @@ describe('the Tasks page', () => {
     expect(wait({ who: 'jonas', kind: 'review' })).toEqual({ text: "Jonas's move · review", you: true });
     expect(wait({ who: 'lara', kind: 'outside', why: 'The supplier sends the key.' })).toEqual({ text: 'The supplier sends the key', you: false });
     expect(cardWaiting(task({ group: 'parent' }), 'lara')).toEqual({ text: 'Its parent', you: false });
+    // Waiting without a person's wait says on what: its steps, the step it depends on, a session's check, another member.
+    expect(cardWaiting(task({ turn: 'waiting_on_others', group: 'steps', steps: { open: [{ id: 's', name: 'Build', how: 'working', who: 'nova' }], covered: true } as never }), 'lara', NOW)).toEqual({ text: 'Step “Build” · Nova working', you: false });
+    expect(cardWaiting(task({ turn: 'waiting_on_others', group: 'depends', runner: { kind: 'depends', stepId: 'pr', title: 'open-the-pr', status: 'active', more: 0 } as never }), 'lara')).toEqual({ text: 'Step “Open the pr”', you: false });
+    expect(cardWaiting(task({ turn: 'waiting_on_others', group: 'mission', delegate: 'atlas', schedule: { at: local(20, 9), by: 'atlas', by_session: 's1', why: 'Check the CI run.' } }), 'lara')).toEqual({ text: 'Check the CI run.', you: false });
+    expect(cardWaiting(task({ turn: 'waiting_on_others', group: 'mission', delegate: 'atlas', schedule: { at: local(20, 9), by: 'atlas', by_session: 's1' } }), 'lara')).toEqual({ text: 'Atlas\'s check', you: false });
+    expect(cardWaiting(task({ turn: 'waiting_on_others', group: undefined, owner: 'kim' }), 'lara')).toEqual({ text: 'Kim\'s move', you: false });
+    // A card in Waiting with a check-back shows when it checks back.
+    expect(boardTime(task({ turn: 'waiting_on_others', group: 'mission', nextRunAt: local(20, 9) }), 'waiting', NOW)).toMatchObject({ future: true, title: 'When it checks back' });
   });
 
   it('puts a red ! on what is stuck, never on the viewer\'s own task nobody started', () => {
@@ -421,7 +437,13 @@ describe('the task state screens (v0.23)', () => {
 
   it('names a mission, a routine and work that starts later', () => {
     const at = new Date(NOW + DAY_MS).toISOString();
-    expect(cardLine(task({ turn: 'agent_scheduled', group: 'mission', delegate: 'atlas', nextRunAt: at }), NOW)).toMatch(/^Until the goal is reached\. Atlas checks again /);
+    // A check-back a session set says what it checks: the agent's why, never the sentence the cockpit wrote for it.
+    expect(cardLine(task({ turn: 'waiting_on_others', group: 'mission', delegate: 'atlas', nextRunAt: at, schedule: { at, by: 'atlas', by_session: 's1', why: 'Check whether CI on PR #12 is green.' } }), NOW)).toMatch(/^Atlas checks back .+: Check whether CI on PR #12 is green\.$/);
+    expect(cardLine(task({ turn: 'waiting_on_others', group: 'mission', delegate: 'atlas', nextRunAt: at, schedule: { at, by: 'atlas', by_session: 's1', why: 'The check you set with end_turn is due. See where the task stands and act on it.' } }), NOW)).toBe(`Atlas checks back ${when(at, NOW)}.`);
+    expect(checkWhy({ at, why: `${'word '.repeat(60)}end` })).toMatch(/^(word ){31}word…$/);
+    // Waiting on its steps or on a step it depends on adds when an agent checks back.
+    expect(cardLine(task({ turn: 'waiting_on_others', group: 'steps', delegate: 'atlas', nextRunAt: at, steps: { open: [{ id: 's', name: 'Build', how: 'working', who: 'nova' }], covered: true } as never }), NOW)).toMatch(/^Waiting on step “Build” · Nova working; Atlas checks back /);
+    expect(cardLine(task({ turn: 'waiting_on_others', group: 'depends', delegate: 'atlas', runner: { kind: 'depends', stepId: 'pr', title: 'open-the-pr', status: 'active', more: 0 } as never }), NOW)).toBe('Waits for “Open the pr” (active).');
     expect(cardLine(task({ turn: 'agent_scheduled', group: 'routine', delegate: 'atlas', nextRunAt: at, schedule: { crons: ['0 8 * * 1-5'] } }), NOW)).toMatch(/^Repeats on weekdays at 08:00\. Next /);
     // past its end the repeating times repeat no more; a wake-up ahead is still its next run
     expect(cardLine(task({ turn: 'agent_scheduled', group: 'routine', delegate: 'atlas', nextRunAt: local(23, 9), schedule: { crons: ['0 8 * * 1-5'], at: local(23, 9), ends_at: local(18, 9) } }), NOW)).toBe('Its repeating times have ended. Next 23 Nov 09:00.');
@@ -596,7 +618,7 @@ describe('a task holds its schedule', () => {
     expect(nextRunText(null, NOW)).toBe('');
     const scheduled = (patch: Partial<BoardTask>) => task({ turn: 'agent_scheduled', delegate: 'atlas', nextRunAt: past, hasSchedule: true, ...patch });
     expect(cardLine(scheduled({ group: 'at_time' }), NOW)).toBe('Atlas\'s run is due since 10:27.');
-    expect(cardLine(scheduled({ group: 'mission' }), NOW)).toBe('Until the goal is reached. Atlas\'s run is due since 10:27.');
+    expect(cardLine(scheduled({ turn: 'waiting_on_others', group: 'mission' }), NOW)).toBe('Atlas\'s check is due since 10:27.');
     expect(cardLine(scheduled({ group: 'routine', schedule: { crons: ['0 8 * * 1-5'] } }), NOW)).toBe('Repeats on weekdays at 08:00. Due since 10:27.');
     expect(cardLine(scheduled({ group: 'routine', nextRunAt: ahead, schedule: { crons: ['0 8 * * 1-5'] } }), NOW)).toBe('Repeats on weekdays at 08:00. Next 23 Nov 09:00.');
     expect(cardLine(task({ turn: 'waiting_on_others', delegate: 'atlas', nextRunAt: past, waitingOn: { who: 'supplier', kind: 'outside' } }), NOW)).toBe('Waiting on supplier; Atlas\'s run is due since 10:27.');

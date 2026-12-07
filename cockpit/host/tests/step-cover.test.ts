@@ -9,11 +9,12 @@ describe('what covers a step', () => {
   it.each([
     [{ turn: 'agent_working' }, 'working'],
     [{ turn: 'agent_working', group: 'stale' }, null],
-    [{ turn: 'agent_scheduled', group: 'mission' }, 'checks_back'],
+    [{ turn: 'waiting_on_others', group: 'mission' }, 'checks_back'],
     [{ turn: 'agent_scheduled', group: 'at_time' }, 'checks_back'],
     [{ turn: 'agent_scheduled', group: 'runner' }, 'runner'],
     [{ turn: 'agent_scheduled', group: 'blocked' }, 'runner'],
-    [{ turn: 'agent_scheduled', group: 'steps' }, 'steps'],
+    [{ turn: 'waiting_on_others', group: 'steps' }, 'steps'],
+    [{ turn: 'waiting_on_others', group: 'depends' }, 'runner'],
     [{ turn: 'waiting_on_others' }, 'waits'],
     [{ turn: 'parked' }, 'parked'],
     [{ turn: 'review' }, 'asked'],
@@ -55,12 +56,12 @@ describe('a stalled step', () => {
     expect(stallOf(step({ turn: 'needs_you', group: 'nobody', reason: 'stopped' }, { lastActivity: day }), NOW)?.why).toBe('idle')
   })
   it('is past its due date, unless an agent works on it', () => {
-    expect(stallOf(step({ turn: 'agent_scheduled', group: 'mission' }, { due: '2026-11-27' }), NOW)).toMatchObject({ why: 'due', due: '2026-11-27' })
+    expect(stallOf(step({ turn: 'waiting_on_others', group: 'mission' }, { due: '2026-11-27' }), NOW)).toMatchObject({ why: 'due', due: '2026-11-27' })
     expect(stallOf(step({ turn: 'agent_working' }, { due: '2026-11-27' }), NOW)).toBeNull()
-    expect(stallOf(step({ turn: 'agent_scheduled', group: 'mission' }, { due: '2026-11-28' }), NOW)).toBeNull()
+    expect(stallOf(step({ turn: 'waiting_on_others', group: 'mission' }, { due: '2026-11-28' }), NOW)).toBeNull()
   })
   it('never stalls while a wake-up, the runner or a parked wait will start it, or the owner has a row on it', () => {
-    for (const turn of [{ turn: 'agent_scheduled', group: 'mission' }, { turn: 'agent_scheduled', group: 'runner' }, { turn: 'parked' }, { turn: 'review' }, { turn: 'needs_you', group: 'asked' }] as TurnResult[]) {
+    for (const turn of [{ turn: 'waiting_on_others', group: 'mission' }, { turn: 'agent_scheduled', group: 'runner' }, { turn: 'parked' }, { turn: 'review' }, { turn: 'needs_you', group: 'asked' }] as TurnResult[]) {
       expect(stallOf(step(turn, { lastActivity: '2026-11-01T00:00:00Z' }), NOW)).toBeNull()
     }
   })
@@ -69,7 +70,7 @@ describe('a stalled step', () => {
 describe('the open steps of a main task', () => {
   it('lists the working ones first, and is covered when every step is', () => {
     const summary = stepsSummary([
-      step({ turn: 'agent_scheduled', group: 'mission' }, { id: 'a', name: 'A', delegate: 'atlas', nextRunAt: '2026-12-04T03:00:00Z' }),
+      step({ turn: 'waiting_on_others', group: 'mission' }, { id: 'a', name: 'A', delegate: 'atlas', nextRunAt: '2026-12-04T03:00:00Z' }),
       step({ turn: 'agent_working' }, { id: 'b', name: 'B', delegate: 'atlas' }),
       step({ turn: 'waiting_on_others' }, { id: 'c', name: 'C', waitingOn: { who: 'outside:Kim' } }),
     ], NOW)!
