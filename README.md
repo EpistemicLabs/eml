@@ -25,9 +25,26 @@ pnpm run cockpit
 This builds everything, starts the cockpit on `127.0.0.1` and opens it in your browser. A fresh brain
 is created under `~/.eml-cockpit/`.
 
+**Going back to an older version from source:** the app's "go back" undoes the move of the agents into
+their own environments by itself; a source checkout does not. Before you check out a version older than
+0.26:
+
+1. Stop the cockpit.
+2. On the current, built checkout, with the same `EML_COCKPIT_HOME` and `COCKPIT_PORT` the cockpit runs
+   with, run `pnpm -F eml-cockpit start migrate-runtimes --undo` (it refuses while the host answers).
+3. Then check out the older version.
+
+A version with an older brain schema also needs the brain backup from before the update.
+
 To run a release as an app that updates itself (login service, update banner), use the one-line
 installer from [INSTALL.md](INSTALL.md) instead. Details, updates and the development setup are in
 [`cockpit/README.md`](cockpit/README.md).
+
+## Words in the cockpit
+
+- **Mission** — what the cockpit calls a brain project: a goal with its KPI, its latest update, its
+  sub-missions and its tasks. The Missions page lists them, for one space or all. In the brain and the
+  MCP tools it is a `project` (scope `project.<id>`).
 
 ## What's in here
 

@@ -75,6 +75,23 @@ and a service restart. The service is pinned to the port + home you install it w
 absolute `node` path at install time, so re-run `service install` if you move the repo or reinstall
 node.
 
+Going back to a version older than 0.26 from source takes one step more. Since 0.26 each agent runs in
+an environment of its own; the app's "go back" undoes that move by itself before it switches
+(`app-update.ts` `beforeRollback`), a source checkout does not, and an older version would run its
+agents on folders that are gone. So:
+
+```bash
+# 1. stop the cockpit (and its login service, if it runs as one)
+# 2. on the current, built checkout, with the same home and port the cockpit runs with:
+EML_COCKPIT_HOME=~/.eml-cockpit COCKPIT_PORT=4317 pnpm -F eml-cockpit start migrate-runtimes --undo
+# 3. then check out the older version
+git checkout <older version> && pnpm install && pnpm run cockpit:build
+```
+
+`migrate-runtimes --undo` refuses while the host answers on that port, and puts the home back as the
+snapshot taken before the move had it. A version with an older brain schema also needs the brain
+backup from before the update.
+
 **Known limits:**
 
 - Remote access is Tailscale only (`eml-cockpit remote enable`, INSTALL.md): the host stays on
