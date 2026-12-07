@@ -81,6 +81,7 @@ vi.mock('node:child_process', async (original) => ({
 
 const login = (id: string): SessionLogin => ({ id, label: id, configDirs: { claude: `/logins/${id}/claude`, codex: `/logins/${id}/codex`, qwen: `/logins/${id}/qwen` } })
 const home = { login: login('home') }
+const WORK = { login: login('work') }
 
 describe('readCodexAccount', () => {
   it('reads the ChatGPT account and closes its process', async () => {
@@ -115,7 +116,7 @@ describe('CodexSignIn', () => {
     const { id } = await signIn.start(home)
     servers[0].say({ method: 'account/login/completed', params: { loginId: 'login-1', success: true, error: null } })
     await tick()
-    expect(signIn.read(id)?.state).toBe('done')
+    expect(signIn.read(id, home)?.state).toBe('done')
     expect(signedIn).toHaveBeenCalledTimes(1)
     expect(signedIn).toHaveBeenCalledWith('/logins/home/codex')
     expect(servers[0].closed).toBe(true)
@@ -127,17 +128,17 @@ describe('CodexSignIn', () => {
     const { id } = await signIn.start(home)
     servers[0].say({ method: 'account/login/completed', params: { loginId: 'other', success: true, error: null } })
     await tick()
-    expect(signIn.read(id)?.state).toBe('waiting')
+    expect(signIn.read(id, home)?.state).toBe('waiting')
     servers[0].say({ method: 'account/login/completed', params: { loginId: 'login-1', success: false, error: 'Device code expired' } })
     await tick()
-    expect(signIn.read(id)).toMatchObject({ state: 'failed', error: 'Device code expired' })
+    expect(signIn.read(id, home)).toMatchObject({ state: 'failed', error: 'Device code expired' })
   })
 
   it('cancel asks the server to cancel and stays cancelled', async () => {
     const { spawn, servers } = server({ 'account/login/start': DEVICE, 'account/login/cancel': { result: { status: 'canceled' } } })
     const signIn = new CodexSignIn({ signedIn: () => {}, spawn })
     const { id } = await signIn.start(home)
-    const cancelled = signIn.cancel(id)
+    const cancelled = signIn.cancel(id, home)
     servers[0].say({ method: 'account/login/completed', params: { loginId: 'login-1', success: false, error: 'Login was not completed' } })
     expect((await cancelled)?.state).toBe('cancelled')
     expect(servers[0].written.find((m) => m.method === 'account/login/cancel')?.params).toEqual({ loginId: 'login-1' })
@@ -150,7 +151,7 @@ describe('CodexSignIn', () => {
     const { id } = await signIn.start(home)
     servers[0].emit('exit', 1, null)
     await tick()
-    expect(signIn.read(id)?.state).toBe('failed')
+    expect(signIn.read(id, home)?.state).toBe('failed')
   })
 
   it('rejects a refused start and takes no code', async () => {
@@ -162,7 +163,7 @@ describe('CodexSignIn', () => {
     const { spawn } = server({ 'account/login/start': DEVICE })
     const signIn = new CodexSignIn({ signedIn: () => {}, spawn })
     const { id } = await signIn.start(home)
-    await expect(signIn.submitCode(id)).rejects.toThrow(/sign-in page/)
+    await expect(signIn.submitCode(id, '', home)).rejects.toThrow(/sign-in page/)
   })
 
   it('keeps one sign-in open per Codex home: another login\'s start leaves it waiting, a start in the same home replaces it', async () => {
@@ -172,14 +173,29 @@ describe('CodexSignIn', () => {
     const work = await signIn.start({ login: login('work') })
     const home2 = await signIn.start(home)
     expect(servers.map((s) => s.closed)).toEqual([false, false])
-    expect(signIn.read(work.id)?.state).toBe('waiting')
-    expect(signIn.read(home2.id)?.state).toBe('waiting')
+    expect(signIn.read(work.id, WORK)?.state).toBe('waiting')
+    expect(signIn.read(home2.id, home)?.state).toBe('waiting')
     const again = await signIn.start({ login: login('work') })
     expect(servers[0].closed).toBe(true)
-    expect(signIn.read(work.id)).toBeNull()
-    expect(signIn.read(home2.id)?.state).toBe('waiting')
-    expect(signIn.read(again.id)?.state).toBe('waiting')
+    expect(signIn.read(work.id, WORK)).toBeNull()
+    expect(signIn.read(home2.id, home)?.state).toBe('waiting')
+    expect(signIn.read(again.id, WORK)?.state).toBe('waiting')
     expect(lines.filter((line) => line.includes(work.id.slice(0, 8))).map(outcome)).toEqual(['started', 'replaced'])
+  })
+
+  it('knows an attempt only for its own target: another login can neither read, cancel nor finish it', async () => {
+    const { spawn, servers } = server({ 'account/login/start': DEVICE })
+    const signIn = new CodexSignIn({ signedIn: () => {}, spawn, log: () => {} })
+    await signIn.start(home)
+    const work = await signIn.start(WORK)
+    expect(signIn.read(work.id, home)).toBeNull()
+    expect(await signIn.cancel(work.id, home)).toBeNull()
+    await expect(signIn.submitCode(work.id, '', home)).rejects.toThrow(/no longer open/)
+    expect(servers[1].methods()).not.toContain('account/login/cancel')
+    expect(servers[1].closed).toBe(false)
+    expect(signIn.read(work.id, WORK)?.state).toBe('waiting')
+    // An agent without a Codex folder knows none.
+    expect(signIn.read(work.id, { login: login('work'), runtime: { id: 'nova', configDirs: { claude: '/agents/nova' }, tempDir: '/tmp/nova', chrome: false, problem: () => null, setProblem: () => {} } })).toBeNull()
   })
 
   it('ends a sign-in left open too long, and says why', async () => {
@@ -187,8 +203,8 @@ describe('CodexSignIn', () => {
     const lines: string[] = []
     const signIn = new CodexSignIn({ signedIn: () => {}, spawn, attemptTtlMs: 20, log: (line) => { lines.push(line) } })
     const { id } = await signIn.start(home)
-    await until(() => signIn.read(id)?.state === 'cancelled')
-    expect(signIn.read(id)).toMatchObject({ state: 'cancelled', error: 'This sign-in was open for more than 15 minutes.' })
+    await until(() => signIn.read(id, home)?.state === 'cancelled')
+    expect(signIn.read(id, home)).toMatchObject({ state: 'cancelled', error: 'This sign-in was open for more than 15 minutes.' })
     await until(() => servers[0].closed)
     expect(servers[0].closed).toBe(true)
     expect(lines.map(outcome)).toEqual(['started', 'expired'])
@@ -203,7 +219,7 @@ describe('CodexSignIn', () => {
     const failed = await signIn.start({ login: login('private') })
     servers[1].say({ method: 'account/login/completed', params: { loginId: 'login-1', success: false, error: 'Refused for someone@example.com' } })
     const cancelled = await signIn.start(home)
-    await signIn.cancel(cancelled.id)
+    await signIn.cancel(cancelled.id, home)
     await tick()
     const of = (id: string) => lines.filter((line) => line.includes(id.slice(0, 8)))
     expect(of(done.id).map(outcome)).toEqual(['started', 'done'])

@@ -156,17 +156,18 @@ export class ClaudeSignIn implements AgentSignIn {
     return { ...attempt }
   }
 
-  read(id: string): SignInAttempt | null {
-    const running = this.openAttempt(id)
+  read(id: string, target: LoginTarget): SignInAttempt | null {
+    const running = this.openAttempt(id, target)
     if (running) return { ...running.attempt }
-    const over = [...this.finished.values()].find((attempt) => attempt.id === id)
-    return over ? { ...over } : null
+    const configDir = this.folderOf(target)
+    const over = configDir === null ? undefined : this.finished.get(configDir)
+    return over?.id === id ? { ...over } : null
   }
 
-  async submitCode(id: string, raw: string): Promise<SignInAttempt> {
-    const running = this.openAttempt(id)
+  async submitCode(id: string, raw: string, target: LoginTarget): Promise<SignInAttempt> {
+    const running = this.openAttempt(id, target)
     if (!running) {
-      const over = this.read(id)
+      const over = this.read(id, target)
       if (over) return over
       throw new Error('This sign-in is no longer open. Start it again.')
     }
@@ -179,17 +180,29 @@ export class ClaudeSignIn implements AgentSignIn {
     const timer = setTimeout(() => running.process.kill(), this.deps.codeTimeoutMs ?? CODE_TIMEOUT_MS)
     await running.exited
     clearTimeout(timer)
-    return this.read(id) ?? { ...running.attempt }
+    return this.read(id, target) ?? { ...running.attempt }
   }
 
-  async cancel(id: string): Promise<SignInAttempt | null> {
-    const running = this.openAttempt(id)
-    if (!running) return this.read(id)
+  async cancel(id: string, target: LoginTarget): Promise<SignInAttempt | null> {
+    const running = this.openAttempt(id, target)
+    if (!running) return this.read(id, target)
     return this.stop(running, 'cancelled')
   }
 
-  private openAttempt(id: string): Running | null {
-    return [...this.open.values()].find((running) => running.attempt.id === id) ?? null
+  /** The target's config folder; null when it has none (it then has no attempt either). */
+  private folderOf(target: LoginTarget): string | null {
+    try {
+      return this.deps.configDirFor(target)
+    } catch {
+      return null
+    }
+  }
+
+  /** The attempt open in the target's folder, when it is this one. */
+  private openAttempt(id: string, target: LoginTarget): Running | null {
+    const configDir = this.folderOf(target)
+    const running = configDir === null ? undefined : this.open.get(configDir)
+    return running?.attempt.id === id ? running : null
   }
 
   /** Ends an open attempt: the user cancelled it, it was open too long, or a new start in its folder replaced it. */

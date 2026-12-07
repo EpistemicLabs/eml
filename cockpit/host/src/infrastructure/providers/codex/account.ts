@@ -174,29 +174,33 @@ export class CodexSignIn implements AgentSignIn {
     return { ...attempt }
   }
 
-  read(id: string): SignInAttempt | null {
-    const running = this.openAttempt(id)
+  read(id: string, target: LoginTarget): SignInAttempt | null {
+    const running = this.openAttempt(id, target)
     if (running) return { ...running.attempt }
-    const over = [...this.finished.values()].find((attempt) => attempt.id === id)
-    return over ? { ...over } : null
+    const codexHome = folderFor(target, 'codex')
+    const over = codexHome ? this.finished.get(codexHome) : undefined
+    return over?.id === id ? { ...over } : null
   }
 
   /** The device-code flow takes no code here: the user enters it on OpenAI's page. */
-  async submitCode(id: string): Promise<SignInAttempt> {
-    const attempt = this.read(id)
+  async submitCode(id: string, _code: string, target: LoginTarget): Promise<SignInAttempt> {
+    const attempt = this.read(id, target)
     if (!attempt) throw new Error('This sign-in is no longer open. Start it again.')
     if (attempt.state === 'waiting') throw new Error('Enter the code on the sign-in page; Codex signs in by itself once you have.')
     return attempt
   }
 
-  async cancel(id: string): Promise<SignInAttempt | null> {
-    const running = this.openAttempt(id)
-    if (!running) return this.read(id)
+  async cancel(id: string, target: LoginTarget): Promise<SignInAttempt | null> {
+    const running = this.openAttempt(id, target)
+    if (!running) return this.read(id, target)
     return this.stop(running, 'cancelled')
   }
 
-  private openAttempt(id: string): Running | null {
-    return [...this.open.values()].find((running) => running.attempt.id === id) ?? null
+  /** The attempt open in the target's Codex home, when it is this one. */
+  private openAttempt(id: string, target: LoginTarget): Running | null {
+    const codexHome = folderFor(target, 'codex')
+    const running = codexHome ? this.open.get(codexHome) : undefined
+    return running?.attempt.id === id ? running : null
   }
 
   /** Ends an open attempt: the user cancelled it, it was open too long, or a new start in its home replaced it. */

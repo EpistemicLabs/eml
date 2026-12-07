@@ -317,11 +317,14 @@ export interface AgentSignIn {
    * open. Rejects with a message for the UI when the CLI cannot start it.
    */
   start(target: LoginTarget): Promise<SignInAttempt>
-  /** The attempt as it stands; null when the host does not know the id (any more). */
-  read(id: string): SignInAttempt | null
+  /**
+   * The attempt as it stands; null when the host does not know the id (any more) for this target: an attempt is
+   * known only to the target it was started for. So are submitCode and cancel.
+   */
+  read(id: string, target: LoginTarget): SignInAttempt | null
   /** Hands the code the user pasted to the CLI and resolves once the CLI has taken or refused it. */
-  submitCode(id: string, code: string): Promise<SignInAttempt>
-  cancel(id: string): Promise<SignInAttempt | null>
+  submitCode(id: string, code: string, target: LoginTarget): Promise<SignInAttempt>
+  cancel(id: string, target: LoginTarget): Promise<SignInAttempt | null>
 }
 
 /** Whether a provider has a feature; one without it says why, for the UI and for a refusal. */

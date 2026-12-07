@@ -41,6 +41,10 @@ describe('the logins API', () => {
   const settingsWritten: Array<[string, string | undefined]> = []
   const signInTargets: LoginTarget[] = []
   const started: Array<Record<string, unknown>> = []
+  const attemptOwners = new Map<string, string>([['attempt-1', 'home'], ['attempt-b', 'work']])
+  const ownerOf = (target: LoginTarget) => target.runtime?.id ?? target.login.id
+  /** What reached an attempt: a code or a cancel, and for whose target. */
+  const touched: string[] = []
   /** Whether the agent of the next new space runs in a runtime of its own. */
   let ownRuntimeNext = false
   let spaces: InstanceType<typeof import('../src/brain-space.js')['BrainSpaces']>
@@ -59,10 +63,16 @@ describe('the logins API', () => {
       read: (login?: SessionLogin) => ({ login: login?.id ?? 'none' }),
       write: (_patch: unknown, login?: SessionLogin) => { settingsWritten.push([id, login?.id]); return null },
     },
+    // Each attempt is known only to the target it was started for (by its agent, else its login).
     signIn: {
       start: async (target: LoginTarget) => { signInTargets.push(target); return { id: 'attempt-1', state: 'waiting' } },
-      read: (attemptId: string) => (attemptId === 'attempt-1' ? { id: 'attempt-1', state: 'waiting' } : null),
-      submitCode: async (attemptId: string) => ({ id: attemptId, state: 'checking' }),
+      read: (attemptId: string, target: LoginTarget) => (attemptOwners.get(attemptId) === ownerOf(target) ? { id: attemptId, state: 'waiting' } : null),
+      submitCode: async (attemptId: string, _code: string, target: LoginTarget) => { touched.push(`code ${attemptId} for ${ownerOf(target)}`); return { id: attemptId, state: 'checking' } },
+      cancel: async (attemptId: string, target: LoginTarget) => {
+        if (attemptOwners.get(attemptId) !== ownerOf(target)) return null
+        touched.push(`cancel ${attemptId} for ${ownerOf(target)}`)
+        return { id: attemptId, state: 'cancelled' }
+      },
     },
     prepareFolderSet: () => {},
   })
@@ -188,7 +198,7 @@ describe('the logins API', () => {
     expect((await call('GET', '/api/providers?login=gone')).body?.error.code).toBe('NO_SUCH_LOGIN')
   })
 
-  it('writes settings and starts a sign-in into the login ?login= names; a started sign-in goes by its attempt', async () => {
+  it('writes settings and starts a sign-in into the login ?login= names; a step of a started sign-in goes to the target it names', async () => {
     await call('PATCH', '/api/providers/codex/settings?login=work', { model: 'x' })
     await call('PATCH', '/api/providers/codex/settings', { model: 'x' })
     expect(settingsWritten).toEqual([['codex', 'work'], ['codex', 'home']])
@@ -197,7 +207,21 @@ describe('the logins API', () => {
     await call('POST', '/api/providers/codex/sign-in', undefined, 'shop')
     expect(signInTargets[1].login.id).toBe('work')
     expect((await call('POST', '/api/providers/codex/sign-in?login=gone')).status).toBe(400)
-    expect((await call('GET', '/api/providers/codex/sign-in/attempt-1?login=gone')).status).toBe(200)
+    // A step of a sign-in goes to the target it names: one for a login that is gone is no longer open.
+    expect((await call('GET', '/api/providers/codex/sign-in/attempt-b?login=work')).status).toBe(200)
+    expect((await call('GET', '/api/providers/codex/sign-in/attempt-b?login=gone')).status).toBe(404)
+  })
+
+  it('answers a step of another target\'s sign-in as not found, and leaves that sign-in as it is', async () => {
+    touched.length = 0
+    const notFound = { error: { code: 'NOT_FOUND', message: 'This sign-in is no longer open.' } }
+    // attempt-b is the work login's; these go to the home login of the request's space.
+    expect(await call('GET', '/api/providers/codex/sign-in/attempt-b')).toEqual({ status: 404, body: notFound })
+    expect(await call('DELETE', '/api/providers/codex/sign-in/attempt-b')).toEqual({ status: 404, body: notFound })
+    expect(await call('POST', '/api/providers/codex/sign-in/attempt-b/code', { code: 'fake-code' })).toEqual({ status: 404, body: notFound })
+    expect((await call('GET', '/api/providers/codex/sign-in/attempt-1?login=work')).status).toBe(404)
+    expect(touched).toEqual([])
+    expect((await call('GET', '/api/providers/codex/sign-in/attempt-b?login=work')).body).toEqual({ id: 'attempt-b', state: 'waiting' })
   })
 
   it('answers a code for a sign-in the host does not know (any more) as not found', async () => {
