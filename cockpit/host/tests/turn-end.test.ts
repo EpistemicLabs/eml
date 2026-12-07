@@ -544,7 +544,7 @@ describe('the texts', () => {
       expect(beforeFallback).not.toMatch(/handoff/i)
     }
     for (const text of texts.filter((t) => t !== reminder(['reply']))) expect(text).toContain('end_turn')
-    expect(END_TURN_DESCRIPTION.split('\n')[0]).toBe('Call end_turn once when you stop and the stop changes who has to act or where the task stands. On a task handed to you, every stop needs a call unless the task already says who moves next. Make no call for plain conversation on a task that is the user\'s own.')
+    expect(END_TURN_DESCRIPTION.split('\n')[0]).toBe('Call end_turn once when you stop and the stop changes who has to act or where the task stands. On an autonomous task, every stop needs a call unless the task already says who moves next. Make no call for plain conversation on a task you work on with the user (mode with_you).')
     expect(END_TURN_DESCRIPTION).toContain('Call it first, then write your reply once as visible text, as the last thing in the turn: the user reads only that, never the call or your thinking.')
     expect(END_TURN_DESCRIPTION).toContain("check: when you look again. when: the time you look again, as YYYY-MM-DDTHH:MM in the user's time zone. why: what you will check then; you read it when the cockpit wakes you.")
     expect(END_TURN_DESCRIPTION).toContain('It replaces the task\'s wake-up. Leave check out to keep the wake-up the task has; "none" removes it. An ask never removes it: the user\'s move and your check-back stand side by side.')

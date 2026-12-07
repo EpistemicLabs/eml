@@ -450,9 +450,9 @@ const FIELD = {
 const whenField = (zone?: string | null) => (zone ? `${FIELD.when}: ${zone}` : FIELD.when)
 
 const STOP = 'when you stop and the stop changes who has to act or where the task stands'
-/** Watched or not, a task handed to the agent needs the call at every stop; the user's own task only when the stop changes something. */
-const HANDED_OVER = 'On a task handed to you, every stop needs a call unless the task already says who moves next'
-const PLAIN = 'for plain conversation on a task that is the user\'s own'
+/** Watched or not, an autonomous task needs the call at every stop; a task with its owner only when the stop changes something. */
+const HANDED_OVER = 'On an autonomous task, every stop needs a call unless the task already says who moves next'
+const PLAIN = 'for plain conversation on a task you work on with the user (mode with_you)'
 /** An ask for someone else needs something that brings the task back up. */
 const OTHERS_NEED_CHECK = 'An ask for anyone but the user needs a check, or a next run from the task\'s schedule'
 /** What a check does to the task's wake-up, and what leaving it out does. */
