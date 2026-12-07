@@ -58,10 +58,8 @@ export interface RestoredMessage {
   images: number
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-
-/** The agent CLI names the turn a resume drops by a UUID only. */
-export const isUuid = (id: string): boolean => UUID.test(id)
+/** A restore of the files with nothing to go back to. */
+export const NO_FILE_RESTORE: FileRestore = { state: 'unavailable', files: [], insertions: 0, deletions: 0 }
 
 /** The messages the user wrote, newest first, each once: what a rewind can go back to before. */
 export function rewindTargets(events: readonly RuntimeEvent[]): SentMessage[] {
@@ -94,14 +92,6 @@ export const isAnswer = (event: RuntimeEvent): boolean => ANSWERS.has(event.kind
 export function answeredSince(events: readonly RuntimeEvent[], messageId: string): boolean {
   const index = events.findIndex((event) => event.kind === 'user_message' && event.id === messageId)
   return index >= 0 && events.slice(index + 1).some(isAnswer)
-}
-
-const REFUSAL_PREFIX = 'Resume rejected by --resume-drops-turn:'
-
-/** The agent CLI refused a truncating resume (the error of its result): why, in its words; null for any other error. */
-export function refusalOf(resultText: string | undefined): string | null {
-  if (!resultText?.startsWith(REFUSAL_PREFIX)) return null
-  return resultText.slice(REFUSAL_PREFIX.length).trim()
 }
 
 const files = (count: number): string => `${count} ${count === 1 ? 'file' : 'files'}`

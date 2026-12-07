@@ -47,7 +47,6 @@ function setup(over: {
   const fake: Fake = {
     steps: [], pending: null, restarts: [], notices: [], notes: [], replays: [],
     deps: {
-      sessionId: 's1',
       supported: over.supported ?? true,
       events: () => events,
       sentAt: (id) => (id === U2 ? Date.parse('2026-12-07T08:21:00Z') : null),
@@ -191,10 +190,10 @@ describe('taking back the message of a turn that has produced nothing yet', () =
     expect(answer).toMatchObject({ ok: true, restored: { text: 'check December too' } })
   })
 
-  it('names no turn for an older message whose id is no UUID', async () => {
+  it('names the turn it drops whatever the id looks like: the runtime knows which ids its agent CLI takes', async () => {
     const fake = setup({ events: [mine('sent-1', 'older')], running: true })
     await rewindSession(fake.deps, { messageId: 'sent-1', conversation: true, code: false, onlyUnanswered: true })
-    expect(fake.restarts).toEqual([{ at: 'a1' }])
+    expect(fake.restarts).toEqual([{ at: 'a1', dropsTurn: 'sent-1' }])
   })
 
   it('is a plain stop when the agent answered meanwhile', async () => {

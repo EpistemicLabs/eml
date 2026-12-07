@@ -1656,7 +1656,6 @@ export class ChatBridge {
       return entry.runtime
     }
     return {
-      sessionId,
       supported: !!(provider && space && runtimes?.rewindPoint),
       events: () => this.ctx.events.after(sessionId, 0).map(({ event }) => event),
       sentAt: (messageId) => entry.sentAt?.get(messageId) ?? null,

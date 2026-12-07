@@ -1,5 +1,5 @@
 import {
-  answeredSince, isUuid, refusalMessage, restoredOf, restoreNote, retryable, rewindTargets, rewoundNotice,
+  answeredSince, NO_FILE_RESTORE, refusalMessage, restoredOf, restoreNote, retryable, rewindTargets, rewoundNotice,
   type FileRestore, type PendingRewind, type RestoredMessage, type RewindPoint, type RewindRefusal,
 } from '../domain/rewind.js'
 import type { RuntimeEvent } from '../domain/session-runtime.js'
@@ -18,7 +18,6 @@ import type { RuntimeEvent } from '../domain/session-runtime.js'
 export const POINTS_PAGE = 30
 
 export interface RewindDeps {
-  sessionId: string
   /** The session's runtime can rewind (its factory's rewindPoint). */
   supported: boolean
   /** The session's log, as its views have it. */
@@ -79,7 +78,6 @@ export type RewindAnswer =
   /** `codeRestored`: the files went back, though the rest did not. */
   | { ok: false; reason: RewindRefusal; retryable: boolean; message: string; codeRestored?: FileRestore }
 
-const UNAVAILABLE: FileRestore = { state: 'unavailable', files: [], insertions: 0, deletions: 0 }
 const NOTHING: RestoredMessage = { text: '', files: [], images: 0 }
 
 function refuse(reason: RewindRefusal, codeRestored?: FileRestore): RewindAnswer {
@@ -96,7 +94,7 @@ export async function listRewindPoints(deps: RewindDeps, before: string | null):
   const points: RewindPointRow[] = []
   for (const message of targets.slice(from, from + POINTS_PAGE)) {
     const at = deps.sentAt(message.id)
-    const code = await deps.previewFiles(message.id).catch(() => UNAVAILABLE)
+    const code = await deps.previewFiles(message.id).catch(() => NO_FILE_RESTORE)
     points.push({ id: message.id, text: message.text, time: at === null ? null : new Date(at).toISOString(), code })
   }
   return { points, more: targets.length > from + POINTS_PAGE }
@@ -136,8 +134,8 @@ export async function rewindSession(deps: RewindDeps, request: RewindRequest): P
       deps.notice(rewoundNotice(time, false, files))
       return { ok: true, restored: NOTHING, ...(code ? { code } : {}) }
     }
-    // Only the take-back names the turn it drops: the CLI then checks that nothing else goes with it.
-    const point: RewindPoint = found.at !== null && request.onlyUnanswered && isUuid(messageId) ? { at: found.at, dropsTurn: messageId } : found
+    // Only the take-back names the turn it drops: the agent CLI then checks that nothing else goes with it.
+    const point: RewindPoint = found.at !== null && request.onlyUnanswered ? { at: found.at, dropsTurn: messageId } : found
     deps.setPending({ messageId, point })
     const started = await deps.restart(point)
     if (started !== 'started') {

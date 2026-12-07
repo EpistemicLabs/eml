@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { RuntimeEvent } from '../src/domain/session-runtime.js'
-import { answeredSince, cutBefore, isUuid, refusalMessage, refusalOf, restoredOf, restoreNote, retryable, rewindTargets, rewoundNotice } from '../src/domain/rewind.js'
+import { answeredSince, cutBefore, refusalMessage, restoredOf, restoreNote, retryable, rewindTargets, rewoundNotice } from '../src/domain/rewind.js'
 
 // What a rewind of a chat goes by (domain/rewind.ts): which messages it can go back to, the conversation without
 // them, whether the agent answered one already, and how the agent CLI refuses a truncating resume.
@@ -64,18 +64,6 @@ describe('answeredSince', () => {
   })
 })
 
-describe('refusalOf', () => {
-  it('reads the agent CLI\'s refusal of a truncating resume by its prefix', () => {
-    expect(refusalOf('Resume rejected by --resume-drops-turn: entry 7 is a queued user message')).toBe('entry 7 is a queued user message')
-  })
-
-  it('takes nothing that only mentions it', () => {
-    expect(refusalOf('Claude Code returned an error result: Resume rejected by --resume-drops-turn: x')).toBeNull()
-    expect(refusalOf(undefined)).toBeNull()
-    expect(refusalOf('Overloaded')).toBeNull()
-  })
-})
-
 describe('restoreNote', () => {
   it('tells the agent that files went back, and to read them again', () => {
     expect(restoreNote(1)).toBe('The user restored 1 file to how it was before an earlier message. Re-read files before relying on them.')
@@ -98,12 +86,6 @@ describe('restoredOf', () => {
   })
 })
 
-describe('isUuid', () => {
-  it('takes a UUID only', () => {
-    expect(isUuid('0f8fad5b-d9cb-469f-a165-70867728950e')).toBe(true)
-    expect(isUuid('sent-1765000000000-ab12cd34')).toBe(false)
-  })
-})
 
 describe('rewoundNotice', () => {
   it('says where the chat went back to, and how many files came with it', () => {

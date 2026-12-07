@@ -7,7 +7,7 @@ import type {
   ImageInput, CommandInfo, ModeOption, PermissionAnswer, Question, RuntimeEvent, SessionRuntime, SessionRuntimeFactory, SessionRuntimeStart, RuntimeFeature, ToolKind, ToolServer, ToolServerSignIn,
 } from '../../../domain/session-runtime.js'
 import { folderFor } from '../../../domain/folder-set.js'
-import { isUuid, refusalOf, type FileRestore } from '../../../domain/rewind.js'
+import { NO_FILE_RESTORE, type FileRestore } from '../../../domain/rewind.js'
 import { permissionModeOf } from './login.js'
 import { CLAUDE_BIN } from './runtime.js'
 import { readRewindPoint } from './rewind-point.js'
@@ -104,10 +104,24 @@ function asyncMessages(query: Query): AsyncMessages {
 // What the CLI answers a restore of the files that has nothing to go back to: rewinding was off, or no checkpoint.
 const NO_CHECKPOINT = /^(No file checkpoint found|File rewinding is not enabled)/
 
+// How the CLI's result starts when it refuses a truncating resume (resumeDropsTurn).
+const REFUSAL_PREFIX = 'Resume rejected by --resume-drops-turn:'
+
+/** The CLI refused a truncating resume (the first error of its result): why, in its words; null for any other error. */
+export function refusalOf(resultText: string | undefined): string | null {
+  if (!resultText?.startsWith(REFUSAL_PREFIX)) return null
+  return resultText.slice(REFUSAL_PREFIX.length).trim()
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/** The CLI names the turn a resume drops by a UUID only. */
+export const isUuid = (id: string): boolean => UUID.test(id)
+
 /** rewindFiles' answer as the port has it. A real restore names no files; its preview does. */
 export function fileRestoreOf(result: RewindFilesResult): FileRestore {
   if (!result.canRewind) {
-    if (NO_CHECKPOINT.test(result.error ?? '')) return { state: 'unavailable', files: [], insertions: 0, deletions: 0 }
+    if (NO_CHECKPOINT.test(result.error ?? '')) return NO_FILE_RESTORE
     throw new Error(result.error || 'The files could not be restored.')
   }
   const files = result.filesChanged ?? []

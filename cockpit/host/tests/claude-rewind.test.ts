@@ -53,10 +53,12 @@ vi.mock('@anthropic-ai/claude-agent-sdk', () => ({
 }))
 
 let createClaudeSdkRuntimes: typeof import('../src/infrastructure/providers/claude/sdk-runtime.js')['createClaudeSdkRuntimes']
+let refusalOf: typeof import('../src/infrastructure/providers/claude/sdk-runtime.js')['refusalOf']
+let isUuid: typeof import('../src/infrastructure/providers/claude/sdk-runtime.js')['isUuid']
 let transcriptPathFor: typeof import('../src/infrastructure/providers/claude/session-summary.js')['transcriptPathFor']
 
 beforeAll(async () => {
-  ;({ createClaudeSdkRuntimes } = await import('../src/infrastructure/providers/claude/sdk-runtime.js'))
+  ;({ createClaudeSdkRuntimes, refusalOf, isUuid } = await import('../src/infrastructure/providers/claude/sdk-runtime.js'))
   ;({ transcriptPathFor } = await import('../src/infrastructure/providers/claude/session-summary.js'))
 })
 
@@ -133,6 +135,18 @@ describe('a start, as the CLI gets it', () => {
 })
 
 describe('the CLI refusing a truncating resume', () => {
+  it('is read by its prefix, and nothing that only mentions it', () => {
+    expect(refusalOf('Resume rejected by --resume-drops-turn: entry 7 is a queued user message')).toBe('entry 7 is a queued user message')
+    expect(refusalOf('Claude Code returned an error result: Resume rejected by --resume-drops-turn: x')).toBeNull()
+    expect(refusalOf(undefined)).toBeNull()
+    expect(refusalOf('Overloaded')).toBeNull()
+  })
+
+  it('names the turn it drops by a UUID only', () => {
+    expect(isUuid(UUID)).toBe(true)
+    expect(isUuid('sent-1765000000000-ab12cd34')).toBe(false)
+  })
+
   it('is a refusal for the bridge, not an error of the chat, and the process ends as expected', async () => {
     const reason = 'Resume rejected by --resume-drops-turn: entry 7 is a queued user message'
     sdk.messages = [{
