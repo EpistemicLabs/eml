@@ -1,4 +1,4 @@
-// The buttons of an open task, in its activity box: at most one filled (on a phone a question's is Answer in chat), beside it You decide, Got it and Park, and
+// The buttons of an open task, in its activity box: at most one filled (on a phone a question's is Answer in chat), beside it Let <agent> decide, Got it and Park, and
 // one line that says what the main one does (the activity box shows that line as its Next step instead: showEffect). What a task offers comes from panelBar (lib/task-board.ts).
 import { useRef, useState } from 'react';
 
@@ -39,8 +39,8 @@ export function ActionBar({ bar, now, busy, onAct, onAnswer, showEffect = true }
         <div className="flex flex-wrap gap-2">
           {answer && <button type="button" className={cn(PRIMARY, 'w-full justify-center')} onClick={answer}>Answer in chat</button>}
           {bar.main && <button type="button" className={PRIMARY} disabled={busy} onClick={() => void act({ kind: bar.main! })}>{bar.label}</button>}
-          {bar.decide && <button type="button" className={BUTTON} disabled={busy} onClick={() => void act({ kind: 'decide' })}>You decide</button>}
-          {bar.gotIt && <button type="button" className={BUTTON} disabled={busy} onClick={() => void act({ kind: 'got_it' })}>Got it</button>}
+          {bar.decide && <button type="button" className={BUTTON} disabled={busy} onClick={() => void act({ kind: 'decide' })}>{bar.decideLabel}</button>}
+          {bar.gotIt && <button type="button" className={BUTTON} disabled={busy} title="Takes task out of Inbox" aria-description="Takes task out of Inbox" onClick={() => void act({ kind: 'got_it' })}>Got it</button>}
           {bar.later && (
             <Menu label="Park" align="start" buttonRef={laterButton} className={cn(BUTTON, 'inline-flex size-auto')} items={[
               { label: snoozeLabel('tomorrow', times.tomorrow), disabled: busy, onSelect: () => later(times.tomorrow) },

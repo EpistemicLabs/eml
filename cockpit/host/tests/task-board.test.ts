@@ -203,6 +203,9 @@ describe('the task board', () => {
     expect(tasks.find((x) => x.id === 'm')).toMatchObject({ goal: 'Orders sync both ways', schedule: { at: '2026-11-20T09:00:00.000Z', why: 'Check the reply', by_session: 's1' }, group: 'mission', nextRunAt: '2026-11-20T09:00:00.000Z' })
     // the next run is the earliest of its times
     expect(tasks.find((x) => x.id === 'both')).toMatchObject({ group: 'routine', nextRunAt: '2026-11-19T12:00:00.000Z' })
+    // with a wake-up beside them, the repeating times' own next run goes along for the Schedule block's routine line
+    expect(tasks.find((x) => x.id === 'both')?.nextTimeAt).toBe('2026-11-23T09:00:00.000Z')
+    expect(tasks.find((x) => x.id === 'm')).not.toHaveProperty('nextTimeAt')
   })
 
   it('shows a time that is due and not fired yet, and a run that waits to start, as the next run, by what this cockpit\'s record says', async () => {

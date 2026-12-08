@@ -1,11 +1,13 @@
-// The content of a task row in every task tree (the tasks card, a task's Related block): its state dot,
+// The content of a task row in every task tree (the tasks card, a task's Related block): its state icon,
 // its title and an optional caption at the end. One place, so a change to how a task row reads applies
 // everywhere a tree shows tasks.
 import type { ReactNode } from 'react';
 
 import { cn } from '@/lib/utils';
-import { Dot, type TreeLine } from '@/shared/view/ui';
+import type { TreeLine } from '@/shared/view/ui';
 import type { NodeState } from '@/components/tasks-card/taskTree';
+
+import { StateIcon } from './StateIcon';
 
 /** How a task hangs from the row above it: a sub-task by a solid line, a spun-off task by a dashed one. */
 export function lineOf(rel: 'sub' | 'spun' | null | undefined): TreeLine | undefined {
@@ -19,7 +21,7 @@ export function relWord(rel: 'sub' | 'spun' | null | undefined): string {
 
 export function TaskNodeContent({ state, title, muted = false, aside, icon }: {
   state: NodeState;
-  /** Drawn instead of the state dot (the task column's state icon). */
+  /** Drawn instead of the state's own icon. */
   icon?: ReactNode;
   title: ReactNode;
   /** The title in the muted colour (done); the row's name says why. */
@@ -31,7 +33,8 @@ export function TaskNodeContent({ state, title, muted = false, aside, icon }: {
   const end = aside && <span className="flex-shrink-0 truncate text-caption font-normal text-muted-foreground">{aside}</span>;
   return (
     <span className="flex min-w-0 flex-1 items-center gap-2">
-      <span className="flex shrink-0">{icon ?? <Dot hue={state.hue} hollow={state.hollow} />}</span>
+      {/* The row's name says the state in words (its aria-label and tooltip). */}
+      <span className="flex shrink-0">{icon ?? <StateIcon kind={state.icon} />}</span>
       {name}
       {end}
     </span>

@@ -3,6 +3,7 @@
 // way, one line per task. Done slides in as a panel from the right (decision 7a67113b). The window's left column, once a task is open, is the same list made compact.
 import { type ReactNode, useEffect, useMemo } from 'react';
 
+import { StateIcon } from '@/components/task-tree/StateIcon';
 import { switchTasksKeepingOpen } from '@/components/top-bar/taskPages';
 import { projectNameOf } from '@/lib/open-task';
 import { agentsOf, type Board, type BoardCol, type BoardColumn, BOARD_COLUMNS, boardColumns, boardTime, type BoardTask, cardStatus, COLUMN_META, doneOf, parkedUntil, cardWaiting, readableTimes, resolveFilter, routineRows, stuckHelp, stuckNote, type TaskFilter, type TasksTab, taskName, workerOf } from '@/lib/task-board';
@@ -13,7 +14,7 @@ import { setDonePanel, setFold, useTaskBoardPage } from '@/stores/useTaskBoardPa
 import { useTaskFilter } from '@/stores/useTaskFilterStore';
 import { setTaskOrigin, useTaskOrigin } from '@/stores/useTaskViewStore';
 
-import { BacklogFold, Bang, BoardTimeLabel, ColumnHead, Mission, SectionBand, WorkerChip } from './parts';
+import { BacklogFold, Bang, BoardTimeLabel, boardIconOf, ColumnHead, Mission, SectionBand, WorkerChip } from './parts';
 import { TasksTabs } from './TasksPageHeader';
 
 /** Open's Backlog fold: folded at first, its state kept while the page lives (as the Inbox's folds). */
@@ -73,7 +74,7 @@ export function NowBoard({ board, now, tab, onOpen, onStart, movedId, compact = 
 }
 
 /**
- * The green edge of a card or row that waits on the viewer: in Team only, where it picks the viewer's own out of
+ * The green edge of a card that waits on the viewer: in Team only, where it picks the viewer's own out of
  * everyone's; Mine is all the viewer's anyway (decision 7a67113b).
  */
 const YouEdge = () => <span aria-hidden data-you-edge className="absolute inset-y-0 left-0 w-0.75 bg-status-you" />;
@@ -133,16 +134,19 @@ function TaskList({ cols, shared, backlogOpen, onToggleBacklog }: { cols: BoardC
   );
 }
 
+/** A list row (decision 6112ec0e): the state icon before the name, no green edge; the red "!" became the red icon. */
 function Row({ task, column, shared }: { task: BoardTask; column: BoardColumn; shared: Shared }) {
   const { wait, status, note, noteHelp, worker, mission, time } = cardFacts(task, column, shared);
   return (
     <button type="button" data-task={task.id} onClick={() => shared.onOpen(task)}
       className={cn('relative grid h-9 w-full grid-cols-(--grid-tasks-row) items-center gap-4 border-b border-border px-5 text-left hover:bg-muted/60', FOCUS)}>
-      {wait?.you && shared.tab === 'team' && <YouEdge />}
-      <span className={cn('truncate text-body font-medium', column === 'done' && 'text-muted-foreground')}>{taskName(task)}</span>
+      <span className="flex min-w-0 items-center gap-2">
+        <StateIcon kind={boardIconOf(task, shared.board.viewer)} label />
+        <span className={cn('truncate text-body font-medium', column === 'done' && 'text-muted-foreground')}>{taskName(task)}</span>
+      </span>
       <span className="flex min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap text-ui text-muted-foreground">
         {wait && <><span className={cn('shrink-0 font-medium', wait.you ? 'text-you-ink' : 'text-muted-foreground')}>{wait.text}</span>{(note || status) && <span aria-hidden>·</span>}</>}
-        {note && <><Bang /><span title={noteHelp ?? undefined} className="shrink-0">{note}</span>{status && <span aria-hidden>·</span>}</>}
+        {note && <><span title={noteHelp ?? undefined} className="shrink-0">{note}</span>{status && <span aria-hidden>·</span>}</>}
         {status && <span className="min-w-0 truncate">{status}</span>}
       </span>
       <Mission name={mission} />

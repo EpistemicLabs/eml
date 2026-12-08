@@ -115,14 +115,12 @@ describe('the tasks card', () => {
     expect(row(/^Write the report, Working/)).toBeTruthy();
   });
 
-  it('says a session waits for a command once its turn is over while one it started runs, in the working hue', async () => {
+  it('says a session waits for a command once its turn is over while one it started runs, with the working icon', async () => {
     live.sessions = [...live.sessions, { id: 's-cmd', spaceId: 'main', projectId: 'p-ui', summary: 'Run the suite', state: 'running' }];
     live.desk = { ...live.desk, panes: [...live.desk.panes, { id: 'p2', projectId: 'p-ui', sessionId: 's-cmd', paneView: 'chat' }] };
     live.turns = { 's-cmd': { state: 'done', since: '2026-02-01T11:00:00.000Z', commands: [{ description: 'Run the tests', since: '2026-02-01T11:00:00.000Z' }] } };
     await renderAll();
-    const dot = row(/^Run the suite, Waiting for a command/).querySelector('[aria-hidden].rounded-full');
-    expect(dot?.className).toContain('bg-status-agent');
-    expect(dot?.className).not.toContain('animate-live');
+    expect(row(/^Run the suite, Waiting for a command/).querySelector('svg[data-kind]')!.getAttribute('data-kind')).toBe('working');
   });
 
   it('says a task\'s wait and its wake-up in the row\'s name and tooltip, and shows no text under it', async () => {
@@ -159,6 +157,9 @@ describe('the tasks card', () => {
     expect(row(/^Media viewer, Parked/).className).toContain('before:border-dashed');
     expect(row(/^Task board mock, Agent working/).getAttribute('aria-expanded')).toBe('true');
     expect(row(/^Board v3, session$/)).toBeTruthy();
+    // The state icons of the task column (decision 6112ec0e): green where it is your move, the working icon, a planned task's dotted ring.
+    expect(row(/^Session review ui, Your move/).querySelector('svg[data-kind]')!.getAttribute('data-kind')).toBe('you');
+    expect(row(/^Task board mock, Agent working/).querySelector('svg[data-kind]')!.getAttribute('data-kind')).toBe('working');
     expect(row(/^Session review ui, Your move/).querySelector('[data-tree-row]')!.textContent).toBe('Session review ui1');
     expect(row(/^Media viewer, Parked/).querySelector('[data-tree-row]')!.textContent).toBe('Media viewer');
     expect(row(/^Session review ui, Your move, session open on this desk/)).toBeTruthy();

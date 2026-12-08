@@ -15,7 +15,7 @@ const ALL_SPACES = [space('main', 'Private', { main: true }), space('work', 'Wor
 const live = vi.hoisted(() => ({ spaces: [] as SpaceInfo[] }));
 
 const board: Board = {
-  at: new Date().toISOString(), viewer: 'alex', projects: [], tasks: [], inbox: [], snoozed: [], events: [], counts: { needsYou: 0, inbox: 0 },
+  at: new Date().toISOString(), viewer: 'alex', projects: [], tasks: [], inbox: [], snoozed: [], events: [], counts: { inbox: 0 },
   spaces: [{ id: 'main', name: 'Private', agents: ['atlas'] }, { id: 'work', name: 'Work', agents: ['atlas'] }, { id: 'side', name: 'Side', agents: ['atlas'] }],
 };
 vi.mock('@/lib/task-board', async (orig) => ({ ...(await orig<object>()), useTaskBoard: () => ({ data: board, isError: false, refetch: vi.fn() }) }));

@@ -8,7 +8,8 @@ import { setTimeZoneForTest } from '@/lib/time-zone';
 
 import { ScheduleSection } from './ScheduleSection';
 
-// The task holds its schedule: its times, one Pause and one End, and what this cockpit keeps for it.
+// The Schedule block (decision f06cea3c): when the task comes back first, Check back ▾, a routine's Run now and
+// Pause runs / Resume runs, its times, and what this cockpit keeps for it. Only the owner gets the controls.
 
 const NOW = Date.parse('2026-11-19T03:35:00Z'); // Thu 19 Nov 2026, 10:35 in Bangkok
 const at = (day: number, hour: number, minute = 0) => new Date(Date.UTC(2026, 10, day, hour - 7, minute)).toISOString();
@@ -30,7 +31,7 @@ function show(t: BoardTask, view: Partial<TaskRecordView> = {}, ok = true, viewe
   const onAct = vi.fn(async (_task: BoardTask, _action: ScheduleAction) => ok);
   const onAddTime = vi.fn();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={client}><ScheduleSection task={t} now={NOW} onAct={onAct} onAddTime={onAddTime} /></QueryClientProvider>);
+  render(<QueryClientProvider client={client}><ScheduleSection task={t} viewer={viewer ?? 'member'} now={NOW} mine={(viewer ?? 'member') === (t.owner ?? 'member')} canSet onAct={onAct} onAddTime={onAddTime} /></QueryClientProvider>);
   return { onAct, onAddTime, asked };
 }
 const section = () => within(screen.getByRole('region', { name: 'Schedule' }));
@@ -42,7 +43,7 @@ describe('the schedule section of a task', () => {
     setTimeZoneForTest('Asia/Bangkok');
     show(task());
     const times = within(section().getByRole('list', { name: 'Repeating times' })).getAllByRole('listitem');
-    expect(times.map((li) => li.textContent)).toEqual(['On weekdays at 08:00Remove', 'On weekdays at 18:00 and 22:00Remove']);
+    expect(times.map((li) => li.textContent)).toEqual(['On weekdays at 08:00Remove', 'On weekdays at 18:00 and 22:00Remove·Add a time…']);
     expect(section().getByRole('button', { name: 'Remove the time: On weekdays at 08:00' })).toBeTruthy();
     expect(section().getByText('Next run 20 Nov 08:00')).toBeTruthy();
     // its zone is the user's: not named
@@ -71,7 +72,11 @@ describe('the schedule section of a task', () => {
       run({ id: 'w', status: 'waiting', startedAt: null, finishedAt: null, outcome: null, note: 'waits until the current session of the task is done' }),
       run({ id: 'x', number: 0, status: 'skipped', startedAt: null, finishedAt: at(19, 9, 31), outcome: null, note }),
     ], unrun: { skipped: 1, missed: 2 } });
-    expect(await section().findByText('The run that is due waits until the current session of the task is done.')).toBeTruthy();
+    expect(await section().findByText('Next run waits')).toBeTruthy();
+    expect(section().getByText(/until the current session is done/)).toBeTruthy();
+    // a run that waits cannot be started again: only Pause runs
+    expect(section().queryByRole('button', { name: 'Run now' })).toBeNull();
+    expect(section().getByRole('button', { name: 'Pause runs' })).toBeTruthy();
     expect(section().getByText('08:00 · waits until the current session of the task is done')).toBeTruthy();
     expect(section().getByText(`09:31 · ${note}`)).toBeTruthy();
     expect(section().getByText('1 skipped, 2 missed of the runs kept')).toBeTruthy();
@@ -102,26 +107,107 @@ describe('the schedule section of a task', () => {
     await waitFor(() => expect(onAct).toHaveBeenCalledTimes(1));
   });
 
-  it('has Add a time; what changes the next look sits at its line, not here', () => {
-    const { onAddTime } = show(task());
-    for (const name of ['Pause', 'Run now', 'End schedule and close']) expect(section().queryByRole('button', { name })).toBeNull();
+  it('a routine: its next run first, Run now and Pause runs, Add a time; nothing ends it here', async () => {
+    setTimeZoneForTest('Asia/Bangkok');
+    const { onAct, onAddTime } = show(task());
+    expect(section().getByText('Next run 20 Nov 08:00')).toBeTruthy();
+    expect(section().queryByRole('button', { name: 'Check back' })).toBeNull();
+    expect(section().queryByRole('button', { name: /End/ })).toBeNull();
     fireEvent.click(section().getByRole('button', { name: 'Add a time…' }));
     expect(onAddTime).toHaveBeenCalledWith(expect.objectContaining({ id: 'daily' }));
+    fireEvent.click(section().getByRole('button', { name: 'Run now' }));
+    await waitFor(() => expect(onAct).toHaveBeenLastCalledWith(expect.anything(), { kind: 'run_now' }));
+    fireEvent.click(section().getByRole('button', { name: 'Pause runs' }));
+    await waitFor(() => expect(onAct).toHaveBeenLastCalledWith(expect.anything(), { kind: 'pause' }));
   });
 
-  it('a paused schedule says so; a pause the cockpit made says why', async () => {
-    show(task({ nextRunAt: null, schedule: { crons: ['0 8 * * 1-5'], paused: true } }));
-    expect(section().getByText('paused')).toBeTruthy();
-    expect(section().getByText('Paused: nothing runs until you resume it at Next look.')).toBeTruthy();
+  it('Run now waits while a session works or the task needs the OK', () => {
+    show(task({ working: true }));
+    expect((section().getByRole('button', { name: 'Run now' }) as HTMLButtonElement).disabled).toBe(true);
+    cleanup();
+    show(task({ needsOk: true }));
+    expect((section().getByRole('button', { name: 'Run now' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('a paused routine says so and offers Resume runs; a pause the cockpit made says why', async () => {
+    const { onAct } = show(task({ nextRunAt: null, schedule: { crons: ['0 8 * * 1-5'], paused: true } }));
+    expect(section().getByText('Paused')).toBeTruthy();
+    expect(section().getByText(/nothing runs/)).toBeTruthy();
+    expect(section().queryByRole('button', { name: 'Run now' })).toBeNull();
+    fireEvent.click(section().getByRole('button', { name: 'Resume runs' }));
+    await waitFor(() => expect(onAct).toHaveBeenLastCalledWith(expect.anything(), { kind: 'resume' }));
     cleanup();
     show(task({ nextRunAt: null, schedule: { crons: ['0 8 * * 1-5'], paused: true } }), { record: record({ pausedReason: '3 runs in a row failed' }) });
-    expect(await screen.findByText('Paused by the cockpit: 3 runs in a row failed')).toBeTruthy();
+    expect(await screen.findByText('by the cockpit: 3 runs in a row failed')).toBeTruthy();
+    expect(section().getByRole('button', { name: 'Resume runs' })).toBeTruthy();
+  });
+
+  it('an agent\'s check-back: who and when, its why, and Check back ▾ to move or end it', async () => {
+    setTimeZoneForTest('Asia/Bangkok');
+    const { onAct } = show(task({ hasSchedule: true, nextRunAt: at(23, 9), schedule: { at: at(23, 9), by: 'motti', why: 'waits for Kevin' } }));
+    expect(section().getByText('Motti checks back 23 Nov 09:00')).toBeTruthy();
+    expect(section().getByText('waits for Kevin')).toBeTruthy();
+    // a wake-up alone is no routine, but it can get a first repeating time
+    for (const name of ['Run now', 'Pause runs']) expect(section().queryByRole('button', { name })).toBeNull();
+    expect(section().getByRole('button', { name: 'Add a time…' })).toBeTruthy();
+    fireEvent.click(section().getByRole('button', { name: 'Check back' }));
+    expect(screen.getAllByRole('menuitem').map((m) => m.textContent)).toEqual(['Tomorrow · 20 Nov 09:00', 'Monday · 23 Nov 09:00', 'Pick a date…', 'No more check-backs']);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'No more check-backs' }));
+    await waitFor(() => expect(onAct).toHaveBeenLastCalledWith(expect.anything(), { kind: 'remove_wake' }));
+  });
+
+  it('the owner\'s own wake-up is a reminder', () => {
+    setTimeZoneForTest('Asia/Bangkok');
+    show(task({ nextRunAt: at(23, 9), schedule: { at: at(23, 9), by: 'member' } }));
+    expect(section().getByText('Reminder for you 23 Nov 09:00')).toBeTruthy();
+  });
+
+  it('nothing scheduled: says so, and Check back ▾ sets one', async () => {
+    setTimeZoneForTest('Asia/Bangkok');
+    const { onAct } = show(task({ hasSchedule: false, schedule: undefined, nextRunAt: null, turn: 'needs_you', group: 'own' }));
+    expect(section().getByText('Nothing scheduled')).toBeTruthy();
+    for (const name of ['Run now', 'Pause runs']) expect(section().queryByRole('button', { name })).toBeNull();
+    fireEvent.click(section().getByRole('button', { name: 'Check back' }));
+    expect(screen.getAllByRole('menuitem').map((m) => m.textContent)).toEqual(['Tomorrow · 20 Nov 09:00', 'Monday · 23 Nov 09:00', 'Pick a date…']);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Monday · 23 Nov 09:00' }));
+    await waitFor(() => expect(onAct).toHaveBeenLastCalledWith(expect.anything(), { kind: 'set_wake', at: at(23, 9) }));
+    cleanup();
+    // Pick a date… opens the date and time fields
+    show(task({ hasSchedule: false, schedule: undefined, nextRunAt: null }));
+    fireEvent.click(section().getByRole('button', { name: 'Check back' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Pick a date…' }));
+    expect(screen.getByRole('group', { name: 'Check back: pick a date' })).toBeTruthy();
+  });
+
+  it('a routine with a wake-up shows both lines, the routine\'s own next run from the host', () => {
+    setTimeZoneForTest('Asia/Bangkok');
+    // the wake-up comes first: the board's next run is the wake-up, nextTimeAt the routine's
+    show(task({ nextRunAt: at(19, 14), nextTimeAt: at(20, 8), schedule: { crons: ['0 8 * * 1-5'], at: at(19, 14), by: 'motti' } }));
+    expect(section().getByText('Next run 20 Nov 08:00')).toBeTruthy();
+    expect(section().getByText('Motti checks back 14:00')).toBeTruthy();
+    expect(section().getByRole('button', { name: 'Check back' })).toBeTruthy();
+    expect(section().getByRole('button', { name: 'Run now' })).toBeTruthy();
+    cleanup();
+    // the routine comes first: the board's next run is its own
+    show(task({ nextRunAt: at(20, 8), schedule: { crons: ['0 8 * * 1-5'], at: at(23, 9), by: 'motti' } }));
+    expect(section().getByText('Next run 20 Nov 08:00')).toBeTruthy();
+    expect(section().getByText('Motti checks back 23 Nov 09:00')).toBeTruthy();
+  });
+
+  it('someone else\'s task shows the block without any button or link', async () => {
+    setTimeZoneForTest('Asia/Bangkok');
+    show(task({ schedule: { crons: ['0 8 * * 1-5'], at: at(23, 9), by: 'atlas' } }), { record: record({ triggers: [{ type: 'mail' }] }) }, true, 'other');
+    await screen.findByLabelText('On this cockpit');
+    expect(section().getByText('Next run 20 Nov 08:00')).toBeTruthy();
+    expect(section().getByText('Atlas checks back 23 Nov 09:00')).toBeTruthy();
+    expect(section().queryAllByRole('button')).toHaveLength(0);
   });
 
   it('says when the schedule ends, and that nothing runs once its end has passed', () => {
     setTimeZoneForTest('Asia/Bangkok');
     show(task({ schedule: { crons: ['0 8 * * 1-5'], ends_at: at(30, 9) } }));
-    expect(section().getByText('Next run 20 Nov 08:00 · ends 30 Nov 09:00')).toBeTruthy();
+    expect(section().getByText('Next run 20 Nov 08:00')).toBeTruthy();
+    expect(section().getByText('· ends 30 Nov 09:00')).toBeTruthy();
     cleanup();
     show(task({ nextRunAt: null, schedule: { crons: ['0 8 * * 1-5'], ends_at: at(18, 9) } }));
     expect(section().getByText('Its end has passed (18 Nov 09:00): nothing runs any more.')).toBeTruthy();
@@ -129,17 +215,21 @@ describe('the schedule section of a task', () => {
 
   it('past its end the repeating times have ended, and a wake-up that is still set runs at its time', () => {
     setTimeZoneForTest('Asia/Bangkok');
-    show(task({ nextRunAt: at(23, 9), schedule: { crons: ['0 8 * * 1-5'], at: at(23, 9), why: 'Check the answer', ends_at: at(18, 9) } }));
+    show(task({ nextRunAt: at(23, 9), schedule: { crons: ['0 8 * * 1-5'], at: at(23, 9), why: 'Check the answer', by: 'atlas', ends_at: at(18, 9) } }));
     expect(section().queryByText(/nothing runs any more/)).toBeNull();
-    expect(section().getByText('Its end has passed (18 Nov 09:00): the repeating times no longer run, the wake-up still does. Next run 23 Nov 09:00')).toBeTruthy();
-    cleanup();
-    // the wake-up's time has come and it has not started yet
-    show(task({ nextRunAt: at(19, 9), schedule: { crons: ['0 8 * * 1-5'], at: at(19, 9), ends_at: at(18, 9) } }));
-    expect(section().getByText('Its end has passed (18 Nov 09:00): the repeating times no longer run, the wake-up still does. Run due since 09:00')).toBeTruthy();
+    expect(section().getByText('Its end has passed (18 Nov 09:00): the repeating times no longer run.')).toBeTruthy();
+    expect(section().getByText('Atlas checks back 23 Nov 09:00')).toBeTruthy();
     cleanup();
     // an end on a schedule without a repeating time ends nothing
-    show(task({ nextRunAt: at(23, 9), schedule: { at: at(23, 9), ends_at: at(18, 9) } }));
-    expect(section().getByText('Next run 23 Nov 09:00')).toBeTruthy();
+    show(task({ nextRunAt: at(23, 9), schedule: { at: at(23, 9), by: 'atlas', ends_at: at(18, 9) } }));
+    expect(section().getByText('Atlas checks back 23 Nov 09:00')).toBeTruthy();
+    expect(section().queryByText(/end has passed/)).toBeNull();
+  });
+
+  it('a run whose time has come says it is due', () => {
+    setTimeZoneForTest('Asia/Bangkok');
+    show(task({ nextRunAt: at(19, 8) }));
+    expect(section().getByText('Run due since 08:00')).toBeTruthy();
   });
 
   it('asks this cockpit for the task\'s record in its space; the newest run reads without opening the fold, four more inside', async () => {
@@ -161,13 +251,11 @@ describe('the schedule section of a task', () => {
   });
 
   describe('what this cockpit keeps for it', () => {
-    it('shows addresses waiting for the user\'s OK first and clearly, and approves them', async () => {
-      const { onAct } = show(task(), { record: record({ triggers: [{ type: 'mail' }], pendingApproval: true }) });
-      const waiting = within(await screen.findByRole('group', { name: 'Waiting for your OK' }));
-      expect(section().getByText('waiting for your OK')).toBeTruthy();
-      expect(waiting.getByText('This task wants to be woken by mail.')).toBeTruthy();
-      fireEvent.click(waiting.getByRole('button', { name: 'Approve' }));
-      await waitFor(() => expect(onAct).toHaveBeenCalledWith(expect.anything(), { kind: 'record', change: { kind: 'approve' } }));
+    it('says addresses wait for the user\'s OK, and leaves the OK to the activity box', async () => {
+      show(task(), { record: record({ triggers: [{ type: 'mail' }], pendingApproval: true }) });
+      expect(await screen.findByText('waiting for your OK')).toBeTruthy();
+      expect(screen.queryByRole('group', { name: 'Waiting for your OK' })).toBeNull();
+      expect(section().queryByRole('button', { name: 'Approve' })).toBeNull();
     });
 
     it('a channel drafts its replies until the user lets it send, asked twice; back to drafts at once', async () => {
@@ -214,16 +302,13 @@ describe('the schedule section of a task', () => {
       await waitFor(() => expect(onAct).toHaveBeenLastCalledWith(expect.anything(), { kind: 'record', change: { kind: 'limited', limited: false } }));
     });
 
-    it('a task without a schedule shows the section only for a record with something to show, without Pause or End', async () => {
-      show(task({ hasSchedule: false, schedule: undefined, nextRunAt: null, turn: 'needs_you', group: 'own' }), { record: record() });
-      await waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalled());
-      expect(screen.queryByRole('region', { name: 'Schedule' })).toBeNull();
-      cleanup();
+    it('a task with cockpit settings but no times keeps Run now, without Pause runs or Add a time', async () => {
       show(task({ hasSchedule: false, schedule: undefined, nextRunAt: null, turn: 'needs_you', group: 'own' }), { record: record({ triggers: [{ type: 'mail' }] }) });
       await screen.findByLabelText('On this cockpit');
       expect(section().getByRole('button', { name: 'Run now' })).toBeTruthy();
-      expect(section().queryByRole('button', { name: 'Pause' })).toBeNull();
-      expect(section().queryByRole('button', { name: 'End schedule and close' })).toBeNull();
+      expect(section().getByText('Nothing scheduled')).toBeTruthy();
+      expect(section().getByRole('button', { name: 'Check back' })).toBeTruthy();
+      expect(section().queryByRole('button', { name: 'Pause runs' })).toBeNull();
       expect(section().queryByRole('button', { name: 'Add a time…' })).toBeNull();
     });
   });
