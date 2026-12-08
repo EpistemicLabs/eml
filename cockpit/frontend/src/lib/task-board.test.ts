@@ -827,15 +827,21 @@ describe('the panel\'s bar (panelBar)', () => {
   const item = (patch: object) => ({ item: { key: 'task:t@x', kind: 'question' as const, space: 'main', title: 't', text: '', since: '', taskId: 't', waitId: 'w', ...patch }, parked: false });
   const bar = (patch: Partial<BoardTask>, own: ReturnType<typeof item> | null, facts: Parameters<typeof panelBar>[4] = {}) => panelBar(task(patch), own, 'lara', NOW, facts);
   const offers = (b: ReturnType<typeof bar>) => [b.label || null, b.decide, b.gotIt, b.later, b.noDate];
+  it('names the decide button after the task\'s agent, else the space\'s, else the agent', () => {
+    expect(bar({ agent: 'motti' }, item({ kind: 'question' })).decideLabel).toBe('Let Motti decide');
+    expect(bar({ agent: undefined }, item({ kind: 'question' }), { spaceAgent: 'atlas' }).decideLabel).toBe('Let Atlas decide');
+    expect(bar({ agent: undefined }, item({ kind: 'question' })).decideLabel).toBe('Let the agent decide');
+  });
+
   it('has at most one main button by kind, Got it and Later where they mean something', () => {
     expect(offers(bar({}, item({ kind: 'question' })))).toEqual([null, true, true, true, true]);
-    expect(offers(bar({}, item({ kind: 'do' })))).toEqual(['I did it', false, true, true, true]);
+    expect(offers(bar({}, item({ kind: 'do' })))).toEqual(['Done', false, true, true, true]);
     expect(offers(bar({}, item({ kind: 'review' })))).toEqual(['Close task', false, true, true, true]);
     expect(offers(bar({}, item({ kind: 'stopped' })))).toEqual(['Try again', false, false, true, false]);
     expect(offers(bar({}, item({ kind: 'stalled', waitId: undefined })))).toEqual(['Start', false, false, true, false]);
     expect(offers(bar({ place: 'not_started' }, null))).toEqual(['Start', false, false, true, true]);
     expect(offers(bar({ place: 'not_started', owner: 'kim' }, null))).toEqual(['Start', false, false, false, false]);
-    expect(offers(bar({}, { ...item({}), parked: true }))).toEqual(['Bring back', false, false, false, false]);
+    expect(offers(bar({}, { ...item({}), parked: true }))).toEqual(['Resume', false, false, false, false]);
     // Without an ask, Later parks the whole task: its owner's, and not while its agent works on it.
     expect(offers(bar({ turn: 'agent_working', group: undefined }, null))).toEqual([null, false, false, false, false]);
     for (const quiet of [{ turn: 'agent_scheduled' as const, group: 'steps' as const }, { turn: 'waiting_on_others' as const, group: undefined }, { place: 'nobody' as const }]) {
@@ -891,7 +897,7 @@ describe('the panel\'s bar (panelBar)', () => {
     expect(bar({ turn: 'parked', group: undefined, waitingOn: { who: 'acme', kind: 'outside' } }, null).main).toBe('bring_back');
   });
 
-  it('a put-off stalled step stands for its step wherever it opens, so the panel offers Bring back', () => {
+  it('a put-off stalled step stands for its step wherever it opens, so the panel offers Resume', () => {
     const stalled = { ...item({ kind: 'stalled' }).item, waitId: undefined, key: 'stall:t@x', until: 'open' };
     const own = ownItem(task({ id: 't', turn: 'needs_you' }), { inbox: [], snoozed: [stalled] });
     expect(own).toMatchObject({ parked: true, item: { key: 'stall:t@x' } });

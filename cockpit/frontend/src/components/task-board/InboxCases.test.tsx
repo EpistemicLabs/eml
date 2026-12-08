@@ -76,13 +76,13 @@ beforeEach(() => { posts = []; refuse = null; live.sessions = []; resetTaskBoard
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe('each main button, by what it sends', () => {
-  it('a question has none: You decide names its ask, and its session\'s box says Answer', async () => {
+  it('a question has none: Let Atlas decide names its ask, and its session\'s box says Answer', async () => {
     live.sessions = [{ id: 's1', spaceId: 'main', __projectId: 'bp-acme', lastActivity: null }];
     serve(task({ sessionIds: ['s1'] }), [item('question', { sessionId: 's1' })]);
     const panel = await open();
-    expect(panel.queryByRole('button', { name: /Approve|Close task|I did it|Try again|Start/ })).toBeNull();
+    expect(panel.queryByRole('button', { name: /Approve|Close task|Done|Try again|Start/ })).toBeNull();
     expect(screen.getByTestId('session-chat').textContent).toBe('s1 Answer Atlas…');
-    click('You decide');
+    click('Let Atlas decide');
     await sent('tell', { how: 'decide', waitId: 'w1' });
   });
 
@@ -106,10 +106,10 @@ describe('each main button, by what it sends', () => {
     expect(box.value).toBe('Keep it');
   });
 
-  it('your move: I did it marks that step done', async () => {
+  it('your move: Done marks that step done', async () => {
     serve(task(), [item('do')]);
     await open();
-    click('I did it');
+    click('Done');
     await sent('done', { waitId: 'w1' });
   });
 
@@ -221,7 +221,7 @@ describe('each main button, by what it sends', () => {
   it('with two asks on it, the panel acts on the row that was opened', async () => {
     serve(task(), [item('question', { key: 'k2', waitId: 'w2', text: 'Another ask' }), item('do')]);
     await open();
-    click('I did it');
+    click('Done');
     await sent('done', { waitId: 'w1' });
   });
 
@@ -251,12 +251,12 @@ describe('each main button, by what it sends', () => {
     live.sessions = [{ id: 's1', spaceId: 'main', __projectId: 'bp-acme', lastActivity: null }];
     serve(task({ sessionIds: ['s1'], runs: [{ id: 'k', member: 'kim', agent: 'nova', state: 'idle', lastActivityAt: null, here: false }] }), [item('question', { sessionId: 'k' })]);
     await open();
-    expect(screen.queryByRole('button', { name: 'You decide' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Let Atlas decide' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Got it' })).toBeTruthy();
     cleanup(); resetTaskBoardPage(); live.sessions = [];
     serve(task({ runs: [{ id: 'k', member: 'kim', agent: 'nova', state: 'idle', lastActivityAt: null, here: false }] }), [item('do')]);
     await open();
-    expect(screen.getByRole('button', { name: 'I did it' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Done' })).toBeTruthy();
   });
 
   it('a session opened from elsewhere shows its own chat, not that of the session that asks', async () => {
@@ -385,11 +385,11 @@ describe('each main button, by what it sends', () => {
     await sent('take');
   });
 
-  it('a parked task opens from Tasks › Parked: Bring back', async () => {
+  it('a parked task opens from Tasks › Parked: Resume', async () => {
     serve(task({ turn: 'parked', group: undefined }), [], [item('question', { until: 'open' })]);
     setTaskView('mine');
     fireEvent.click(within(await screen.findByRole('region', { name: 'Parked' })).getByText('The task'));
-    fireEvent.click(await screen.findByRole('button', { name: 'Bring back' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Resume' }));
     await sent('snooze', { until: 'now', waitId: 'w1' });
   });
 
@@ -430,7 +430,7 @@ describe('each main button, by what it sends', () => {
     serve(task({ turn: 'parked', group: undefined, waitingOn: { who: 'outside:Kevin', kind: 'outside' } }), []);
     setTaskView('mine');
     fireEvent.click(within(await screen.findByRole('region', { name: 'Parked' })).getByText('The task'));
-    fireEvent.click(await screen.findByRole('button', { name: 'Bring back' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Resume' }));
     await sent('park', { until: 'now' });
   });
 });
@@ -543,7 +543,7 @@ describe('the quiet buttons', () => {
   it('a click while the first one is under way sends nothing twice', async () => {
     serve(task(), [item('do')]);
     await open();
-    const button = screen.getByRole('button', { name: 'I did it' });
+    const button = screen.getByRole('button', { name: 'Done' });
     fireEvent.click(button);
     fireEvent.click(button);
     await sent('done');
@@ -595,7 +595,7 @@ describe('a step has news since the ask', () => {
   it('a question: the hint opens that step and disables nothing', async () => {
     serve(task(), [item('question', { news })], [], [links]);
     const panel = await open();
-    expect(panel.getByRole('button', { name: 'You decide' })).toHaveProperty('disabled', false);
+    expect(panel.getByRole('button', { name: 'Let Atlas decide' })).toHaveProperty('disabled', false);
     fireEvent.click(panel.getByRole('button', { name: /^A step has news since this question · Repair the links · / }));
     expect(await screen.findByRole('heading', { name: 'Repair the links' })).toBeTruthy();
   });
@@ -604,7 +604,7 @@ describe('a step has news since the ask', () => {
     serve(task(), [item('do', { news })], [], [links]);
     const panel = await open();
     expect(panel.getByRole('button', { name: /^A step has news since this ask · / })).toBeTruthy();
-    expect(panel.getByRole('button', { name: 'I did it' })).toHaveProperty('disabled', false);
+    expect(panel.getByRole('button', { name: 'Done' })).toHaveProperty('disabled', false);
   });
 
   it('a step that closed opens too', async () => {

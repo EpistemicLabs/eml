@@ -1759,13 +1759,15 @@ export function hasName(task: Pick<BoardTask, 'title' | 'displayTitle'>): boolea
 export type MainAction = 'done' | 'accept_review' | 'again' | 'start' | 'bring_back' | 'allow';
 /** The main buttons with a fixed name. A review's is named by what it does (reviewButton): Approve or Close task. */
 type FixedMain = Exclude<MainAction, 'accept_review'>;
-const MAIN_LABEL: Record<FixedMain, string> = { done: 'I did it', again: 'Try again', start: 'Start', bring_back: 'Bring back', allow: 'Allow' };
+const MAIN_LABEL: Record<FixedMain, string> = { done: 'Done', again: 'Try again', start: 'Start', bring_back: 'Resume', allow: 'Allow' };
 
 /** What the panel offers right under Now: at most one filled button, the quiet ones beside it, and what they do in a line. */
 export interface PanelBar {
   main: MainAction | null;
   label: string;
   decide: boolean;
+  /** The decide button's name: Let <the task's agent> decide. */
+  decideLabel: string;
   gotIt: boolean;
   /** Later, and whether it may be without a date. */
   later: boolean;
@@ -1786,7 +1788,7 @@ export function ownItem(task: Pick<BoardTask, 'id' | 'spaceId' | 'turn'>, board:
   return (opened.ask && all.find((o) => askKey(o.item) === opened.ask))
     || (opened.sessionId && all.find((o) => !o.parked && o.item.sessionId === opened.sessionId))
     // A parked ask stands for the task only when the task is parked: else its live state is the one to act on. A
-    // put-off stalled step has no wait to park, so its put-off item stands for it: opened anywhere, it offers Bring back.
+    // put-off stalled step has no wait to park, so its put-off item stands for it: opened anywhere, it offers Resume.
     || all.find((o) => !o.parked || task.turn === 'parked' || o.item.kind === 'stalled') || null;
 }
 
@@ -1816,10 +1818,13 @@ function reviewButton(task: BoardTask, viewer: string, now: number, bound: numbe
  * The panel's buttons for an open task. `bound`: how many decisions and notes are tied to it; `others`: the viewer's other
  * live asks on it; `elsewhere`: its session runs on another member's cockpit, so nothing here can speak to it.
  */
-export function panelBar(task: BoardTask, own: { item: InboxItem; parked: boolean } | null, viewer: string, now: number, facts: { bound?: number; others?: number; elsewhere?: boolean } = {}): PanelBar {
+export function panelBar(task: BoardTask, own: { item: InboxItem; parked: boolean } | null, viewer: string, now: number, facts: { bound?: number; others?: number; elsewhere?: boolean; spaceAgent?: string } = {}): PanelBar {
   const agent = agentName(task.agent);
+  // The agent told to decide: the task's, else the one this home binds in its space (as tellAgent does).
+  const decider = task.agent ?? facts.spaceAgent;
+  const decideLabel = `Let ${decider ? agentName(decider) : 'the agent'} decide`;
   const bar = (main: FixedMain | null, effect: string, rest: Partial<PanelBar> = {}): PanelBar =>
-    ({ main, label: main ? MAIN_LABEL[main] : '', decide: false, gotIt: false, later: false, noDate: false, effect, ...rest });
+    ({ main, label: main ? MAIN_LABEL[main] : '', decide: false, decideLabel, gotIt: false, later: false, noDate: false, effect, ...rest });
   if (own?.parked) return bar('bring_back', 'Puts it back into your Inbox.');
   if (own) {
     const { item } = own;

@@ -281,13 +281,13 @@ export function TaskBoard() {
 
   // Parking puts the snooze on the task's wait in the brain, so it holds on every device and for every member.
   const park = useCallback(async (item: InboxItem, until: string) => {
-    const said = until === 'open' ? 'Parked with no date: find it under Tasks › Parked.' : until === 'now' ? 'Brought back.' : `Parked until ${when(until, Date.now())}.`;
+    const said = until === 'open' ? 'Parked with no date: find it under Tasks › Parked.' : until === 'now' ? 'Resumed.' : `Parked until ${when(until, Date.now())}.`;
     await answered(await snooze(item, until), said);
   }, [answered]);
 
   // Parking the whole task: every wait on it, so it shows under Parked whatever it waits on; its owner's call.
   const parkWhole = useCallback(async (t: BoardTask, until: string) => {
-    const said = until === 'open' ? 'Parked with no date: find it under Tasks › Parked.' : until === 'now' ? 'Brought back.' : `Parked until ${when(until, Date.now())}.`;
+    const said = until === 'open' ? 'Parked with no date: find it under Tasks › Parked.' : until === 'now' ? 'Resumed.' : `Parked until ${when(until, Date.now())}.`;
     await answered(await parkTask(t, until), said);
   }, [answered]);
 

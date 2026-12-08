@@ -95,14 +95,16 @@ describe('the activity box', () => {
     expect(region.className).not.toContain('border');
     expect(within(region).getByText('Waiting for your answer').className).toContain('text-you-ink');
     expect(within(region).getByText('Refund, or a new tent?')).toBeTruthy();
-    expect(within(region).getAllByRole('button').map((b) => b.textContent)).toEqual(['You decide', 'Got it', 'Park ▾']);
+    expect(within(region).getAllByRole('button').map((b) => b.textContent)).toEqual(['Let Atlas decide', 'Got it', 'Park ▾']);
+    expect(within(region).getByRole('button', { name: 'Got it' }).getAttribute('title')).toBe('Takes task out of Inbox');
+    expect(within(region).getByRole('button', { name: 'Got it' }).getAttribute('aria-description')).toBe('Takes task out of Inbox');
     expect(points(region)).toEqual([
       '11:30 · Test 0.1 passed.',
-      'Waiting for your answer · since 11:50Refund, or a new tent?You decideGot itPark ▾',
+      'Waiting for your answer · since 11:50Refund, or a new tent?Let Atlas decideGot itPark ▾',
       'Next · Write your answer in the chat.',
     ]);
     expect(region.querySelector('[aria-current="step"] svg')?.getAttribute('data-kind')).toBe('you');
-    expect(screen.queryByText(/^You decide:|^Got it:/)).toBeNull();
+    expect(screen.queryByText(/^Let Atlas decide:|^Got it:/)).toBeNull();
   });
 
   it('lists several questions by number', () => {
@@ -153,11 +155,11 @@ describe('the activity box', () => {
     expect(points(region).at(-1)).toBe('Next · Its messages wake the task from now on, and its repeating times and Run now go on.');
   });
 
-  it('is grey for a parked ask, with Bring back', async () => {
+  it('is grey for a parked ask, with Resume', async () => {
     const { region, onAct } = box(task({ turn: 'parked' }), { item: item({}), parked: true });
     expect(tone(region)).toBe('quiet');
     expect(region.className).toContain('bg-(--color-v2-band)');
-    fireEvent.click(within(region).getByRole('button', { name: 'Bring back' }));
+    fireEvent.click(within(region).getByRole('button', { name: 'Resume' }));
     expect(onAct).toHaveBeenCalledWith({ kind: 'bring_back' });
   });
 

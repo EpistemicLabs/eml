@@ -413,7 +413,7 @@ describe('the task board', () => {
     expect(posts[0].body).toMatchObject({ mode: 'autonomous', agent: 'atlas' });
   });
 
-  it('shows a put-off stalled step under Tasks › Parked with when it comes back; opened there, it offers Bring back', async () => {
+  it('shows a put-off stalled step under Tasks › Parked with when it comes back; opened there, it offers Resume', async () => {
     const snoozed = [
       { key: 'stall:mine@x', kind: 'stalled', space: 'main', title: 'demo-meeting-prep', text: 'Step demo-meeting-prep stalled', since: iso(5), taskId: 'mine', until: 'open' },
       { key: 'stall:theirs@y', kind: 'stalled', space: 'main', title: 'dominik-release-notes', text: 'Step stalled', since: iso(5), taskId: 'theirs', until: iso(-600) },
@@ -431,7 +431,7 @@ describe('the task board', () => {
     expect(within(parked).getByText(/^back /)).toBeTruthy();
     expect(within(screen.getByRole('region', { name: 'Open' })).queryByText('Demo meeting prep')).toBeNull();
     fireEvent.click(within(parked).getByText('Demo meeting prep'));
-    fireEvent.click(await screen.findByRole('button', { name: 'Bring back' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Resume' }));
     await waitFor(() => expect(posts[0]?.body).toMatchObject({ key: 'stall:mine@x', until: 'now' }));
   });
 

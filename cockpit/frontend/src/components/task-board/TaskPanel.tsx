@@ -172,10 +172,10 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
   // The session to speak to is another member's: the one that asked, or the only ones there are. A reminder of the viewer's own has none.
   const elsewhere = ask?.item.sessionId ? remote.some((r) => r.id === ask.item.sessionId) : ask?.item.kind !== 'do' && own.length === 0 && remote.length > 0;
   const others = board.inbox.filter((i) => i.taskId === task.id && i.space === task.spaceId && i.kind !== 'stalled' && (!ask || askKey(i) !== askKey(ask.item))).length;
-  const bar = closed ? null : panelBar(task, ask, board.viewer, now, { bound: bound.data?.length ?? 0, others, elsewhere });
   const taskSpace = board.spaces.find((s) => s.id === task.spaceId);
   const spaceAgents = taskSpace?.agents ?? [];
   const ownSpaceAgent = ownAgent(taskSpace);
+  const bar = closed ? null : panelBar(task, ask, board.viewer, now, { bound: bound.data?.length ?? 0, others, elsewhere, spaceAgent: ownSpaceAgent });
   // What the box says is about the ask only where the ask's own session is the one shown.
   const hint = messageHint(task, !ask?.item.sessionId || !current || ask.item.sessionId === current.id ? ask : null, ownSpaceAgent);
   // A step below it saved something after it asked: what the answer is about may have changed.
@@ -224,7 +224,7 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
     { label: 'Not needed', disabled: cannotClose || acting, onSelect: () => onDrop(task), destructive: true },
     // Park the whole task, whatever it waits on: its owner's, not while its agent works on it.
     ...(onPark && task.owner === board.viewer ? (task.turn === 'parked'
-      ? [{ label: 'Bring back', disabled: acting, onSelect: () => onPark(task, 'now') }]
+      ? [{ label: 'Resume', disabled: acting, onSelect: () => onPark(task, 'now') }]
       : task.turn === 'agent_working' ? [] : (() => {
         const times = snoozeTimes(now);
         return [
