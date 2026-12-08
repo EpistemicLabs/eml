@@ -1,7 +1,7 @@
 import type { ProviderId } from '../domain/agent-provider.js'
 import type { LoginAccount } from '../domain/login.js'
 import {
-  SERVICE_NAMES, OWN, agentsUsing, endpointHost, planLabel, nameOf, subscriptionRemovalProblem, validApi, validClaudeApi, validClaudeToken, validCodexApi, validSubscriptionName,
+  SERVICE_NAMES, OWN, accountName, agentsUsing, endpointHost, planLabel, nameOf, subscriptionRemovalProblem, validApi, validClaudeApi, validClaudeToken, validCodexApi, validSubscriptionName,
   type AgentUse, type Subscription, type SubscriptionEndpoint, type SubscriptionKind, type SubscriptionSecret,
 } from '../domain/subscription.js'
 
@@ -20,6 +20,8 @@ export interface SubscriptionStore {
   secretOf(id: string): SubscriptionSecret | null
   add(entry: Omit<Subscription, 'id' | 'since'>, secret: SubscriptionSecret): Subscription
   rename(id: string, name: string): boolean
+  /** Its name with the plan and who it was signed in as (a browser sign-in once signed in); false for no such one. */
+  describe(id: string, described: Pick<Subscription, 'name' | 'label' | 'who'>): boolean
   remove(id: string): boolean
   /** Whether a subscription was carried over from this login's settings once (it may have been removed since). */
   wasCarried(cli: ProviderId, login: string): boolean
@@ -93,6 +95,12 @@ export interface Subscriptions {
   /** A Qwen Code API, named `name`; without one, by its model and host. */
   addApi(raw: { baseUrl?: unknown; model?: unknown; apiKey?: unknown; name?: unknown }): Promise<SubscriptionView>
   addBrowserSignIn(cli: unknown, name: unknown): Promise<SubscriptionView>
+  /**
+   * A browser sign-in named from the account its CLI reports once an agent signed in for it (domain accountName): its
+   * plan and email, else "<CLI> subscription". Only the first run's subscription is named so
+   * (application/first-run-sign-in.ts); one added in Settings keeps the name the user gave.
+   */
+  nameFromAccount(id: string, account: LoginAccount | null): Promise<SubscriptionView>
   rename(id: string, name: unknown): Promise<SubscriptionView>
   remove(id: string): Promise<void>
 }
@@ -242,6 +250,15 @@ export function createSubscriptions(deps: SubscriptionsDeps): Subscriptions {
       const named = validSubscriptionName(name)
       if ('error' in named) throw new SubscriptionError('INVALID_INPUT', named.error)
       return viewOf(deps.store.add({ cli, kind: 'signin', name: named.name, label: null, who: null }, {}))
+    },
+
+    async nameFromAccount(id, account) {
+      const s = deps.store.get(id)
+      if (s?.kind !== 'signin') throw new SubscriptionError('NO_SUCH_SUBSCRIPTION', 'There is no such browser subscription.')
+      deps.store.describe(id, accountName(s.cli, account))
+      const named = deps.store.get(id)
+      if (!named) throw new SubscriptionError('NO_SUCH_SUBSCRIPTION', 'There is no such browser subscription.')
+      return viewOf(named)
     },
 
     async rename(id, name) {

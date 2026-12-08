@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
-  agentsUsing, endpointHost, KINDS, planLabel, isUseValue, nameOf, subscriptionRemovalProblem, usualChoices, useProblem, validApi, validClaudeApi,
+  accountName, agentsUsing, endpointHost, KINDS, planLabel, isUseValue, nameOf, subscriptionRemovalProblem, usualChoices, useProblem, validApi, validClaudeApi,
   validClaudeToken, validCodexApi,
   validSubscriptionName,
 } from '../src/domain/subscription.js'
@@ -70,6 +70,14 @@ describe('the subscriptions', () => {
     expect(planLabel('codex', 'chatgpt_plus')).toBe('ChatGPT Plus')
     expect(planLabel('codex', 'chatgpt')).toBe('ChatGPT')
     expect(endpointHost('https://maas.example.com/compatible-mode/v1')).toBe('maas.example.com')
+  })
+
+  it('names a browser sign-in from the account its CLI reports, else by its CLI', () => {
+    expect(accountName('claude', { email: 'you@example.com', plan: 'max' })).toEqual({ name: 'Claude Max · you@example.com', label: 'Claude Max', who: 'you@example.com' })
+    expect(accountName('claude', { email: 'you@example.com', plan: null })).toEqual({ name: 'you@example.com', label: null, who: 'you@example.com' })
+    expect(accountName('claude', { email: null, plan: null })).toEqual({ name: 'Claude Code subscription', label: null, who: null })
+    expect(accountName('claude', null)).toEqual({ name: 'Claude Code subscription', label: null, who: null })
+    expect(accountName('codex', null).name).toBe('Codex subscription')
   })
 
   it('takes a name the user gives, trimmed, and refuses an empty, overlong or broken one', () => {

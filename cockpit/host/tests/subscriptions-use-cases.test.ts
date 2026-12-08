@@ -86,6 +86,19 @@ describe('the subscriptions', () => {
     await expect(subscriptions.rename('own:claude:atlas', 'x')).rejects.toMatchObject({ code: 'NO_SUCH_SUBSCRIPTION' })
   })
 
+  it('names a browser sign-in from the account it signed in to, else by its CLI, and only a browser sign-in', async () => {
+    const { store, subscriptions } = setup([])
+    const made = await subscriptions.addBrowserSignIn('claude', 'Claude Code subscription')
+    expect(await subscriptions.nameFromAccount(made.id, { email: 'you@example.com', plan: 'max' }))
+      .toMatchObject({ id: made.id, kind: 'signin', name: 'Claude Max · you@example.com', label: 'Claude Max', who: 'you@example.com' })
+    const silent = await subscriptions.addBrowserSignIn('claude', 'Placeholder')
+    expect((await subscriptions.nameFromAccount(silent.id, null)).name).toBe('Claude Code subscription')
+    const token = await subscriptions.addClaudeToken(TOKEN, 'Team')
+    await expect(subscriptions.nameFromAccount(token.id, { email: 'b@example.com', plan: 'pro' })).rejects.toMatchObject({ code: 'NO_SUCH_SUBSCRIPTION' })
+    expect(store.get(token.id)?.name).toBe('Team')
+    await expect(subscriptions.nameFromAccount('sub-nothere0', null)).rejects.toMatchObject({ code: 'NO_SUCH_SUBSCRIPTION' })
+  })
+
   it('adds a Qwen Code API by its host and model', async () => {
     const { subscriptions } = setup([])
     const made = await subscriptions.addApi({ baseUrl: 'https://maas.example.com/compatible-mode/v1', model: 'qwen3', apiKey: 'sk-q' })

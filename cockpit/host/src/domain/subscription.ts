@@ -134,6 +134,18 @@ export function nameOf(label: string | null, who: string | null): string | null 
   return [label, who].filter(Boolean).join(' · ') || null
 }
 
+const CLI_NAMES: Record<ProviderId, string> = { claude: 'Claude Code', codex: 'Codex', qwen: 'Qwen Code' }
+
+/**
+ * What a browser sign-in is called once its CLI reports the account in its folder: the plan and email ("Claude Max ·
+ * you@example.com"), else "<CLI> subscription" when the CLI reports neither.
+ */
+export function accountName(cli: ProviderId, account: { email: string | null; plan: string | null } | null): Pick<Subscription, 'name' | 'label' | 'who'> {
+  const label = planLabel(cli, account?.plan)
+  const who = account?.email ?? null
+  return { name: nameOf(label, who) ?? `${CLI_NAMES[cli]} subscription`, label, who }
+}
+
 /** The name of a subscription kept before names, when nothing says more: what it is. */
 export const KIND_NAMES: Record<Exclude<SubscriptionKind, 'own'>, string> = { token: 'Claude Code subscription', api: 'Qwen Code API', signin: 'Browser sign-in' }
 

@@ -116,6 +116,13 @@ export function fileSubscriptionStore(file: string = SUBSCRIPTIONS_FILE): Subscr
       write(entries.map((e) => (e === found ? { ...e, name } : e)))
       return true
     },
+    describe(id, described) {
+      const entries = read()
+      const found = entries.find((e) => e.id === id)
+      if (!found) return false
+      write(entries.map((e) => (e === found ? { ...e, name: described.name, label: described.label, who: described.who } : e)))
+      return true
+    },
     remove(id) {
       const entries = read()
       if (!entries.some((e) => e.id === id)) return false
