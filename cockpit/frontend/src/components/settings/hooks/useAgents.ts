@@ -141,13 +141,13 @@ export function takeAgentForSettings(): string | null {
 
 // The CLI whose "Add" form Settings › Subscriptions & APIs opens with next (Settings › Agents' "Add a
 // subscription…", "Use for more agents"); taken once.
-let requestedAdd: 'claude' | 'qwen' | null = null;
+let requestedAdd: 'claude' | 'codex' | 'qwen' | null = null;
 
-export function showAddInSettings(cli: 'claude' | 'qwen'): void {
+export function showAddInSettings(cli: 'claude' | 'codex' | 'qwen'): void {
   requestedAdd = cli;
 }
 
-export function takeAddForSettings(): 'claude' | 'qwen' | null {
+export function takeAddForSettings(): 'claude' | 'codex' | 'qwen' | null {
   const cli = requestedAdd;
   requestedAdd = null;
   return cli;

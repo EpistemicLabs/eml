@@ -58,6 +58,19 @@ describe('the Codex chat runtime, a start', () => {
     await runtime.close()
   })
 
+  it('runs an agent on an API with its provider as overrides, and its deployment as the one model', async () => {
+    const runtime = { id: 'agent', configDirs: { codex: '/codex-home' }, tempDir: '', chrome: false, problem: () => null, setProblem: () => {}, credential: () => ({ kind: 'api', service: 'azure', baseUrl: 'https://res.openai.azure.com/openai/v1', model: 'my-deploy', apiKey: 'az-key-123' }) }
+    const { runtime: chat, events, server } = start({ space: { id: 'space', mcpToken: 't', login: WORK, files: { mcpConfig: '/m.json', settings: '/s.json', emlConfig: '/e' }, runtime } })
+    await flush()
+    expect(server.spawned?.args.slice(0, 3)).toEqual(['app-server', '--config', 'features.memories=false'])
+    expect(server.spawned?.args).toContain('model_provider="eml_api"')
+    expect(server.spawned?.args).toContain('model_providers.eml_api.base_url="https://res.openai.azure.com/openai/v1"')
+    expect(server.spawned?.args.join(' ')).not.toContain('az-key-123')
+    expect(server.requestsOf('thread/start')[0]).toMatchObject({ model: 'my-deploy' })
+    expect(events.find((event) => event.kind === 'capabilities')).toMatchObject({ models: [{ id: 'my-deploy', label: 'my-deploy' }] })
+    await chat.close()
+  })
+
   it('opens a new thread in the user\'s mode, binds its id, and then says what can be chosen and what it runs with', async () => {
     const { runtime, events, server } = start()
     await flush()

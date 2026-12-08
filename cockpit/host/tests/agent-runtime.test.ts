@@ -124,7 +124,7 @@ describe('the agent record', () => {
     ['no harnesses', { ...v2(), harnesses: undefined }, `${recordFile} names no config folder`],
     ['a relative configDir', { ...v2(), harnesses: { codex: { configDir: 'codex-config' } } }, `${recordFile}: configDir must be an absolute path`],
     ['a use that is not an object', { ...v2(), use: 'own' }, `${recordFile}: use must name what each agent CLI runs on`],
-    ['a Codex subscription (Codex signs in per agent only)', { ...v2(), use: { claude: 'own', codex: 'sub-abcdef', qwen: null } }, `${recordFile}: use.codex must be a subscription's id, "own" or null`],
+    ['a Codex use that is no id', { ...v2(), use: { claude: 'own', codex: 'Sub-ABC', qwen: null } }, `${recordFile}: use.codex must be a subscription's id, "own" or null`],
     ['a Qwen Code own sign-in', { ...v2(), use: { claude: 'own', codex: 'own', qwen: 'own' } }, `${recordFile}: use.qwen must be a subscription's id, "own" or null`],
     ['an unknown start', { ...v2(), start: 'gemini' }, `${recordFile}: start must be one of claude, codex, qwen`],
     ['an ask that is not a switch', { ...v2(), ask: 'yes' }, `${recordFile}: ask must be true or false`],

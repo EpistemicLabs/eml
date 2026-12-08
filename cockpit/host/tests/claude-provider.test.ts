@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest'
 import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
-import type { AgentProvider, SessionAgentRuntime, SessionSpace } from '../src/domain/agent-provider.js'
+import type { AgentCredential, AgentProvider, SessionAgentRuntime, SessionSpace } from '../src/domain/agent-provider.js'
 import type { SessionLogin } from '../src/domain/login.js'
 import type { AgentPatch } from '../src/infrastructure/providers/claude/login.js'
 import { platform } from '../src/infrastructure/platform/index.js'
@@ -255,6 +255,32 @@ describe('Claude Code provider', () => {
       expect(mode(onSub)).toBe('bypassPermissions')
       expect(mode(onOwn)).toBe('auto')
       expect(mode(onSub, true)).toBe('auto')
+    })
+
+    it('runs an agent on a Claude Code API: Foundry by its endpoint, the Anthropic API by its approved key', () => {
+      mkdirSync(rtDir, { recursive: true })
+      writeFileSync(join(rtDir, '.claude.json'), JSON.stringify({ hasCompletedOnboarding: true }))
+      const on = (credential: AgentCredential): SessionAgentRuntime => ({ ...runtime, credential: () => credential })
+      const foundry = start(spaceOn(workLogin, on({ kind: 'api', service: 'foundry', baseUrl: 'https://res.services.ai.azure.com/anthropic', model: 'claude-sonnet', apiKey: 'azure-key' }))).env
+      expect(foundry).toMatchObject({ CLAUDE_CODE_USE_FOUNDRY: '1', ANTHROPIC_FOUNDRY_BASE_URL: 'https://res.services.ai.azure.com/anthropic', ANTHROPIC_FOUNDRY_API_KEY: 'azure-key', ANTHROPIC_MODEL: 'claude-sonnet' })
+      expect(foundry).not.toHaveProperty('ANTHROPIC_API_KEY')
+      expect(foundry).not.toHaveProperty('CLAUDE_CODE_OAUTH_TOKEN')
+      // Without a key, Foundry signs in with Azure (az login).
+      expect(start(spaceOn(workLogin, on({ kind: 'api', service: 'foundry', baseUrl: 'https://res.services.ai.azure.com/anthropic', model: '', apiKey: null }))).env)
+        .not.toHaveProperty('ANTHROPIC_FOUNDRY_API_KEY')
+      expect(claudeJson(rtDir).customApiKeyResponses).toBeUndefined()
+
+      const key = `sk-ant-api03-${'k'.repeat(40)}`
+      const anthropic = start(spaceOn(workLogin, on({ kind: 'api', service: 'anthropic', baseUrl: 'https://api.anthropic.com', model: '', apiKey: key }))).env
+      expect(anthropic.ANTHROPIC_API_KEY).toBe(key)
+      expect(anthropic).not.toHaveProperty('ANTHROPIC_BASE_URL')
+      expect(anthropic).not.toHaveProperty('ANTHROPIC_MODEL')
+      expect(anthropic).not.toHaveProperty('CLAUDE_CODE_USE_FOUNDRY')
+      // Approved as Claude Code does it (the key's last 20 characters), once.
+      start(spaceOn(workLogin, on({ kind: 'api', service: 'anthropic', baseUrl: 'https://gw.example.com', model: '', apiKey: key })))
+      expect(claudeJson(rtDir).customApiKeyResponses).toEqual({ approved: [key.slice(-20)], rejected: [] })
+      expect(claudeJson(rtDir).hasCompletedOnboarding).toBe(true)
+      expect(JSON.stringify(claudeJson(rtDir))).not.toContain(key)
     })
 
     it('trusts a project in the folder the space\'s sessions use', () => {

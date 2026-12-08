@@ -30,7 +30,8 @@ export function credentialOf(record: AgentRecord | null, provider: ProviderId, s
   }
   if (!subscription || !secret) return null
   if (subscription.kind === 'token') return secret.token ? { kind: 'token', token: secret.token } : null
-  return subscription.endpoint ? { kind: 'api', baseUrl: subscription.endpoint.baseUrl, model: subscription.endpoint.model, apiKey: secret.apiKey ?? null } : null
+  const endpoint = subscription.endpoint
+  return endpoint ? { kind: 'api', baseUrl: endpoint.baseUrl, model: endpoint.model, apiKey: secret.apiKey ?? null, ...(endpoint.service ? { service: endpoint.service } : {}) } : null
 }
 
 /** Why the record's choice for a CLI can't run a session now; null when it can (or for a v1 record, on its own folders). */

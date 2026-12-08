@@ -27,7 +27,7 @@ const CLIS: SubscriptionCli[] = ['claude', 'codex', 'qwen'];
 const ADD = '__add';
 /** What a CLI the agent can't run yet needs, in the words of the screens. */
 const NEEDS: Record<SubscriptionCli, string> = { claude: 'needs a subscription', codex: 'needs a sign-in', qwen: 'needs an API' };
-/** A Claude Code subscription signed in once (`claude setup-token`) brings no claude.ai connectors; an own sign-in does. */
+/** A Claude Code subscription signed in once (`claude setup-token`) or an API brings no claude.ai connectors; an own sign-in does. */
 const NO_CONNECTORS = 'Runs without your claude.ai connectors (Slack, Google Drive and others). An agent gets them with its own sign-in.';
 
 function Problem({ children }: { children: ReactNode }) {
@@ -51,9 +51,10 @@ export function CantStartMark({ label }: { label?: string }) {
 function cantStartText(agent: AgentInfo): string {
   const cli = agent.start ?? 'claude';
   const ownClaude = cli === 'claude' && agent.use?.claude === 'own' && agent.signedIn?.claude !== true;
-  const fix = cli === 'codex' ? 'Sign it in to Codex below.'
+  const ownCodex = cli === 'codex' && agent.use?.codex === 'own';
+  const fix = ownCodex ? 'Sign it in to Codex below, or pick a Codex API.'
     : ownClaude ? 'Sign it in to Claude Code below.'
-      : `Pick a ${CLI_NAMES[cli]} ${cli === 'qwen' ? 'API' : 'subscription'} below.`;
+      : `Pick a ${CLI_NAMES[cli]} ${cli === 'claude' ? 'subscription' : 'API'} below.`;
   return `${agent.name} can't start sessions yet: its sessions start with ${CLI_NAMES[cli]}. ${fix}`;
 }
 
@@ -95,7 +96,7 @@ export function AgentRuntimeSection({ agent, onChanged, onOpenSubscriptions }: {
   };
   const errorIn = (where: Where) => (error?.where === where ? <Problem>{error.text}</Problem> : null);
 
-  const openAdd = (cli: 'claude' | 'qwen') => {
+  const openAdd = (cli: 'claude' | 'codex' | 'qwen') => {
     showAddInSettings(cli);
     onOpenSubscriptions?.();
   };
@@ -106,21 +107,31 @@ export function AgentRuntimeSection({ agent, onChanged, onOpenSubscriptions }: {
   };
 
   const use = agent.use ?? { claude: null, codex: null, qwen: null };
-  const stored = (cli: 'claude' | 'qwen') => (subs ?? []).filter((s) => s.cli === cli && s.kind !== 'own');
+  const stored = (cli: SubscriptionCli) => (subs ?? []).filter((s) => s.cli === cli && s.kind !== 'own');
+
+  const codexSigned = agent.signedIn?.codex === true;
+  const codexAccount = agent.accounts?.codex ?? null;
+  const codexWho = planLine(planName('codex', codexAccount?.plan), codexAccount?.email);
+  const codexLine = !codexSigned ? 'Not signed in' : codexWho ? `${codexWho} · signed in for ${agent.name} only` : `Signed in for ${agent.name} only`;
   const blocked = cantStart(agent);
 
-  /** A picker for Claude Code or Qwen Code: none, its own sign-in (Claude Code, always offered), the stored ones, and Add. */
-  const picker = (cli: 'claude' | 'qwen') => {
+  /**
+   * A picker per CLI: none, its own sign-in (Claude Code and Codex, always offered), the stored subscriptions and APIs,
+   * and Add.
+   */
+  const picker = (cli: SubscriptionCli) => {
     const list = stored(cli);
-    const ownAccount = cli === 'claude' ? agent.accounts?.claude ?? null : null;
-    const own = cli === 'claude';
+    const own = cli !== 'qwen';
+    const ownAccount = cli === 'qwen' ? null : agent.accounts?.[cli] ?? null;
     const current = use[cli];
-    const onToken = cli === 'claude' && list.some((sub) => sub.id === current && sub.kind === 'token');
-    const noun = cli === 'qwen' ? 'API' : 'subscription';
-    const addLabel = cli === 'qwen' ? 'Add an API' : 'Add a subscription';
-    const ownWho = ownAccount ? planLine(planName('claude', ownAccount.plan), ownAccount.email) : '';
+    const onToken = cli === 'claude' && list.some((sub) => sub.id === current && (sub.kind === 'token' || sub.kind === 'api'));
+    const noun = cli === 'claude' ? 'subscription' : 'API';
+    const addLabel = cli === 'claude' ? 'Add a subscription' : 'Add an API';
+    const ownWho = ownAccount ? planLine(planName(cli, ownAccount.plan), ownAccount.email) : '';
     const ownLabel = ownWho ? `${ownWho} · its own sign-in` : 'Its own sign-in';
-    const describe = onToken ? NO_CONNECTORS : current ? undefined : list.length || own ? 'None picked' : `No ${noun} added yet`;
+    const describe = onToken ? NO_CONNECTORS
+      : cli === 'codex' && current === 'own' ? codexLine
+        : current ? undefined : list.length || own ? 'None picked' : `No ${noun} added yet`;
     return (
       <SettingsRow key={cli} label={CLI_NAMES[cli]} description={describe} inline={list.length === 0 && !own}>
         {list.length > 0 || own ? (
@@ -145,14 +156,12 @@ export function AgentRuntimeSection({ agent, onChanged, onOpenSubscriptions }: {
         {cli === 'claude' && current === 'own' && !agent.signedIn?.claude && (
           <AgentSignIn provider="claude" label="Sign in" agent={agent.id} quiet disabled={busy} onDone={() => void onChanged()} />
         )}
+        {cli === 'codex' && current === 'own' && (
+          <AgentSignIn provider="codex" label={codexSigned ? 'Sign in again' : 'Sign in'} agent={agent.id} quiet disabled={busy} onDone={() => void onChanged()} />
+        )}
       </SettingsRow>
     );
   };
-
-  const codexSigned = agent.signedIn?.codex === true;
-  const codexAccount = agent.accounts?.codex ?? null;
-  const codexWho = planLine(planName('codex', codexAccount?.plan), codexAccount?.email);
-  const codexLine = !codexSigned ? 'Not signed in' : codexWho ? `${codexWho} · signed in for ${agent.name} only` : `Signed in for ${agent.name} only`;
 
   return (
     <>
@@ -162,7 +171,7 @@ export function AgentRuntimeSection({ agent, onChanged, onOpenSubscriptions }: {
           <>
             What {agent.name}'s sessions run on, in every space it works in. Claude Code and Qwen Code come from{' '}
             {onOpenSubscriptions ? <button type="button" className={cn(LINK, 'min-h-0')} onClick={onOpenSubscriptions}>Subscriptions &amp; APIs</button> : 'Subscriptions & APIs'};
-            Codex signs in here, per agent.
+            Codex comes from there as an API, or signs in here, per agent.
           </>
         }
       >
@@ -175,9 +184,7 @@ export function AgentRuntimeSection({ agent, onChanged, onOpenSubscriptions }: {
         <SettingsCard divided>
           {agent.problem && !blocked && <Problem>Its sessions can't start: {agent.problem}</Problem>}
           {picker('claude')}
-          <SettingsRow label="Codex" description={codexLine} inline>
-            <AgentSignIn provider="codex" label={codexSigned ? 'Sign in again' : 'Sign in'} agent={agent.id} quiet disabled={busy} onDone={() => void onChanged()} />
-          </SettingsRow>
+          {picker('codex')}
           {picker('qwen')}
           {errorIn('use')}
         </SettingsCard>

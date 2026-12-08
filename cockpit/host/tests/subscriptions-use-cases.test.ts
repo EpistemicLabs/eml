@@ -32,6 +32,29 @@ describe('the subscriptions', () => {
     await expect(subscriptions.addClaudeToken('nope', 'x')).rejects.toBeInstanceOf(SubscriptionError)
   })
 
+  it('adds a Claude Code API on Microsoft Foundry, named by its service and host, its key kept out of the view', async () => {
+    const { store, subscriptions } = setup([])
+    const made = await subscriptions.addClaudeApi({ service: 'foundry', baseUrl: 'my-res', apiKey: 'azure-key-1', model: 'claude-sonnet' })
+    expect(made).toMatchObject({
+      cli: 'claude', kind: 'api', name: 'Microsoft Foundry · claude-sonnet · my-res.services.ai.azure.com', who: 'my-res.services.ai.azure.com',
+      endpoint: { baseUrl: 'https://my-res.services.ai.azure.com/anthropic', model: 'claude-sonnet', service: 'foundry' },
+    })
+    expect(JSON.stringify(await subscriptions.list())).not.toContain('azure-key-1')
+    expect(store.secretOf(made.id)).toEqual({ apiKey: 'azure-key-1' })
+    // The store reads its service back.
+    expect(store.get(made.id)?.endpoint?.service).toBe('foundry')
+    await expect(subscriptions.addClaudeApi({ service: 'anthropic', apiKey: TOKEN })).rejects.toMatchObject({ code: 'INVALID_INPUT' })
+  })
+
+  it('adds a Codex API on Azure OpenAI, named by its service, deployment and host, its key kept out of the view', async () => {
+    const { store, subscriptions } = setup([])
+    const made = await subscriptions.addCodexApi({ service: 'azure', baseUrl: 'my-res', apiKey: 'az-key-9', model: 'gpt-5-codex' })
+    expect(made).toMatchObject({ cli: 'codex', kind: 'api', name: 'Azure OpenAI · gpt-5-codex · my-res.openai.azure.com', endpoint: { service: 'azure', model: 'gpt-5-codex' } })
+    expect(JSON.stringify(await subscriptions.list())).not.toContain('az-key-9')
+    expect(store.secretOf(made.id)).toEqual({ apiKey: 'az-key-9' })
+    expect(store.get(made.id)?.endpoint?.service).toBe('azure')
+  })
+
   it('names a token by its plan and email when Claude Code says them and no name is given, and asks for one when it does not', async () => {
     expect((await setup([]).subscriptions.addClaudeToken(TOKEN)).name).toBe('Claude Max · a@example.com')
     expect(await setup([]).subscriptions.nameFor(TOKEN)).toBe('Claude Max · a@example.com')
