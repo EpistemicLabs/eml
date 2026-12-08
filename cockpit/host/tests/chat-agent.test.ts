@@ -184,14 +184,13 @@ describe('the chat view in a space with its own agent', () => {
     expect(histories).toContainEqual(['chat-b', AGENT])
   })
 
-  it('a space without an agent keeps the shared folder, no strict MCP, and a temp folder beside its session files', async () => {
-    connect(PLAIN, 'chat-plain')
+  it('a space without an agent starts nothing in the shared folder and says what to do', async () => {
+    // Decided (subscription per space, question 10): it no longer runs without a brain on the home login.
+    const ws = connect(PLAIN, 'chat-plain')
     await flush()
-    const start = starts.find((s) => s.sessionId === 'chat-plain')
-    expect(start?.env.CLAUDE_CONFIG_DIR).toBe(join(home, 'claude-config'))
-    expect(start?.strictMcp).toBe(false)
-    expect(start?.env).toMatchObject({ CLAUDE_CODE_MCP_ALLOWLIST_ENV: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' })
-    expect(start?.env.CLAUDE_CODE_TMPDIR).toBe(join(home, 'claude-config', 'spaces', PLAIN, 'tmp'))
+    expect(ws.errors()).toContain('Bind an agent with its own runtime in Settings › Spaces.')
+    expect(starts.find((s) => s.sessionId === 'chat-plain')).toBeUndefined()
+    expect(ledger.has('chat-plain')).toBe(false)
   })
 
   it('refuses when the agent\'s folder is missing, and creates nothing', async () => {

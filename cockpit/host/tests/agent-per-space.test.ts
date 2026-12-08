@@ -302,15 +302,15 @@ describe('a space with its own agent', () => {
   })
 })
 
-describe('a space whose agent has no record of its own (not migrated) behaves as before', () => {
+describe('a space whose agent has no record of its own (not migrated) starts no session', () => {
   let provider: AgentProvider
   let space: typeof import('../src/brain-space.js')
   let turnHookConfig: string
   let homeLogin: SessionLogin
   let workLogin: SessionLogin
   const WORK_SPACE = 'bbbbbbbb-0000-4bb3-a3b4-d5261f93e165'
-  const open = (agent: string | null, login?: Pick<BrainSpace, 'login' | 'loginProblem'>, ownRuntime = false) => space.openBrainSpace({
-    id: login ? WORK_SPACE : SPACE, name: 'Test', agent, upgrade: null, main: false, url: 'http://127.0.0.1:60000', token: TOKEN, turnHookConfig,
+  const open = (agent: string | null, login?: Pick<BrainSpace, 'login' | 'loginProblem'>, ownRuntime = false, upgrade: BrainSpace['upgrade'] = null) => space.openBrainSpace({
+    id: login ? WORK_SPACE : SPACE, name: 'Test', agent, upgrade, main: false, url: 'http://127.0.0.1:60000', token: TOKEN, turnHookConfig,
     mcpUrl: 'http://127.0.0.1:60001/mcp', hooksUrl: 'http://127.0.0.1:60001/hooks', ownRuntime, ...(login ? { login } : {}),
   })
   const launchReq = (session: SessionSpace) => ({ sessionId: 'abc-1', address: 'eml-abc1', space: session, providerSessionId: null, resume: false, initialPrompt: null, unattended: false })
@@ -332,13 +332,16 @@ describe('a space whose agent has no record of its own (not migrated) behaves as
     provider.prepare({ hookUrl: 'http://127.0.0.1:60001/api/hook', hookToken: '0123456789abcdef', mcpUrl: 'http://127.0.0.1:60001/mcp', cockpitMcpUrl: 'http://127.0.0.1:60001/cockpit-mcp', writableDirs: [] }, [homeLogin, workLogin])
   })
 
-  it.each<[string, string | null]>([['without an agent', null], ['with an agent that has no runtime', 'motti']])('on the home login, %s: the home login\'s folders, no problem, the same launch', (_name, agent) => {
+  // Decided (subscription per space, question 10): a space without an agent of its own no longer runs on the home login.
+  const UNBOUND = 'Bind an agent with its own runtime in Settings › Spaces.'
+
+  it.each<[string, string | null]>([['without an agent', null], ['with an agent that has no runtime', 'motti']])('on the home login, %s: the home login\'s folders, and every CLI refused with what to do', (_name, agent) => {
     const s = open(agent)
     expect(s.runtime.kind).toBe('home')
     expect(s.runtime.configDirs).toEqual(homeLogin.configDirs)
     expect(space.ownRuntimeOf(s)).toBeNull()
     for (const cli of ['claude', 'codex', 'qwen'] as const) {
-      expect(space.launchProblem(s, cli)).toBeNull()
+      expect(space.launchProblem(s, cli)).toBe(UNBOUND)
       expect(s.runtime.problem(cli)).toBeNull()
     }
     expect(space.sessionSpaceOf(s)).toEqual(before(s))
@@ -347,10 +350,10 @@ describe('a space whose agent has no record of its own (not migrated) behaves as
     expect(space.spaceView(s)).toMatchObject({ ownRuntime: false, login: { id: 'home', label: s.login.label } })
   })
 
-  it('on an added login: that login\'s folders and the same launch, non-strict and in its folder', () => {
+  it('on an added login: that login\'s folders, refused all the same', () => {
     const s = open(null, space.spaceLoginOf('work', [homeLogin, workLogin], 'home'))
     expect(s.runtime).toMatchObject({ kind: 'home', configDirs: workLogin.configDirs })
-    expect(space.launchProblem(s, 'claude')).toBeNull()
+    expect(space.launchProblem(s, 'claude')).toBe(UNBOUND)
     const launch = provider.launch(launchReq(space.sessionSpaceOf(s)))
     expect(launch).toEqual(provider.launch(launchReq(before(s))))
     expect(launch.env.CLAUDE_CONFIG_DIR).toBe(workLogin.configDirs.claude)
@@ -365,16 +368,22 @@ describe('a space whose agent has no record of its own (not migrated) behaves as
     expect(s.runtime.configDirs).toEqual(workLogin.configDirs)
   })
 
-  it('on a login that is gone: the login\'s problem for every CLI, as before', () => {
+  it('on a login that is gone: refused with what to do, whether or not the login comes back', () => {
     const s = open(null, space.spaceLoginOf('gone', [homeLogin], 'home'))
     const problem = 'This space\'s login "gone" is gone; pick one in Settings › Spaces.'
     expect(s.loginProblem).toBe(problem)
     for (const cli of ['claude', 'codex', 'qwen'] as const) {
-      expect(space.launchProblem(s, cli)).toBe(problem)
+      expect(space.launchProblem(s, cli)).toBe(UNBOUND)
       expect(s.runtime.problem(cli)).toBe(problem)
     }
     s.loginProblem = null
-    expect(space.launchProblem(s, 'claude')).toBeNull()
+    expect(space.launchProblem(s, 'claude')).toBe(UNBOUND)
+  })
+
+  it('the agent upgrade could not bind it: refused with the upgrade\'s reason', () => {
+    const reason = 'Its brain could not be read.'
+    const s = open(null, undefined, false, { reason, report: null })
+    for (const cli of ['claude', 'codex', 'qwen'] as const) expect(space.launchProblem(s, cli)).toBe(reason)
   })
 
   it('resumes only on the login a session started on, as before', () => {

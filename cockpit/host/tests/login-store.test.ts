@@ -112,7 +112,7 @@ describe('logins in the cockpit config', () => {
     })
   })
 
-  it("resolves a space's login, and a gone one leaves its sessions stopped with the reason", () => {
+  it("resolves a space's login and notes a gone one; without an agent of its own the space starts nothing either way", () => {
     const logins = [loginOf('home'), loginOf('work')]
     expect(brainSpace.spaceLoginOf('work', logins, 'home')).toEqual({ login: logins[1], loginProblem: null })
     expect(brainSpace.spaceLoginOf(undefined, logins, 'work')).toEqual({ login: logins[1], loginProblem: null })
@@ -120,7 +120,9 @@ describe('logins in the cockpit config', () => {
     expect(gone.login.id).toBe('gone')
     expect(gone.loginProblem).toMatch(/"gone" is gone/)
     const space = fakeSpace('shop', gone)
-    expect(brainSpace.launchProblem(space as never, 'claude')).toMatch(/is gone/)
+    // Decided (subscription per space, question 10): no session runs on a login any more.
+    expect(brainSpace.launchProblem(space as never, 'claude')).toBe('Bind an agent with its own runtime in Settings › Spaces.')
+    expect(brainSpace.launchProblem(fakeSpace('home', { login: logins[0], loginProblem: null }) as never, 'claude')).toBe('Bind an agent with its own runtime in Settings › Spaces.')
     expect(brainSpace.sessionSpaceOf(space as never).login.id).toBe('gone')
   })
 
