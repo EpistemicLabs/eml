@@ -67,4 +67,27 @@ describe('StateIcon', () => {
       cleanup();
     }
   });
+
+  it('says its state as a word when asked, and is hidden from screen readers otherwise (UI11)', () => {
+    const plain = draw('you');
+    expect(plain.getAttribute('aria-hidden')).toBe('true');
+    expect(plain.querySelector('title')).toBeNull();
+    cleanup();
+    const said = render(<StateIcon kind="stopped" label />).container.querySelector('svg')!;
+    expect(said.getAttribute('role')).toBe('img');
+    expect(said.getAttribute('aria-label')).toBe('Stopped');
+    expect(said.querySelector('title')!.textContent).toBe('Stopped');
+    cleanup();
+    expect(render(<StateIcon kind="done" label="Closed as done" />).container.querySelector('svg')!.getAttribute('aria-label')).toBe('Closed as done');
+  });
+
+  it('draws a column head glyph in the head grey without the pulse', () => {
+    for (const kind of ['you', 'working'] as const) {
+      const cls = render(<StateIcon kind={kind} glyph />).container.querySelector('svg')!.getAttribute('class')!;
+      expect(cls).toContain('text-muted-foreground');
+      expect(cls).not.toContain('animate-');
+      expect(cls).not.toContain('text-status-you');
+      cleanup();
+    }
+  });
 });

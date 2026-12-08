@@ -1,6 +1,7 @@
-// How a marker looks: red "!", green count (green digits on a light green tint) or green dot,
-// a pulsing dot while an
-// agent works, a grey dot for something new.
+// How a marker looks: the red state icon where something stopped, green count (green digits on a light green tint)
+// or green dot, a pulsing dot while an agent works, a grey dot for something new. A desk session's row shows the
+// task column's state icons (decision 6112ec0e).
+import { StateIcon, type StateIconKind } from '@/components/task-tree/StateIcon';
 import { cn } from '@/lib/utils';
 
 import { type Marker } from '../markers';
@@ -11,7 +12,7 @@ const DOT = 'block size-(--size-v2-dot) flex-shrink-0 rounded-full';
 export function RowMarker({ marker, label, showCount = false }: { marker: Marker; label: string | null; showCount?: boolean }) {
   if (marker.kind === 'none') return null;
   const a11y = label ? { role: 'img' as const, 'aria-label': label, title: label } : { 'aria-hidden': true };
-  if (marker.kind === 'stopped') return <span {...a11y} className="text-caption font-bold text-stopped-ink">!</span>;
+  if (marker.kind === 'stopped') return <span {...a11y} className="flex"><StateIcon kind="stopped" /></span>;
   if (marker.kind === 'asks' && showCount) {
     return (
       <span {...a11y} className="inline-grid h-4 min-w-4 place-items-center rounded-full bg-(--color-v2-you-tint) px-1 font-code text-caption font-semibold text-you-ink tabular-nums">
@@ -22,18 +23,21 @@ export function RowMarker({ marker, label, showCount = false }: { marker: Marker
   return <span {...a11y} className={cn(DOT, dotTone(marker))} />;
 }
 
-/** A desk session's marker: its row marker, or a grey ring when it has nothing to show. */
+const SESSION_ICON: Record<Exclude<Marker['kind'], 'new'>, StateIconKind> = { stopped: 'stopped', asks: 'you', working: 'working', none: 'quiet' };
+
+/** A desk session's marker: its state icon (asks → you, nothing to show → quiet); the grey dot for something new stays. */
 export function SessionMarker({ marker, label }: { marker: Marker; label: string | null }) {
-  if (marker.kind === 'none') return <span aria-hidden className="block size-(--size-v2-dot) rounded-full border border-(--color-v2-faint)" />;
-  return <RowMarker marker={marker} label={label} />;
+  if (marker.kind === 'new') return <RowMarker marker={marker} label={label} />;
+  const a11y = label ? { role: 'img' as const, 'aria-label': label, title: label } : { 'aria-hidden': true };
+  return <span {...a11y} className="flex"><StateIcon kind={SESSION_ICON[marker.kind]} /></span>;
 }
 
-/** A marker on a desk's shortcut badge or a rail icon: top right, a dot or "!". */
+/** A marker on a desk's shortcut badge or a rail icon: top right, a dot or the red state icon. */
 export function BadgeMarker({ marker, label, showCount = false }: { marker: Marker; label: string | null; showCount?: boolean }) {
   if (marker.kind === 'none') return null;
   const a11y = label ? { role: 'img' as const, 'aria-label': label, title: label } : { 'aria-hidden': true };
   if (marker.kind === 'stopped') {
-    return <span {...a11y} className="absolute -top-1.5 -right-1 text-caption leading-none font-bold text-stopped-ink">!</span>;
+    return <span {...a11y} className="absolute -top-1.5 -right-1.5 rounded-full bg-(--color-v2-sidebar)"><StateIcon kind="stopped" /></span>;
   }
   if (marker.kind === 'asks' && showCount) {
     return (

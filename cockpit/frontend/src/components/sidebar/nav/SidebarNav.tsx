@@ -176,7 +176,7 @@ function DeskRow({ desk, index, desks, onNavigate }: { desk: DeskState; index: n
           title={markerLabel(s.marker, 'session') ? `${s.name} · ${markerLabel(s.marker, 'session')}` : s.name}
           className={cn(V2_ROW, 'pl-7')}>
           {/* A session's marker starts where the desk name starts (left-aligned under it), its name follows. */}
-          <span className="flex w-2 shrink-0 items-center justify-start"><SessionMarker marker={s.marker} label={markerLabel(s.marker, 'session')} /></span>
+          <span className="flex w-(--size-state-icon) shrink-0 items-center justify-start"><SessionMarker marker={s.marker} label={markerLabel(s.marker, 'session')} /></span>
           <span className={V2_LABEL}>{s.name}</span>
         </button>
       ))}

@@ -27,7 +27,7 @@ function input(patch: Partial<TreeInput>): TreeInput {
     activeSessionId: null,
     showDone: false,
     allTasks: true,
-    stateOfSession: () => ({ hue: 'waiting', hollow: true, label: 'Idle' }),
+    stateOfSession: () => ({ icon: 'quiet', hue: 'waiting', hollow: true, label: 'Idle' }),
     ...patch,
   };
 }
@@ -107,7 +107,7 @@ describe('the tasks card tree', () => {
     ]);
     const [ui] = buildTaskTree(input({ board: b, sessions: [session('s1', { taskId: 'child' })], desk: desk('s1') }));
     expect(titles(ui.nodes)).toEqual([['Old parent', ['child']]]);
-    expect(ui.nodes[0].state).toEqual({ hue: 'done', hollow: false, label: 'Done' });
+    expect(ui.nodes[0].state).toEqual({ icon: 'done', hue: 'done', hollow: false, label: 'Done' });
   });
 
   it('builds a session tree for sessions without a task: each session under the one that started it', () => {
@@ -172,13 +172,13 @@ describe('a session waiting for the board', () => {
 
 describe('a task\'s dot', () => {
   it('is filled while someone acts, hollow while it waits, grey when closed', () => {
-    expect(taskState(task('t', { turn: 'needs_you', group: 'asked' }))).toEqual({ hue: 'you', hollow: false, label: 'Your move' });
-    expect(taskState(task('t', { turn: 'agent_working' }))).toEqual({ hue: 'agent', hollow: false, label: 'Agent working' });
-    expect(taskState(task('t', { turn: 'review' }))).toEqual({ hue: 'you', hollow: false, label: 'Your move · review' });
+    expect(taskState(task('t', { turn: 'needs_you', group: 'asked' }))).toEqual({ icon: 'you', hue: 'you', hollow: false, label: 'Your move' });
+    expect(taskState(task('t', { turn: 'agent_working' }))).toEqual({ icon: 'working', hue: 'agent', hollow: false, label: 'Agent working' });
+    expect(taskState(task('t', { turn: 'review' }))).toEqual({ icon: 'you', hue: 'you', hollow: false, label: 'Your move · review' });
     expect(taskState(task('t', { turn: 'waiting_on_others' }))).toMatchObject({ hollow: true });
-    expect(taskState(task('t', { turn: null, status: 'planned' }))).toEqual({ hue: 'waiting', hollow: true, label: 'Parked' });
-    expect(taskState(task('t', { status: 'invalidated', turn: null }))).toEqual({ hue: 'done', hollow: false, label: 'Dropped' });
-    expect(taskState(task('t', { status: 'superseded', turn: null }))).toEqual({ hue: 'done', hollow: false, label: 'Replaced' });
+    expect(taskState(task('t', { turn: null, status: 'planned' }))).toEqual({ icon: 'planned', hue: 'waiting', hollow: true, label: 'Parked' });
+    expect(taskState(task('t', { status: 'invalidated', turn: null }))).toEqual({ icon: 'dropped', hue: 'done', hollow: false, label: 'Dropped' });
+    expect(taskState(task('t', { status: 'superseded', turn: null }))).toEqual({ icon: 'dropped', hue: 'done', hollow: false, label: 'Replaced' });
   });
 });
 
@@ -228,7 +228,7 @@ describe('Show done in the tasks card tree', () => {
     const sections = buildTaskTree(input({ board: board(open), sessions: s, desk: desk('s-live'), allTasks: false, showDone: true, closed: done([]) }));
     expect(sections.map((x) => x.key)).toEqual(['t:main/ui', 's:main/p-ui']);
     expect(titles(sections[1].nodes)).toEqual([['lead', ['worker']]]);
-    expect(sections[1].nodes[0].state).toEqual({ hue: 'done', hollow: false, label: 'Finished' });
+    expect(sections[1].nodes[0].state).toEqual({ icon: 'done', hue: 'done', hollow: false, label: 'Finished' });
   });
 
   it('shows a finished session under its open task with All tasks on', () => {
