@@ -87,6 +87,7 @@ import { COCKPIT_MCP_PATH } from './cockpit-mcp.js'
 import { RELAY_PATH } from './infrastructure/plugins/mcp-relay.js'
 import type { AgentBrains } from './agents.js'
 import { agentFailure, handleAgentsApi } from './agents-api.js'
+import { FirstRunError, type FirstRunSignIn } from './application/first-run-sign-in.js'
 import { handleSubscriptionsApi, SIGN_IN_GONE, type SubscriptionsApiDeps } from './subscriptions-api.js'
 import { handleRuntimeMigrationApi, type RuntimeMigrationApiDeps } from './runtime-migration-api.js'
 import type { RuntimeMigration } from './application/runtime-migration.js'
@@ -176,6 +177,8 @@ export interface HostDeps {
   afterRuntimeMigration?: RuntimeMigrationApiDeps['afterChange']
   /** A sign-in from the page took the user's code and ended signed in (index.ts: the connector carry waiting for a signed-in folder tries again). */
   signedIn?: (provider: ProviderId) => void
+  /** The first run's sign-in (application/first-run-sign-in.ts): what the card signs the agent in for. Absent: no first run. */
+  firstRun?: Pick<FirstRunSignIn, 'target'>
   /** The brain MCP endpoint and the hook routes (brain-mcp.ts), and their URLs, which a new space's session files name. */
   brainMcp: { handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void>; handleHooks(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> }
   mcpUrl: string
@@ -1189,6 +1192,21 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
       const pending = (await readCockpitConfig())?.onboarding === 'pending'
       const claude = deps.providers.get('claude')
       json(res, 200, { needed: false, signIn: pending && !(claude && await signedInFor(space, claude)) })
+      return true
+    }
+    // The card's sign-in: the agent and the browser subscription of its own it signs in for ({ agent, subscription }),
+    // or { signedIn: true } once the main space runs on one. Only while the first run is on.
+    if (resource === 'setup' && id === 'sign-in' && !parts[3] && method === 'POST') {
+      if (!deps.firstRun || (await readCockpitConfig())?.onboarding !== 'pending') {
+        json(res, 409, { error: { code: 'NOT_FIRST_RUN', message: 'The first run is over; sign in under Settings › Subscriptions & APIs.' } })
+        return true
+      }
+      try {
+        json(res, 200, await deps.firstRun.target())
+      } catch (err) {
+        if (err instanceof FirstRunError) json(res, 409, { error: { code: err.code, message: err.message } })
+        else json(res, 500, { error: { code: 'SIGN_IN_FAILED', message: (err as Error).message } })
+      }
       return true
     }
 

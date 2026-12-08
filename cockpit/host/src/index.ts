@@ -10,12 +10,13 @@ import { watchSpawnInbox } from './spawn-inbox.js'
 import { fillHumanName, loadBrain } from './provision.js'
 import { readCockpitConfig, writeCockpitConfig } from './config.js'
 import { runFirstRunSetup } from './setup.js'
-import { startOnboarding } from './onboarding.js'
+import { hostFirstRunSignIn, startOnboarding } from './onboarding.js'
 import { BrainHygiene } from './brain-hygiene.js'
 import { launchBrainServer } from './server-launch.js'
 import { ProviderRegistry, defaultProviders } from './infrastructure/providers/registry.js'
 import { createSubscriptions } from './application/subscriptions.js'
 import { subscriptionStore } from './infrastructure/subscription-store.js'
+import { diskTranscripts } from './infrastructure/session-transcripts.js'
 import { SetupTokenSignIn } from './infrastructure/providers/claude/setup-token.js'
 import { claudeTokenProfile, readClaudeAccount } from './infrastructure/providers/claude/login.js'
 import { SessionLedger } from './session-ledger.js'
@@ -1896,9 +1897,33 @@ async function main() {
     changed: () => { void contactInbox.poll() },
   }
 
+  // The first run's sign-in (onboarding.ts): the agent signs in for a browser subscription of its own, in its account
+  // folder; once it is signed in, the main space runs Claude Code on it.
+  const firstRun = brain.onboarding === 'pending' ? hostFirstRunSignIn({
+    main: () => spaces.main,
+    claude: () => providers.get('claude'),
+    store: subscriptionStore,
+    subscriptions,
+    async setMainUse(use) {
+      await spaces.setUse(spaces.main, use, (await spacePlugins.snapshot()).filesFor(spaces.main.id), {
+        sessions: (ledgerKey) => ledger.list(undefined, ledgerKey).map((s) => ({ sessionId: s.sessionId, provider: s.provider, providerSessionId: s.providerSessionId, loginId: s.loginId ?? null })),
+        setLogin: (sessionId, loginId) => ledger.setLoginId(sessionId, loginId),
+        transcripts: diskTranscripts,
+      })
+    },
+    log,
+  }) : undefined
+  // A Claude Code sign-in from the page: the first run's is settled first, so the carry reads the main space's new folder.
+  const afterSignIn = (provider: ProviderId) => {
+    if (provider !== 'claude') return
+    void (firstRun?.settle() ?? Promise.resolve(false))
+      .catch((err: Error) => { log(`first run: sign-in not settled — ${err.message}`); return false })
+      .finally(carryOutside)
+  }
+
   const hostDeps: HostDeps =
     { accountGate, spaces, bridge, chat, chatFiles, turns, time, providers, logins, reportedModels, memoryUnavailable: memory.unavailable,
-      agentTemp: { read: () => readAgentTempSettings(), write: (patch) => writeAgentTempSettings(patch), root: sessionTempRoot, cleanup: tempCleanup }, hookToken, turnHookConfig: CLAUDE_TURN_HOOK_CONFIG, spawns, workers: startWorker, waitingLine: () => lineView.rows(), place: (request: SpawnRequest) => line.take(inLine(request)), spawnToken, outsideToken: loadMessageToken(MESSAGE_TOKEN_FILE), deliver, hygiene, agents, agentAdmin, subscriptions, setupToken, runtimeMigration, afterRuntimeMigration: async () => { await reloadRuntimes() }, signedIn: (provider) => { if (provider === 'claude') carryOutside() }, brainMcp, mcpUrl, hooksUrl, cockpitMcp, sessionGone, sessionTask, sessionNamed, answered: (sessionId: string) => { void taskRouter.answered(sessionId) },
+      agentTemp: { read: () => readAgentTempSettings(), write: (patch) => writeAgentTempSettings(patch), root: sessionTempRoot, cleanup: tempCleanup }, hookToken, turnHookConfig: CLAUDE_TURN_HOOK_CONFIG, spawns, workers: startWorker, waitingLine: () => lineView.rows(), place: (request: SpawnRequest) => line.take(inLine(request)), spawnToken, outsideToken: loadMessageToken(MESSAGE_TOKEN_FILE), deliver, hygiene, agents, agentAdmin, subscriptions, setupToken, runtimeMigration, afterRuntimeMigration: async () => { await reloadRuntimes() }, signedIn: afterSignIn, firstRun, brainMcp, mcpUrl, hooksUrl, cockpitMcp, sessionGone, sessionTask, sessionNamed, answered: (sessionId: string) => { void taskRouter.answered(sessionId) },
       taskLease: taskLease.spawn, runOperations, tasks: { board: taskBoard, commands: taskCommands, split: splitSession, brief: splitBrief, sort: sortSession, records: taskRecords, startOnTask },
       jobs: { tool: scheduleTool, zones: jobStore, spawnToken, callerOf: jobCaller },
       channelBridge: bridgeFiles(),
@@ -1987,7 +2012,7 @@ async function main() {
   log(`host: v${ABOUT.version}`)
 
   if (brain.onboarding === 'pending') {
-    startOnboarding({ projects: main.registry, spawns, isClaudeReady: () => { const claude = providers.get('claude'); return claude ? signedInFor(main, claude) : Promise.resolve(false) } })
+    startOnboarding({ projects: main.registry, spawns, isClaudeReady: () => (firstRun ? firstRun.settle() : Promise.resolve(false)) })
     log('first run: getting-started session opens once Claude Code is signed in')
   }
 
