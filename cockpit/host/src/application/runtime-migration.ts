@@ -591,20 +591,24 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
     return report()
   }
 
-  async function migrateSubscriptions(again: boolean): Promise<void> {
+  /**
+   * The spaces' subscriptions (planSpaceSubscriptions). At the boot no session runs (they end with the host, and the
+   * bridges that would say so are not up yet); asked from Settings, it waits while one runs.
+   */
+  async function migrateSubscriptions(again: boolean, atBoot: boolean): Promise<void> {
     if (!deps.spaceSubscriptions) return
     const last = runs.list().filter((run) => run.file.kind === 'space-subscriptions').at(-1)
     if (!again && last && stageOf(last) === 'undone' && markLine(last)?.for === 'user') return
     const previousHeld = current()?.file.plan.held ?? []
     const plan = await deps.spaceSubscriptions(previousHeld)
     if (plan.ops.length === 0 && sameHeld(previousHeld, plan.held)) return
-    if (plan.ops.length > 0 && deps.running()) return
+    if (plan.ops.length > 0 && !atBoot && deps.running()) return
     const refused = effects.preflight(plan.ops)
     if (refused.length) { deps.log(`runtime migration: ${refused.join(' ')}`); return }
     await runPlan(plan, {}, 'space-subscriptions')
   }
 
-  async function start(again: boolean): Promise<MigrationReport> {
+  async function start(again: boolean, atBoot: boolean): Promise<MigrationReport> {
     try {
       // A run this version can't read goes on no further: the user takes it back by hand.
       if (runs.list().some((run) => stageOf(run) === 'unknown')) return report()
@@ -613,7 +617,7 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
       if (now) {
         unwritten = null
         await extend(now).catch((err: Error) => deps.log(`runtime migration: ${err.message}`))
-        await migrateSubscriptions(again)
+        await migrateSubscriptions(again, atBoot)
         return report()
       }
       // Undone by the user, it stays so (until migrate-runtimes applies it again); undone only for going back to an
@@ -621,7 +625,7 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
       if (!again && summarize().userUndone) return report()
       const base = await fresh()
       if (base.state === 'failed' || base.state === 'planned') return base
-      await migrateSubscriptions(again)
+      await migrateSubscriptions(again, atBoot)
       return current() ? report() : base
     } finally {
       if (runs.list().length > 0) save()
@@ -643,8 +647,8 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
       return migrationReport({ state: named, plan, problems: refused, ...(memory ? { memory: { notes: memory.notes.length, unmatched: memory.unmatched } } : {}) })
     },
 
-    atStart: () => alone(() => start(false)),
-    apply: () => alone(() => start(true)),
+    atStart: () => alone(() => start(false, true)),
+    apply: () => alone(() => start(true, false)),
 
     decide: (space, choice) => alone(async () => {
       if (choice !== 'split' && choice !== 'merge') throw new MigrationError('INVALID_CHOICE', 'choice is split or merge.')

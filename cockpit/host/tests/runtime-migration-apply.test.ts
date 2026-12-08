@@ -11,7 +11,8 @@ import {
   type RunFile,
 } from '../src/application/runtime-migration.js'
 import { DEFAULT_CHOICES, DEFAULT_CODEX, type AgentRecordV1 } from '../src/domain/agent-runtime.js'
-import type { HomeAgent, HomeLogin, HomeSession, HomeSpace, MigrationHome, MemoryNote } from '../src/domain/runtime-migration.js'
+import type { HomeAgent, HomeLogin, HomeSession, HomeSpace, MigrationHome, MigrationPlan, MemoryNote } from '../src/domain/runtime-migration.js'
+import type { SpaceUse } from '../src/domain/space-use.js'
 
 // The runtime migration as use cases (application/runtime-migration.ts) on an in-memory home: the order it applies
 // in, a restart after any journal line, the undo, the answers for a held space, the memory notes.
@@ -51,7 +52,10 @@ function world(shape: { agents: HomeAgent[]; spaces: HomeSpace[]; sessions: Arra
   const moveTree = (from: string, to: string) => {
     for (const p of under(from)) { paths.delete(p); paths.add(to + p.slice(from.length)) }
   }
+  const spaceUses = new Map<string, SpaceUse | undefined>()
   const effects: MigrationEffects = {
+    setSpaceUse: async (space, use) => { spaceUses.set(space, use) },
+    putSubscription: () => {},
     preflight: (ops) => (crossDevice ? ops.filter((o) => o.op === 'rename').map((o) => `${(o as { from: string }).from} is on another disk than ${H}/agents.`) : []),
     exists: (p) => paths.has(p),
     mkdir: (dir) => { calls.push(`mkdir ${dir}`); paths.add(dir) },
@@ -182,9 +186,12 @@ function world(shape: { agents: HomeAgent[]; spaces: HomeSpace[]; sessions: Arra
     decisions: {},
   })
   let sessionsRunning = false
+  let subscriptionsPlan: MigrationPlan | null = null
+  let runningAsked = false
   const runningIn = new Set<string>()
   const service = () => createRuntimeMigration({
-    runs, effects, home, memory, appVersion: '0.27.0', now: () => new Date('2026-12-06T10:00:00.000Z'), running: (spaceId) => sessionsRunning || (spaceId !== undefined && runningIn.has(spaceId)), log: () => {},
+    runs, effects, home, memory, appVersion: '0.27.0', now: () => new Date('2026-12-06T10:00:00.000Z'), running: (spaceId) => { runningAsked = true; return sessionsRunning || (spaceId !== undefined && runningIn.has(spaceId)) }, log: () => {},
+    ...(subscriptionsPlan ? { spaceSubscriptions: async () => subscriptionsPlan! } : {}),
   })
   const state = () => ({
     paths: [...paths].filter((p) => !p.startsWith('/backup')).sort(),
@@ -200,6 +207,9 @@ function world(shape: { agents: HomeAgent[]; spaces: HomeSpace[]; sessions: Arra
     failRename: (from: string) => { failRenameOf = from },
     crashAfter: (n: number) => { crashAfter = n; lines = 0 },
     running: (on: boolean) => { sessionsRunning = on },
+    planSubscriptions: (plan: MigrationPlan) => { subscriptionsPlan = plan },
+    runningAsked: () => runningAsked,
+    spaceUses,
     runningIn: (spaceId: string) => { runningIn.add(spaceId) },
     failProvision: () => { failProvision = true },
     failForget: (on = true) => { failForget = on },
@@ -718,6 +728,29 @@ describe('an interrupted or failed run', () => {
     open()
     await answering
     expect((await undoing).state).toBe('undone')
+  })
+
+  it("sets the spaces' subscriptions at the start without asking whether sessions run: none can, they end with the host", async () => {
+    const w = mixed()
+    await w.service().atStart()
+    const use: SpaceUse = { claude: 'sub-aaaaaaaaaaaa', codex: null, qwen: null }
+    w.planSubscriptions({ agents: [], held: [], ops: [{ op: 'space-use', space: 'life', use }], orphans: [], problems: [], waits: [], notes: [] })
+    w.running(true)
+    await w.service().atStart()
+    expect(w.spaceUses.get('life')).toEqual(use)
+    expect(w.runningAsked()).toBe(false)
+  })
+
+  it("applies the spaces' subscriptions from Settings only while no session runs", async () => {
+    const w = mixed()
+    await w.service().atStart()
+    w.planSubscriptions({ agents: [], held: [], ops: [{ op: 'space-use', space: 'life', use: { claude: 'sub-aaaaaaaaaaaa', codex: null, qwen: null } }], orphans: [], problems: [], waits: [], notes: [] })
+    w.running(true)
+    await w.service().apply()
+    expect(w.spaceUses.has('life')).toBe(false)
+    w.running(false)
+    await w.service().apply()
+    expect(w.spaceUses.has('life')).toBe(true)
   })
 
   it('keeps a summary of the state for the way back and the installer', async () => {
