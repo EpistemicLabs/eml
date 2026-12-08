@@ -3,10 +3,11 @@
 // own, now), Autonomous (now or at a time) or Only create. It opens from every place that makes or starts a task,
 // each filling in what it knows (openNewTask in lib/new-task.ts): the sidebar, the empty pane, the Brain, a task's
 // Start · Autonomous… · add time · Advance task · + Add step, Review's + New task, a follow-up and a split.
-// A field that must be filled in is always in view; More holds only Part of and After. The owner is always you and is
-// not shown. Space and Mission sit at the top. What it sends: lib/new-task.ts.
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Folder, Loader2 } from 'lucide-react';
+// A form in blocks under the mode switch: What · Where · How (only what the mode needs) · Optional (Priority, Due, Starts
+// after), each field with its label; a line above the buttons says what pressing the primary one does. The owner is
+// always you and is not shown. What it sends: lib/new-task.ts.
+import { useCallback, useEffect, useId, useMemo, useState, type ReactNode } from 'react';
+import { Loader2 } from 'lucide-react';
 
 import { useAgentChoice } from '@/components/agent-picker/AgentPicker';
 import { choiceValue, entryOf, parseChoice } from '@/components/agent-picker/agent-options';
@@ -14,7 +15,7 @@ import { tellStartProblem } from '@/components/command-palette/openTask';
 import {
   actionLabel, CHECKPOINTS, createBody, type Checkpoint, doneText, type Draft, existingMode, fieldsFor, kindOf, missing,
   modeLine, modesFor, NEW_TASK_EVENT, type NewTaskMode, type NewTaskPrefill, type Picked, PRIORITIES, type Priority, RELATION_WORD,
-  type Relation, repeating, scheduleOf, shortName, TITLES, type When,
+  type Relation, repeating, scheduleOf, shortName, summaryLine, TITLES, type When,
 } from '@/lib/new-task';
 import { projectIdOfBrain } from '@/lib/project-lead';
 import { SPACE_HEADER } from '@/lib/space-fetch';
@@ -26,7 +27,7 @@ import {
 import { durationMs } from '@/lib/time';
 import { inputStamp, useTimeZone } from '@/lib/time-zone';
 import { cn } from '@/lib/utils';
-import { BUTTON, CHIP, Dialog, DialogContent, DialogTitle, FOCUS, LINK, Menu, type MenuItem, PickChip, PRIMARY, StaticChip } from '@/shared/view/ui';
+import { BUTTON, Dialog, DialogContent, DialogTitle, FOCUS, Input, LABEL, Menu, MINI, PRIMARY, Select, Textarea } from '@/shared/view/ui';
 import { Toast, type ToastMessage } from '@/shared/view/ui/Toast';
 import {
   activateDesk, addPaneToDesk, addWorkerPane, ensureDeskBySlug, getDesks, isEmptyPane, removePane, useActiveDeskId, useActiveSpaceId, useDesks,
@@ -43,6 +44,36 @@ const PANE_WAIT_MS = 30_000;
 
 const readLast = (spaceId: string): string | null => { try { return localStorage.getItem(`${LAST_PROJECT_KEY}:${spaceId}`); } catch { return null; } };
 const writeLast = (spaceId: string, projectId: string) => { try { localStorage.setItem(`${LAST_PROJECT_KEY}:${spaceId}`, projectId); } catch { /* non-fatal */ } };
+
+/** One row of the form: its label on the left, its field on the right; on a phone the label sits above. */
+function Row({ label, id, required, hint, children }: { label: string; id?: string; required?: boolean; hint?: ReactNode; children: ReactNode }) {
+  const name = <>{label}{required && <span aria-hidden className="text-stopped-ink"> *</span>}</>;
+  return (
+    <div className="grid gap-x-3 gap-y-1 sm:grid-cols-(--grid-form-row) sm:items-start">
+      {id
+        ? <label htmlFor={id} className="text-ui font-medium text-foreground sm:pt-2.5">{name}</label>
+        : <span className="text-ui font-medium text-foreground sm:pt-2.5">{name}</span>}
+      <div className="flex min-w-0 flex-col gap-1.5">
+        {children}
+        {hint && <span className="text-caption text-muted-foreground">{hint}</span>}
+      </div>
+    </div>
+  );
+}
+/** A value the window shows but does not let you change here. */
+function Value({ children }: { children: ReactNode }) {
+  return <span className="flex min-h-(--target-comfortable) items-center text-body text-foreground">{children}</span>;
+}
+/** A block of rows under a small heading: What · Where · How. */
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  const id = useId();
+  return (
+    <section aria-labelledby={id} className="flex flex-col gap-3 px-5 pt-5">
+      <h3 id={id} className={cn(LABEL, 'm-0')}>{title}</h3>
+      {children}
+    </section>
+  );
+}
 
 /** The space's missions (registry projects with a brain project), as the sidebar loads them. */
 function useMissions(spaceId: string | null): Project[] | null {
@@ -352,8 +383,8 @@ function NewTaskForm({ prefill, onClose, say }: { prefill: NewTaskPrefill; onClo
       ...(handing ? { agentMode: { mode: 'autonomous', agent, checkpoint, ...(schedule ? { schedule } : {}), ...(provider ? { provider } : {}) } } : {}),
       // Done when, Priority and Due go onto the task the split makes (not onto an existing one).
       ...(!onto && goal.trim() ? { goal: goal.trim() } : {}),
-      ...(!onto && mode === 'only' && priority !== 'normal' ? { priority } : {}),
-      ...(!onto && mode === 'only' && due ? { dueDate: due } : {}),
+      ...(!onto && priority !== 'normal' ? { priority } : {}),
+      ...(!onto && due ? { dueDate: due } : {}),
     }, opId);
     if (!answer.ok) { setError(answer.message); return false; }
     split.onDone({ ...answer, title, parked: mode !== 'with_me' });
@@ -375,35 +406,39 @@ function NewTaskForm({ prefill, onClose, say }: { prefill: NewTaskPrefill; onClo
     onClose();
   };
 
-  // ── menus ──
-  const missionItems: MenuItem[] = (missions ?? []).map((p) => ({ label: p.displayName, checked: p.projectId === projectId, onSelect: () => setProjectId(p.projectId) }));
+  // ── choices ──
   const splitProjects = context?.projects ?? [];
-  const splitMissionItems: MenuItem[] = splitProjects.map((p) => ({ label: p.name, checked: p.id === projectId, onSelect: () => setProjectId(p.id) }));
-  const missionName = kind === 'split' ? splitProjects.find((p) => p.id === projectId)?.name ?? mission?.displayName ?? 'This chat\'s' : mission?.displayName ?? (missions === null ? '…' : 'none');
-  const whenItems: MenuItem[] = [
-    { label: 'Now', checked: when === 'now', onSelect: () => setWhen('now') },
-    { label: snoozeLabel('tomorrow', times.tomorrow, zone, now), checked: when === 'tomorrow', onSelect: () => setWhen('tomorrow') },
-    { label: snoozeLabel('monday', times.monday, zone, now), checked: when === 'monday', onSelect: () => setWhen('monday') },
-    { label: 'Pick a date…', checked: when === 'pick', onSelect: () => setWhen('pick') },
-    { label: 'Every weekday…', checked: when === 'weekdays', onSelect: () => setWhen('weekdays') },
-    { label: 'Every Monday…', checked: when === 'mondays', onSelect: () => setWhen('mondays') },
+  const modelEntry = entryOf(agentChoice.groups, agentChoice.choice);
+  const missionLabel = kind === 'split' ? splitProjects.find((p) => p.id === projectId)?.name ?? mission?.displayName ?? null : mission?.displayName ?? null;
+  const existingMission = existing?.project ? board?.projects.find((p) => p.id === existing.project)?.name ?? existing.project : 'none';
+  const whenOptions: ReadonlyArray<[When, string]> = [
+    ['now', 'Now'],
+    ['tomorrow', snoozeLabel('tomorrow', times.tomorrow, zone, now)],
+    ['monday', snoozeLabel('monday', times.monday, zone, now)],
+    ['pick', 'Pick a date…'],
+    ['weekdays', 'Every weekday…'],
+    ['mondays', 'Every Monday…'],
   ];
   const whenText = when === 'now' ? 'Now' : when === 'weekdays' ? `Every weekday ${picked.time}` : when === 'mondays' ? `Every Monday ${picked.time}`
     : when === 'pick' ? `${picked.date} ${picked.time}` : snoozeLabel(when, when === 'tomorrow' ? times.tomorrow : times.monday, zone, now);
-  const providerName = (id: string) => TASK_PROVIDERS.find(([p]) => p === id)?.[1] ?? 'Default';
-  const modelEntry = entryOf(agentChoice.groups, agentChoice.choice);
-  const modelItems: MenuItem[] = agentChoice.groups.flatMap((g) => g.entries.map((e) => ({
-    label: `${g.label} · ${e.label}`, checked: agentChoice.choice ? choiceValue(agentChoice.choice) === e.value : false,
-    onSelect: () => { const c = parseChoice(e.value); if (c) agentChoice.choose(c); },
-  })));
   const openTasks = (board?.tasks ?? []).filter((t) => t.spaceId === space?.id && OPEN_STATUSES.has(t.status) && t.id !== existingId);
   const tasksBy = (id: string) => board?.tasks.find((t) => t.id === id);
 
-  const footerHint = kind === 'existing' && !advance ? null
-    : mode === 'with_me' ? '⌘↵ to start'
-      : mode === 'alone' ? (advanceAlone || when === 'now' ? 'Starts now' : repeating(when) ? `Runs ${whenText.toLowerCase()}` : `First run ${whenText}`)
-        : null;
   const primary = kind === 'split' && onto ? 'Add to the task' : kind === 'existing' && mode === 'with_me' && takeOver && !advance ? 'Switch to with you' : actionLabel(kind, mode, when, agentWord);
+  // The line under the mode switch already says it all for these.
+  const summary = advanceAlone || (split && onto) || (kind === 'existing' && mode === 'with_me' && takeOver && !advance) ? null
+    : summaryLine({
+      mode, agent: agentWord, when, whenText, checkpoint, mission: missionLabel,
+      desk: fromPane && desk ? desk.name : deskId === NEW_DESK ? null : desk?.name ?? null,
+    });
+
+  const showGoal = kind === 'existing' ? !existing?.goal?.trim() && mode === 'alone' && !advanceAlone : !(split && onto);
+  const showAgent = fields.agent && !(kind === 'split' && onto);
+  const showWhen = fields.when && !advanceAlone;
+  const sessionChoice = kind === 'existing' && mode === 'alone' && when === 'now' && continuable && !advance;
+  const showHow = showAgent || fields.desk || showWhen || sessionChoice;
+  const showOptional = kind !== 'existing' && !(split && onto);
+  const optionalSet = (priority !== 'normal' ? 1 : 0) + (due ? 1 : 0) + (kind === 'split' ? 0 : dependsOn.length);
 
   return (
     <div
@@ -416,106 +451,8 @@ function NewTaskForm({ prefill, onClose, say }: { prefill: NewTaskPrefill; onClo
       </header>
       {split && <p className="m-0 px-5 pb-1 text-ui text-muted-foreground">From the chat{split.chatName ? <> <b className="font-semibold text-foreground">{split.chatName}</b></> : ''}</p>}
 
-      {/* What it is */}
-      <div className="flex flex-col gap-1.5 px-5 pt-1">
-        {kind === 'existing' && existing ? (
-          <>
-            <div className="text-body font-semibold">{taskName(existing)}</div>
-            <div className="text-ui text-muted-foreground">{[existing.project ? board?.projects.find((p) => p.id === existing.project)?.name ?? existing.project : null, stateName(existing)].filter(Boolean).join(' · ')}</div>
-          </>
-        ) : kind === 'existing' ? (
-          <div className="text-ui text-muted-foreground">Loading the task…</div>
-        ) : (
-          <textarea
-            autoFocus
-            rows={kind === 'split' ? 2 : 3}
-            value={text}
-            maxLength={kind === 'split' ? TASK_NAME_MAX : undefined}
-            aria-label={kind === 'split' ? 'Title' : 'What should happen?'}
-            placeholder={kind === 'split' ? (drafting ? 'Writing a draft…' : 'What the new topic is') : 'What should happen?'}
-            onChange={(e) => setText(e.target.value)}
-            className="w-full resize-none bg-transparent p-0 text-(length:--text-field-touch) leading-relaxed text-foreground outline-none placeholder:text-muted-foreground"
-          />
-        )}
-        {kind === 'existing' && existing?.goal?.trim() ? (
-          <div className="flex gap-2 border-b border-border pt-1.5 pb-2.5 text-ui"><span className="whitespace-nowrap text-muted-foreground">Done when</span><span>{existing.goal}</span></div>
-        ) : (kind !== 'split' || !onto) && !advanceAlone && (kind !== 'existing' || mode === 'alone') ? (
-          <label className="flex items-center gap-2 border-b border-border pt-1.5 pb-2.5 text-ui text-muted-foreground">
-            <span className="whitespace-nowrap">Done when</span>
-            <input
-              type="text"
-              value={goal}
-              maxLength={TASK_GOAL_MAX}
-              aria-required={fields.goalRequired}
-              placeholder={fields.goalRequired ? 'needed: what has to be true at the end' : 'optional: what has to be true at the end'}
-              onChange={(e) => setGoal(e.target.value)}
-              className="min-w-0 flex-1 bg-transparent text-(length:--text-field-touch) text-foreground outline-none placeholder:text-muted-foreground md:text-ui"
-            />
-          </label>
-        ) : null}
-      </div>
-
-      {split && (
-        <div className="flex flex-col gap-1 px-5 pt-3">
-          <span className="text-caption text-muted-foreground" id="split-brief-status" role="status">
-            {drafting && <Loader2 aria-hidden data-testid="brief-spinner" className="mr-1 inline size-3 animate-spin" />}
-            Brief · {drafting ? 'writing it from the last turns…' : draftNote ?? (split.offered ? 'written by the agent' : 'drafted from the chat; change what is wrong')}
-          </span>
-          <textarea
-            rows={4}
-            value={brief}
-            aria-label="Brief"
-            aria-busy={drafting}
-            aria-describedby="split-brief-status"
-            placeholder="Goal, what is decided, what is open"
-            onChange={(e) => setBrief(e.target.value)}
-            className="w-full resize-y rounded-lg border border-border bg-muted/40 px-3 py-2 text-(length:--text-field-touch) text-foreground outline-none focus:border-border-strong md:text-ui"
-          />
-        </div>
-      )}
-
-      {question && (
-        <div className="mx-5 mt-3 flex flex-col gap-2 rounded-xl border border-status-you/40 bg-status-you/10 px-3 py-2.5 text-ui">
-          <span><b className="text-you-ink">{agentName(existing?.agent)} asked you something that is still open:</b> {question}</span>
-          <span>Answer it first, or go on anyway: the question goes into the brief and stays in the journal.</span>
-          {prefill.existing?.onAnswerFirst && <span><button type="button" className={BUTTON} onClick={() => { onClose(); prefill.existing?.onAnswerFirst?.(); }}>Answer first</button></span>}
-        </div>
-      )}
-
-      {/* Where and who */}
-      <div className="flex flex-wrap items-center gap-2 px-5 pt-3.5">
-        {kind === 'new' && spaces.length > 1
-          ? <PickChip label="Space" value={space?.name ?? '…'} items={spaces.map((s) => ({ label: s.name, checked: s.id === space?.id, onSelect: () => { setSpaceId(s.id); setChosenAgent(''); setPartOf(prefill.partOf ?? null); setDependsOn([]); } }))} />
-          : <StaticChip label="Space" value={space?.name ?? '…'} />}
-        {kind === 'new'
-          ? <PickChip label="Mission" value={missionName} items={missionItems} icon={<Folder aria-hidden className="size-3.5 text-muted-foreground" />} />
-          : kind === 'split' && !onto && splitMissionItems.length > 0
-            ? <PickChip label="Mission" value={missionName} items={splitMissionItems} icon={<Folder aria-hidden className="size-3.5 text-muted-foreground" />} />
-            : <StaticChip label="Mission" value={kind === 'existing' ? (existing?.project ? board?.projects.find((p) => p.id === existing.project)?.name ?? existing.project : 'none') : missionName} icon={<Folder aria-hidden className="size-3.5 text-muted-foreground" />} />}
-        {fields.agent && !(kind === 'split' && onto) && (agents.length > 1
-          ? <PickChip label="with" value={agentWord} items={agents.map((a) => ({ label: agentName(a), checked: a === agent, onSelect: () => setChosenAgent(a) }))} />
-          : <StaticChip label="with" value={agents.length ? agentWord : 'no agent in this space'} />)}
-        {fields.runsOn === 'model' && agentChoice.choice && (
-          <PickChip label="Runs on" value={`${agentChoice.groups.find((g) => g.provider === agentChoice.choice?.provider)?.label ?? agentChoice.choice.provider} · ${modelEntry?.label ?? agentChoice.choice.model ?? 'default'}`} items={modelItems} />
-        )}
-        {fields.runsOn === 'provider' && !advanceAlone && (
-          <PickChip label="Runs on" value={providerName(provider)} items={[{ label: 'Default', checked: provider === '', onSelect: () => setProvider('') }, ...TASK_PROVIDERS.map(([id, label]) => ({ label, checked: provider === id, onSelect: () => setProvider(id) }))]} />
-        )}
-      </div>
-
-      {(split || (partOf?.fixed && kind === 'new') || prefill.derivedFrom) && (
-        <div className="flex flex-wrap items-center gap-2 px-5 pt-2">
-          {split && !onto && context && (
-            <PickChip label="Part of" value={`${RELATION_WORD[relation]} this chat's task`} items={(['spun', 'sub', 'unrelated'] as SplitRelation[]).filter((r) => r !== 'sub' || context.hasTask).map((r) => ({ label: `${RELATION_WORD[r]} this chat's task`, checked: relation === r, onSelect: () => setRelation(r) }))} />
-          )}
-          {split && onto && <StaticChip label="Adds to" value={taskName(context?.openTasks?.find((t) => t.id === onto) ?? { title: onto })} />}
-          {kind === 'new' && partOf?.fixed && <StaticChip label="Part of" value={`${RELATION_WORD[partOf.relation]} ${partOf.name}`} />}
-          {prefill.derivedFrom && <StaticChip label="From" value={prefill.derivedFrom.name} />}
-        </div>
-      )}
-
-      {/* How */}
-      <div className="flex flex-col gap-2 px-5 pt-4">
+      {/* How it runs: first, since it decides what the window asks below */}
+      <div className="flex flex-col gap-2 px-5 pt-1">
         <div role="radiogroup" aria-label="How" className={cn('grid gap-0.5 rounded-xl bg-foreground/8 p-0.5', modes.length === 3 ? 'grid-cols-3' : 'grid-cols-2')}>
           {modes.map(([m, label]) => (
             <button key={m} type="button" role="radio" aria-checked={mode === m} onClick={() => setMode(m)}
@@ -532,69 +469,244 @@ function NewTaskForm({ prefill, onClose, say }: { prefill: NewTaskPrefill; onClo
         </p>
       </div>
 
-      <div className="flex flex-wrap items-center gap-2 px-5 pt-3">
-        {fields.desk && (fromPane && desk
-          ? <StaticChip label="Desk" value={`${desk.name} · this pane`} />
-          : <PickChip label="Desk" value={deskId === NEW_DESK ? 'New desk' : desk?.name ?? '…'} items={[...spaceDesks.map((d) => ({ label: d.name, checked: d.id === deskId, onSelect: () => setDeskId(d.id) })), { label: 'New desk for this task', checked: deskId === NEW_DESK, onSelect: () => setDeskId(NEW_DESK) }]} />)}
-        {fields.when && !advanceAlone && <PickChip label="When" value={whenText} items={whenItems} />}
-        {fields.eachRun && <PickChip label="Each run" value={sameSession ? 'continues the last one' : 'starts fresh'} items={[{ label: 'starts fresh', checked: !sameSession, onSelect: () => setSameSession(false) }, { label: 'continues the last one', checked: sameSession, onSelect: () => setSameSession(true) }]} />}
-        {fields.checkpoint && !advanceAlone && <PickChip label="Approval" value={CHECKPOINTS.find(([c]) => c === checkpoint)?.[1] ?? checkpoint} items={CHECKPOINTS.map(([c, label]) => ({ label, checked: c === checkpoint, onSelect: () => setCheckpoint(c) }))} />}
-        {kind === 'existing' && mode === 'alone' && when === 'now' && continuable && !advance && (
-          <PickChip label="Session" value={fresh ? 'start fresh' : 'continue the last one'} items={[{ label: 'continue the last one', checked: !fresh, onSelect: () => setFresh(false) }, { label: 'start fresh', checked: fresh, onSelect: () => setFresh(true) }]} />
+      <Section title="What">
+        {kind === 'existing' ? (
+          <div className="flex flex-col gap-0.5">
+            <div className="text-body font-semibold">{existing ? taskName(existing) : 'Loading the task…'}</div>
+            {existing && <div className="text-ui text-muted-foreground">{stateName(existing)}</div>}
+          </div>
+        ) : (
+          <Row label={kind === 'split' ? 'Title' : 'Task'} id="nt-text" required>
+            <Textarea
+              id="nt-text"
+              autoFocus
+              rows={kind === 'split' ? 2 : 3}
+              value={text}
+              maxLength={kind === 'split' ? TASK_NAME_MAX : undefined}
+              aria-required
+              placeholder={kind === 'split' ? (drafting ? 'Writing a draft…' : 'What the new topic is') : 'What should happen?'}
+              onChange={(e) => setText(e.target.value)}
+              className="resize-none leading-relaxed"
+            />
+          </Row>
         )}
-        {fields.priority && !(split && onto) && <PickChip label="Priority" value={priority} items={PRIORITIES.map((p) => ({ label: p, checked: p === priority, onSelect: () => setPriority(p) }))} />}
-        {fields.due && !(split && onto) && (
-          <label className={cn(CHIP, 'focus-within:outline-2 focus-within:outline-ring')}>
-            <span className="text-muted-foreground">Due</span>
-            <input type="date" aria-label="Due" value={due} min={inputStamp(now, zone).date} onChange={(e) => setDue(e.target.value)} className="bg-transparent text-ui outline-none" />
-          </label>
+        {split && !onto && (
+          <Row label="Brief" id="nt-brief" required hint={(
+            <span id="split-brief-status" role="status">
+              {drafting && <Loader2 aria-hidden data-testid="brief-spinner" className="mr-1 inline size-3 animate-spin" />}
+              {drafting ? 'Writing it from the last turns…' : draftNote ?? (split.offered ? 'Written by the agent.' : 'Drafted from the chat; change what is wrong.')}
+            </span>
+          )}>
+            <Textarea
+              id="nt-brief"
+              rows={4}
+              value={brief}
+              aria-busy={drafting}
+              aria-describedby="split-brief-status"
+              placeholder="Goal, what is decided, what is open"
+              onChange={(e) => setBrief(e.target.value)}
+              className="resize-y"
+            />
+          </Row>
         )}
-      </div>
-      {fields.when && !advanceAlone && (when === 'pick' || repeating(when)) && (
-        <div className="flex flex-wrap items-center gap-2 px-5 pt-2">
-          {when === 'pick' && <input type="date" aria-label="Date" value={picked.date} min={inputStamp(now, zone).date} onChange={(e) => setPicked({ ...picked, date: e.target.value })} className={cn(CHIP, 'hover:bg-card')} />}
-          <input type="time" aria-label="Time" value={picked.time} onChange={(e) => setPicked({ ...picked, time: e.target.value })} className={cn(CHIP, 'hover:bg-card')} />
-          <span className="text-caption text-muted-foreground">{existing?.schedule?.crons?.length && repeating(when) ? `Times of this task are in ${existing.schedule.time_zone ?? 'UTC'}` : zone}</span>
+        {kind === 'existing' && existing?.goal?.trim() ? (
+          <Row label="Done when"><Value>{existing.goal}</Value></Row>
+        ) : showGoal ? (
+          <Row label="Done when" id="nt-goal" required={fields.goalRequired} hint={fields.goalRequired ? 'Needed: the agent has to know when it is done.' : 'Optional.'}>
+            <Input
+              id="nt-goal"
+              type="text"
+              value={goal}
+              maxLength={TASK_GOAL_MAX}
+              aria-required={fields.goalRequired}
+              placeholder="What has to be true at the end"
+              onChange={(e) => setGoal(e.target.value)}
+            />
+          </Row>
+        ) : null}
+      </Section>
+
+      {question && (
+        <div className="mx-5 mt-3 flex flex-col gap-2 rounded-xl border border-status-you/40 bg-status-you/10 px-3 py-2.5 text-ui">
+          <span><b className="text-you-ink">{agentName(existing?.agent)} asked you something that is still open:</b> {question}</span>
+          <span>Answer it first, or go on anyway: the question goes into the brief and stays in the journal.</span>
+          {prefill.existing?.onAnswerFirst && <span><button type="button" className={BUTTON} onClick={() => { onClose(); prefill.existing?.onAnswerFirst?.(); }}>Answer first</button></span>}
         </div>
       )}
 
-      {/* More: Part of and After */}
-      {kind !== 'existing' && !(split && onto) && (
-        <div className="flex flex-col gap-2 px-5 pt-3">
-          <button type="button" aria-expanded={more} onClick={() => setMore((v) => !v)} className={cn(LINK, 'self-start text-muted-foreground no-underline hover:text-foreground')}>
-            More {more ? '▾' : '▸'} <span className="text-caption">{kind === 'split' || partOf?.fixed ? 'After' : 'Part of · After'}{(partOf && !partOf.fixed ? 1 : 0) + dependsOn.length ? ` (${(partOf && !partOf.fixed ? 1 : 0) + dependsOn.length})` : ''}</span>
+      <Section title="Where">
+        <Row label="Space" id={kind === 'new' && spaces.length > 1 ? 'nt-space' : undefined}>
+          {kind === 'new' && spaces.length > 1 ? (
+            <Select id="nt-space" value={space?.id ?? ''} className="w-full"
+              onChange={(e) => { setSpaceId(e.target.value); setChosenAgent(''); setPartOf(prefill.partOf ?? null); setDependsOn([]); }}>
+              {spaces.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+            </Select>
+          ) : <Value>{space?.name ?? '…'}</Value>}
+        </Row>
+        {kind === 'new' ? (
+          <Row label="Mission" id="nt-mission">
+            <Select id="nt-mission" value={projectId} disabled={!missions?.length} className="w-full" onChange={(e) => setProjectId(e.target.value)}>
+              {missions === null ? <option value={projectId}>Loading…</option>
+                : missions.length === 0 ? <option value={projectId}>none</option>
+                  : missions.map((p) => <option key={p.projectId} value={p.projectId}>{p.displayName}</option>)}
+            </Select>
+          </Row>
+        ) : kind === 'split' && !onto && splitProjects.length > 0 ? (
+          <Row label="Mission" id="nt-mission">
+            <Select id="nt-mission" value={projectId} className="w-full" onChange={(e) => setProjectId(e.target.value)}>
+              {!splitProjects.some((p) => p.id === projectId) && <option value={projectId}>{missionLabel ?? 'This chat\'s'}</option>}
+              {splitProjects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </Select>
+          </Row>
+        ) : (
+          <Row label="Mission"><Value>{kind === 'existing' ? existingMission : missionLabel ?? 'This chat\'s'}</Value></Row>
+        )}
+        {kind === 'new' && (partOf?.fixed ? (
+          <Row label="Part of"><Value>{`${RELATION_WORD[partOf.relation]} ${partOf.name}`}</Value></Row>
+        ) : (
+          <Row label="Part of" id="nt-part">
+            <Select id="nt-part" value={partOf?.taskId ?? ''} className="w-full"
+              onChange={(e) => { const t = tasksBy(e.target.value); setPartOf(t ? { taskId: t.id, name: taskName(t), relation: partOf?.relation ?? 'sub' } : null); }}>
+              <option value="">nothing (a task of its own)</option>
+              {openTasks.map((t) => <option key={t.id} value={t.id}>{taskName(t)}</option>)}
+            </Select>
+            {partOf && (
+              <Select aria-label="How it relates" value={partOf.relation} className="w-full" onChange={(e) => setPartOf({ ...partOf, relation: e.target.value as Relation })}>
+                <option value="sub">as a step (it closes only once this is done)</option>
+                <option value="spun">spun off (linked, on its own)</option>
+              </Select>
+            )}
+          </Row>
+        ))}
+        {split && !onto && context && (
+          <Row label="Part of" id="nt-relation">
+            <Select id="nt-relation" value={relation} className="w-full" onChange={(e) => setRelation(e.target.value as SplitRelation)}>
+              {(['spun', 'sub', 'unrelated'] as SplitRelation[]).filter((r) => r !== 'sub' || context.hasTask).map((r) => (
+                <option key={r} value={r}>{`${RELATION_WORD[r]} this chat's task`}</option>
+              ))}
+            </Select>
+          </Row>
+        )}
+        {split && onto && <Row label="Adds to"><Value>{taskName(context?.openTasks?.find((t) => t.id === onto) ?? { title: onto })}</Value></Row>}
+        {prefill.derivedFrom && <Row label="From"><Value>{prefill.derivedFrom.name}</Value></Row>}
+      </Section>
+
+      {showHow && (
+        <Section title="How">
+          {showAgent && (agents.length > 1 ? (
+            <Row label="Agent" id="nt-agent">
+              <Select id="nt-agent" value={agent} className="w-full" onChange={(e) => setChosenAgent(e.target.value)}>
+                {agents.map((a) => <option key={a} value={a}>{agentName(a)}</option>)}
+              </Select>
+            </Row>
+          ) : <Row label="Agent"><Value>{agents.length ? agentWord : 'no agent in this space'}</Value></Row>)}
+          {fields.runsOn === 'model' && agentChoice.choice && (
+            <Row label="Runs on" id="nt-model">
+              <Select id="nt-model" value={choiceValue(agentChoice.choice)} className="w-full" onChange={(e) => { const c = parseChoice(e.target.value); if (c) agentChoice.choose(c); }}>
+                {!modelEntry && <option value={choiceValue(agentChoice.choice)}>{agentChoice.choice.provider} · {agentChoice.choice.model ?? 'default'}</option>}
+                {agentChoice.groups.map((g) => (
+                  <optgroup key={g.provider} label={g.label}>
+                    {g.entries.map((en) => <option key={en.value} value={en.value}>{`${g.label} · ${en.label}`}</option>)}
+                  </optgroup>
+                ))}
+              </Select>
+            </Row>
+          )}
+          {fields.runsOn === 'provider' && !advanceAlone && (
+            <Row label="Runs on" id="nt-provider">
+              <Select id="nt-provider" value={provider} className="w-full" onChange={(e) => setProvider(e.target.value)}>
+                <option value="">Default</option>
+                {TASK_PROVIDERS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+              </Select>
+            </Row>
+          )}
+          {fields.desk && (fromPane && desk ? (
+            <Row label="Desk"><Value>{`${desk.name} · this pane`}</Value></Row>
+          ) : (
+            <Row label="Desk" id="nt-desk">
+              <Select id="nt-desk" value={deskId} className="w-full" onChange={(e) => setDeskId(e.target.value)}>
+                {spaceDesks.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                <option value={NEW_DESK}>New desk for this task</option>
+              </Select>
+            </Row>
+          ))}
+          {showWhen && (
+            <Row label="When" id="nt-when">
+              <Select id="nt-when" value={when} className="w-full" onChange={(e) => setWhen(e.target.value as When)}>
+                {whenOptions.map(([w, label]) => <option key={w} value={w}>{label}</option>)}
+              </Select>
+            </Row>
+          )}
+          {showWhen && (when === 'pick' || repeating(when)) && (
+            <Row label={when === 'pick' ? 'Date and time' : 'Time'} hint={existing?.schedule?.crons?.length && repeating(when) ? `Times of this task are in ${existing.schedule.time_zone ?? 'UTC'}` : zone}>
+              <div className="flex flex-wrap gap-2">
+                {when === 'pick' && <Input type="date" aria-label="Date" value={picked.date} min={inputStamp(now, zone).date} onChange={(e) => setPicked({ ...picked, date: e.target.value })} className="w-auto" />}
+                <Input type="time" aria-label="Time" value={picked.time} onChange={(e) => setPicked({ ...picked, time: e.target.value })} className="w-auto" />
+              </div>
+            </Row>
+          )}
+          {fields.eachRun && (
+            <Row label="Each run" id="nt-each-run">
+              <Select id="nt-each-run" value={sameSession ? 'continue' : 'fresh'} className="w-full" onChange={(e) => setSameSession(e.target.value === 'continue')}>
+                <option value="fresh">starts fresh</option>
+                <option value="continue">continues the last one</option>
+              </Select>
+            </Row>
+          )}
+          {fields.checkpoint && !advanceAlone && (
+            <Row label="Autonomy level" id="nt-autonomy">
+              <Select id="nt-autonomy" value={checkpoint} className="w-full" onChange={(e) => setCheckpoint(e.target.value as Checkpoint)}>
+                {CHECKPOINTS.map(([c, label]) => <option key={c} value={c}>{label}</option>)}
+              </Select>
+            </Row>
+          )}
+          {sessionChoice && (
+            <Row label="Session" id="nt-session">
+              <Select id="nt-session" value={fresh ? 'fresh' : 'continue'} className="w-full" onChange={(e) => setFresh(e.target.value === 'fresh')}>
+                <option value="continue">continue the last one</option>
+                <option value="fresh">start fresh</option>
+              </Select>
+            </Row>
+          )}
+        </Section>
+      )}
+
+      {showOptional && (
+        <div className="flex flex-col gap-3 px-5 pt-4">
+          <button type="button" aria-expanded={more} onClick={() => setMore((v) => !v)}
+            className={cn('inline-flex min-h-(--target-min) items-center gap-2 self-start rounded-md text-ui text-foreground', FOCUS)}>
+            <span aria-hidden className="text-muted-foreground">{more ? '▾' : '▸'}</span>
+            <span className="font-medium">Optional</span>
+            <span className="text-muted-foreground">{kind === 'split' ? 'Priority · Due' : 'Priority · Due · Starts after'}{optionalSet ? ` (${optionalSet})` : ''}</span>
           </button>
           {more && (
-            <div className="flex flex-col gap-2 pb-1">
-              {kind === 'new' && !partOf?.fixed && (
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-ui text-muted-foreground">Part of</span>
-                  <select aria-label="Part of" value={partOf?.taskId ?? ''} onChange={(e) => { const t = tasksBy(e.target.value); setPartOf(t ? { taskId: t.id, name: taskName(t), relation: partOf?.relation ?? 'sub' } : null); }} className={cn(CHIP, 'max-w-64 hover:bg-card')}>
-                    <option value="">nothing (a task of its own)</option>
-                    {openTasks.map((t) => <option key={t.id} value={t.id}>{taskName(t)}</option>)}
-                  </select>
-                  {partOf && (
-                    <select aria-label="How it relates" value={partOf.relation} onChange={(e) => setPartOf({ ...partOf, relation: e.target.value as Relation })} className={cn(CHIP, 'hover:bg-card')}>
-                      <option value="sub">as a step (it closes only once this is done)</option>
-                      <option value="spun">spun off (linked, on its own)</option>
-                    </select>
+            <>
+              <Row label="Priority" id="nt-priority">
+                <Select id="nt-priority" value={priority} className="w-full" onChange={(e) => setPriority(e.target.value as Priority)}>
+                  {PRIORITIES.map((p) => <option key={p} value={p}>{p}</option>)}
+                </Select>
+              </Row>
+              <Row label="Due" id="nt-due">
+                <Input id="nt-due" type="date" value={due} min={inputStamp(now, zone).date} onChange={(e) => setDue(e.target.value)} className="w-auto" />
+              </Row>
+              {kind !== 'split' && (
+                <Row label="Starts after" id="nt-after">
+                  {dependsOn.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {dependsOn.map((id) => (
+                        <button key={id} type="button" onClick={() => setDependsOn((d) => d.filter((x) => x !== id))} aria-label={`Remove ${taskName(tasksBy(id) ?? { title: id })}`} className={cn(MINI, 'gap-1.5 text-foreground')}>
+                          {taskName(tasksBy(id) ?? { title: id })} <span aria-hidden className="text-muted-foreground">×</span>
+                        </button>
+                      ))}
+                    </div>
                   )}
-                </div>
+                  <Select id="nt-after" value="" className="w-full" onChange={(e) => { const id = e.target.value; if (id) setDependsOn((d) => [...d, id]); }}>
+                    <option value="">{dependsOn.length ? 'and…' : 'no other task'}</option>
+                    {openTasks.filter((t) => !dependsOn.includes(t.id)).map((t) => <option key={t.id} value={t.id}>{taskName(t)}</option>)}
+                  </Select>
+                </Row>
               )}
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-ui text-muted-foreground">After</span>
-                {dependsOn.map((id) => (
-                  <button key={id} type="button" onClick={() => setDependsOn((d) => d.filter((x) => x !== id))} aria-label={`Remove ${taskName(tasksBy(id) ?? { title: id })}`} className={CHIP}>
-                    {taskName(tasksBy(id) ?? { title: id })} <span aria-hidden className="text-muted-foreground">×</span>
-                  </button>
-                ))}
-                <select aria-label="Starts after" value="" onChange={(e) => { const id = e.target.value; if (id) setDependsOn((d) => [...d, id]); }} className={cn(CHIP, 'max-w-64 hover:bg-card')}>
-                  <option value="">{dependsOn.length ? 'and…' : 'no other task'}</option>
-                  {openTasks.filter((t) => !dependsOn.includes(t.id)).map((t) => <option key={t.id} value={t.id}>{taskName(t)}</option>)}
-                </select>
-              </div>
-              {kind === 'split' && <span className="text-caption text-muted-foreground">A split keeps its own links: After is not sent with it.</span>}
-            </div>
+            </>
           )}
         </div>
       )}
@@ -603,23 +715,26 @@ function NewTaskForm({ prefill, onClose, say }: { prefill: NewTaskPrefill; onClo
         <p role={error ? 'alert' : undefined} className={cn('m-0 px-5 pt-3 text-ui', error ? 'text-stopped-ink' : 'text-muted-foreground')}>{error ?? lacking}</p>
       )}
 
-      <footer className="mt-4 flex flex-wrap items-center gap-2 border-t border-border px-5 py-3">
-        {kind === 'new' && mode === 'only'
-          ? <label className="flex items-center gap-1.5 text-ui text-muted-foreground"><input type="checkbox" checked={another} onChange={(e) => setAnother(e.target.checked)} /> Create another</label>
-          : footerHint && <span className="text-caption text-muted-foreground">{footerHint}</span>}
-        <span className="flex-1" />
-        {split && context?.openTasks?.length ? (
-          onto
-            ? <button type="button" className={BUTTON} onClick={() => setOnto(null)}>A new task instead</button>
-            : (
-              <Menu label="Add to an existing task…" align="end" className={cn(BUTTON, 'size-auto px-3 text-foreground')}
-                items={context.openTasks.map((t) => ({ label: `${taskName(t)}${t.id === context.matchTaskId ? ' (looks like this one)' : ''}`, onSelect: () => { setOnto(t.id); if (mode === 'alone') setMode('with_me'); } }))}>
-                Add to an existing task…
-              </Menu>
-            )
-        ) : null}
-        <button type="button" className={BUTTON} onClick={onClose}>Cancel</button>
-        <button type="button" className={PRIMARY} onClick={() => void submit()} disabled={!ready} title={lacking ?? undefined}>{sending ? 'Sending…' : primary}</button>
+      <footer className="mt-5 flex flex-col gap-3 border-t border-border px-5 py-3">
+        {summary && <p className="m-0 text-ui text-foreground">{summary}</p>}
+        <div className="flex flex-wrap items-center gap-2">
+          {kind === 'new' && mode === 'only'
+            ? <label className="flex items-center gap-1.5 text-ui text-muted-foreground"><input type="checkbox" checked={another} onChange={(e) => setAnother(e.target.checked)} /> Create another</label>
+            : <span className="text-caption text-muted-foreground">⌘↵ to send</span>}
+          <span className="flex-1" />
+          {split && context?.openTasks?.length ? (
+            onto
+              ? <button type="button" className={BUTTON} onClick={() => setOnto(null)}>A new task instead</button>
+              : (
+                <Menu label="Add to an existing task…" align="end" className={cn(BUTTON, 'size-auto px-3 text-foreground')}
+                  items={context.openTasks.map((t) => ({ label: `${taskName(t)}${t.id === context.matchTaskId ? ' (looks like this one)' : ''}`, onSelect: () => { setOnto(t.id); if (mode === 'alone') setMode('with_me'); } }))}>
+                  Add to an existing task…
+                </Menu>
+              )
+          ) : null}
+          <button type="button" className={BUTTON} onClick={onClose}>Cancel</button>
+          <button type="button" className={PRIMARY} onClick={() => void submit()} disabled={!ready} title={lacking ?? undefined}>{sending ? 'Sending…' : primary}</button>
+        </div>
       </footer>
     </div>
   );

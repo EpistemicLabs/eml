@@ -419,9 +419,9 @@ describe('task runner', () => {
     expect(refused.logs.at(-1)).toContain('not started')
   })
 
-  it('tells the step\'s session how far to go for each Approval', () => {
+  it('tells the step\'s session how far to go for each autonomy level', () => {
     const step = { id: 't', title: 'Deploy', content: 'Deploy the page.' }
-    expect(mod.stepPrompt(step, 'before')).toContain('Approval: plan first, ask before acting.')
+    expect(mod.stepPrompt(step, 'before')).toContain('Autonomy level 1: plan first, ask before acting.')
     expect(mod.stepPrompt(step, 'before')).toContain('without acting')
     expect(mod.stepPrompt(step, 'after')).toContain('for review')
     expect(mod.stepPrompt(step, 'after')).toContain('Never close the task yourself')
@@ -430,17 +430,17 @@ describe('task runner', () => {
     for (const c of ['before', 'after']) expect(mod.stepPrompt(step, c)).toContain('runs in the user\'s cockpit')
     expect(mod.stepPrompt(step, 'none')).not.toContain('Never close the task yourself')
     expect(mod.stepPrompt(step, 'none')).toContain('close it')
-    expect(mod.stepPrompt(step, 'none')).toContain('Approval: run on its own. Do the step to the end on your own')
+    expect(mod.stepPrompt(step, 'none')).toContain('Autonomy level 3: run on its own. Do the step to the end on your own')
     // Before: the go is a question, and a go the journal shows is not asked again.
     expect(mod.stepPrompt(step, 'before')).toContain('ask the owner for the go as a question (end_turn questions) and stop.')
     expect(mod.stepPrompt(step, 'before')).toContain('If the task\'s journal shows that the owner gave the go, do the work')
-    expect(mod.stepPrompt(step, 'after')).toContain('Approval: act, then ask for review. Do the step, then hand the result over for review (an ask for the owner, kind review).')
+    expect(mod.stepPrompt(step, 'after')).toContain('Autonomy level 2: act, then ask for review. Do the step, then hand the result over for review (an ask for the owner, kind review).')
     for (const c of ['before', 'after', 'none']) expect(mod.stepPrompt(step, c)).not.toMatch(/handoff|session_status|\[lara\]|schedule tool/i)
     // A routine's run never closes its task: the line that names what fired says how it ends (ROUTINE_RULE).
     expect(mod.stepPrompt({ ...step, ofJob: true, routine: true }, 'none')).toContain('Do this run to the end on your own')
     expect(mod.stepPrompt({ ...step, ofJob: true, routine: true }, 'none')).not.toMatch(/close it|Closing/)
     expect(mod.stepPrompt({ ...step, ofJob: true, routine: true }, 'after')).not.toMatch(/Closing|Never close/)
-    // A run for a wake-up alone closes by its Approval, as any session of the task.
+    // A run for a wake-up alone closes by its autonomy level, as any session of the task.
     expect(mod.stepPrompt({ ...step, ofJob: true }, 'none')).toContain('Closing means')
     expect(mod.stepPrompt({ ...step, ofJob: true }, 'after')).toContain('Never close the task yourself')
   })

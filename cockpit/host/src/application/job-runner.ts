@@ -1118,7 +1118,7 @@ export class JobRunner {
       message: run.trigger !== 'schedule' && run.trigger !== 'manual',
       repeats: run.trigger === 'manual' || Boolean(run.fired?.crons?.length),
     }
-    // A routine's run reads how a task with repeating times closes; a wake-up alone goes by the task's Approval.
+    // A routine's run reads how a task with repeating times closes; a wake-up alone goes by the task's autonomy level.
     const routine = Boolean(scheduleOf(task)?.crons?.length)
     const message = firedText(run, { id: task.id, name, routine }, now, this.deps.timeZone())
     // The wake-up this text names. Only it has fired once a session has the text: one that joins the run after this

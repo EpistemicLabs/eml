@@ -64,20 +64,26 @@ const open = (prefill: NewTaskPrefill = {}) => {
 };
 const button = (name: string | RegExp) => screen.getByRole('button', { name });
 const enabled = (name: string) => waitFor(() => expect((button(name) as HTMLButtonElement).disabled).toBe(false));
+/** The text of the option a select (by its label) shows. */
+const picked = (name: string) => (screen.getByRole('combobox', { name }) as HTMLSelectElement).selectedOptions[0]?.textContent;
+const missionIs = (name: string) => waitFor(() => expect(picked('Mission')).toBe(name));
 
 describe('the New task window', () => {
   it('from the sidebar: empty, With you, the mission picked from the space; Start waits for the text', async () => {
     open();
     expect(screen.getByRole('heading', { name: 'New task' })).toBeTruthy();
     expect(screen.getByRole('radio', { name: 'With you' }).getAttribute('aria-checked')).toBe('true');
-    expect((screen.getByRole('textbox', { name: 'What should happen?' }) as HTMLTextAreaElement).value).toBe('');
-    await screen.findByRole('button', { name: 'Mission: EML UI/UX' });
-    expect(screen.getByText(/Desk 1/)).toBeTruthy();
+    expect((screen.getByRole('textbox', { name: 'Task' }) as HTMLTextAreaElement).value).toBe('');
+    await missionIs('EML UI/UX');
+    expect(picked('Desk')).toBe('Desk 1');
+    expect(screen.getByText(/A chat with .* opens now on desk Desk 1\./)).toBeTruthy();
     expect((button('Start') as HTMLButtonElement).disabled).toBe(true);
-    // Only create: no agent, Priority and Due instead.
+    // Only create: no How block; Priority and Due sit under Optional, as in every mode.
     fireEvent.click(screen.getByRole('radio', { name: 'Only create' }));
-    expect(screen.queryByText('with')).toBeNull();
-    expect(button('Priority: normal')).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: 'How' })).toBeNull();
+    expect(screen.queryByRole('combobox', { name: 'Priority' })).toBeNull();
+    fireEvent.click(button(/^Optional/));
+    expect(picked('Priority')).toBe('normal');
     expect(screen.getByLabelText('Due')).toBeTruthy();
   });
 
@@ -90,12 +96,11 @@ describe('the New task window', () => {
     await waitFor(() => expect(screen.queryByRole('heading', { name: 'New task' })).toBeNull());
   });
 
-  it('Add step: Part of is fixed and shown, not offered under More; it is sent', async () => {
+  it('Add step: Part of is fixed and shown, not offered as a choice; it is sent', async () => {
     open({ mode: 'only', projectId: 'bp-eml', partOf: { taskId: 'parent', name: 'Redesign v2', relation: 'sub', fixed: true } });
     expect(screen.getByText('a step of Redesign v2')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: /^More/ }));
     expect(screen.queryByRole('combobox', { name: 'Part of' })).toBeNull();
-    fireEvent.change(screen.getByRole('textbox', { name: 'What should happen?' }), { target: { value: 'Get the signature' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Task' }), { target: { value: 'Get the signature' } });
     await enabled('Create');
     fireEvent.click(button('Create'));
     await waitFor(() => expect(posts[0]?.body).toMatchObject({ partOf: { taskId: 'parent', relation: 'sub' } }));
@@ -104,7 +109,7 @@ describe('the New task window', () => {
   it('Review\'s + New task: names the entry and links it derived_from', async () => {
     open({ mode: 'only', projectId: 'bp-eml', derivedFrom: { id: 'e1', name: 'Old pricing rule' } });
     expect(screen.getByText('Old pricing rule')).toBeTruthy();
-    fireEvent.change(screen.getByRole('textbox', { name: 'What should happen?' }), { target: { value: 'Update it' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Task' }), { target: { value: 'Update it' } });
     await enabled('Create');
     fireEvent.click(button('Create'));
     await waitFor(() => expect(posts[0]?.body).toMatchObject({ derivedFrom: 'e1' }));
@@ -112,7 +117,7 @@ describe('the New task window', () => {
 
   it('Create another: the window stays with its choices, the text empties, the next one is a new operation', async () => {
     open({ mode: 'only', projectId: 'bp-eml' });
-    const text = screen.getByRole('textbox', { name: 'What should happen?' }) as HTMLTextAreaElement;
+    const text = screen.getByRole('textbox', { name: 'Task' }) as HTMLTextAreaElement;
     fireEvent.click(screen.getByRole('checkbox', { name: 'Create another' }));
     fireEvent.change(text, { target: { value: 'First' } });
     await enabled('Create');
@@ -130,7 +135,7 @@ describe('the New task window', () => {
 
   it('Autonomous needs Done when before it starts', async () => {
     open({ text: 'List the paths', projectId: 'bp-eml', mode: 'alone' });
-    await screen.findByRole('button', { name: 'Mission: EML UI/UX' });
+    await missionIs('EML UI/UX');
     expect((button('Start autonomous') as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(screen.getByRole('textbox', { name: 'Done when' }), { target: { value: 'A table' } });
     await enabled('Start autonomous');
@@ -154,8 +159,8 @@ describe('the New task window', () => {
   it('Advance task alone runs the task-run prompt on the host, with no time or checkpoint to pick', async () => {
     live.board = board([task({ goal: 'Shipped' })]);
     open({ existing: { taskId: 't1', spaceId: 'main', mode: 'alone', advance: { prompt: 'Use the task-run skill for task t1.', projectId: 'bp-eml', title: 'phone-menu', promptByUser: false, opId: 'run-1' } } });
-    expect(screen.queryByRole('button', { name: /^When/ })).toBeNull();
-    expect(screen.queryByRole('button', { name: /^Approval/ })).toBeNull();
+    expect(screen.queryByRole('combobox', { name: 'When' })).toBeNull();
+    expect(screen.queryByRole('combobox', { name: 'Autonomy level' })).toBeNull();
     fireEvent.click(button('Switch to autonomous'));
     await waitFor(() => expect(posts[0]).toEqual({ url: '/api/tasks/run', body: { opId: 'run-1', projectId: 'bp-eml', prompt: 'Use the task-run skill for task t1.', promptByUser: false, title: 'phone-menu', taskId: 't1' } }));
   });
@@ -163,9 +168,9 @@ describe('the New task window', () => {
   it('the empty pane: With you opens in this pane, on this desk', async () => {
     open({ mode: 'with_me', paneId: 'p1', deskId: 'd1', spaceId: 'main' });
     expect(screen.getByText('Desk 1 · this pane')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: /^Desk:/ })).toBeNull();
-    fireEvent.change(screen.getByRole('textbox', { name: 'What should happen?' }), { target: { value: 'Mock the window' } });
-    await screen.findByRole('button', { name: 'Mission: EML UI/UX' });
+    expect(screen.queryByRole('combobox', { name: 'Desk' })).toBeNull();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Task' }), { target: { value: 'Mock the window' } });
+    await missionIs('EML UI/UX');
     await enabled('Start');
     fireEvent.click(button('Start'));
     await waitFor(() => expect(posts[0]?.body).toMatchObject({ mode: 'with_me', deskId: 'd1', text: 'Mock the window', projectId: 'bp-eml' }));
@@ -193,8 +198,8 @@ describe('the New task window', () => {
     await waitFor(() => expect((screen.getByRole('textbox', { name: 'Title' }) as HTMLTextAreaElement).value).toBe('Phone menu'));
     fireEvent.click(screen.getByRole('radio', { name: 'Only create' }));
     fireEvent.change(screen.getByRole('textbox', { name: 'Done when' }), { target: { value: 'Lasse picked' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Priority: normal' }));
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'high' }));
+    fireEvent.click(button(/^Optional/));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Priority' }), { target: { value: 'high' } });
     fireEvent.change(screen.getByLabelText('Due'), { target: { value: '2099-12-24' } });
     await enabled('Create');
     fireEvent.click(button('Create'));
