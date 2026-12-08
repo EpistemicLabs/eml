@@ -20,7 +20,7 @@ const board = (...tasks: BoardTask[]): Board => ({
   at: '2026-02-01T12:00:00.000Z', viewer: 'lara',
   spaces: [{ id: 'main', name: 'Main', agents: ['atlas'] }],
   projects: [{ spaceId: 'main', id: 'acme', name: 'Acme', goal: null }],
-  tasks, inbox: [], snoozed: [], events: [], counts: { needsYou: 0, inbox: 0 },
+  tasks, inbox: [], snoozed: [], events: [], counts: { inbox: 0 },
 });
 const noop = () => {};
 const show = (b: Board) => render(<NowBoard board={b} now={now} tab="mine" onOpen={noop} movedId={null} />);
@@ -80,7 +80,7 @@ describe('a task card', () => {
 
   it('keeps every card its height in a long column: cards do not shrink', () => {
     show(board(...Array.from({ length: 40 }, (_, i) => task({ id: `t${i}`, displayTitle: `Task ${i}`, turn: 'needs_you', group: 'own', place: 'not_started', nextRunAt: null }))));
-    expect(card('Task 39').className).toContain('shrink-0');
+    expect(card('Task 39').parentElement!.className).toContain('shrink-0');
   });
 
   it('folds open tasks nobody touched for 4 weeks at the end of Open, counted on their own, and opens them inline', () => {
@@ -95,6 +95,32 @@ describe('a task card', () => {
     expect(fold.getAttribute('aria-expanded')).toBe('false');
     fireEvent.click(fold);
     expect(open.getByText('Stale')).toBeTruthy();
+  });
+
+  it('puts a task with you under Waiting while its chat is open, under Open once it is idle', () => {
+    const own = { turn: 'needs_you', group: 'own', mode: 'with_you', nextRunAt: null, coverage: { ok: false, group: 'mine' } } as const;
+    show(board(task({ ...own, id: 'chat', displayTitle: 'Chat open', place: 'with_you' }), task({ ...own, id: 'quiet', displayTitle: 'Chat closed', place: 'idle' })));
+    const waiting = within(screen.getByRole('region', { name: 'Waiting' }));
+    expect(waiting.getByText('Chat open')).toBeTruthy();
+    expect(waiting.getByText('With you')).toBeTruthy();
+    expect(within(screen.getByRole('region', { name: 'Open' })).getByText('Chat closed')).toBeTruthy();
+  });
+
+  it('puts a task with you whose chat is closed under Scheduled until its wake-up', () => {
+    show(board(task({ id: 'later', displayTitle: 'Back on Friday', turn: 'agent_scheduled', group: 'mission', mode: 'with_you', nextRunAt: '2026-02-06T02:00:00.000Z', schedule: { at: '2026-02-06T02:00:00.000Z', by: 'atlas' }, coverage: { ok: true, how: 'checks_back', at: '2026-02-06T02:00:00.000Z' } })));
+    expect(within(screen.getByRole('region', { name: 'Scheduled' })).getByText('Back on Friday')).toBeTruthy();
+  });
+
+  it('offers Start on an autonomous task nothing starts, apart from opening it', () => {
+    const calls: string[] = [];
+    render(<NowBoard board={board(task({ turn: 'needs_you', group: 'own', place: 'not_running', nextRunAt: null, coverage: { ok: false, group: 'mine' } }))} now={now} tab="mine"
+      onOpen={() => calls.push('open')} onStart={(t) => calls.push(`start ${t.id}`)} movedId={null} />);
+    const open = within(screen.getByRole('region', { name: 'Open' }));
+    expect(open.getByText('Autonomous, not running')).toBeTruthy();
+    fireEvent.click(open.getByRole('button', { name: 'Start' }));
+    expect(calls).toEqual(['start t']);
+    fireEvent.click(card('Rescue Acme'));
+    expect(calls).toEqual(['start t', 'open']);
   });
 });
 

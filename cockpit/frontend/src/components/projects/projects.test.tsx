@@ -13,10 +13,14 @@ const api = vi.hoisted(() => ({
 vi.mock('@/utils/api', () => ({ api }));
 vi.mock('@/components/project-creation-wizard', () => ({ default: ({ space, mission }: { space?: string; mission?: boolean }) => <div role="dialog" aria-label="Add project wizard" data-space={space ?? ''} data-mission={String(Boolean(mission))} /> }));
 vi.mock('@/components/project-creation-wizard/ProjectFolderDialog', () => ({ default: () => <div role="dialog" aria-label="Folder dialog" /> }));
+vi.mock('@/stores/useSpaceStore', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useSpaces: () => [{ id: 'main', name: 'Main', main: true }, { id: 'work', name: 'Work', main: false }],
+}));
 vi.mock('./LinkProjectDialog', () => ({ default: ({ project }: { project: Project }) => <div role="dialog" aria-label={`Link ${project.displayName}`} /> }));
 
 import { ProjectModals } from './ProjectModals';
-import { ProjectsSection } from './ProjectsSection';
+import { type PlanSpace, ProjectsSection } from './ProjectsSection';
 import { ADD_PROJECT_EVENT, openAddProject, useProjectActions } from './useProjectActions';
 
 const brain: Project = { projectId: 'lighthouse', displayName: 'Lighthouse', kind: 'brain', fullPath: null, __spaceId: 'main', isStarred: false, hidden: false };
@@ -26,9 +30,9 @@ const loose: Project = { projectId: 'loose', displayName: 'Loose', kind: 'folder
 
 let changed = 0;
 let removed: string[] = [];
-function Harness() {
+function Harness({ spaces = [{ key: '', name: 'Main' }] }: { spaces?: PlanSpace[] }) {
   const actions = useProjectActions({ onChanged: () => { changed++; }, onRemoved: (id) => { removed.push(id); } });
-  return <><ProjectsSection projects={{ '': [brain, folder, hiddenOne, loose] }} spaces={[{ key: '', name: 'Main' }]} actions={actions} /><ProjectModals actions={actions} /></>;
+  return <><ProjectsSection projects={{ '': [brain, folder, hiddenOne, loose] }} spaces={spaces} actions={actions} /><ProjectModals actions={actions} /></>;
 }
 
 beforeEach(() => { changed = 0; removed = []; Object.values(api).forEach((f) => f.mockClear()); });
@@ -106,6 +110,18 @@ describe('project management in Plan', () => {
     render(<Harness />);
     act(() => { window.dispatchEvent(new Event(ADD_PROJECT_EVENT)); });
     expect(screen.getByRole('dialog', { name: 'Add project wizard' })).toBeTruthy();
+  });
+
+  it('preselects the space the list shows when it shows one', () => {
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'Add project' }));
+    expect(screen.getByRole('dialog', { name: 'Add project wizard' }).dataset.space).toBe('main');
+  });
+
+  it('leaves the space to the wizard when the list shows several', () => {
+    render(<Harness spaces={[{ key: '', name: 'Main' }, { key: 'work', name: 'Work' }]} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Add project' }));
+    expect(screen.getByRole('dialog', { name: 'Add project wizard' }).dataset.space).toBe('');
   });
 
   it('hands the space and the mission mode of the request to the wizard', () => {

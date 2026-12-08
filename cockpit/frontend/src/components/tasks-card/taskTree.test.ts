@@ -172,9 +172,9 @@ describe('a session waiting for the board', () => {
 
 describe('a task\'s dot', () => {
   it('is filled while someone acts, hollow while it waits, grey when closed', () => {
-    expect(taskState(task('t', { turn: 'needs_you', group: 'asked' }))).toEqual({ hue: 'you', hollow: false, label: 'Needs you' });
+    expect(taskState(task('t', { turn: 'needs_you', group: 'asked' }))).toEqual({ hue: 'you', hollow: false, label: 'Your move' });
     expect(taskState(task('t', { turn: 'agent_working' }))).toEqual({ hue: 'agent', hollow: false, label: 'Agent working' });
-    expect(taskState(task('t', { turn: 'review' }))).toEqual({ hue: 'you', hollow: false, label: 'Review' });
+    expect(taskState(task('t', { turn: 'review' }))).toEqual({ hue: 'you', hollow: false, label: 'Your move · review' });
     expect(taskState(task('t', { turn: 'waiting_on_others' }))).toMatchObject({ hollow: true });
     expect(taskState(task('t', { turn: null, status: 'planned' }))).toEqual({ hue: 'waiting', hollow: true, label: 'Parked' });
     expect(taskState(task('t', { status: 'invalidated', turn: null }))).toEqual({ hue: 'done', hollow: false, label: 'Dropped' });
@@ -309,9 +309,9 @@ describe('a task\'s chips: whose move it waits on, and its wake-up', () => {
     expect(chips({ turn: 'needs_you', group: 'asked', steps, waitingOn: { who: 'dev-user', kind: 'question' } })).toEqual([['wait', 'Question', 'you']]);
   });
 
-  it('names the viewer\'s move by kind, in the Needs you hue', () => {
-    expect(chips({ waitingOn: { who: 'dev-user', kind: 'do', why: 'Sign' } })).toEqual([['wait', 'Your move', 'you']]);
-    expect(chips({ turn: 'review', waitingOn: { who: 'dev-user', kind: 'review' } })).toEqual([['wait', 'Review', 'you']]);
+  it('names the viewer\'s question or go in the Your move hue; Your move and a review the row\'s state says', () => {
+    expect(chips({ waitingOn: { who: 'dev-user', kind: 'do', why: 'Sign' } })).toEqual([]);
+    expect(chips({ turn: 'review', waitingOn: { who: 'dev-user', kind: 'review' } })).toEqual([]);
     expect(chips({ waitingOn: { who: 'dev-user', kind: 'question' } })).toEqual([['wait', 'Question', 'you']]);
     expect(chips({ waitingOn: { who: 'dev-user', kind: 'go' } })).toEqual([['wait', 'Your go', 'you']]);
   });
@@ -324,7 +324,7 @@ describe('a task\'s chips: whose move it waits on, and its wake-up', () => {
   });
 
   it('adds a clock for the wake-up beside the wait: who and when, a reminder when it is the viewer\'s', () => {
-    expect(chips({ waitingOn: { who: 'dev-user', kind: 'do' }, schedule: { at: at(20, 9), by: 'nova' } })).toEqual([['wait', 'Your move', 'you'], ['clock', 'Nova · 20 Nov 09:00', null]]);
+    expect(chips({ waitingOn: { who: 'dev-user', kind: 'question' }, schedule: { at: at(20, 9), by: 'nova' } })).toEqual([['wait', 'Question', 'you'], ['clock', 'Nova · 20 Nov 09:00', null]]);
     expect(chips({ schedule: { at: at(19, 15), by: 'dev-user' } })).toEqual([['clock', 'Reminder · 15:00', null]]);
     expect(chips({ schedule: { at: at(19, 15) } })).toEqual([['clock', '15:00', null]]);
     expect(taskChips(task('t', { schedule: { at: at(20, 9), by: 'nova' } }), 'dev-user', NOW)[0].words).toBe('Nova checks back 20 Nov 09:00');
@@ -338,7 +338,7 @@ describe('a task\'s chips: whose move it waits on, and its wake-up', () => {
   });
 
   it('are on each task row of the tree, said at the input\'s time for its viewer', () => {
-    const [ui] = buildTaskTree(input({ board: board([task('offer', { sessionIds: ['s1'], waitingOn: { who: 'dev-user', kind: 'do' }, schedule: { at: at(20, 9), by: 'nova' } })]), sessions: [session('s1', { taskId: 'offer' })], desk: desk('s1'), viewer: 'dev-user', now: NOW }));
-    expect(ui.nodes[0].chips?.map((c) => c.label)).toEqual(['Your move', 'Nova · 20 Nov 09:00']);
+    const [ui] = buildTaskTree(input({ board: board([task('offer', { sessionIds: ['s1'], waitingOn: { who: 'dev-user', kind: 'question' }, schedule: { at: at(20, 9), by: 'nova' } })]), sessions: [session('s1', { taskId: 'offer' })], desk: desk('s1'), viewer: 'dev-user', now: NOW }));
+    expect(ui.nodes[0].chips?.map((c) => c.label)).toEqual(['Question', 'Nova · 20 Nov 09:00']);
   });
 });

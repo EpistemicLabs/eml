@@ -36,11 +36,11 @@ export function UpdateBy({ update, now }: { update: MissionUpdate; now: number }
   );
 }
 
-/** "N need you" in the you colour, then what runs and how many tasks are open. */
+/** "Your move: N" in the you colour, then what runs and how many tasks are open. */
 export function CountsText({ counts, className }: { counts: MissionCounts; className?: string }) {
   return (
     <span className={cn('text-ui text-muted-foreground', className)}>
-      {counts.needYou > 0 && <><span className="font-medium text-you-ink">{counts.needYou} need{counts.needYou === 1 ? 's' : ''} you</span> · </>}
+      {counts.needYou > 0 && <><span className="font-medium text-you-ink">Your move: {counts.needYou}</span> · </>}
       {countsLine(counts)}
     </span>
   );

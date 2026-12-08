@@ -26,7 +26,7 @@ const board: Board = {
   at: new Date(NOW).toISOString(), viewer: 'me', spaces: [{ id: 'main', name: 'Main', agents: ['nova'] }, { id: 'other', name: 'Other', agents: [] }],
   projects: [{ spaceId: 'main', id: 'acme', name: 'Acme', goal: null }, { spaceId: 'main', id: 'shop', name: 'Shop', goal: null }, { spaceId: 'other', id: 'x', name: 'Elsewhere', goal: null }],
   tasks: [task(), task({ id: 'far', spaceId: 'other', title: 'far-away' }), task({ id: 'repair', title: 'repair-order', displayTitle: 'Repair order' })],
-  inbox: [], snoozed: [], events: [], counts: { needsYou: 0, inbox: 0 },
+  inbox: [], snoozed: [], events: [], counts: { inbox: 0 },
 };
 
 let calls: Array<{ url: string; body: unknown }>

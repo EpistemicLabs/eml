@@ -31,12 +31,13 @@ export function invalidateBrainProjects(queryClient: QueryClient) {
 }
 
 /**
- * Make a brain project (POST /object/project). The id is minted from the name against the ids the brain has
- * now (all statuses); `taken` skips that read when the caller has them.
+ * Make a brain project (POST /object/project) in `space`, which every caller names: left out, the request would go
+ * to whatever space is active when it leaves. The id is minted from the name against the ids the brain has now (all
+ * statuses); `taken` skips that read when the caller has them.
  */
 export async function createBrainProject(
   fields: { name: string; goal?: string; description?: string; metadata?: Record<string, string> },
-  options: { space?: string; taken?: ReadonlySet<string> } = {},
+  options: { space: string; taken?: ReadonlySet<string> },
 ): Promise<{ id: string; project: Record<string, unknown> }> {
   const name = fields.name.trim();
   const taken = options.taken ?? await brainGet<BrainProjectsResponse>('/projects', undefined, options.space)

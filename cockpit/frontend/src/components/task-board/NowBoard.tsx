@@ -5,9 +5,9 @@ import { type ReactNode, useEffect, useMemo } from 'react';
 
 import { switchTasksKeepingOpen } from '@/components/top-bar/taskPages';
 import { projectNameOf } from '@/lib/open-task';
-import { agentsOf, type Board, type BoardCol, type BoardColumn, BOARD_COLUMNS, boardColumns, boardTime, type BoardTask, cardStatus, doneOf, parkedUntil, cardWaiting, readableTimes, resolveFilter, routineRows, stuckHelp, stuckNote, type TaskFilter, type TasksTab, taskName, workerOf } from '@/lib/task-board';
+import { agentsOf, type Board, type BoardCol, type BoardColumn, BOARD_COLUMNS, boardColumns, boardTime, type BoardTask, cardStatus, COLUMN_META, doneOf, parkedUntil, cardWaiting, readableTimes, resolveFilter, routineRows, stuckHelp, stuckNote, type TaskFilter, type TasksTab, taskName, workerOf } from '@/lib/task-board';
 import { cn } from '@/lib/utils';
-import { Empty, FOCUS } from '@/shared/view/ui';
+import { Button, Empty, FOCUS } from '@/shared/view/ui';
 import { Sheet } from '@/shared/view/ui/Sheet';
 import { setDonePanel, setFold, useTaskBoardPage } from '@/stores/useTaskBoardPageStore';
 import { useTaskFilter } from '@/stores/useTaskFilterStore';
@@ -24,7 +24,7 @@ function useBacklogFold(): [boolean, () => void] {
 
 const tipOf = (key: BoardColumn) => BOARD_COLUMNS.find((c) => c.key === key)!.tip;
 
-interface Shared { board: Board; now: number; tab: Exclude<TasksTab, 'routines'>; agents: ReadonlySet<string>; onOpen: (task: BoardTask) => void; movedId: string | null }
+interface Shared { board: Board; now: number; tab: Exclude<TasksTab, 'routines'>; agents: ReadonlySet<string>; onOpen: (task: BoardTask) => void; onStart?: (task: BoardTask) => void; movedId: string | null }
 
 /** What one card or row shows, worked out once. */
 function cardFacts(task: BoardTask, column: BoardColumn, { board, now, agents }: Shared) {
@@ -43,12 +43,12 @@ function cardFacts(task: BoardTask, column: BoardColumn, { board, now, agents }:
  * `filter`: the picks to use instead of the Tasks page's own (the Missions page shows one mission's tasks with no
  * people or space filter, and its own board or list).
  */
-export function NowBoard({ board, now, tab, onOpen, movedId, compact = false, filter: own }: { board: Board; now: number; tab: Exclude<TasksTab, 'routines'>; onOpen: (task: BoardTask) => void; movedId: string | null; compact?: boolean; filter?: TaskFilter }) {
+export function NowBoard({ board, now, tab, onOpen, onStart, movedId, compact = false, filter: own }: { board: Board; now: number; tab: Exclude<TasksTab, 'routines'>; onOpen: (task: BoardTask) => void; onStart?: (task: BoardTask) => void; movedId: string | null; compact?: boolean; filter?: TaskFilter }) {
   const stored = resolveFilter(useTaskFilter(), board.spaces);
   const filter = own ?? stored;
   const cols = useMemo(() => boardColumns(board, filter, tab, now), [board, filter, tab, now]);
   const agents = useMemo(() => agentsOf(board), [board]);
-  const shared: Shared = { board, now, tab, agents, onOpen, movedId };
+  const shared: Shared = { board, now, tab, agents, onOpen, onStart, movedId };
   const [backlogOpen, toggleBacklog] = useBacklogFold();
   if (filter.layout === 'list' && !compact) return <TaskList cols={cols} shared={shared} backlogOpen={backlogOpen} onToggleBacklog={toggleBacklog} />;
   return (
@@ -78,25 +78,38 @@ export function NowBoard({ board, now, tab, onOpen, movedId, compact = false, fi
  */
 const YouEdge = () => <span aria-hidden data-you-edge className="absolute inset-y-0 left-0 w-0.75 bg-status-you" />;
 
-/** A card (decisions ac617fee, 71f71ed6, 4da160c0): the name on up to two lines, Waiting line, mission · who · time, red "!". No status line. */
+/**
+ * A card (decisions ac617fee, 71f71ed6, 4da160c0): the name on up to two lines, Waiting line, mission · who · time, red "!".
+ * No status line. An autonomous task nothing starts carries Start below (decision C2 of the task-system review): it opens
+ * the start window, where the viewer starts it now or sets a time.
+ */
 function Card({ task, column, shared }: { task: BoardTask; column: BoardColumn; shared: Shared }) {
   const { wait, note, noteHelp, worker, mission, time } = cardFacts(task, column, shared);
+  const start = task.place === 'not_running' && shared.onStart ? shared.onStart : null;
   return (
-    <button type="button" data-task={task.id} onClick={() => shared.onOpen(task)}
-      className={cn('relative flex w-full shrink-0 flex-col gap-1.25 overflow-hidden rounded-lg border border-border bg-card px-2.5 py-2.25 text-left shadow-card hover:border-border-strong', FOCUS, shared.movedId === task.id && 'animate-arrive')}>
+    <div className={cn('relative flex w-full shrink-0 flex-col overflow-hidden rounded-lg border border-border bg-card shadow-card hover:border-border-strong', shared.movedId === task.id && 'animate-arrive')}>
       {wait?.you && shared.tab === 'team' && <YouEdge />}
-      {/* The name on up to two lines; no status line on a card (Dominik 2026-12-03): the list rows keep theirs. */}
-      <span className={cn('line-clamp-2 break-words text-body font-medium', column === 'done' && 'text-muted-foreground')}>{taskName(task)}</span>
-      {wait && <span className={cn('truncate text-ui font-medium', wait.you ? 'text-you-ink' : 'text-muted-foreground')}>{wait.text}</span>}
-      <span className="mt-0.5 flex min-w-0 items-center gap-1.5 border-t border-border pt-1.5">
-        {/* The mission left, who works on it in the middle, the time right. Only the mission gives way: the chip and
-            the time always show in full, and the chip stays centred while there is room. */}
-        <span className="flex min-w-0 flex-1 basis-0"><Mission name={mission} /></span>
-        {worker && <WorkerChip worker={worker} />}
-        <span className="flex min-w-max flex-1 basis-0 justify-end"><BoardTimeLabel time={time} /></span>
-      </span>
-      {note && <span title={noteHelp ?? undefined} className="flex items-center gap-1.5 border-t border-dashed border-border pt-1.25 text-caption text-muted-foreground"><Bang />{note}</span>}
-    </button>
+      <button type="button" data-task={task.id} onClick={() => shared.onOpen(task)}
+        className={cn('flex w-full flex-col gap-1.25 rounded-lg px-2.5 py-2.25 text-left', FOCUS)}>
+        {/* The name on up to two lines; no status line on a card (Dominik 2026-12-03): the list rows keep theirs. */}
+        <span className={cn('line-clamp-2 break-words text-body font-medium', column === 'done' && 'text-muted-foreground')}>{taskName(task)}</span>
+        {wait && <span className={cn('truncate text-ui font-medium', wait.you ? 'text-you-ink' : 'text-muted-foreground')}>{wait.text}</span>}
+        <span className="mt-0.5 flex min-w-0 items-center gap-1.5 border-t border-border pt-1.5">
+          {/* The mission left, who works on it in the middle, the time right. Only the mission gives way: the chip and
+              the time always show in full, and the chip stays centred while there is room. */}
+          <span className="flex min-w-0 flex-1 basis-0"><Mission name={mission} /></span>
+          {worker && <WorkerChip worker={worker} />}
+          <span className="flex min-w-max flex-1 basis-0 justify-end"><BoardTimeLabel time={time} /></span>
+        </span>
+        {note && <span title={noteHelp ?? undefined} className="flex items-center gap-1.5 border-t border-dashed border-border pt-1.25 text-caption text-muted-foreground"><Bang />{note}</span>}
+      </button>
+      {start && (
+        <span className="mx-2.5 flex items-center gap-2 border-t border-dashed border-border pt-1.25 pb-2 text-caption text-muted-foreground">
+          <span className="min-w-0 flex-1 truncate" title={COLUMN_META.not_running.rule}>{COLUMN_META.not_running.name}</span>
+          <Button size="sm" variant="outline" onClick={() => start(task)}>Start</Button>
+        </span>
+      )}
+    </div>
   );
 }
 

@@ -20,11 +20,12 @@ export const WAIT_KINDS: readonly WaitKind[] = ['question', 'go', 'review', 'sto
 /**
  * Groups inside a turn, in the order the board shows them. Needs you: asked, failed, own, nobody. Waiting on
  * others, for what it waits on when no person is named: steps (its own open steps), depends (a step it depends on),
- * mission (a check-back a session set). Agent scheduled: routine, at_time, runner, blocked. Agent working: stale.
+ * mission (a check-back a session set). Agent scheduled: routine, at_time, runner, blocked, and mission (a task with you
+ * whose chat is closed, until its wake-up). Agent working: stale.
  */
 export type TurnGroup = 'asked' | 'failed' | 'own' | 'nobody' | 'steps' | 'depends' | 'mission' | 'routine' | 'at_time' | 'runner' | 'blocked' | 'stale'
 
-export type NobodyReason = 'stopped' | 'idle' | 'no_owner' | 'no_project' | 'step_dropped'
+export type NobodyReason = 'stopped' | 'no_owner' | 'no_project' | 'step_dropped'
 
 export interface WaitingOn {
   who: string
@@ -168,19 +169,22 @@ export function turnOf(task: TaskFacts, live: LiveFacts, viewer: string, now: nu
   if (routine) return { turn: 'agent_scheduled', group: 'routine' }
   // A session set a check-back on it and nothing else waits: it waits for what that session checks then. A task of the
   // viewer's own that nobody is on is theirs to move otherwise; no owner comes first.
-  if (checksBack(live) && (task.autonomous || task.owner === viewer)) return { turn: 'waiting_on_others', group: 'mission' }
+  // A task with you comes back at any wake-up, whoever set it: its agent or its owner checks back then (C1 of the
+  // task-system review). While its chat is open it is in progress and waits for that check; with its chat closed nothing
+  // runs until then, so it is scheduled (Dominik 2026-12-08: Waiting is for what is in progress). For an autonomous one a
+  // check-back a session set waits; a time someone set is when it starts (below).
+  if (!task.autonomous && live.nextRunAt && task.owner === viewer) return live.sessions > 0 ? { turn: 'waiting_on_others', group: 'mission' } : { turn: 'agent_scheduled', group: 'mission' }
+  if (task.autonomous && checksBack(live)) return { turn: 'waiting_on_others', group: 'mission' }
   if (task.autonomous) {
     if (live.nextRunAt) return { turn: 'agent_scheduled', group: 'at_time' }
-    // The runner starts a task once per request. One in progress that no session works on is the owner's to move on:
-    // its session is open but idle (between its turns, nothing asked, nothing scheduled), or it is gone. Only a
-    // working session makes it Agent working (above). Sessions are only known on this machine: in a shared space
-    // the agent may work on the owner's machine, so for anyone else it is the owner's.
-    if (task.status === 'active' && !task.requested) {
-      if (task.owner && task.owner !== viewer) return { turn: 'waiting_on_others' }
-      return { turn: 'needs_you', group: 'nobody', reason: live.sessions > 0 ? 'idle' : 'stopped' }
+    // The runner starts a task once per request. Without one (it ran, it was reopened, its schedule ended) and with no
+    // session working, nothing starts it: it is its owner's to start again (placeOf: not_running). Sessions are only
+    // known on this machine: in a shared space the agent may work on the owner's machine, so for anyone else it is the
+    // owner's.
+    if (!task.requested) {
+      if (!task.owner) return { turn: 'needs_you', group: 'nobody', reason: 'no_owner' }
+      return task.owner !== viewer ? { turn: 'waiting_on_others' } : { turn: 'needs_you', group: 'own' }
     }
-    // Autonomous without a request or a time (one that never ran, or its schedule ended): the owner's to start again.
-    if (!task.requested) return task.owner && task.owner !== viewer ? { turn: 'waiting_on_others' } : { turn: 'needs_you', group: 'own' }
     return runnerTurn(task.runner ?? null)
   }
   if (!task.owner) return { turn: 'needs_you', group: 'nobody', reason: 'no_owner' }
@@ -188,18 +192,25 @@ export function turnOf(task: TaskFacts, live: LiveFacts, viewer: string, now: nu
   return { turn: 'needs_you', group: 'own' }
 }
 
-/** Where Now shows a task that is the viewer's turn without anyone having asked: nobody started it, or nobody is on it any more. */
-export type Place = 'not_started' | 'nobody'
-
 /**
- * The place of a task in Needs you that asks nothing: a planned one was never started, an active one has nobody on it
- * (no agent, no session, no check). Its turn stays needs_you. A planned one with a step under way counts as in
- * progress. A task with a wait or a failed run has no place: it is where its turn puts it.
+ * Where the board shows a task that is the viewer's turn without anyone having asked:
+ *   - not_started: planned, nobody started it;
+ *   - with_you: with you, a session on it is open and between its turns: its agent waits for the viewer in the chat;
+ *   - idle: with you, every session on it is closed: nobody is on it until the viewer opens its chat;
+ *   - not_running: autonomous, but nothing starts it (no open request, no time);
+ *   - nobody: nobody can move it as it stands (no owner, no project for its agent, a step it waits for was dropped).
+ * Its turn stays needs_you. A task with a wait or a failed run has no place: it is where its turn puts it.
  */
-export function placeOf(task: Pick<TaskFacts, 'status' | 'stepStarted'>, turn: TurnResult | null): Place | undefined {
+export type Place = 'not_started' | 'with_you' | 'idle' | 'not_running' | 'nobody'
+
+export function placeOf(task: Pick<TaskFacts, 'status' | 'stepStarted' | 'autonomous'>, turn: TurnResult | null, live: Pick<LiveFacts, 'sessions'>): Place | undefined {
   if (turn?.turn !== 'needs_you') return undefined
-  if (turn.group !== 'own' && turn.group !== 'nobody') return undefined
-  return task.status === 'planned' && !task.stepStarted ? 'not_started' : 'nobody'
+  const fresh = task.status === 'planned' && !task.stepStarted
+  if (turn.group === 'nobody') return fresh ? 'not_started' : 'nobody'
+  if (turn.group !== 'own') return undefined
+  if (task.autonomous) return 'not_running'
+  if (live.sessions > 0) return 'with_you'
+  return fresh ? 'not_started' : 'idle'
 }
 
 /** A planned autonomous task's turn from the runner's reason not to start it (or none). */
@@ -241,7 +252,7 @@ export function coverageOf(task: TaskFacts, live: LiveFacts, viewer: string, now
   if (t?.group === 'steps') return { ok: true, how: 'steps' }
   if (t?.group === 'asked') return { ok: false, group: 'ask' }
   if (t?.turn === 'review') return { ok: false, group: 'review' }
-  if (t?.reason === 'stopped' || t?.reason === 'idle') return { ok: false, group: 'stopped', reason: t.reason }
+  if (t?.reason === 'stopped') return { ok: false, group: 'stopped', reason: t.reason }
   const othersMove = Boolean(task.waitingOn?.who) && !isViewersMove(task.waitingOn, viewer)
   // Waits on someone outside but its agent is next in line to start: the runner moves it.
   if (!live.nextRunAt && othersMove && task.autonomous && task.requested && t?.turn === 'agent_scheduled') return { ok: true, how: 'runner' }
@@ -262,7 +273,7 @@ export function coverageOf(task: TaskFacts, live: LiveFacts, viewer: string, now
 /** An important task for Plan's two boxes: asked, stopped, the viewer's own, due within two weeks, or high. */
 export function isImportant(task: TaskFacts, live: LiveFacts, viewer: string, now: number): boolean {
   const t = turnOf(task, live, viewer, now)
-  return t?.group === 'asked' || t?.turn === 'review' || t?.reason === 'stopped' || t?.reason === 'idle' || t?.group === 'own'
+  return t?.group === 'asked' || t?.turn === 'review' || t?.reason === 'stopped' || t?.group === 'own'
     || (Boolean(task.due) && daysUntil(task.due!, now) <= DUE_SOON_DAYS) || task.priority === 'high'
 }
 

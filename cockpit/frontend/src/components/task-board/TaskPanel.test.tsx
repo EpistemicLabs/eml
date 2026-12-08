@@ -29,7 +29,7 @@ const board = (p: BoardTask): Board => ({
   spaces: [{ id: 'main', name: 'Main', agents: ['atlas'] }],
   projects: [{ spaceId: 'main', id: 'acme', name: 'Acme', goal: null }],
   tasks: [p, task({ id: 'child', title: 'claude-channel-demand-check', parentId: 'parent' })],
-  inbox: [], snoozed: [], events: [], counts: { needsYou: 1, inbox: 0 },
+  inbox: [], snoozed: [], events: [], counts: { inbox: 0 },
 });
 
 const client = new QueryClient();
