@@ -3,15 +3,15 @@ import { describe, expect, it } from 'vitest';
 import { runLabel, type LabelRun } from './job-run-label';
 
 // A task's newest run reads as its session stands now: an answered question no
-// longer says "needs you".
+// longer says "your move".
 
 const finished = (outcome: LabelRun['outcome'], attention: LabelRun['attention'] = null, known = true): LabelRun =>
   ({ status: 'finished', outcome, attention, sessionKnown: known });
 
 describe('runLabel', () => {
   it('shows what the session needs now when it still waits', () => {
-    expect(runLabel(finished('question', 'question'), true)).toEqual({ text: 'needs you', tone: 'attention' });
-    expect(runLabel(finished('done', 'review'), true)).toEqual({ text: 'check this', tone: 'attention' });
+    expect(runLabel(finished('question', 'question'), true)).toEqual({ text: 'your move', tone: 'attention' });
+    expect(runLabel(finished('done', 'review'), true)).toEqual({ text: 'your move · review', tone: 'attention' });
   });
 
   it('shows a question or a result as answered or seen once the user took it up in the session', () => {
@@ -20,8 +20,8 @@ describe('runLabel', () => {
   });
 
   it('keeps what a run said in the history, and when its session is gone', () => {
-    expect(runLabel(finished('question'), false)).toEqual({ text: 'needs you', tone: 'attention' });
-    expect(runLabel(finished('question', null, false), true)).toEqual({ text: 'needs you', tone: 'attention' });
+    expect(runLabel(finished('question'), false)).toEqual({ text: 'your move', tone: 'attention' });
+    expect(runLabel(finished('question', null, false), true)).toEqual({ text: 'your move', tone: 'attention' });
     expect(runLabel(finished('failed'), true)).toEqual({ text: 'failed', tone: 'bad' });
     expect(runLabel(finished('done'), true)).toEqual({ text: 'done', tone: 'ok' });
   });

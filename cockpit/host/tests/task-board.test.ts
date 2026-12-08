@@ -341,7 +341,7 @@ describe('the task board', () => {
     expect(board.waitsSeen(null, 'never-read')).toBeNull()
   })
 
-  it('reads other members\' open runs: a working one shows as working and holds the runner, a stale one does not work, an idle one is the owner\'s move', async () => {
+  it('reads other members\' open runs: a working one shows as working and holds the runner, a stale one does not work, an idle one is the owner\'s to start again', async () => {
     const run = (id: string, task_id: string, state: string, at: string) => ({ id, task_id, member: 'dominik', agent: 'motti', state, last_activity_at: at })
     const delegated = { delegate: 'atlas', checkpoint: 'after' }
     const { board } = setup({
@@ -360,9 +360,9 @@ describe('the task board', () => {
     const model = await board.refresh()
     const byId = new Map(model.tasks.map((t) => [t.id, t]))
     expect(byId.get('elsewhere')).toMatchObject({ turn: 'agent_working', working: true, sessionIds: [] })
-    expect(byId.get('between-turns')).toMatchObject({ turn: 'needs_you', group: 'nobody', reason: 'idle', working: false })
+    expect(byId.get('between-turns')).toMatchObject({ turn: 'needs_you', group: 'own', place: 'not_running', working: false })
     expect(byId.get('stale')).toMatchObject({ turn: 'agent_working', working: false })
-    expect(byId.get('ended')).toMatchObject({ turn: 'needs_you', reason: 'stopped' })
+    expect(byId.get('ended')).toMatchObject({ turn: 'needs_you', group: 'own', place: 'not_running' })
     expect(byId.get('local')).toMatchObject({ turn: 'agent_working', working: true, sessionIds: ['s0'] })
     // the open runs go to the card and the panel: whose, their state, and whether they are this cockpit's
     expect(byId.get('elsewhere')!.runs).toEqual([{ id: 'r1', member: 'dominik', agent: 'motti', state: 'running', lastActivityAt: '2026-11-19T09:55:00.000Z', here: false }])
@@ -422,7 +422,7 @@ describe('the task board', () => {
     expect(byId.get('authored')).not.toHaveProperty('delegate')
   })
 
-  it('puts every open task in its turn and counts Needs you once', async () => {
+  it('puts every open task in its turn and counts the Inbox', async () => {
     const { board } = setup({
       main: [
         mine('asked', { delegate: 'atlas', waiting_on: { who: 'lara', kind: 'question', why: 'Count it?', since: '2026-11-19T09:30:00Z' } }),
@@ -443,7 +443,7 @@ describe('the task board', () => {
     expect(turn('at-nine')).toMatchObject({ turn: 'agent_scheduled', group: 'at_time', nextRunAt: '2026-11-20T01:00:00.000Z' })
     expect(turn('own')).toMatchObject({ turn: 'needs_you', group: 'own' })
     expect(turn('closed')?.turn).toBe('done')
-    expect(model.counts).toEqual({ needsYou: 1, inbox: 2 })
+    expect(model.counts).toEqual({ inbox: 2 })
     expect(model.inbox.map((i) => [i.kind, i.taskId])).toEqual([['question', 'asked'], ['review', 'review']])
     expect(model.spaces).toEqual([{ id: 'main', name: 'Main', agents: ['atlas'], agent: 'atlas' }, { id: 'ebisu', name: 'Ebisu', agents: [], agent: null }])
     expect(model.projects).toContainEqual({ spaceId: 'main', id: 'acme', name: 'Acme', goal: 'keep the customer' })
@@ -614,7 +614,7 @@ describe('the task board', () => {
       { id: 'step-a', name: 'Delete the legacy service', how: 'checks_back', at: '2026-12-04T03:00:00.000Z', who: 'atlas' },
     ] })
     expect(model.inbox).toEqual([])
-    expect(model.counts.needsYou).toBe(0)
+    expect(model.counts.inbox).toBe(0)
     expect(board.stepsOf('parent')).toEqual({ open: 2, covered: true })
     expect(board.stepsOf('step-a')).toBeNull()
     expect(board.stepsRead('parent')).toEqual({ open: 2, covered: true })
@@ -640,7 +640,7 @@ describe('the task board', () => {
       ],
     })
     const model = await board.refresh()
-    expect(model.tasks.find((t) => t.id === 'parent')).toMatchObject({ turn: 'needs_you', group: 'nobody', steps: { covered: false } })
+    expect(model.tasks.find((t) => t.id === 'parent')).toMatchObject({ turn: 'needs_you', group: 'own', place: 'not_running', steps: { covered: false } })
     expect(model.inbox).toMatchObject([{ kind: 'stalled', taskId: 'quiet', parentId: 'parent', title: 'Wait for the supplier' }])
   })
 
@@ -683,20 +683,23 @@ describe('the task board', () => {
     expect(model.tasks.map((t) => [t.id, t.status, t.turn])).toEqual(expect.arrayContaining([['kept', 'active', 'agent_scheduled']]))
   })
 
-  it('names where Now shows what asks nobody: never started, or nobody on it', async () => {
-    const { board } = setup({ main: [mine('plan', {}, 'planned'), mine('seen', { delegate: 'atlas', checkpoint: 'after' }), mine('own'), mine('ask', { waits: [{ id: 'q', who: 'lara', kind: 'question', why: 'x' }] })] })
+  it('names where the board shows a turn nobody asked for: not started, with you, idle, autonomous not running', async () => {
+    const { board } = setup({
+      main: [mine('plan', {}, 'planned'), mine('seen', { delegate: 'atlas', checkpoint: 'after' }), mine('own'), mine('chat'), mine('ask', { waits: [{ id: 'q', who: 'lara', kind: 'question', why: 'x' }] })],
+      runs: [{ id: 'r1', task_id: 'chat', member: 'lara', agent: 'atlas', state: 'idle', last_activity_at: '2026-11-19T09:59:00.000Z' }],
+    })
     const model = await board.refresh()
-    expect(Object.fromEntries(model.tasks.map((t) => [t.id, t.place]))).toEqual({ plan: 'not_started', seen: 'nobody', own: 'nobody', ask: undefined })
-    expect(model.counts.needsYou).toBe(1)
+    expect(Object.fromEntries(model.tasks.map((t) => [t.id, t.place]))).toEqual({ plan: 'not_started', seen: 'not_running', own: 'idle', chat: 'with_you', ask: undefined })
+    expect(model.counts).toEqual({ inbox: 1 })
   })
 
   it('puts the tasks of every space on the board and in the counts, a shared one too', async () => {
     const { board } = setup({ main: [], other: [mine('portfolio', {}, 'planned')] })
     const model = await board.refresh()
     expect(model.tasks).toEqual([expect.objectContaining({ id: 'portfolio', spaceId: 'ebisu', turn: 'needs_you' })])
-    // nobody started it: Not started, not Needs you
+    // nobody started it: Not started, no ask in the Inbox
     expect(model.tasks[0].place).toBe('not_started')
-    expect(model.counts.needsYou).toBe(0)
+    expect(model.counts.inbox).toBe(0)
   })
 
   it('reports turn changes since the last refresh as events, newest first', async () => {

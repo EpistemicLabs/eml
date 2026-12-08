@@ -26,7 +26,7 @@ vi.mock('@/lib/task-board', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   useTaskBoard: () => ({ data: {
     at: '', viewer: 'dominik', spaces: [{ id: 'main', name: 'Main', agents: ['atlas'], agent: 'atlas' }],
-    projects: [], tasks: [], inbox: [], snoozed: [], events: [], counts: { needsYou: 0, inbox: 0 },
+    projects: [], tasks: [], inbox: [], snoozed: [], events: [], counts: { inbox: 0 },
   } as unknown as Board }),
 }));
 vi.mock('@/lib/split', async (importOriginal) => ({

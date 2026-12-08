@@ -56,7 +56,7 @@ export function sessionNotice(facts: SessionFacts): { input: NotificationInput; 
 }
 
 const WORD: Record<NotificationKind, string> = {
-  question: 'Needs you', failed: 'Needs you', review: 'Check this', done: 'New result', missed: 'Missed run', paused: 'Schedule paused', storage: 'Storage', contact: 'New contact',
+  question: 'Your move · question', failed: 'Your move · failed', review: 'Your move · review', done: 'New result', missed: 'Missed run', paused: 'Schedule paused', storage: 'Storage', contact: 'New contact',
 }
 
 /** iOS shows about four lines on the lock screen; a push message also has to stay well under 4 KB. */

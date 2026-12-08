@@ -1,7 +1,7 @@
 // Opening an existing task from the desk (⌘K, the nav's Search tasks, the tasks card's Open task): where the task
 // is now and what Enter does with it. Pure, so the rules are tested without a browser; the opening itself is in
 // components/command-palette/openTask.ts. A task already open on another desk is gone to, never moved there.
-import { type Board, type BoardTask, closedAsTask, OPEN_STATUSES, readable, taskName } from '@/lib/task-board';
+import { type Board, type BoardTask, closedAsTask, isYourMove, OPEN_STATUSES, readable, taskName } from '@/lib/task-board';
 import { formatInZone } from '@/lib/time-zone';
 
 export interface LocateContext {
@@ -67,7 +67,7 @@ export function projectNameOf(board: Pick<Board, 'projects'>, task: BoardTask): 
   return board.projects.find((p) => p.spaceId === task.spaceId && p.id === task.project)?.name ?? (task.project ? readable(task.project) : '');
 }
 
-const needsYou = (t: BoardTask) => (t.turn === 'needs_you' && !t.place) || t.turn === 'review';
+const needsYou = isYourMove;
 
 /**
  * The tasks a search finds: every word in the title, the anchor, the project's name or id, or the space. Open
@@ -94,7 +94,7 @@ export function searchTasks(board: Pick<Board, 'tasks' | 'projects' | 'closed'>,
     ];
   }
   return [
-    { name: 'Needs you', tasks: found.filter(needsYou) },
+    { name: 'Your move', tasks: found.filter(needsYou) },
     { name: 'Other open tasks', tasks: found.filter((t) => !needsYou(t)) },
   ].filter((g) => g.tasks.length > 0);
 }

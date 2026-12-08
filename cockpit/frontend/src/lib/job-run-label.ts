@@ -15,8 +15,8 @@ export type LabelRun = {
 export type RunTone = 'ok' | 'attention' | 'bad' | 'muted';
 
 const WAITS: Partial<Record<RunOutcome, { text: string; tone: RunTone }>> = {
-  question: { text: 'needs you', tone: 'attention' },
-  review: { text: 'check this', tone: 'attention' },
+  question: { text: 'your move', tone: 'attention' },
+  review: { text: 'your move · review', tone: 'attention' },
   failed: { text: 'failed', tone: 'bad' },
 };
 

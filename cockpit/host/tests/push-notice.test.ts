@@ -43,7 +43,7 @@ describe('pushMessage', () => {
   it('says what it is, in which session and project, and opens that session', () => {
     expect(pushMessage(input, 'https://cockpit.example')).toEqual({
       web_push: 8030,
-      notification: { title: 'Needs you · Push plan (eml)', body: 'Which one?', tag: 'session:s 1', navigate: 'https://cockpit.example/?session=s%201' },
+      notification: { title: 'Your move · question · Push plan (eml)', body: 'Which one?', tag: 'session:s 1', navigate: 'https://cockpit.example/?session=s%201' },
     })
   })
 

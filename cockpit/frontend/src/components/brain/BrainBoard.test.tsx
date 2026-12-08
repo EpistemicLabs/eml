@@ -52,13 +52,13 @@ beforeEach(() => { fx.calls = []; try { localStorage.clear(); } catch { /* none 
 afterEach(() => cleanup());
 
 describe('the Brain page', () => {
-  it('shows Needs you first, then a column per day; tasks never, logs only when switched on', async () => {
+  it('shows Due for review first, then a column per day; tasks never, logs only when switched on', async () => {
     show();
-    const needs = await screen.findByRole('region', { name: 'Needs you' });
+    const needs = await screen.findByRole('region', { name: 'Due for review' });
     expect(await within(needs).findByText('old-rule')).toBeTruthy();
     expect(await screen.findByText('brain-page-purpose')).toBeTruthy();
     const columns = screen.getAllByRole('region').map((r) => r.getAttribute('aria-label'));
-    expect(columns[0]).toBe('Needs you');
+    expect(columns[0]).toBe('Due for review');
     expect(columns.slice(1)).toEqual(['7 Dec', '5 Dec']);
     expect(screen.queryByText('a-task')).toBeNull();
     expect(screen.queryByText('session-log')).toBeNull();

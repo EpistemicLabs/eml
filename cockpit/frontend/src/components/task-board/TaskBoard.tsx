@@ -460,7 +460,7 @@ export function TaskBoard() {
   if (view !== 'inbox') {
     const tabView = view === 'routines'
       ? <RoutinesView board={board} now={now} onOpen={(t) => openTask(t)} />
-      : <NowBoard board={board} now={now} tab={view} compact={compact} onOpen={(t) => openTask(t)} movedId={board.events[0]?.taskId ?? null} />;
+      : <NowBoard board={board} now={now} tab={view} compact={compact} onOpen={(t) => openTask(t)} onStart={(t) => startTask(t, 'autonomous')} movedId={board.events[0]?.taskId ?? null} />;
     return (
       <div className="flex min-h-0 flex-1 flex-col bg-background">
         {compact ? (
