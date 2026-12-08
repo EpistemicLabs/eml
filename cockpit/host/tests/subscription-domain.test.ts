@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
-  agentsUsing, endpointHost, planLabel, isUseValue, nameOf, subscriptionRemovalProblem, usualChoices, useProblem, validApi, validClaudeToken,
+  agentsUsing, endpointHost, planLabel, isUseValue, nameOf, subscriptionRemovalProblem, usualChoices, useProblem, validApi, validClaudeApi, validClaudeToken, validCodexApi,
   validSubscriptionName,
 } from '../src/domain/subscription.js'
 
@@ -14,6 +14,42 @@ describe('the subscriptions', () => {
     expect(validClaudeToken('')).toEqual({ error: 'Paste the token printed by `claude setup-token`.' })
     expect(validClaudeToken(`sk-ant-api03-${'a'.repeat(40)}`)).toMatchObject({ error: expect.stringContaining('API key') })
     expect(validClaudeToken('hello-world-1234567890123')).toMatchObject({ error: expect.stringContaining('sk-ant-oat') })
+  })
+
+  it('takes a Claude Code API: Foundry by resource or URL (key optional), the Anthropic API by its key', () => {
+    const key = `sk-ant-api03-${'a'.repeat(40)}`
+    expect(validClaudeApi({ service: 'foundry', baseUrl: ' My-Res ', apiKey: ' k1 ', model: ' claude-sonnet ' }))
+      .toEqual({ service: 'foundry', baseUrl: 'https://my-res.services.ai.azure.com/anthropic', model: 'claude-sonnet', apiKey: 'k1' })
+    expect(validClaudeApi({ service: 'foundry', baseUrl: 'https://my-res.services.ai.azure.com/anthropic/' }))
+      .toEqual({ service: 'foundry', baseUrl: 'https://my-res.services.ai.azure.com/anthropic', model: '', apiKey: null })
+    expect(validClaudeApi({ service: 'foundry', baseUrl: 'https://my-res.services.ai.azure.com/anthropic/v1/messages' })).toMatchObject({ baseUrl: 'https://my-res.services.ai.azure.com/anthropic' })
+    expect(validClaudeApi({ service: 'foundry', baseUrl: '' })).toMatchObject({ error: expect.stringContaining('resource name') })
+    expect(validClaudeApi({ service: 'foundry', baseUrl: 'http://x.example.com' })).toMatchObject({ error: expect.stringContaining('https') })
+    expect(validClaudeApi({ service: 'anthropic', apiKey: key })).toEqual({ service: 'anthropic', baseUrl: 'https://api.anthropic.com', model: '', apiKey: key })
+    expect(validClaudeApi({ service: 'anthropic', apiKey: key, baseUrl: 'https://gw.example.com/' })).toMatchObject({ baseUrl: 'https://gw.example.com' })
+    expect(validClaudeApi({ service: 'anthropic' })).toEqual({ error: 'The Anthropic API needs its API key.' })
+    expect(validClaudeApi({ service: 'anthropic', apiKey: 'gateway-key-1' })).toMatchObject({ apiKey: 'gateway-key-1' })
+    expect(validClaudeApi({ service: 'anthropic', apiKey: TOKEN })).toMatchObject({ error: expect.stringContaining('setup-token') })
+    expect(validClaudeApi({ service: 'bedrock', apiKey: key })).toMatchObject({ error: expect.stringContaining('Microsoft Foundry') })
+    expect(validClaudeApi({ service: 'foundry', baseUrl: 'res', apiKey: 3 })).toEqual({ error: 'The API key must be text.' })
+  })
+
+  it('takes a Codex API: Azure OpenAI by resource, key and deployment, the OpenAI API by its key', () => {
+    expect(validCodexApi({ service: 'azure', baseUrl: ' My-Res ', apiKey: ' k1 ', model: ' gpt-5-codex ' }))
+      .toEqual({ service: 'azure', baseUrl: 'https://my-res.openai.azure.com/openai/v1', model: 'gpt-5-codex', apiKey: 'k1' })
+    expect(validCodexApi({ service: 'azure', baseUrl: 'https://my-res.openai.azure.com/openai/v1/', apiKey: 'k', model: 'd' })).toMatchObject({ baseUrl: 'https://my-res.openai.azure.com/openai/v1' })
+    // The portal's Target URI of a deployment: its resource, on the v1 API, and its deployment.
+    expect(validCodexApi({ service: 'azure', baseUrl: 'https://ai-x.cognitiveservices.azure.com/openai/deployments/gpt-6.2-astra/chat/completions?api-version=2025-01-01-preview', apiKey: 'k' }))
+      .toEqual({ service: 'azure', baseUrl: 'https://ai-x.cognitiveservices.azure.com/openai/v1', model: 'gpt-6.2-astra', apiKey: 'k' })
+    expect(validCodexApi({ service: 'azure', baseUrl: 'https://ai-x.openai.azure.com/', apiKey: 'k', model: 'd' })).toMatchObject({ baseUrl: 'https://ai-x.openai.azure.com/openai/v1' })
+    expect(validCodexApi({ service: 'azure', baseUrl: 'https://gw.example.com/azure/v1?x=1', apiKey: 'k', model: 'd' })).toMatchObject({ baseUrl: 'https://gw.example.com/azure/v1' })
+    expect(validCodexApi({ service: 'azure', baseUrl: 'res', model: 'd' })).toMatchObject({ error: expect.stringContaining('API key') })
+    expect(validCodexApi({ service: 'azure', baseUrl: 'res', apiKey: 'k' })).toMatchObject({ error: expect.stringContaining('deployment') })
+    expect(validCodexApi({ service: 'azure', apiKey: 'k', model: 'd' })).toMatchObject({ error: expect.stringContaining('resource name') })
+    expect(validCodexApi({ service: 'azure', baseUrl: 'res', apiKey: 'k', model: 'a"b' })).toMatchObject({ error: expect.stringContaining('letters') })
+    expect(validCodexApi({ service: 'openai', apiKey: 'sk-1' })).toEqual({ service: 'openai', baseUrl: 'https://api.openai.com/v1', model: '', apiKey: 'sk-1' })
+    expect(validCodexApi({ service: 'openai' })).toEqual({ error: 'The OpenAI API needs its API key.' })
+    expect(validCodexApi({ service: 'foundry', apiKey: 'k' })).toMatchObject({ error: expect.stringContaining('Azure OpenAI') })
   })
 
   it('takes an API with base URL and model, the key optional', () => {
@@ -58,7 +94,7 @@ describe('the subscriptions', () => {
     expect(isUseValue('qwen', 'sub-abc123')).toBe(true)
     // Codex is signed in per agent only.
     expect(isUseValue('codex', 'own')).toBe(true)
-    expect(isUseValue('codex', 'sub-abc123')).toBe(false)
+    expect(isUseValue('codex', 'sub-abc123')).toBe(true)
     expect(isUseValue('claude', null)).toBe(true)
     expect(isUseValue('claude', '../x')).toBe(false)
   })

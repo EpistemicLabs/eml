@@ -94,7 +94,7 @@ describe('Settings › Subscriptions & APIs', () => {
     const openAgents = vi.fn();
     await renderTab(openAgents);
     const claude = await screen.findByRole('region', { name: 'Claude Code subscriptions' });
-    expect(claude.textContent).toContain('A subscription signed in once runs without the connectors of claude.ai (Slack, Google Drive and others). An agent that needs them signs in on its own in Agents.');
+    expect(claude.textContent).toContain('A subscription signed in once, or an API key, runs without the connectors of claude.ai (Slack, Google Drive and others). An agent that needs them signs in on its own in Agents.');
     fireEvent.click(within(claude).getByRole('button', { name: 'Agents' }));
     expect(openAgents).toHaveBeenCalledTimes(1);
   });
@@ -115,16 +115,44 @@ describe('Settings › Subscriptions & APIs', () => {
     expect(calls.find((c) => c.method === 'DELETE')?.url).toBe('/api/subscriptions/sub-pro');
   });
 
-  it('shows Codex as an overview of each sign-in and its agents, with no Add', async () => {
+  it('shows each Codex sign-in and its agents, with Add only for an API', async () => {
     const openAgents = vi.fn();
     await renderTab(openAgents);
     const codex = await screen.findByRole('region', { name: 'Codex subscriptions' });
     expect(within(codex).getByText('ChatGPT Go · go@example.com')).toBeTruthy();
     expect(within(codex).getByText('Nova')).toBeTruthy();
     expect(within(codex).getByText(/ChatGPT sign-ins can't be shared between agents, so each agent signs in to Codex on its own page/)).toBeTruthy();
-    expect(within(codex).queryByRole('button', { name: /^Add/ })).toBeNull();
+    expect(within(codex).getAllByRole('button', { name: /^Add/ }).map((b) => b.textContent)).toEqual(['Add a Codex API']);
     fireEvent.click(within(codex).getByRole('button', { name: 'Agents' }));
     expect(openAgents).toHaveBeenCalledTimes(1);
+  });
+
+  it('takes the deployment of an Azure Target URI pasted as the endpoint', async () => {
+    await renderTab();
+    const codex = await screen.findByRole('region', { name: 'Codex subscriptions' });
+    fireEvent.click(within(codex).getByRole('button', { name: 'Add a Codex API' }));
+    fireEvent.change(within(codex).getByLabelText('Resource name or endpoint'), { target: { value: 'https://ai-x.cognitiveservices.azure.com/openai/deployments/gpt-6.2-astra/chat/completions?api-version=2025-01-01-preview' } });
+    fireEvent.change(within(codex).getByLabelText('API key'), { target: { value: 'az-key' } });
+    expect((within(codex).getByRole('textbox', { name: 'Name' }) as HTMLInputElement).value).toBe('Azure OpenAI · gpt-6.2-astra · ai-x.cognitiveservices.azure.com');
+    await act(async () => { fireEvent.click(within(codex).getByRole('button', { name: 'Add' })); });
+    expect(calls.find((c) => c.method === 'POST' && c.url === '/api/subscriptions')?.body).not.toHaveProperty('model');
+  });
+
+  it('adds a Codex API on Azure OpenAI by its resource, key and deployment, all three needed', async () => {
+    await renderTab();
+    const codex = await screen.findByRole('region', { name: 'Codex subscriptions' });
+    fireEvent.click(within(codex).getByRole('button', { name: 'Add a Codex API' }));
+    fireEvent.change(within(codex).getByLabelText('Resource name or endpoint'), { target: { value: 'my-res' } });
+    fireEvent.change(within(codex).getByLabelText('API key'), { target: { value: 'az-key' } });
+    // Add says what is missing instead of staying grey.
+    await act(async () => { fireEvent.click(within(codex).getByRole('button', { name: 'Add' })); });
+    expect(within(codex).getByRole('alert').textContent).toBe('Azure OpenAI needs the name of its deployment.');
+    fireEvent.change(within(codex).getByLabelText('Model'), { target: { value: 'gpt-5-codex' } });
+    expect((within(codex).getByRole('textbox', { name: 'Name' }) as HTMLInputElement).value).toBe('Azure OpenAI · gpt-5-codex · my-res.openai.azure.com');
+    await act(async () => { fireEvent.click(within(codex).getByRole('button', { name: 'Add' })); });
+    expect(calls.find((c) => c.method === 'POST' && c.url === '/api/subscriptions')?.body).toEqual({
+      cli: 'codex', service: 'azure', baseUrl: 'my-res', apiKey: 'az-key', model: 'gpt-5-codex', name: 'Azure OpenAI · gpt-5-codex · my-res.openai.azure.com',
+    });
   });
 
   it('says so when no agent is signed in to Codex', async () => {
@@ -185,6 +213,40 @@ describe('Settings › Subscriptions & APIs', () => {
     fireEvent.change(within(claude).getByRole('textbox', { name: 'Name' }), { target: { value: 'Pasted Max' } });
     await act(async () => { fireEvent.click(within(claude).getByRole('button', { name: 'Add' })); });
     expect(calls.find((c) => c.method === 'POST' && c.url === '/api/subscriptions')?.body).toEqual({ cli: 'claude', token: 'sk-ant-oat01-abc', name: 'Pasted Max' });
+  });
+
+  it('adds a Claude Code API on Microsoft Foundry by its resource, key and deployment', async () => {
+    await renderTab();
+    const claude = await screen.findByRole('region', { name: 'Claude Code subscriptions' });
+    fireEvent.click(within(claude).getByRole('button', { name: 'Add a Claude Code subscription' }));
+    fireEvent.click(within(claude).getByRole('button', { name: 'Use an API key instead' }));
+    expect(within(claude).getByText('Add a Claude Code API')).toBeTruthy();
+    fireEvent.click(within(claude).getByRole('radio', { name: 'Microsoft Foundry (Azure)' }));
+    // Foundry needs its resource; the key may stay empty (az login).
+    // Add says what is missing instead of staying grey.
+    await act(async () => { fireEvent.click(within(claude).getByRole('button', { name: 'Add' })); });
+    expect(within(claude).getByRole('alert').textContent).toBe('Microsoft Foundry needs its resource name or endpoint.');
+    fireEvent.change(within(claude).getByLabelText('Resource name or endpoint'), { target: { value: 'my-res' } });
+    fireEvent.change(within(claude).getByLabelText('API key'), { target: { value: 'azure-key' } });
+    fireEvent.change(within(claude).getByLabelText('Model'), { target: { value: 'claude-sonnet' } });
+    expect((within(claude).getByRole('textbox', { name: 'Name' }) as HTMLInputElement).value).toBe('Microsoft Foundry · claude-sonnet · my-res.services.ai.azure.com');
+    await act(async () => { fireEvent.click(within(claude).getByRole('button', { name: 'Add' })); });
+    expect(calls.find((c) => c.method === 'POST' && c.url === '/api/subscriptions')?.body).toEqual({
+      cli: 'claude', service: 'foundry', baseUrl: 'my-res', apiKey: 'azure-key', model: 'claude-sonnet', name: 'Microsoft Foundry · claude-sonnet · my-res.services.ai.azure.com',
+    });
+  });
+
+  it('adds a Claude Code API on the Anthropic API by its key alone', async () => {
+    await renderTab();
+    const claude = await screen.findByRole('region', { name: 'Claude Code subscriptions' });
+    fireEvent.click(within(claude).getByRole('button', { name: 'Add a Claude Code subscription' }));
+    fireEvent.click(within(claude).getByRole('button', { name: 'Use an API key instead' }));
+    fireEvent.click(within(claude).getByRole('radio', { name: 'Anthropic API' }));
+    fireEvent.change(within(claude).getByLabelText('API key'), { target: { value: 'sk-ant-api03-x' } });
+    await act(async () => { fireEvent.click(within(claude).getByRole('button', { name: 'Add' })); });
+    expect(calls.find((c) => c.method === 'POST' && c.url === '/api/subscriptions')?.body).toEqual({
+      cli: 'claude', service: 'anthropic', apiKey: 'sk-ant-api03-x', name: 'Anthropic API · api.anthropic.com',
+    });
   });
 
   it('makes an own sign-in usable for more agents through the same sign-in', async () => {

@@ -9,6 +9,12 @@ import { errorText } from '@/lib/team';
 
 export type SubscriptionCli = 'claude' | 'codex' | 'qwen';
 
+/** Where a Claude Code API runs. */
+export type ClaudeService = 'anthropic' | 'foundry';
+/** Where a Codex API runs. */
+export type CodexService = 'azure' | 'openai';
+export type ApiService = ClaudeService | CodexService;
+
 export interface Subscription {
   /** A stored one's id, or "own:<cli>:…" for an agent's own sign-in. */
   id: string;
@@ -25,7 +31,8 @@ export interface Subscription {
   agents: Array<{ id: string; name: string }>;
   removable: boolean;
   removalProblem: string | null;
-  endpoint?: { baseUrl: string; model: string };
+  /** An API's endpoint; a Claude Code API also says where it runs (Anthropic API or Microsoft Foundry). */
+  endpoint?: { baseUrl: string; model: string; service?: ApiService };
 }
 
 export const subscriptionsKey = ['subscriptions'] as const;
@@ -56,11 +63,13 @@ export function useSubscriptions() {
 
 /**
  * What adding one takes, with its name: a token printed by `claude setup-token`, the token a sign-in got (the host
- * holds it for its attempt), or a Qwen Code API.
+ * holds it for its attempt), a Claude Code API (Anthropic API or Microsoft Foundry), or a Qwen Code API.
  */
 export type NewSubscription =
   | { cli: 'claude'; token: string; name: string }
   | { cli: 'claude'; attempt: string; name: string }
+  | { cli: 'claude'; service: ClaudeService; baseUrl?: string; model?: string; apiKey?: string; name: string }
+  | { cli: 'codex'; service: CodexService; baseUrl?: string; model?: string; apiKey: string; name: string }
   | { cli: 'qwen'; baseUrl: string; model: string; apiKey?: string; name: string };
 
 function useSubscriptionMutation<V, R>(run: (vars: V) => Promise<R>) {

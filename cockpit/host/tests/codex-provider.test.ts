@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
-import { sessionMessaging, type AgentProvider, type SessionSpace } from '../src/domain/agent-provider.js'
+import { sessionMessaging, type AgentProvider, type SessionAgentRuntime, type SessionSpace } from '../src/domain/agent-provider.js'
 import type { SessionLogin } from '../src/domain/login.js'
 import { hasTable, removeTables, setTopLevelKey, tableKey, tomlString, upsertTables } from '../src/infrastructure/providers/codex/toml.js'
 import { platform } from '../src/infrastructure/platform/index.js'
@@ -234,6 +234,25 @@ describe('Codex provider', () => {
   })
 
   const unattended = ['--no-daemon', '--no-alt-screen', ...MEMORY_OFF, '--ask-for-approval', 'on-request', '--sandbox', 'workspace-write', '--config', 'approvals_reviewer="auto_review"']
+
+  it('runs an agent on an API (Azure OpenAI) with its provider and deployment as overrides, its key only in the environment', () => {
+    const runtime: SessionAgentRuntime = { id: 'agent', configDirs: { codex: codexHome }, tempDir: '', chrome: false, problem: () => null, setProblem: () => {}, credential: () => ({ kind: 'api', service: 'azure', baseUrl: 'https://res.openai.azure.com/openai/v1', model: 'my-deploy', apiKey: 'az-key-123' }) }
+    const launch = provider.launch({ sessionId: 'c-1', address: 'x-c1', space: { ...space, runtime }, providerSessionId: null, resume: false, initialPrompt: null, unattended: true })
+    expect(launch.args.slice(unattended.length)).toEqual([
+      '--config', 'model_provider="eml_api"',
+      '--config', 'model_providers.eml_api.name="Azure OpenAI"',
+      '--config', 'model_providers.eml_api.base_url="https://res.openai.azure.com/openai/v1"',
+      '--config', 'model_providers.eml_api.env_key="EML_CODEX_API_KEY"',
+      '--config', 'model_providers.eml_api.wire_api="responses"',
+      '--config', 'model="my-deploy"',
+    ])
+    expect(launch.env.EML_CODEX_API_KEY).toBe('az-key-123')
+    expect(launch.args.join(' ')).not.toContain('az-key-123')
+    // On its sign-in, none of it.
+    const own = provider.launch({ sessionId: 'c-1', address: 'x-c1', space: { ...space, runtime: { ...runtime, credential: () => ({ kind: 'own' }) } }, providerSessionId: null, resume: false, initialPrompt: null, unattended: true })
+    expect(own.args).toEqual(unattended)
+    expect(own.env).not.toHaveProperty('EML_CODEX_API_KEY')
+  })
 
   it('runs an unattended session in the sandbox with the reviewer', () => {
     expect(launchArgs(true)).toEqual(unattended)

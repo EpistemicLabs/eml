@@ -17,7 +17,7 @@ import {
   type Turn, type TurnStartParams, type UserInput,
 } from './protocol.js'
 import { codexRuntime } from './runtime.js'
-import { CODEX_PERMISSION_MODES, DEFAULT_EFFORT, codexChoicesOf, codexModeOf, type CodexPermissionMode } from './settings.js'
+import { CODEX_PERMISSION_MODES, DEFAULT_EFFORT, codexApiLaunch, codexChoicesOf, codexModeOf, type CodexPermissionMode } from './settings.js'
 
 /**
  * Codex through `codex app-server` as a SessionRuntime: one app-server process per
@@ -148,6 +148,8 @@ class CodexChatRuntime implements SessionRuntime {
   private threadId: string | null = null
   private mode: CodexPermissionMode
   private model: string | null
+  // The API the agent runs on (its provider and model as config overrides), or null on its ChatGPT sign-in.
+  private api: ReturnType<typeof codexApiLaunch>
   // Null: the model's default.
   private effort: string | null
   private models: ModelOption[] = []
@@ -187,10 +189,12 @@ class CodexChatRuntime implements SessionRuntime {
   constructor(private request: SessionRuntimeStart, spawnProcess: SpawnAppServer, private host: CodexChatHost) {
     const settings = codexChoicesOf(request.space.runtime)
     this.mode = startingMode(request.mode, codexModeOf(request.space.runtime))
-    this.model = request.model
+    this.api = codexApiLaunch(request.space.runtime?.credential?.('codex'))
+    // An API with a model (an Azure deployment) runs that one: the models Codex lists are OpenAI's.
+    this.model = this.api?.model ?? request.model
     this.effort = request.effort ?? (settings.reasoningEffort === DEFAULT_EFFORT ? null : settings.reasoningEffort)
     try {
-      this.client = new AppServerClient(() => spawnProcess({ bin: codexRuntime.bin, args: [...APP_SERVER_ARGS, ...MEMORIES_OFF], cwd: request.cwd, env: request.env }))
+      this.client = new AppServerClient(() => spawnProcess({ bin: codexRuntime.bin, args: [...APP_SERVER_ARGS, ...MEMORIES_OFF, ...(this.api?.args ?? [])], cwd: request.cwd, env: request.env }))
     } catch (error) {
       this.emit({ kind: 'error', message: error instanceof Error ? error.message : String(error) })
       this.reportExit(false)
@@ -258,6 +262,13 @@ class CodexChatRuntime implements SessionRuntime {
       const listed = Array.isArray(models.data) ? models.data : []
       this.models = listed.filter((model) => !model.hidden).map(modelOption)
       this.defaultModel = listed.find((model) => model.isDefault)?.id ?? null
+      const apiModel = this.api?.model
+      if (apiModel) {
+        // Its one model: as Codex knows it when it is one of OpenAI's, else by the deployment's name alone.
+        const known = listed.find((model) => model.id === apiModel)
+        this.models = [known ? modelOption(known) : { id: apiModel, label: apiModel, description: 'The model its API runs.', resolved: apiModel }]
+        this.defaultModel = apiModel
+      }
       const starting = this.modelOf(this.model ?? this.defaultModel)
       if (this.effort && starting && !starting.efforts?.some((one) => one.id === this.effort)) this.effort = null
       const thread = await this.openThread(client)

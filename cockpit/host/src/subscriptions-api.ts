@@ -8,6 +8,8 @@ import type { SetupTokenSignIn } from './infrastructure/providers/claude/setup-t
  *   GET    /api/subscriptions                          → { subscriptions: SubscriptionView[] } (never a token or key)
  *   POST   /api/subscriptions { cli: 'claude', token, name? } → 201 { subscription }: a token from `claude setup-token`
  *   POST   /api/subscriptions { cli: 'claude', attempt, name } → 201 { subscription }: the token a sign-in got
+ *   POST   /api/subscriptions { cli: 'claude', service, baseUrl?, model?, apiKey?, name? } → 201 { subscription }: a Claude Code API
+ *   POST   /api/subscriptions { cli: 'codex', service, baseUrl?, model?, apiKey, name? } → 201 { subscription }: a Codex API
  *   POST   /api/subscriptions { cli: 'qwen', baseUrl, model, apiKey?, name? } → 201 { subscription }: an API
  *   PATCH  /api/subscriptions/:id { name }             → { subscription }, renamed
  *   DELETE /api/subscriptions/:id                      → 204; 409 while an agent runs on it
@@ -90,10 +92,14 @@ export async function handleSubscriptionsApi(
     try {
       if (body.cli === 'claude' && body.attempt !== undefined) {
         json(res, 201, { subscription: await deps.subscriptions.addFromSignIn(deps.setupToken, body.attempt, body.name) })
+      } else if (body.cli === 'claude' && body.service !== undefined) {
+        json(res, 201, { subscription: await deps.subscriptions.addClaudeApi({ service: body.service, baseUrl: body.baseUrl, model: body.model, apiKey: body.apiKey, name: body.name }) })
       } else if (body.cli === 'claude') json(res, 201, { subscription: await deps.subscriptions.addClaudeToken(body.token, body.name) })
       else if (body.cli === 'qwen') json(res, 201, { subscription: await deps.subscriptions.addApi({ baseUrl: body.baseUrl, model: body.model, apiKey: body.apiKey, name: body.name }) })
-      else if (body.cli === 'codex') json(res, 400, { error: { code: 'INVALID_INPUT', message: 'Codex takes no subscription: a ChatGPT sign-in can\'t be shared, so each agent signs in to Codex on its own page in Settings › Agents.' } })
-      else json(res, 400, { error: { code: 'INVALID_INPUT', message: 'cli must be claude or qwen.' } })
+      else if (body.cli === 'codex' && body.service !== undefined) {
+        json(res, 201, { subscription: await deps.subscriptions.addCodexApi({ service: body.service, baseUrl: body.baseUrl, model: body.model, apiKey: body.apiKey, name: body.name }) })
+      } else if (body.cli === 'codex') json(res, 400, { error: { code: 'INVALID_INPUT', message: 'Codex takes only an API here: a ChatGPT sign-in can\'t be shared, so each agent signs in to Codex on its own page in Settings › Agents.' } })
+      else json(res, 400, { error: { code: 'INVALID_INPUT', message: 'cli must be claude, codex or qwen.' } })
     } catch (err) {
       failure(res, json, err)
     }

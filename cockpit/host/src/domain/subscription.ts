@@ -6,9 +6,11 @@ import type { ProviderId } from './agent-provider.js'
  *
  *   token  a Claude Code subscription signed in once (a long-lived token from `claude setup-token`), injected as
  *          CLAUDE_CODE_OAUTH_TOKEN into the sessions of every agent that picks it; any number of agents share it.
- *   api    an OpenAI-compatible endpoint with its model and key (Qwen Code), shared the same way.
- *   own    the sign-in in an agent's own config folder; Codex's always, since a ChatGPT sign-in can't be shared
- *          between folders (its refresh tokens are single-use). Not kept in the store: an agent's record names 'own'.
+ *   api    an endpoint with its key, billed per token, shared the same way: Qwen Code's OpenAI-compatible endpoint
+ *          with its model; Claude Code's Anthropic API or Microsoft Foundry (Azure) endpoint (`service`), its model
+ *          optional (Claude Code's default otherwise); Codex's Azure OpenAI or OpenAI API endpoint (`service`).
+ *   own    the sign-in in an agent's own config folder; for Codex the only sign-in, since a ChatGPT sign-in can't be
+ *          shared between folders (its refresh tokens are single-use). Not kept in the store: an agent's record names 'own'.
  *
  * The store keeps the token and the key; neither ever reaches the page. An agent's record names, per CLI, a
  * subscription's id, 'own', or null (that CLI can't run it).
@@ -18,10 +20,10 @@ import type { ProviderId } from './agent-provider.js'
 
 export type SubscriptionKind = 'token' | 'api' | 'own'
 
-/** The shareable kinds each agent CLI takes; Codex takes none (per-agent sign-in only). */
+/** The shareable kinds each agent CLI takes; a Codex sign-in is per agent, only its APIs are shared. */
 export const SHARED_KINDS: Record<ProviderId, ReadonlyArray<Exclude<SubscriptionKind, 'own'>>> = {
-  claude: ['token'],
-  codex: [],
+  claude: ['token', 'api'],
+  codex: ['api'],
   qwen: ['api'],
 }
 
@@ -40,11 +42,34 @@ export interface Subscription {
   /** The account's email; for an API, the endpoint's host. Null when nothing says. */
   who: string | null
   /** An API's endpoint (not secret). */
-  endpoint?: { baseUrl: string; model: string }
+  endpoint?: SubscriptionEndpoint
   /** The login whose sign-in or endpoint it was carried over from, once (the move from logins to subscriptions). */
   fromLogin?: string
   /** When it was added (ISO). */
   since: string
+}
+
+/**
+ * Where a Claude Code API runs: the Anthropic API (its key as ANTHROPIC_API_KEY), or Microsoft Foundry on Azure
+ * (CLAUDE_CODE_USE_FOUNDRY, its key or else the Azure sign-in of `az login`).
+ */
+export type ClaudeService = 'anthropic' | 'foundry'
+export const CLAUDE_SERVICES: readonly ClaudeService[] = ['anthropic', 'foundry']
+
+/** Where a Codex API runs: Azure OpenAI (the model is the deployment's name) or the OpenAI API. */
+export type CodexService = 'azure' | 'openai'
+export const CODEX_SERVICES: readonly CodexService[] = ['azure', 'openai']
+
+export type ApiService = ClaudeService | CodexService
+
+/**
+ * An API's endpoint: its base URL and model ('' for Claude Code and the OpenAI API: the CLI's default model), and
+ * for Claude Code and Codex its service.
+ */
+export interface SubscriptionEndpoint {
+  baseUrl: string
+  model: string
+  service?: ApiService
 }
 
 /** The secret of a subscription: the token, or the API's key (absent: an API without one). */
@@ -109,11 +134,14 @@ export function nameOf(label: string | null, who: string | null): string | null 
 /** The name of a subscription kept before names, when nothing says more: what it is. */
 export const KIND_NAMES: Record<Exclude<SubscriptionKind, 'own'>, string> = { token: 'Claude Code subscription', api: 'Qwen Code API' }
 
+/** What an API is called by its service. */
+export const SERVICE_NAMES: Record<ApiService, string> = { anthropic: 'Anthropic API', foundry: 'Microsoft Foundry', azure: 'Azure OpenAI', openai: 'OpenAI API' }
+
 /** A pasted Claude Code token, cleaned; an error in the user's words when it can't be one. */
 export function validClaudeToken(raw: unknown): { token: string } | { error: string } {
   const token = typeof raw === 'string' ? raw.replace(/\s+/g, '') : ''
   if (!token) return { error: 'Paste the token printed by `claude setup-token`.' }
-  if (token.startsWith(API_KEY_PREFIX)) return { error: 'This is an API key: it would bill the API, not your subscription. Use the token from `claude setup-token`.' }
+  if (token.startsWith(API_KEY_PREFIX)) return { error: 'This is an API key: it bills the API, not your subscription. Add it as an API key instead, or use the token from `claude setup-token`.' }
   if (!token.startsWith(OAUTH_PREFIX) || !TOKEN_SHAPE.test(token)) return { error: 'That does not look like a token from `claude setup-token` (it starts with sk-ant-oat).' }
   return { token }
 }
@@ -135,6 +163,136 @@ export function validApi(raw: { baseUrl?: unknown; model?: unknown; apiKey?: unk
   const apiKey = typeof raw.apiKey === 'string' ? raw.apiKey.trim() : ''
   if (/\s/.test(apiKey)) return { error: 'The API key has no spaces.' }
   return { baseUrl, model, apiKey: apiKey || null }
+}
+
+export const ANTHROPIC_API_URL = 'https://api.anthropic.com'
+// An Azure resource name: letters, digits and hyphens (Foundry builds https://<resource>.services.ai.azure.com/anthropic).
+const AZURE_RESOURCE = /^[a-z0-9][a-z0-9-]{0,62}$/i
+
+// The hosts of Azure's own endpoints: Azure OpenAI, Azure AI Services, Microsoft Foundry.
+const AZURE_HOST = /\.(openai\.azure\.com|cognitiveservices\.azure\.com|services\.ai\.azure\.com)$/i
+// An Azure deployment's URL as the portal shows it ("Target URI"): …/openai/deployments/<name>/chat/completions?api-version=…
+const AZURE_DEPLOYMENT_PATH = /\/openai\/deployments\/([^/]+)/i
+
+/**
+ * The endpoint an Azure resource name or URL stands for, with the path the CLI's API takes there (`apiPath`); null
+ * when it is neither. On an Azure host only the host counts: the portal's Target URI of a deployment (its path and
+ * api-version) is taken for its resource. Any other https URL (a private endpoint, a gateway) is used as given,
+ * without a query.
+ */
+function azureEndpoint(raw: string, resourceHost: string, apiPath: string): string | null {
+  if (AZURE_RESOURCE.test(raw)) return `https://${raw.toLowerCase()}.${resourceHost}${apiPath}`
+  try {
+    const url = new URL(raw)
+    if (url.protocol !== 'https:') return null
+    if (AZURE_HOST.test(url.hostname)) return `${url.origin}${apiPath}`
+    return `${url.origin}${url.pathname}`.replace(/\/+$/, '')
+  } catch {
+    return null
+  }
+}
+
+/** The deployment an Azure URL names in its path (the portal's Target URI); null when it names none. */
+export function azureDeploymentOf(raw: string): string | null {
+  try {
+    const name = AZURE_DEPLOYMENT_PATH.exec(new URL(raw).pathname)?.[1]
+    return name ? decodeURIComponent(name) : null
+  } catch {
+    return null
+  }
+}
+
+/** The Foundry endpoint a resource name or URL stands for; null when it is neither. */
+export function foundryBaseUrl(raw: string): string | null {
+  return azureEndpoint(raw, 'services.ai.azure.com', '/anthropic')
+}
+
+/**
+ * A Claude Code API as typed, cleaned; an error in the user's words when it can't be one. The Anthropic API needs its
+ * key and takes another base URL only for a gateway; Microsoft Foundry needs its resource name or
+ * endpoint URL, and without a key signs in with Azure (`az login`). The model is optional.
+ */
+export function validClaudeApi(raw: { service?: unknown; baseUrl?: unknown; model?: unknown; apiKey?: unknown }):
+  { service: ClaudeService; baseUrl: string; model: string; apiKey: string | null } | { error: string } {
+  const service = raw.service as ClaudeService
+  if (!CLAUDE_SERVICES.includes(service)) return { error: 'Pick where the API runs: the Anthropic API or Microsoft Foundry.' }
+  for (const [field, value] of [['base URL', raw.baseUrl], ['model', raw.model], ['API key', raw.apiKey]] as const) {
+    if (value !== undefined && value !== null && typeof value !== 'string') return { error: `The ${field} must be text.` }
+  }
+  const typed = typeof raw.baseUrl === 'string' ? raw.baseUrl.trim() : ''
+  const model = typeof raw.model === 'string' ? raw.model.trim() : ''
+  const apiKey = typeof raw.apiKey === 'string' ? raw.apiKey.trim() : ''
+  if (/\s/.test(apiKey)) return { error: 'The API key has no spaces.' }
+  if (/\s/.test(model)) return { error: 'The model has no spaces.' }
+  if (apiKey.startsWith(OAUTH_PREFIX)) return { error: 'This is a subscription token from `claude setup-token`, not an API key. Add it as a subscription instead.' }
+  if (service === 'foundry') {
+    if (!typed) return { error: 'Microsoft Foundry needs its resource name or endpoint URL.' }
+    const baseUrl = foundryBaseUrl(typed)
+    if (!baseUrl) return { error: 'Give the Foundry resource name (my-resource) or its https endpoint URL.' }
+    return { service, baseUrl, model, apiKey: apiKey || null }
+  }
+  // No check of its shape beyond that: keys come in more than one form (a gateway's own), and a wrong one is refused
+  // by the API on the first call, in its own words.
+  if (!apiKey) return { error: 'The Anthropic API needs its API key.' }
+  let baseUrl = ANTHROPIC_API_URL
+  if (typed) {
+    try {
+      const url = new URL(typed)
+      if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new Error()
+    } catch {
+      return { error: 'The base URL must be an http(s) URL.' }
+    }
+    baseUrl = typed.replace(/\/+$/, '')
+  }
+  return { service, baseUrl, model, apiKey }
+}
+
+export const OPENAI_API_URL = 'https://api.openai.com/v1'
+
+/** The Azure OpenAI endpoint (its v1 API, which Codex's Responses calls take) a resource name or URL stands for; null when it is neither. */
+export function azureOpenAiBaseUrl(raw: string): string | null {
+  return azureEndpoint(raw, 'openai.azure.com', '/openai/v1')
+}
+
+/**
+ * A Codex API as typed, cleaned; an error in the user's words when it can't be one. Azure OpenAI needs its resource
+ * name or endpoint URL, its key (Codex can't sign in with Azure) and the deployment's name as the model; the OpenAI
+ * API needs its key, and takes another base URL only for a gateway and a model only to start with another than Codex's.
+ */
+export function validCodexApi(raw: { service?: unknown; baseUrl?: unknown; model?: unknown; apiKey?: unknown }):
+  { service: CodexService; baseUrl: string; model: string; apiKey: string } | { error: string } {
+  const service = raw.service as CodexService
+  if (!CODEX_SERVICES.includes(service)) return { error: 'Pick where the API runs: Azure OpenAI or the OpenAI API.' }
+  for (const [field, value] of [['base URL', raw.baseUrl], ['model', raw.model], ['API key', raw.apiKey]] as const) {
+    if (value !== undefined && value !== null && typeof value !== 'string') return { error: `The ${field} must be text.` }
+  }
+  const typed = typeof raw.baseUrl === 'string' ? raw.baseUrl.trim() : ''
+  const model = typeof raw.model === 'string' ? raw.model.trim() : ''
+  const apiKey = typeof raw.apiKey === 'string' ? raw.apiKey.trim() : ''
+  if (/\s/.test(apiKey)) return { error: 'The API key has no spaces.' }
+  if (!/^[A-Za-z0-9._:-]*$/.test(model)) return { error: 'The model is a name of letters, digits, dots, dashes and underscores.' }
+  if (service === 'azure') {
+    if (!typed) return { error: 'Azure OpenAI needs its resource name or endpoint URL.' }
+    const baseUrl = azureOpenAiBaseUrl(typed)
+    if (!baseUrl) return { error: 'Give the Azure resource name (my-resource) or its https endpoint URL.' }
+    if (!apiKey) return { error: 'Azure OpenAI needs its API key: Codex can\'t sign in with Azure.' }
+    // The portal's Target URI names the deployment; a model typed in wins.
+    const deployment = model || azureDeploymentOf(typed) || ''
+    if (!deployment) return { error: 'Azure OpenAI needs the name of the deployment its sessions use.' }
+    return { service, baseUrl, model: deployment, apiKey }
+  }
+  if (!apiKey) return { error: 'The OpenAI API needs its API key.' }
+  let baseUrl = OPENAI_API_URL
+  if (typed) {
+    try {
+      const url = new URL(typed)
+      if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new Error()
+    } catch {
+      return { error: 'The base URL must be an http(s) URL.' }
+    }
+    baseUrl = typed.replace(/\/+$/, '')
+  }
+  return { service, baseUrl, model, apiKey }
 }
 
 /** The host of an endpoint, without scheme and path; the URL as given when it is none. */
@@ -189,7 +347,8 @@ export function usualChoices(subscriptions: Pick<Subscription, 'id' | 'cli' | 's
 /** Why an agent's sessions of a CLI can't start for what its record names; null when they can. */
 export function useProblem(cli: ProviderId, label: string, use: AgentUse, known: (id: string) => boolean): string | null {
   const value = use[cli]
-  if (value === null) return `it has no ${label} ${SHARED_KINDS[cli].includes('api') ? 'API' : 'subscription'}; pick one in Settings › Agents`
+  const onlyApis = SHARED_KINDS[cli].length > 0 && SHARED_KINDS[cli].every((kind) => kind === 'api')
+  if (value === null) return `it has no ${label} ${onlyApis ? 'API' : 'subscription'}; pick one in Settings › Agents`
   if (value !== OWN && !known(value)) return `its ${label} subscription is gone; pick another one in Settings › Agents`
   return null
 }

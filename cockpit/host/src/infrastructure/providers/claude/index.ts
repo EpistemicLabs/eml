@@ -9,8 +9,8 @@ import { loginById } from '../../../paths.js'
 import { makeTempDir } from '../../agent-folders.js'
 import { chromeByDefault } from './chrome-default.js'
 import { targetFolder } from './folders.js'
-import { invalidateAccountCache, loginAccountOf, permissionModeOf, readClaudeAccount, sessionToken } from './login.js'
-import { ensureProjectTrusted, writeIsolationFiles, writeLimitedMcpConfig, writeLimitedSettings, writeLoginFiles } from './isolation.js'
+import { claudeApiEnv, invalidateAccountCache, loginAccountOf, permissionModeOf, readClaudeAccount, sessionToken } from './login.js'
+import { ensureApiKeyApproved, ensureProjectTrusted, writeIsolationFiles, writeLimitedMcpConfig, writeLimitedSettings, writeLoginFiles } from './isolation.js'
 import { CLAUDE_BIN, CLAUDE_BIN_DIR, claudeRuntime } from './runtime.js'
 import { asAgentRuntime } from '../managed-runtime.js'
 import { deleteTranscript, readSessionSummary } from './session-summary.js'
@@ -146,11 +146,14 @@ class ClaudeProvider implements AgentProvider {
       ...(req.resume ? ['--resume', req.providerSessionId ?? req.sessionId] : ['--session-id', req.sessionId]),
     ]
     if (req.initialPrompt) args.push(req.initialPrompt)
-    // An agent's own runtime: the token of the subscription its record names (Settings › Subscriptions & APIs), or,
-    // on its own sign-in, none: Claude Code uses the sign-in stored in its folder. A space whose agent has no runtime
-    // of its own: the home login's setup-token in token mode, else the sign-in in the login's folder.
+    // An agent's own runtime: the token or the API of the subscription its record names (Settings › Subscriptions &
+    // APIs), or, on its own sign-in, none: Claude Code uses the sign-in stored in its folder. A space whose agent has
+    // no runtime of its own: the home login's setup-token in token mode, else the sign-in in the login's folder.
     const credential = runtime?.credential?.('claude') ?? null
     const oauthToken = runtime ? (credential?.kind === 'token' ? credential.token : null) : sessionToken(configDir)
+    const api = credential?.kind === 'api' ? credential : null
+    // An Anthropic API key in the environment opens with Claude Code's "use this API key?" question unless approved.
+    if (api?.apiKey && api.service !== 'foundry') ensureApiKeyApproved(api.apiKey, configDir)
     return {
       bin: CLAUDE_BIN,
       args,
@@ -168,6 +171,7 @@ class ClaudeProvider implements AgentProvider {
         // `claude` typed inside a session is the cockpit's as well.
         PATH: [CLAUDE_BIN_DIR, process.env.PATH].filter(Boolean).join(path.delimiter),
         ...(oauthToken ? { CLAUDE_CODE_OAUTH_TOKEN: oauthToken } : {}),
+        ...(api ? claudeApiEnv(api) : {}),
         // The session knows its own address, to name it when it messages a session.
         COCKPIT_SESSION_ADDRESS: req.address,
         ...agentEnv(sessionTempDir(req.space, runtime)),
