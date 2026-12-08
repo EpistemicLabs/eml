@@ -18,7 +18,7 @@ import { createSubscriptions } from './application/subscriptions.js'
 import { subscriptionStore } from './infrastructure/subscription-store.js'
 import { SetupTokenSignIn } from './infrastructure/providers/claude/setup-token.js'
 import { carryOverChoices, settleAtBoot } from './infrastructure/legacy-choices.js'
-import { claudeTokenProfile } from './infrastructure/providers/claude/login.js'
+import { claudeTokenProfile, readClaudeAccount } from './infrastructure/providers/claude/login.js'
 import { SessionLedger } from './session-ledger.js'
 import { readDefaultProvider } from './provider-settings.js'
 import { readTerminalFallback } from './terminal-fallback.js'
@@ -28,6 +28,7 @@ import { chatCaller, pluginCaller } from './plugin-caller.js'
 import { callerSigner, mcpRelay, onSignInRefused, pluginKeys, pluginRegistry, pluginStates, pluginStore, spacePlugins } from './plugins-api.js'
 import { importBridgeAccounts, ownsBridgeAccounts, writeBridgeAccounts } from './infrastructure/plugins/bridge-accounts.js'
 import { bridgeAccountsFor, localServersOf } from './domain/space-plugins.js'
+import { whenSignedIn, type ClaudeSignIn } from './application/space-plugins.js'
 import { readAgentMcpDefinitions, readAgentRuntime } from './infrastructure/agent-records.js'
 import { writeCodexPluginServers } from './infrastructure/providers/codex/index.js'
 import { writeQwenPluginServers } from './infrastructure/providers/qwen/index.js'
@@ -581,17 +582,29 @@ async function main() {
   // Claude folder (claude.ai connectors, Claude Code plugins' servers, `claude mcp add` ones in user scope) and the
   // folder's local-scope servers of the projects it works in (domain/space-plugins.ts localServersOf), never the
   // cockpit's own. `claude mcp list` is asked once per Claude folder, the folders side by side; a space whose folder
-  // gave no answer keeps loading what it loads today and is carried at a later try.
+  // gave no answer keeps loading what it loads today and is carried at a later try. So does a space that runs on its
+  // folder's own sign-in while that folder is signed out: Claude Code lists no claude.ai connector there.
   const outsideOfFolder = outsideServersPerSpace(CONFIG_DIR, (configDir) => new OutsideServers({ bin: CLAUDE_BIN, configDir }))
   const hostOrigin = new URL(mcpUrl).origin
   // A space of an agent the runtime migration took off a login reads that login's Claude folder where it is now.
   const fromLoginOf = (space: BrainSpace) => (space.agent ? fromLogin.get(space.agent) : undefined)
-  const carryFolder = (space: BrainSpace) => {
+  const carryLogin = (space: BrainSpace) => {
     const renamed = fromLoginOf(space) ? renamedClaudeOf(fromLoginOf(space)!) : null
-    return outsideOfFolder({ login: renamed ? { ...space.login, configDirs: { ...space.login.configDirs, claude: renamed } } : space.login })
+    return renamed ? { ...space.login, configDirs: { ...space.login.configDirs, claude: renamed } } : space.login
   }
+  const carryFolder = (space: BrainSpace) => outsideOfFolder({ login: carryLogin(space) })
   const carried = (space: BrainSpace) => space.runtime.kind !== 'own' || fromLoginOf(space) !== undefined
-  const outsideKnown = async (known: { id: string }) => {
+  // On a token (its record's subscription, or the home login's setup token, which `claude auth status` is run with)
+  // or on none, the folder is read as it is; on the folder's own sign-in only once it is signed in.
+  const claudeSignInOf = async (known: { id: string }): Promise<ClaudeSignIn> => {
+    const space = spaces.get(known.id)
+    if (!space) return { kind: 'other' }
+    const own = ownRuntimeOf(space)
+    const credential = own?.credential ? own.credential('claude') : { kind: 'own' as const }
+    if (credential?.kind !== 'own') return { kind: 'other' }
+    return { kind: 'folder', signedIn: (await readClaudeAccount(carryLogin(space).configDirs.claude))?.loggedIn === true }
+  }
+  const outsideKnown = whenSignedIn(async (known) => {
     const space = spaces.get(known.id)
     if (!space) return null
     const folder = carryFolder(space)
@@ -606,12 +619,27 @@ async function main() {
       const key = `${server.name}\n${server.url ?? ''}`
       return !seen.has(key) && seen.add(key)
     })
-  }
+  }, claudeSignInOf)
+  // Once per space, the repair of a carry an older version made from a signed-out folder (application/space-plugins.ts
+  // repairOutside): the spaces of the agents the runtime migration left to sign in to Claude Code again.
+  const repairSet = new Set(runtimeMigration.migrated().filter((a) => a.signInNeeded.includes('claude')).flatMap((a) => a.spaces))
+  const outsideSpaces = (only?: Set<string>) => spaces.list()
+    .filter((space) => !only || only.has(space.id))
+    .map((space) => ({ id: space.id, agent: space.agent, ownRuntime: !carried(space) }))
+  let outsideRetry: NodeJS.Timeout | null = null
+  // At the boot, at a try every OUTSIDE_CARRY_RETRY_MS while a space waits, and at once after a Claude Code sign-in.
   const carryOutside = (): void => {
-    const open = spaces.list().map((space) => ({ id: space.id, agent: space.agent, ownRuntime: !carried(space) }))
-    spacePlugins.carryOutside(open, outsideKnown).then((done) => {
-      if (!done) setTimeout(carryOutside, OUTSIDE_CARRY_RETRY_MS).unref()
-    }, (err: Error) => log(`plugins: outside servers not carried over — ${err.message}`))
+    if (outsideRetry) clearTimeout(outsideRetry)
+    outsideRetry = null
+    void (async () => {
+      const carriedAll = await spacePlugins.carryOutside(outsideSpaces(), outsideKnown)
+        .catch((err: Error) => { log(`plugins: outside servers not carried over — ${err.message}`); return false })
+      const repairedAll = await spacePlugins.repairOutside(outsideSpaces(repairSet), outsideKnown).then(({ done, repaired }) => {
+        for (const { spaceId, servers } of repaired) log(`plugins: space ${spaceId} — the repair switched on ${servers.length} outside server${servers.length === 1 ? '' : 's'} left off while its Claude folder was signed out`)
+        return done
+      }, (err: Error) => { log(`plugins: outside servers not repaired — ${err.message}`); return false })
+      if ((!carriedAll || !repairedAll) && !outsideRetry) outsideRetry = setTimeout(carryOutside, OUTSIDE_CARRY_RETRY_MS).unref()
+    })()
   }
   carryOutside()
   // The runtime migration's Claude memory files become notes in the background, never holding up the start.
@@ -1862,7 +1890,7 @@ async function main() {
 
   const hostDeps: HostDeps =
     { accountGate, spaces, bridge, chat, chatFiles, turns, time, providers, logins, reportedModels, memoryUnavailable: memory.unavailable,
-      agentTemp: { read: () => readAgentTempSettings(), write: (patch) => writeAgentTempSettings(patch), root: sessionTempRoot, cleanup: tempCleanup }, hookToken, turnHookConfig: CLAUDE_TURN_HOOK_CONFIG, spawns, workers: startWorker, waitingLine: () => lineView.rows(), place: (request: SpawnRequest) => line.take(inLine(request)), spawnToken, outsideToken: loadMessageToken(MESSAGE_TOKEN_FILE), deliver, hygiene, agents, agentAdmin, subscriptions, setupToken, runtimeMigration, afterRuntimeMigration: async () => { await reloadRuntimes() }, brainMcp, mcpUrl, hooksUrl, cockpitMcp, sessionGone, sessionTask, sessionNamed, answered: (sessionId: string) => { void taskRouter.answered(sessionId) },
+      agentTemp: { read: () => readAgentTempSettings(), write: (patch) => writeAgentTempSettings(patch), root: sessionTempRoot, cleanup: tempCleanup }, hookToken, turnHookConfig: CLAUDE_TURN_HOOK_CONFIG, spawns, workers: startWorker, waitingLine: () => lineView.rows(), place: (request: SpawnRequest) => line.take(inLine(request)), spawnToken, outsideToken: loadMessageToken(MESSAGE_TOKEN_FILE), deliver, hygiene, agents, agentAdmin, subscriptions, setupToken, runtimeMigration, afterRuntimeMigration: async () => { await reloadRuntimes() }, signedIn: (provider) => { if (provider === 'claude') carryOutside() }, brainMcp, mcpUrl, hooksUrl, cockpitMcp, sessionGone, sessionTask, sessionNamed, answered: (sessionId: string) => { void taskRouter.answered(sessionId) },
       taskLease: taskLease.spawn, runOperations, tasks: { board: taskBoard, commands: taskCommands, split: splitSession, brief: splitBrief, sort: sortSession, records: taskRecords, startOnTask },
       jobs: { tool: scheduleTool, zones: jobStore, spawnToken, callerOf: jobCaller },
       channelBridge: bridgeFiles(),
@@ -1982,7 +2010,8 @@ async function main() {
 const TEMP_FIRST_TICK_MS = 2 * 60_000
 const TEMP_TICK_MS = 30 * 60_000
 const TEMP_WATCH_MS = 10 * 60_000
-// A space whose outside servers Claude Code could not tell yet is carried over at a try this much later.
+// A space whose outside servers Claude Code could not tell yet (or whose folder is signed out) is carried over, or
+// repaired, at a try this much later.
 const OUTSIDE_CARRY_RETRY_MS = 10 * 60_000
 // Left-over turns (application/unrouted-turns.ts): the first look after the host starts, then how often.
 const UNROUTED_FIRST_MS = 20_000

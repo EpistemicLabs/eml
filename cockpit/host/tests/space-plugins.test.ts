@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, wr
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { readManifest, type PluginManifest } from '../src/domain/plugin-manifest.js'
-import { carryOutsideOn, connectionHealth, localServersOf, outsidePendingOff, dueForRenewal, emptySpacePlugins, mcpServersFor, needsCockpitSignIn, outsideOnFor, setOutsideServer, setPlugin, SECRET_MAX_AGE_MS, spacePluginsSchema, type Connection, type OutsideOn } from '../src/domain/space-plugins.js'
+import { carryOutsideOn, connectionHealth, outsideRepaired, repairOutsideOn, localServersOf, outsidePendingOff, dueForRenewal, emptySpacePlugins, mcpServersFor, needsCockpitSignIn, outsideOnFor, setOutsideServer, setPlugin, SECRET_MAX_AGE_MS, spacePluginsSchema, type Connection, type OutsideOn } from '../src/domain/space-plugins.js'
 import { PluginRegistry } from '../src/infrastructure/plugins/plugin-registry.js'
 import { PluginStore } from '../src/infrastructure/plugins/plugin-store.js'
 import { importMcpServers, splitDefinition } from '../src/infrastructure/plugins/mcp-import.js'
@@ -128,6 +128,59 @@ describe('carryOutsideOn', () => {
     expect(outsideOnFor('a', carried)).toEqual([drive, slack])
     // Once carried, a switch changes the on list only.
     expect(setOutsideServer(carried, 'a', slack, false).spaces.a.off).toEqual(carried.spaces.a.off)
+  })
+})
+
+describe('repairOutsideOn', () => {
+  const slack = { name: 'claude.ai Slack', kind: 'connector' as const, url: 'https://mcp.slack.com/mcp' }
+  const drive = { name: 'claude.ai Drive', kind: 'connector' as const, url: 'https://drivemcp.googleapis.com/mcp/v1' }
+  const stripe = { name: 'plugin:stripe:stripe', kind: 'claude-plugin' as const, url: 'https://mcp.stripe.com' }
+  // A space carried from a signed-out folder: its list holds no connector, its off list what the user had switched off.
+  const carriedEmpty = () => carryOutsideOn(
+    spacePluginsSchema.parse({ version: 1, spaces: { a: { plugins: {}, off: ['claude.ai Drive'] }, b: { plugins: {}, off: [] }, c: { plugins: {}, off: [] } } }),
+    [{ id: 'a', ownRuntime: false }, { id: 'b', ownRuntime: false }, { id: 'c', ownRuntime: false }],
+    { a: [stripe], b: [slack], c: [] },
+  )
+
+  it('switches on every known server a space without a connector lacks, never one of its off list, and marks it', () => {
+    const state = repairOutsideOn(carriedEmpty(), ['a'], { a: [slack, drive, stripe] })
+    expect(outsideOnFor('a', state)).toEqual([stripe, slack])
+    expect(state.spaces.a.off).toEqual(['claude.ai Drive'])
+    expect(outsideRepaired(state, 'a')).toBe(true)
+    expect(state.done).toContain('repair:outside-signed-out:a')
+    // Kept for the notice on the Plugins page until the user has seen it.
+    expect(state.repaired).toEqual({ a: ['claude.ai Slack'] })
+  })
+
+  it('leaves a space with a connector on its list as it is, and marks it', () => {
+    const state = repairOutsideOn(carriedEmpty(), ['b'], { b: [slack, stripe] })
+    expect(outsideOnFor('b', state)).toEqual([slack])
+    expect(outsideRepaired(state, 'b')).toBe(true)
+    expect(state.repaired).toEqual({})
+  })
+
+  it('runs once per space: a repaired space keeps what the user switched afterwards', () => {
+    const first = repairOutsideOn(carriedEmpty(), ['a'], { a: [slack] })
+    const switchedOff = setOutsideServer(first, 'a', slack, false)
+    const again = repairOutsideOn(switchedOff, ['a'], { a: [slack, stripe] })
+    expect(outsideOnFor('a', again)).toEqual([stripe])
+  })
+
+  it('leaves a space whose servers are unknown waiting, and a space outside the set untouched', () => {
+    const before = carriedEmpty()
+    const state = repairOutsideOn(before, ['a'], { c: [slack] })
+    expect(outsideRepaired(state, 'a')).toBe(false)
+    expect(outsideOnFor('a', state)).toEqual([stripe])
+    expect(outsideOnFor('c', state)).toEqual([])
+    expect(outsideRepaired(state, 'c')).toBe(false)
+    expect(state.done).toEqual(before.done)
+  })
+
+  it('waits for a space whose carry is still pending', () => {
+    const partly = carryOutsideOn(emptySpacePlugins(), [{ id: 'a', ownRuntime: false }, { id: 'b', ownRuntime: false }], { a: [] })
+    const state = repairOutsideOn(partly, ['b'], { b: [slack] })
+    expect(state.spaces.b).toBeUndefined()
+    expect(outsideRepaired(state, 'b')).toBe(false)
   })
 })
 

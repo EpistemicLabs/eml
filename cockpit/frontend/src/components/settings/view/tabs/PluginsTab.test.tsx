@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { loadSpaces } from '@/stores/useSpaceStore';
@@ -29,9 +29,12 @@ const PLUGINS = [
 
 type Call = { url: string; method: string; body: unknown };
 let calls: Call[];
+/** What GET /api/plugins says the connector repair switched on, until the user has seen it. */
+let repairNotice: unknown = null;
 
 beforeEach(async () => {
   calls = [];
+  repairNotice = null;
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const method = init?.method ?? 'GET';
@@ -44,7 +47,7 @@ beforeEach(async () => {
       : url === '/api/plugins/connections' ? { connection: { id: 'lookup-1', plugin: 'lookup', label: 'Settings', secrets: ['API_KEY'] } }
       : url.startsWith('/api/plugins/custom') ? { plugin: {} }
       : url.startsWith('/api/plugins/outside') ? { servers: [{ name: 'claude.ai Slack', kind: 'connector', on: ['main-id'], off: ['other-id'] }, { name: 'plugin:pay:pay', kind: 'claude-plugin', on: ['main-id', 'other-id'], off: [], signIn: 'needs-sign-in' }, { name: 'claude.ai Drive', kind: 'connector', on: [], off: [] }, { name: 'lookup', kind: 'claude-server', on: [], off: [] }] }
-      : url.startsWith('/api/plugins') ? { plugins: PLUGINS, importNotice: { count: 1 } }
+      : url.startsWith('/api/plugins') ? { plugins: PLUGINS, importNotice: { count: 1 }, repairNotice }
       : {};
     if (url === '/api/plugins/outside' && method === 'PATCH' && (calls[calls.length - 1].body as { server?: string }).server === 'lookup') {
       return new Response(JSON.stringify({ error: { code: 'SERVER_UNKNOWN', message: "Claude Code names no address for lookup in this space's folder." } }), { status: 422 });
@@ -160,6 +163,18 @@ describe('Settings › Plugins', () => {
     expect(screen.queryByRole('button', { name: /Gmail/ })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Done' }));
     await waitFor(() => expect(calls.some((c) => c.url === '/api/plugins/import-notice' && c.method === 'DELETE')).toBe(true));
+  });
+
+  it('tells which servers the connector repair switched on per space, until done', async () => {
+    repairNotice = { spaces: [{ id: 'other-id', servers: ['claude.ai Slack', 'claude.ai Drive'] }] };
+    renderTab();
+    const band = await screen.findByText(/switched on again/);
+    const notice = band.closest('[role="status"]') as HTMLElement;
+    expect(notice.textContent).toContain('Other: claude.ai Slack, claude.ai Drive');
+    fireEvent.click(within(notice).getByRole('button', { name: 'Review in Spaces' }));
+    expect(await screen.findByRole('switch', { name: 'claude.ai Slack in Other' })).toBeTruthy();
+    fireEvent.click(within(notice).getByRole('button', { name: 'Done' }));
+    await waitFor(() => expect(calls.some((c) => c.url === '/api/plugins/repair-notice' && c.method === 'DELETE')).toBe(true));
   });
 
   it('adds a custom MCP server: the secret as a reference in the plugin, its value only in a sign-in', async () => {
