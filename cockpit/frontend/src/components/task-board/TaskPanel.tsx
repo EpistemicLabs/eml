@@ -1,13 +1,13 @@
 // A task opened from the board: the task on the left, its session's chat on the right, two flat columns with a
-// one-row header each (decision 5b787b23): the task's mission (no parent) and its ⋯ menu; the chat's partner, mode,
-// session switcher, Open on desk and ×. The task column (change list 207bf82e): the full title, Owner · Agent · mode,
+// one-row header each (decision 5b787b23): the task's mission (no parent) and its ⋯ menu; the chat's partner,
+// session switcher, Open on desk and ×. The task column (change list 207bf82e): the full title, Owner · Agent · Mode,
 // one activity box (ActivityBox: what is asked with the few buttons the task calls for, panelBar decides; else what
-// happened, now and next), the task tree, and the folds (TaskFolds). The chat's mode is the same ModeChip as on a
-// desk pane. The ⋯ menu has the rest: Autonomous…, Close as done, Not needed. Answering, asking for changes and going
-// on are writing in the chat; without a session the message box starts one. When someone looks again is edited in
-// Details (NextLook), the owner by Take it. A closed task keeps its chat: writing there reopens it or starts a
-// follow-up, and Reopen still reopens without a message. On a phone (mockup v4) the task and its chat are two full
-// screens: the task with "‹ Inbox" and a Chat bar at its bottom, the chat (PhoneChat, as on a desk) with "‹" back.
+// happened, now and next), the task tree, and the folds (TaskFolds). The mode is changed at its chip in the Owner ·
+// Agent · Mode row; the chat header has none (decision 381698a1). The ⋯ menu has what concerns the task as a whole
+// (decision 4e85c9b7): Park ▸, Remove wait, Close as done, Not needed. Answering, asking for changes and going on are
+// writing in the chat; without a session the message box starts one. When someone looks again is edited in Details
+// (NextLook), the owner by Take it. A closed task keeps its chat: writing there reopens it or starts a follow-up, and
+// Reopen still reopens without a message. On a phone (mockup v4) the task and its chat are two full screens: the task with "‹ Inbox" and a Chat bar at its bottom, the chat (PhoneChat, as on a desk) with "‹" back.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { Check, ChevronDown, Flag } from 'lucide-react';
@@ -21,7 +21,7 @@ import { useEngramPanel } from '@/lib/engram-panel';
 import { projectNameOf } from '@/lib/open-task';
 import { useEngram } from '@/lib/queries';
 import { approvalLabel } from '@/lib/approval';
-import { agentName, askKey, ownAgent, type Board, type BoardTask, earlierRunLine, messageHint, ownItem, panelBar, SESSION_ORDER, sessionState, CLOSED_STATUSES, closedAsTask, type ContinueHow, continueMode, type ModeStart, hasOpenSteps, modeWords, type InboxItem, type Telling, repeats, type ScheduleAction, readable, snoozeLabel, snoozeTimes, taskName, useBound, when, parkedUntil } from '@/lib/task-board';
+import { agentName, askKey, ownAgent, type Board, type BoardTask, earlierRunLine, messageHint, ownItem, panelBar, SESSION_ORDER, sessionState, CLOSED_STATUSES, closedAsTask, type ContinueHow, continueMode, type ModeStart, hasOpenSteps, modeWords, type InboxItem, type Telling, repeats, type ScheduleAction, readable, reviewOutcome, snoozeLabel, snoozeTimes, taskName, useBound, when, parkedUntil } from '@/lib/task-board';
 import { cn } from '@/lib/utils';
 import { commandsNote } from '@/lib/working-now';
 import { answerLine, answerTime } from '@/lib/unread-answers';
@@ -36,6 +36,7 @@ import { ModeChip } from './ModeChip';
 import { ContinueComposer } from './ContinueComposer';
 import { MessageBox, passDraft } from './MessageBox';
 import { NextLook } from './NextLook';
+import { PickTime } from './PickTime';
 import { ScheduleSection } from './ScheduleSection';
 import { TaskRelated } from './TaskRelated';
 import { TaskFolds } from './TaskFolds';
@@ -129,6 +130,9 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
   onContinue: (task: BoardTask, text: string, how: ContinueHow, restore: () => void) => Promise<boolean>;
 }) {
   const [reason, setReason] = useState('');
+  // ⋯ › Park › Pick a date…: the date and time fields under the Owner · Agent · Mode row.
+  const [parkPicking, setParkPicking] = useState(false);
+  const taskMenuButton = useRef<HTMLButtonElement>(null);
   const chatOpen = useTaskBoardPage().chat;
   const { hrefFor, go } = useEngramPanel();
   const spaceKey = (id: string) => { const space = spaces.find((s) => s.id === id); return space ? paneSpaceKey(space) : null; };
@@ -218,26 +222,29 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
   const held = hasOpenSteps(task);
   // What the host would refuse at the click is not offered to click: open steps, and ending someone else's routine.
   const cannotClose = held || (scheduled && Boolean(task.owner) && task.owner !== board.viewer);
+  // The ⋯ menu holds what concerns the task as a whole (decision 4e85c9b7): Park ▸ and Remove wait, then Close as done and
+  // Not needed. Park parks the whole task: its owner's, only while it asks the viewer nothing (the box parks an ask), and
+  // not while parked (Resume is the box's) or while its agent works on it. Close as done is left out where the box's own
+  // main button closes the task. The mode and its settings are the mode chip's.
+  const canPark = Boolean(onPark) && task.owner === board.viewer && !ask && task.turn !== 'parked' && task.turn !== 'agent_working';
+  const boxCloses = bar?.main === 'accept_review' && reviewOutcome(task) === 'close';
+  const times = snoozeTimes(now);
+  const waits = onRemoveWait && task.owner === board.viewer ? task.outsideWaits ?? [] : [];
   const menu: MenuItem[] = closed ? [] : [
-    { label: 'Autonomous…', onSelect: () => onSwitchMode(task, 'autonomous') },
-    { label: 'Close as done', disabled: cannotClose || acting, onSelect: () => onCloseDone(task) },
-    { label: 'Not needed', disabled: cannotClose || acting, onSelect: () => onDrop(task), destructive: true },
-    // Park the whole task, whatever it waits on: its owner's, not while its agent works on it.
-    ...(onPark && task.owner === board.viewer ? (task.turn === 'parked'
-      ? [{ label: 'Resume', disabled: acting, onSelect: () => onPark(task, 'now') }]
-      : task.turn === 'agent_working' ? [] : (() => {
-        const times = snoozeTimes(now);
-        return [
-          { label: `Park until ${snoozeLabel('tomorrow', times.tomorrow)}`, disabled: acting, onSelect: () => onPark(task, times.tomorrow) },
-          { label: `Park until ${snoozeLabel('monday', times.monday)}`, disabled: acting, onSelect: () => onPark(task, times.monday) },
-          { label: 'Park with no date', disabled: acting, onSelect: () => onPark(task, 'open') },
-        ];
-      })()) : []),
+    ...(canPark ? [{ label: 'Park', items: [
+      { label: snoozeLabel('tomorrow', times.tomorrow), disabled: acting, onSelect: () => onPark!(task, times.tomorrow) },
+      { label: snoozeLabel('monday', times.monday), disabled: acting, onSelect: () => onPark!(task, times.monday) },
+      { label: 'Pick a date…', disabled: acting, onSelect: () => setParkPicking(true) },
+      { label: 'No date', disabled: acting, onSelect: () => onPark!(task, 'open') },
+    ] }] : []),
     // A wait on someone outside that no longer holds (an old blocker, say): its owner takes it off.
-    ...(onRemoveWait && task.owner === board.viewer ? (task.outsideWaits ?? []).map((w) => ({
-      label: `Remove wait: ${w.why?.trim() || w.who}`, disabled: acting, onSelect: () => onRemoveWait(task, w.id),
-    })) : []),
+    ...waits.map((w) => ({ label: `Remove wait: ${w.why?.trim() || w.who}`, disabled: acting, onSelect: () => onRemoveWait!(task, w.id) })),
+    ...(boxCloses ? [] : [{ label: 'Close as done', disabled: cannotClose || acting, onSelect: () => onCloseDone(task) }]),
+    { label: 'Not needed', disabled: cannotClose || acting, onSelect: () => onDrop(task), destructive: true },
   ];
+  // The first of Close as done / Not needed is set apart from Park and Remove wait above it.
+  const firstClosing = menu.findIndex((i) => i.label === 'Close as done' || i.label === 'Not needed');
+  if (firstClosing > 0) menu[firstClosing] = { ...menu[firstClosing], divider: true };
   const menuNote = held ? 'It has open steps: close or move them first.' : cannotClose ? `Its routine is ${task.owner}'s to end.` : null;
 
 
@@ -304,7 +311,7 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
     </nav>
   );
   const taskMenu = menu.length > 0 && (
-    <Menu label="More task actions" items={menu} className={cn(phone && PHONE_ICON)}
+    <Menu label="More task actions" items={menu} buttonRef={taskMenuButton} className={cn(phone && PHONE_ICON)}
       footer={menuNote ? <p className="px-2 pt-1 pb-1.5 text-caption text-muted-foreground">{menuNote}</p> : undefined} />
   );
   // On a phone the question's one filled button opens the chat with the cursor in its reply box.
@@ -324,10 +331,19 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
           Agent <b className="font-medium text-foreground">{task.agent ? agentName(task.agent) : '—'}</b>
         </span>
         <span aria-hidden>·</span>
-        {/* The mode with the one action that switches it (ModeChip); a closed task only says it. */}
-        {closed ? <span>{modeWords(task)}</span> : <ModeChip taskId={task.id} sessionId={current?.id ?? null} bare board={board} task={task} />}
+        {/* The mode with what changes it (ModeChip); a closed task only says it. */}
+        <span className="flex flex-wrap items-baseline gap-x-1">
+          Mode
+          {closed ? <b className="font-medium text-foreground">{modeWords(task)}</b>
+            : <ModeChip taskId={task.id} sessionId={current?.id ?? null} bare board={board} task={task} onAutonomous={() => onSwitchMode(task, 'autonomous')} />}
+        </span>
         {task.group === 'mission' && ask && !ask.parked && <span>· until the goal is reached</span>}
       </div>
+      {parkPicking && canPark && (
+        <PickTime label="Park until: pick a date" start={snoozeTimes(now).tomorrow} now={now} busy={acting}
+          onPick={(at) => { setParkPicking(false); onPark!(task, at); }}
+          onCancel={() => { setParkPicking(false); taskMenuButton.current?.focus(); }} />
+      )}
       <ActivityBox task={closed ? { ...task, closedAt: task.closedAt ?? closedEntry?.closedAt ?? null, outcome: task.outcome ?? closedEntry?.outcome } : task}
         viewer={board.viewer} now={now} ask={closed ? null : ask} bar={bar} busy={acting} onAct={(action) => onBar(task, action, ask?.item ?? null)}
         parkedAt={parkedUntil(task, board.snoozed)} commandNote={closed ? null : commandNote} closedPart={reopen || undefined}
@@ -413,8 +429,6 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
           <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border pl-4 pr-2">
             <AgentTile name={agentName(partner)} working={partnerWorks} />
             <span className="truncate text-body font-semibold">{agentName(partner)}</span>
-            {/* The same mode chip as on a desk pane, with its one switch (mockup ChatHeaderVariants). */}
-            <ModeChip taskId={task.id} sessionId={current?.id ?? null} />
             {switcher && (
               <Menu label="Sessions on it" items={sessionItems} align="start"
                 className="size-auto inline-flex h-(--target-min) w-auto min-w-0 max-w-56 gap-1 border border-border-strong px-2 tabular-nums text-ui">

@@ -150,11 +150,12 @@ describe('each main button, by what it sends', () => {
     await sent('end-schedule');
   });
 
-  it.each([['Close task', 'approve'], ['Close as done', 'review'], ['Not needed', 'close']])('%s on a task with decisions tied to it asks which stay, and closes with the answer', async (name, url) => {
+  // On a review the box's Close task closes it, so the ⋯ menu has no Close as done there (decision 4e85c9b7): that one is tried on a question.
+  it.each([['Close task', 'approve', 'review'], ['Close as done', 'review', 'question'], ['Not needed', 'close', 'review']] as const)('%s on a task with decisions tied to it asks which stay, and closes with the answer', async (name, url, kind) => {
     refuse = boundRefusal;
-    serve(task({ turn: 'review', group: undefined }), [item('review')]);
+    serve(task(kind === 'review' ? { turn: 'review', group: undefined } : {}), [item(kind)]);
     const panel = await open();
-    expect(await panel.findByText(/asks first which of the 2 decisions and notes/)).toBeTruthy();
+    if (kind === 'review') expect(await panel.findByText(/asks first which of the 2 decisions and notes/)).toBeTruthy();
     if (name === 'Close task') click('Close task'); else pick('More task actions', name);
     fireEvent.click(await screen.findByRole('checkbox', { name: /Report format/ }));
     click('Close with these');
@@ -409,10 +410,20 @@ describe('each main button, by what it sends', () => {
     await sent('park', { until: 'open' });
   });
 
-  it('the task menu parks the whole task, also one with an ask', async () => {
+  // Decision 4e85c9b7: Park ▸ in the ⋯ menu parks the whole task, only while it asks the viewer nothing; an ask is parked in the box.
+  it('the task menu parks the whole task only while it asks you nothing', async () => {
     serve(task(), [item('question')]);
     await open();
-    pick('More task actions', 'Park with no date');
+    click('More task actions');
+    expect(screen.queryByRole('menuitem', { name: 'Park' })).toBeNull();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    cleanup();
+    serve(task({ turn: 'waiting_on_others', group: undefined, waitingOn: { who: 'outside:Kevin', kind: 'outside' } }), []);
+    setTaskView('mine');
+    fireEvent.click(await screen.findByText('The task'));
+    await screen.findByRole('region', { name: 'Activity' });
+    pick('More task actions', 'Park');
+    fireEvent.click(screen.getByRole('menuitem', { name: 'No date' }));
     await sent('park', { until: 'open' });
   });
 

@@ -82,6 +82,13 @@ const opened = () => waitFor(() => {
   if (!el) throw new Error('no task open');
   return el;
 });
+// The Autonomous dialog opens at the mode chip in the Owner · Agent · Mode row (decision 4e85c9b7): Change autonomous
+// settings… on an autonomous task, Switch to autonomous… on one that is with its owner.
+const openModeDialog = async (scope: HTMLElement = document.body) => {
+  const row = within(within(scope).getByRole('generic', { name: 'Owner, agent and mode' }));
+  fireEvent.click(row.getByRole('button', { name: /: change$/ }));
+  fireEvent.click(await screen.findByRole('menuitem', { name: /^(Change autonomous settings…|Switch to autonomous…)$/ }));
+};
 const isClosed = () => expect(document.querySelector('section[aria-labelledby="task-board-title"]')).toBeNull();
 const mount = () => render(<MemoryRouter><QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><WithBar /></QueryClientProvider></MemoryRouter>);
 
@@ -287,8 +294,7 @@ describe('the task board', () => {
     mount();
     fireEvent.click(await screen.findByText('Acme cancellation rescue'));
     const sheet = await opened();
-    fireEvent.click(within(sheet).getByRole('button', { name: 'More task actions' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Autonomous…' }));
+    await openModeDialog(sheet);
     // The New task window opens on the task, Autonomous, with the open question named.
     const dialog = await screen.findByText(/asked you something that is still open/);
     expect(dialog).toBeTruthy();
@@ -304,8 +310,7 @@ describe('the task board', () => {
   it('handing over a task without a goal asks for it first and sends it along', async () => {
     mount();
     fireEvent.click(await screen.findByText('Demo meeting prep'));
-    fireEvent.click(within(await opened()).getByRole('button', { name: 'More task actions' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Autonomous…' }));
+    await openModeDialog(await opened());
     const go = await screen.findByRole('button', { name: 'Switch to autonomous' });
     expect((go as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(screen.getByRole('textbox', { name: 'Done when' }), { target: { value: 'The deck is ready.' } });
@@ -324,8 +329,7 @@ describe('the task board', () => {
     fireEvent.click(await screen.findByText('Demo meeting prep'));
     const sheet = await opened();
     const schedule = async (pick: RegExp) => {
-      fireEvent.click(within((await opened())).getByRole('button', { name: 'More task actions' }));
-      fireEvent.click(screen.getByRole('menuitem', { name: 'Autonomous…' }));
+      await openModeDialog(await opened());
       fireEvent.click(await screen.findByRole('button', { name: 'When: Now' }));
       // "Until the goal is reached" is the same as Now: not offered.
       expect(screen.queryByRole('menuitemradio', { name: 'Until the goal is reached' })).toBeNull();
@@ -379,8 +383,7 @@ describe('the task board', () => {
       serve((url) => (url.includes('/undo') ? new Response(JSON.stringify({ state: 'undone' }), { status: 200 }) : pending({ sessionId: 's1' })), { turn: 'needs_you', group: 'own', working: false })
       mount();
       fireEvent.click(await screen.findByText('Kit v4 rollout'));
-      fireEvent.click(within(await opened()).getByRole('button', { name: 'More task actions' }));
-      fireEvent.click(screen.getByRole('menuitem', { name: 'Autonomous…' }));
+      await openModeDialog(await opened());
       fireEvent.click(await screen.findByRole('radio', { name: 'With you' }));
       fireEvent.click(screen.getByRole('button', { name: 'Switch to with you' }));
       await waitFor(() => expect(posts[0]?.body).toMatchObject({ mode: 'with_you' }));
@@ -406,8 +409,7 @@ describe('the task board', () => {
     mount();
     fireEvent.click(await screen.findByText('Demo meeting prep'));
     const sheet = await opened();
-    fireEvent.click(within(sheet).getByRole('button', { name: 'More task actions' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Autonomous…' }));
+    await openModeDialog(sheet);
     fireEvent.click(await screen.findByRole('button', { name: 'Switch to autonomous' }));
     await waitFor(() => expect(posts[0]?.url).toBe('/api/v1/tasks/mine/mode'));
     expect(posts[0].body).toMatchObject({ mode: 'autonomous', agent: 'atlas' });
@@ -911,8 +913,7 @@ describe('the Unread fold', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Back to the task' }));
       expect(chat.closest('[inert]')).toBeTruthy();
       // Hand over… › Answer first goes to the chat the same way.
-      fireEvent.click(screen.getByRole('button', { name: 'More task actions' }));
-      fireEvent.click(screen.getByRole('menuitem', { name: 'Autonomous…' }));
+      await openModeDialog();
       fireEvent.click(await screen.findByRole('button', { name: 'Answer first' }));
       expect(chat.closest('[inert]')).toBeNull();
       expect(chat.contains(document.activeElement) && document.activeElement?.tagName).toBe('TEXTAREA');

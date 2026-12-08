@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
 
-import type { Board, BoardTask } from '@/lib/task-board';
+import type { Board, BoardTask, InboxItem } from '@/lib/task-board';
 import { DAY_MS } from '@/lib/time';
 
 // The journal shows or hides with its engram's load; that is what moved the Related block's copies in.
@@ -70,7 +70,7 @@ describe('the task panel', () => {
     expect(folds.every((d) => !d.open)).toBe(true);
     const details = within(folds[1]);
     expect(details.getByText('Stage').nextElementSibling?.textContent).toBe('planning');
-    expect(screen.getByLabelText('Owner, agent and mode').textContent).toMatch(/^Owner .+·Agent —·.*with you/);
+    expect(screen.getByLabelText('Owner, agent and mode').textContent).toMatch(/^Owner .+·Agent —·Mode ?with you/);
     expect(screen.getByLabelText('Owner, agent and mode').textContent).not.toMatch(/Delegat/);
   });
 
@@ -245,11 +245,11 @@ describe('the task panel', () => {
   });
 
   describe('the ⋯ menu', () => {
-    const show = (t: BoardTask) => {
-      const on = { onSwitchMode: vi.fn(), onDrop: vi.fn(), onCloseDone: vi.fn() };
+    const show = (t: BoardTask, inbox: InboxItem[] = []) => {
+      const on = { onSwitchMode: vi.fn(), onDrop: vi.fn(), onCloseDone: vi.fn(), onPark: vi.fn(), onRemoveWait: vi.fn() };
       render(
         <MemoryRouter><QueryClientProvider client={client}>
-          <TaskPanel {...acts} {...on} task={t} board={board(t)} now={NOW} sessions={[]} spaces={[]} onClose={() => {}} onOpenTask={() => {}} onEndSchedule={() => {}} onReopen={() => {}} onContinue={async () => true} />
+          <TaskPanel {...acts} {...on} task={t} board={{ ...board(t), inbox }} now={NOW} sessions={[]} spaces={[]} onClose={() => {}} onOpenTask={() => {}} onEndSchedule={() => {}} onReopen={() => {}} onContinue={async () => true} />
         </QueryClientProvider></MemoryRouter>,
       );
       return on;
@@ -257,28 +257,67 @@ describe('the task panel', () => {
     const entries = () => { fireEvent.click(screen.getByRole('button', { name: 'More task actions' })); return screen.getAllByRole('menuitem').map((m) => `${m.textContent}${(m as HTMLButtonElement).disabled ? ' (off)' : ''}`); };
     const pick = (name: string) => { fireEvent.click(screen.getByRole('button', { name: 'More task actions' })); fireEvent.click(screen.getByRole('menuitem', { name })); };
 
-    it('is the same three entries on every open task, and each does what it says', () => {
+    it('has Park ▸, then Close as done and Not needed, and each does what it says (decision 4e85c9b7)', () => {
       const on = show(task({ id: 'o' }));
-      expect(entries()).toEqual(['Autonomous…', 'Close as done', 'Not needed']);
-      fireEvent.keyDown(document, { key: 'Escape' });
-      pick('Autonomous…');
-      expect(on.onSwitchMode).toHaveBeenCalledWith(expect.objectContaining({ id: 'o' }), 'autonomous');
+      expect(entries()).toEqual(['Park', 'Close as done', 'Not needed']);
+      expect(document.querySelector('[role="menu"] hr')).toBeTruthy();
+      // Park opens the same choices as the activity box's Park ▾.
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Park' }));
+      const sub = within(screen.getByRole('menu', { name: 'Park' }));
+      expect(sub.getAllByRole('menuitem').map((m) => m.textContent)).toEqual([expect.stringMatching(/^Tomorrow/), expect.stringMatching(/^Monday/), 'Pick a date…', 'No date']);
+      fireEvent.click(sub.getByRole('menuitem', { name: 'No date' }));
+      expect(on.onPark).toHaveBeenCalledWith(expect.objectContaining({ id: 'o' }), 'open');
       pick('Close as done');
       expect(on.onCloseDone).toHaveBeenCalledWith(expect.objectContaining({ id: 'o' }));
       pick('Not needed');
       expect(on.onDrop).toHaveBeenCalledWith(expect.objectContaining({ id: 'o' }));
+      // Pick a date… shows the date and time fields in the task column.
+      fireEvent.click(screen.getByRole('button', { name: 'More task actions' }));
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Park' }));
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Pick a date…' }));
+      expect(screen.getByRole('group', { name: 'Park until: pick a date' })).toBeTruthy();
       cleanup();
       show(task({ id: 'c', status: 'resolved', turn: null }));
       expect(screen.queryByRole('button', { name: 'More task actions' })).toBeNull();
     });
 
+    it('offers Park only to the owner, while the task asks them nothing, is not parked and its agent is not on it', () => {
+      const without = (t: BoardTask, inbox: InboxItem[] = []) => { show(t, inbox); const e = entries(); cleanup(); return e; };
+      expect(without(task({ id: 'x', owner: 'kai' }))).toEqual(['Close as done', 'Not needed']);
+      expect(without(task({ id: 'x', turn: 'parked' }))).toEqual(['Close as done', 'Not needed']);
+      expect(without(task({ id: 'x', turn: 'agent_working', agent: 'atlas', mode: 'autonomous' }))).toEqual(['Close as done', 'Not needed']);
+      const question: InboxItem = { key: 'task:x@q', kind: 'question', space: 'main', title: 'task', text: 'Go?', since: new Date(NOW).toISOString(), taskId: 'x', waitId: 'w1' };
+      expect(without(task({ id: 'x', group: 'asked', waitingOn: { who: 'lara', kind: 'question', why: 'Go?' } }), [question])).toEqual(['Close as done', 'Not needed']);
+    });
+
+    it('leaves out Close as done where the box\'s Close task does the same, and keeps Remove wait beside Park', () => {
+      const review: InboxItem = { key: 'task:r@r', kind: 'review', space: 'main', title: 'task', text: 'Review: done', since: new Date(NOW).toISOString(), taskId: 'r', waitId: 'w1' };
+      show(task({ id: 'r', turn: 'review', group: undefined, waitingOn: { who: 'lara', kind: 'review', why: 'Review: done' } }), [review]);
+      expect(entries()).toEqual(['Not needed']);
+      cleanup();
+      show(task({ id: 'w', turn: 'waiting_on_others', group: undefined, outsideWaits: [{ id: 'ow1', who: 'outside:Kevin', why: 'Kevin answers' }] }));
+      expect(entries()).toEqual(['Park', 'Remove wait: Kevin answers', 'Close as done', 'Not needed']);
+    });
+
     it('closes nothing the host would refuse: open steps, and a routine someone else owns', () => {
       show(task({ id: 'p', turn: 'agent_scheduled', group: 'steps', steps: { covered: true, open: [{ id: 'a', name: 'A', how: 'working', who: 'atlas' }] } }));
-      expect(entries()).toEqual(['Autonomous…', 'Close as done (off)', 'Not needed (off)']);
+      expect(entries()).toEqual(['Park', 'Close as done (off)', 'Not needed (off)']);
       expect(screen.getByText('It has open steps: close or move them first.')).toBeTruthy();
       cleanup();
-      show(task({ id: 'r', owner: 'dominik', hasSchedule: true, schedule: { crons: ['0 8 * * *'] } }));
-      expect(entries()).toEqual(['Autonomous…', 'Close as done (off)', 'Not needed (off)']);
+      show(task({ id: 'r', owner: 'kai', hasSchedule: true, schedule: { crons: ['0 8 * * *'] } }));
+      expect(entries()).toEqual(['Close as done (off)', 'Not needed (off)']);
+    });
+
+    it('has no Autonomous…: the mode chip in the Owner · Agent · Mode row opens that dialog', () => {
+      const on = show(task({ id: 'a', agent: 'atlas', mode: 'autonomous', turn: 'waiting_on_others', group: undefined }));
+      expect(entries()).not.toContain('Autonomous…');
+      fireEvent.keyDown(document, { key: 'Escape' });
+      const row = within(screen.getByLabelText('Owner, agent and mode'));
+      expect(row.getByText('Mode')).toBeTruthy();
+      fireEvent.click(row.getByRole('button', { name: /: change$/ }));
+      expect(screen.getAllByRole('menuitem').map((m) => m.textContent)).toEqual(['Change autonomous settings…', 'Switch to with you']);
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Change autonomous settings…' }));
+      expect(on.onSwitchMode).toHaveBeenCalledWith(expect.objectContaining({ id: 'a' }), 'autonomous');
     });
 
     it('does not say a review held back is waiting on you', () => {

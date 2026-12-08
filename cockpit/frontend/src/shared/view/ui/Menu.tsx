@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { createPortal } from 'react-dom';
-import { Check, MoreHorizontal } from 'lucide-react';
+import { Check, ChevronRight, MoreHorizontal } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
 
@@ -8,7 +8,12 @@ import { FOCUS, POPOVER, ROW } from './styles';
 
 export type MenuItem = {
   label: string;
-  onSelect: () => void;
+  /** Left out on an entry with `items`: it opens them. */
+  onSelect?: () => void;
+  /** A submenu (Park ▸): opens beside the entry on a click, a hover or the right arrow; the left arrow closes it. */
+  items?: MenuItem[];
+  /** A line above the entry, setting it apart from the ones before. */
+  divider?: boolean;
   icon?: React.ComponentType<{ className?: string; 'aria-hidden'?: boolean }>;
   /** Deletes or closes something: drawn in the error red. */
   destructive?: boolean;
@@ -45,11 +50,17 @@ export function Menu({ label, items, className, children, header, footer, align 
   const ownButton = React.useRef<HTMLButtonElement>(null);
   const trigger = buttonRef ?? ownButton;
   const menu = React.useRef<HTMLDivElement>(null);
+  const subMenu = React.useRef<HTMLDivElement>(null);
   const menuId = React.useId();
+  // The open submenu: which entry, and where it shows (beside the entry, kept inside the window).
+  const [sub, setSub] = React.useState<{ label: string; focus: boolean } | null>(null);
+  const [subPlace, setSubPlace] = React.useState<{ top: number; left: number; maxHeight: number } | null>(null);
+  const subEntry = React.useRef<HTMLButtonElement | null>(null);
 
   const enabled = () => [...(menu.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]:not([disabled])') ?? [])];
   const close = React.useCallback((refocus = true) => {
     setOpen(false);
+    setSub(null);
     if (refocus) trigger.current?.focus();
   }, [trigger]);
 
@@ -75,11 +86,16 @@ export function Menu({ label, items, className, children, header, footer, align 
     if (!open) return;
     const outside = (event: PointerEvent) => {
       const target = event.target as Node;
-      if (!menu.current?.contains(target) && !trigger.current?.contains(target)) close(false);
+      if (!menu.current?.contains(target) && !subMenu.current?.contains(target) && !trigger.current?.contains(target)) close(false);
     };
     // Esc closes it wherever the focus is. It follows its button when the page scrolls or the window changes.
-    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); } };
-    const moved = (event: Event) => { if (!menu.current?.contains(event.target as Node)) position(); };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault(); event.stopPropagation();
+      // In a submenu Esc goes back to its entry; else it closes the menu.
+      if (subMenu.current?.contains(document.activeElement)) { setSub(null); subEntry.current?.focus(); } else close();
+    };
+    const moved = (event: Event) => { if (!menu.current?.contains(event.target as Node) && !subMenu.current?.contains(event.target as Node)) { setSub(null); position(); } };
     document.addEventListener('pointerdown', outside, true);
     document.addEventListener('keydown', escape, true);
     document.addEventListener('scroll', moved, true);
@@ -92,7 +108,70 @@ export function Menu({ label, items, className, children, header, footer, align 
     };
   }, [open, close, position, trigger]);
 
+  // The submenu beside its entry: to the right, else to the left where the window has no room.
+  React.useLayoutEffect(() => {
+    if (!sub || !subEntry.current) { setSubPlace(null); return; }
+    const rect = subEntry.current.getBoundingClientRect();
+    const width = subMenu.current?.offsetWidth ?? 0, height = subMenu.current?.scrollHeight ?? 0;
+    const left = rect.right + width + EDGE <= window.innerWidth ? rect.right : Math.max(EDGE, rect.left - width);
+    const top = Math.max(EDGE, Math.min(rect.top - 4, window.innerHeight - height - EDGE));
+    setSubPlace({ top, left, maxHeight: window.innerHeight - top - EDGE });
+  }, [sub]);
+  const subShown = subPlace !== null;
+  React.useLayoutEffect(() => {
+    if (sub?.focus && subShown) subMenu.current?.querySelector<HTMLElement>('[role^="menuitem"]:not([disabled])')?.focus({ preventScroll: true });
+  }, [sub, subShown]);
+
+  const onSubKey = (event: React.KeyboardEvent) => {
+    const list = [...(subMenu.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]:not([disabled])') ?? [])];
+    const at = list.indexOf(document.activeElement as HTMLElement);
+    const go = (i: number) => { event.preventDefault(); list[(i + list.length) % list.length]?.focus(); };
+    if (event.key === 'ArrowDown') go(at + 1);
+    else if (event.key === 'ArrowUp') go(at - 1);
+    else if (event.key === 'Home') go(0);
+    else if (event.key === 'End') go(list.length - 1);
+    else if (event.key === 'ArrowLeft') { event.preventDefault(); setSub(null); subEntry.current?.focus(); }
+    else if (event.key === 'Tab') close(false);
+  };
+
+  const row = (item: MenuItem, inSub: boolean) => {
+    const opens = Boolean(item.items) && !inSub;
+    const expanded = opens && sub?.label === item.label;
+    return (
+      <React.Fragment key={item.label}>
+        {item.divider && <hr aria-hidden className="mx-1 my-1 border-0 border-t border-border" />}
+        <button
+          ref={expanded ? (el) => { subEntry.current = el; } : undefined}
+          type="button"
+          role={item.checked === undefined ? 'menuitem' : 'menuitemradio'}
+          aria-checked={item.checked}
+          aria-haspopup={opens ? 'menu' : undefined}
+          aria-expanded={opens ? expanded : undefined}
+          disabled={item.disabled}
+          onPointerEnter={inSub ? undefined : (event) => {
+            if (opens) { subEntry.current = event.currentTarget; if (!expanded) setSub({ label: item.label, focus: false }); } else setSub(null);
+          }}
+          onKeyDown={opens ? (event) => {
+            if (event.key === 'ArrowRight' || event.key === 'Enter' || event.key === ' ') { event.preventDefault(); subEntry.current = event.currentTarget; setSub({ label: item.label, focus: true }); }
+          } : undefined}
+          onClick={(event) => {
+            if (opens) { subEntry.current = event.currentTarget; setSub(expanded ? null : { label: item.label, focus: event.detail === 0 }); return; }
+            close(); item.onSelect?.();
+          }}
+          className={cn(ROW, 'disabled:cursor-default disabled:text-muted-foreground disabled:hover:bg-transparent', item.destructive && 'text-stopped-ink', expanded && 'bg-muted')}
+        >
+          {item.icon && <item.icon aria-hidden className="size-4 flex-shrink-0" />}
+          {item.label}
+          {item.checked && <Check aria-hidden className="ml-auto size-4 flex-shrink-0" />}
+          {opens && <ChevronRight aria-hidden className="ml-auto size-4 flex-shrink-0 text-muted-foreground" />}
+        </button>
+      </React.Fragment>
+    );
+  };
+  const openSub = sub ? items.find((i) => i.label === sub.label && i.items) : undefined;
+
   const onMenuKey = (event: React.KeyboardEvent) => {
+    if (subMenu.current?.contains(event.target as Node)) return;
     const list = enabled();
     const at = list.indexOf(document.activeElement as HTMLElement);
     const go = (i: number) => { event.preventDefault(); list[(i + list.length) % list.length]?.focus(); };
@@ -130,22 +209,21 @@ export function Menu({ label, items, className, children, header, footer, align 
           className={cn(POPOVER, 'min-w-(--size-menu) overflow-y-auto text-body')}
         >
           {header}
-          {items.map((item) => (
-            <button
-              key={item.label}
-              type="button"
-              role={item.checked === undefined ? 'menuitem' : 'menuitemradio'}
-              aria-checked={item.checked}
-              disabled={item.disabled}
-              onClick={() => { close(); item.onSelect(); }}
-              className={cn(ROW, 'disabled:cursor-default disabled:text-muted-foreground disabled:hover:bg-transparent', item.destructive && 'text-stopped-ink')}
-            >
-              {item.icon && <item.icon aria-hidden className="size-4 flex-shrink-0" />}
-              {item.label}
-              {item.checked && <Check aria-hidden className="ml-auto size-4 flex-shrink-0" />}
-            </button>
-          ))}
+          {items.map((item) => row(item, false))}
           {footer}
+        </div>,
+        document.body,
+      )}
+      {open && openSub && createPortal(
+        <div
+          ref={subMenu}
+          role="menu"
+          aria-label={openSub.label}
+          onKeyDown={onSubKey}
+          style={subPlace ? { ...subPlace, position: 'fixed' } : { position: 'fixed', visibility: 'hidden' }}
+          className={cn(POPOVER, 'min-w-(--size-menu) overflow-y-auto text-body')}
+        >
+          {openSub.items!.map((item) => row(item, true))}
         </div>,
         document.body,
       )}

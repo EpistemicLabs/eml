@@ -50,4 +50,31 @@ describe('Menu', () => {
     fireEvent.scroll(document);
     expect(style.top).toBe('50px');
   });
+
+  it('opens a submenu beside its entry by click or arrow, goes back with the left arrow or Esc, and a pick closes both', () => {
+    const tomorrow = vi.fn(), done = vi.fn();
+    render(<Menu label="More" items={[{ label: 'Park', items: [{ label: 'Tomorrow', onSelect: tomorrow }, { label: 'No date', onSelect: () => {} }] }, { label: 'Done', divider: true, onSelect: done }]} />);
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    const park = screen.getByRole('menuitem', { name: 'Park' });
+    expect(park.getAttribute('aria-haspopup')).toBe('menu');
+    expect(screen.getByRole('menu', { name: 'More' }).querySelector('hr')).toBeTruthy();
+    // The right arrow opens it with the focus on its first entry; the left arrow goes back to Park.
+    fireEvent.keyDown(park, { key: 'ArrowRight' });
+    const sub = screen.getByRole('menu', { name: 'Park' });
+    expect(park.getAttribute('aria-expanded')).toBe('true');
+    expect(document.activeElement?.textContent).toBe('Tomorrow');
+    fireEvent.keyDown(sub, { key: 'ArrowLeft' });
+    expect(screen.queryByRole('menu', { name: 'Park' })).toBeNull();
+    expect(document.activeElement).toBe(park);
+    // Esc in the submenu closes only it.
+    fireEvent.keyDown(park, { key: 'ArrowRight' });
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    expect(screen.queryByRole('menu', { name: 'Park' })).toBeNull();
+    expect(screen.getByRole('menu', { name: 'More' })).toBeTruthy();
+    // A click opens it; a pick there runs it and closes both menus.
+    fireEvent.click(park);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Tomorrow' }));
+    expect(tomorrow).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('menu')).toBeNull();
+  });
 });
