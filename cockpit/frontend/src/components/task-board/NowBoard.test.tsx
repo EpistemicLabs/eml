@@ -139,7 +139,7 @@ describe('the state icons (decision 6112ec0e)', () => {
     expect(iconOf('Sam waits')).toBe('quiet');
     expect(iconOf('Runs now')).toBe('working');
     expect(document.querySelector('[data-you-edge]')).toBeNull();
-    expect(screen.getByText('Mine waits').closest('button')!.querySelector('svg')!.getAttribute('aria-label')).toBe('Needs you');
+    expect(screen.getByText('Mine waits').closest('button')!.querySelector('svg')!.getAttribute('aria-label')).toBe('Your move');
   });
 
   it(`turns a list row's red "!" into the red icon and keeps its text`, () => {

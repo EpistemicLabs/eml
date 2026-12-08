@@ -23,7 +23,7 @@ const COLOUR: Record<StateIconKind, string> = {
 
 /** Each state as a word: the icon's tooltip and what a screen reader says where no word stands next to it (UI11). */
 export const STATE_WORD: Record<StateIconKind, string> = {
-  you: 'Needs you',
+  you: 'Your move',
   stopped: 'Stopped',
   working: 'Working',
   quiet: 'Quiet',
