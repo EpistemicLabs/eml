@@ -124,6 +124,53 @@ describe('a task card', () => {
   });
 });
 
+describe('the state icons (decision 6112ec0e)', () => {
+  const list = (b: Board, tab: 'mine' | 'team' = 'mine') => {
+    setTaskFilter({ ...DEFAULT_TASK_FILTER, layout: 'list' });
+    return render(<NowBoard board={b} now={now} tab={tab} onOpen={noop} movedId={null} />);
+  };
+  const iconOf = (name: string) => screen.getByText(name).closest('button')!.querySelector('svg[data-kind]')?.getAttribute('data-kind');
+
+  it(`puts the state icon before a list row's name: green for the viewer's wait, quiet for another member's, no green edge`, () => {
+    list(board(task({ id: 'a', displayTitle: 'Mine waits', turn: 'needs_you', group: 'asked', waitingOn: { who: 'lara', kind: 'question' } }),
+      task({ id: 'b', displayTitle: 'Sam waits', owner: 'sam', turn: 'needs_you', group: 'asked', waitingOn: { who: 'sam', kind: 'question' } }),
+      task({ id: 'c', displayTitle: 'Runs now', turn: 'agent_working', nextRunAt: null })), 'team');
+    expect(iconOf('Mine waits')).toBe('you');
+    expect(iconOf('Sam waits')).toBe('quiet');
+    expect(iconOf('Runs now')).toBe('working');
+    expect(document.querySelector('[data-you-edge]')).toBeNull();
+    expect(screen.getByText('Mine waits').closest('button')!.querySelector('svg')!.getAttribute('aria-label')).toBe('Your move');
+  });
+
+  it(`turns a list row's red "!" into the red icon and keeps its text`, () => {
+    list(board(task({ owner: undefined, agent: undefined, mode: 'with_you', turn: 'needs_you', group: 'nobody', reason: 'no_owner', place: 'nobody', nextRunAt: null, coverage: { ok: false, group: 'idle' } })));
+    const row = screen.getByText('Rescue Acme').closest('button')!;
+    expect(iconOf('Rescue Acme')).toBe('stopped');
+    expect(within(row).getByText('No owner')).toBeTruthy();
+    expect(within(row).queryByText('!')).toBeNull();
+  });
+
+  it('leaves the cards without an icon and draws the column heads as state glyphs, Scheduled and Parked as before', () => {
+    show(board(task({ turn: 'needs_you', group: 'asked', waitingOn: { who: 'lara', kind: 'go' } }), task({ id: 's', displayTitle: 'Later' })));
+    expect(card('Rescue Acme').querySelector('svg[data-kind]')).toBeNull();
+    const head = (name: string) => screen.getByRole('region', { name }).querySelector('svg')!;
+    expect(head('Waiting').getAttribute('data-kind')).toBe('you');
+    expect(head('Waiting').getAttribute('class')).toContain('text-muted-foreground');
+    expect(head('Running').getAttribute('data-kind')).toBe('working');
+    expect(head('Running').getAttribute('class')).toContain('animate-(--animate-v2-pulse)');
+    expect(head('Waiting').getAttribute('class')).not.toContain('animate-');
+    expect(head('Open').getAttribute('data-kind')).toBe('planned');
+    expect(head('Scheduled').getAttribute('data-kind')).toBeNull();
+  });
+
+  it(`gives the rows of the task window's left list no state icon, only its bands`, () => {
+    const t = task({ turn: 'needs_you', group: 'asked', waitingOn: { who: 'lara', kind: 'go' } });
+    render(<TaskWindowList board={board(t)} now={now} tab="mine" current={undefined} onOpen={noop} onBack={noop} />);
+    expect(screen.getByText('Rescue Acme').closest('button')!.querySelector('svg')).toBeNull();
+    expect(document.querySelector('svg[data-kind="you"]')).not.toBeNull();
+  });
+});
+
 describe('the window opened from a mission', () => {
   it('names the mission, goes back to it with ‹, and forgets it once the window closes', () => {
     const calls: string[] = [];

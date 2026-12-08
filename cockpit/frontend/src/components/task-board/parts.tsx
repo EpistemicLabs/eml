@@ -1,7 +1,7 @@
 // Small pieces the task board's views share (tokens v2 only: components/task-board holds no literal values).
-import { ChevronRight, CircleCheck, CircleDashed, CirclePause, CirclePlay, Clock, CornerUpLeft, Flag, Hourglass, Sparkle, User } from 'lucide-react';
-
-import { agentName, type BoardColumn, boardColumnName, type BoardTask } from '@/lib/task-board';
+import { ChevronRight, CirclePause, Clock, CornerUpLeft, Flag, Sparkle, User } from 'lucide-react';
+import { StateIcon, stateIconOf, type StateIconKind } from '@/components/task-tree/StateIcon';
+import { agentName, type BoardColumn, boardColumnName, type BoardTask, cardWaiting, stuckNote } from '@/lib/task-board';
 import { cn } from '@/lib/utils';
 import { FOCUS, LABEL } from '@/shared/view/ui';
 
@@ -65,10 +65,17 @@ export function UnreadDot({ count }: { count: number }) {
   return <span role="img" aria-label={unreadLabel(count)} title={unreadLabel(count)} className="size-1.5 shrink-0 rounded-full bg-muted-foreground" />;
 }
 
-/** A column's glyph (decision 6430c890): hourglass, play, clock, dashed ring, pause, check. */
-const GLYPH: Record<BoardColumn, typeof Hourglass> = { waiting: Hourglass, running: CirclePlay, scheduled: Clock, open: CircleDashed, parked: CirclePause, done: CircleCheck };
+/**
+ * A column's glyph, matched to the state icons (decision 6112ec0e): Waiting a ring around a dot, Running a filled dot
+ * that pulses like the working icon (Dominik 2026-12-08), Open a dotted ring, Done a ring with a tick, all in the head grey; Scheduled keeps the clock and Parked
+ * the pause (decision 6430c890).
+ */
+const STATE_GLYPH: Partial<Record<BoardColumn, StateIconKind>> = { waiting: 'you', running: 'working', open: 'planned', done: 'done' };
+const LUCIDE_GLYPH: Partial<Record<BoardColumn, typeof Clock>> = { scheduled: Clock, parked: CirclePause };
 export function ColumnGlyph({ column, className }: { column: BoardColumn; className?: string }) {
-  const Icon = GLYPH[column];
+  const kind = STATE_GLYPH[column];
+  if (kind) return <StateIcon kind={kind} glyph className={cn('size-3.75', kind === 'working' && 'animate-(--animate-v2-pulse)', className)} />;
+  const Icon = LUCIDE_GLYPH[column]!;
   return <Icon aria-hidden className={cn('size-3.75 shrink-0 text-muted-foreground', className)} />;
 }
 
@@ -105,6 +112,19 @@ export function WorkerChip({ worker, className }: { worker: { id: string; kind: 
       <span>{agentName(worker.id)}</span>
     </span>
   );
+}
+
+/**
+ * A task's state icon on the board's list rows and in Routines (decision 6112ec0e): the task column's icon, but
+ * green only when the wait is the viewer's (another member's wait shows quiet), and red wherever a card has its red "!".
+ */
+export function boardIconOf(task: BoardTask, viewer: string): StateIconKind {
+  const kind = stateIconOf(task);
+  if (kind === 'done' || kind === 'dropped') return kind;
+  if (stuckNote(task)) return 'stopped';
+  if (kind !== 'you') return kind;
+  const wait = cardWaiting(task, viewer);
+  return (wait ? wait.you : task.owner === viewer) ? 'you' : 'quiet';
 }
 
 /** The red "!": stuck, and it needs the viewer to act (decision 7e319142). */

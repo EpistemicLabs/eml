@@ -1,4 +1,5 @@
 // Pieces the Missions overview and the mission share (tokens only): the KPI, the latest update, the counts.
+import { StateIcon } from '@/components/task-tree/StateIcon';
 import { countsLine, type Kpi, type MissionCounts, type MissionUpdate } from '@/lib/missions';
 import { agentName, when } from '@/lib/task-board';
 import { cn } from '@/lib/utils';
@@ -36,11 +37,11 @@ export function UpdateBy({ update, now }: { update: MissionUpdate; now: number }
   );
 }
 
-/** "Your move: N" in the you colour, then what runs and how many tasks are open. */
+/** "Your move: N" in plain text after the green state icon (decision 6112ec0e), then what runs and how many tasks are open. */
 export function CountsText({ counts, className }: { counts: MissionCounts; className?: string }) {
   return (
     <span className={cn('text-ui text-muted-foreground', className)}>
-      {counts.needYou > 0 && <><span className="font-medium text-you-ink">Your move: {counts.needYou}</span> · </>}
+      {counts.needYou > 0 && <><span className="inline-flex items-center gap-1 text-foreground"><StateIcon kind="you" />Your move: {counts.needYou}</span> · </>}
       {countsLine(counts)}
     </span>
   );

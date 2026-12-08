@@ -7,6 +7,7 @@
 // without a browser.
 import { agentName, checkBackText, checkBackWho, closedAsTask, hueOf, isYourMove, OPEN_STATUSES, stateName, stepsLine, taskName, when, type Board, type BoardTask, type LineageTask } from '@/lib/task-board';
 import type { Hue } from '@/shared/view/ui/hue';
+import type { StateIconKind } from '@/components/task-tree/StateIcon';
 import type { AllSession } from '@/components/sidebar/allSessions';
 
 /** A pane of the desk that shows a session, in the desk's order. */
@@ -23,8 +24,12 @@ export interface ProjectName {
   name: string;
 }
 
-/** How a row's dot shows its state: a hue, filled or hollow, and the words a screen reader says. */
+/**
+ * How a row shows its state: its state icon (decision 6112ec0e), the hue and fill it sorts and counts by, and the
+ * words a screen reader says.
+ */
 export interface NodeState {
+  icon: StateIconKind;
   hue: Hue;
   hollow: boolean;
   label: string;
@@ -118,16 +123,36 @@ export type TaskLike = Pick<BoardTask, 'id' | 'spaceId' | 'project' | 'title' | 
 /** A tree deeper than this is a loop in the data, not a real tree. */
 const MAX_DEPTH = 32;
 
-/** A task's dot: its turn's hue (red when stuck), hollow while it waits on someone or something. */
+/** The task's agent stopped (its run failed): what the Inbox calls "Stopped". */
+export const stoppedRun = (task: Pick<TaskLike, 'status' | 'group' | 'waitingOn'>): boolean =>
+  OPEN_STATUSES.has(task.status) && (task.group === 'failed' || task.waitingOn?.kind === 'stopped');
+
+/**
+ * A task's state icon: you (waits for you) · stopped (stopped or stuck) · working · quiet · planned · done ·
+ * dropped (or replaced). Its agent's run stopped: the board calls that the viewer's move (needs_you), the icon is red.
+ */
+function iconOf(task: TaskLike, hue: Hue): StateIconKind {
+  if (!OPEN_STATUSES.has(task.status)) return 'dropped';
+  if (stoppedRun(task)) return 'stopped';
+  if (hue === 'you') return 'you';
+  if (hue === 'stopped') return 'stopped';
+  if (task.turn === 'agent_working') return 'working';
+  // A planned task with a step under way is in progress (decision runner-starts-steps-regardless-of-parent).
+  if (task.status === 'planned' && !task.stepStarted) return 'planned';
+  return 'quiet';
+}
+
+/** A task's state: its icon, its turn's hue (red when stuck), hollow while it waits on someone or something. */
 export function taskState(task: TaskLike): NodeState {
-  if (task.status === 'resolved') return { hue: 'done', hollow: false, label: 'Done' };
-  if (task.status === 'invalidated') return { hue: 'done', hollow: false, label: 'Dropped' };
-  if (task.status === 'superseded') return { hue: 'done', hollow: false, label: 'Replaced' };
+  if (task.status === 'resolved') return { icon: 'done', hue: 'done', hollow: false, label: 'Done' };
+  if (task.status === 'invalidated') return { icon: 'dropped', hue: 'done', hollow: false, label: 'Dropped' };
+  if (task.status === 'superseded') return { icon: 'dropped', hue: 'done', hollow: false, label: 'Replaced' };
   // Review is the person's turn too: green like any other Your move, so a finished result never looks like work in progress.
   const hue = task.turn === 'review' ? 'you' : hueOf({ turn: task.turn ?? null, place: task.place, group: task.group, status: task.status });
-  if (!task.turn) return task.status === 'planned' ? { hue: 'waiting', hollow: true, label: 'Parked' } : { hue, hollow: false, label: 'Active' };
+  const icon = iconOf(task, hue);
+  if (!task.turn) return task.status === 'planned' ? { icon, hue: 'waiting', hollow: true, label: 'Parked' } : { icon, hue, hollow: false, label: 'Active' };
   const hollow = task.turn === 'agent_scheduled' || task.turn === 'waiting_on_others';
-  return { hue, hollow, label: task.group === 'steps' ? 'Waiting on its steps' : stateName({ turn: task.turn, place: task.place, status: task.status, group: task.group }) };
+  return { icon, hue, hollow, label: task.group === 'steps' ? 'Waiting on its steps' : stateName({ turn: task.turn, place: task.place, status: task.status, group: task.group }) };
 }
 
 /**
@@ -164,7 +189,7 @@ export function taskChips(task: TaskLike, viewer: string | undefined, now: numbe
 const taskKey = (spaceId: string, id: string) => `${spaceId}/${id}`;
 
 /** A finished session's dot: put away, so grey like a closed task. */
-const FINISHED: NodeState = { hue: 'done', hollow: false, label: 'Finished' };
+const FINISHED: NodeState = { icon: 'done', hue: 'done', hollow: false, label: 'Finished' };
 
 /** A closed (done, dropped or replaced) task's row. */
 export const isClosedTask = (n: TreeNode): boolean => n.kind === 'task' && n.state.hue === 'done';

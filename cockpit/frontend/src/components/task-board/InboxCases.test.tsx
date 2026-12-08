@@ -76,13 +76,13 @@ beforeEach(() => { posts = []; refuse = null; live.sessions = []; resetTaskBoard
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe('each main button, by what it sends', () => {
-  it('a question has none: You decide names its ask, and its session\'s box says Answer', async () => {
+  it('a question has none: Let Atlas decide names its ask, and its session\'s box says Answer', async () => {
     live.sessions = [{ id: 's1', spaceId: 'main', __projectId: 'bp-acme', lastActivity: null }];
     serve(task({ sessionIds: ['s1'] }), [item('question', { sessionId: 's1' })]);
     const panel = await open();
-    expect(panel.queryByRole('button', { name: /Approve|Close task|I did it|Try again|Start/ })).toBeNull();
+    expect(panel.queryByRole('button', { name: /Approve|Close task|Done|Try again|Start/ })).toBeNull();
     expect(screen.getByTestId('session-chat').textContent).toBe('s1 Answer Atlas…');
-    click('You decide');
+    click('Let Atlas decide');
     await sent('tell', { how: 'decide', waitId: 'w1' });
   });
 
@@ -106,10 +106,10 @@ describe('each main button, by what it sends', () => {
     expect(box.value).toBe('Keep it');
   });
 
-  it('your move: I did it marks that step done', async () => {
+  it('your move: Done marks that step done', async () => {
     serve(task(), [item('do')]);
     await open();
-    click('I did it');
+    click('Done');
     await sent('done', { waitId: 'w1' });
   });
 
@@ -134,7 +134,7 @@ describe('each main button, by what it sends', () => {
     expect(await screen.findByText(/^Approved\. The check .* stays\.$/)).toBeTruthy();
   });
 
-  it('a routine\'s run: Approve approves the run; pause and end sit at its next look', async () => {
+  it('a routine\'s run: Approve approves the run; Pause runs sits in its Schedule block, the end at ⋯ › Close as done', async () => {
     serve(task({ turn: 'review', group: undefined, hasSchedule: true, nextRunAt: CHECK, schedule: { crons: ['0 8 * * *'] } }), [item('review')]);
     const panel = await open();
     expect(panel.queryByRole('button', { name: 'Close task' })).toBeNull();
@@ -142,19 +142,20 @@ describe('each main button, by what it sends', () => {
     await sent('approve');
     expect(await screen.findByText('Run approved. The task stays open.')).toBeTruthy();
     posts = [];
-    pick('Change next look', 'Pause');
+    click('Pause runs');
     await sent('pause-schedule');
     posts = [];
-    await waitFor(() => { click('Change next look'); expect((screen.getByRole('menuitem', { name: 'End routine and close' }) as HTMLButtonElement).disabled).toBe(false); });
-    fireEvent.click(screen.getByRole('menuitem', { name: 'End routine and close' }));
+    await waitFor(() => { click('More task actions'); expect((screen.getByRole('menuitem', { name: 'Close as done' }) as HTMLButtonElement).disabled).toBe(false); });
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Close as done' }));
     await sent('end-schedule');
   });
 
-  it.each([['Close task', 'approve'], ['Close as done', 'review'], ['Not needed', 'close']])('%s on a task with decisions tied to it asks which stay, and closes with the answer', async (name, url) => {
+  // On a review the box's Close task closes it, so the ⋯ menu has no Close as done there (decision 4e85c9b7): that one is tried on a question.
+  it.each([['Close task', 'approve', 'review'], ['Close as done', 'review', 'question'], ['Not needed', 'close', 'review']] as const)('%s on a task with decisions tied to it asks which stay, and closes with the answer', async (name, url, kind) => {
     refuse = boundRefusal;
-    serve(task({ turn: 'review', group: undefined }), [item('review')]);
+    serve(task(kind === 'review' ? { turn: 'review', group: undefined } : {}), [item(kind)]);
     const panel = await open();
-    expect(await panel.findByText(/asks first which of the 2 decisions and notes/)).toBeTruthy();
+    if (kind === 'review') expect(await panel.findByText(/asks first which of the 2 decisions and notes/)).toBeTruthy();
     if (name === 'Close task') click('Close task'); else pick('More task actions', name);
     fireEvent.click(await screen.findByRole('checkbox', { name: /Report format/ }));
     click('Close with these');
@@ -221,7 +222,7 @@ describe('each main button, by what it sends', () => {
   it('with two asks on it, the panel acts on the row that was opened', async () => {
     serve(task(), [item('question', { key: 'k2', waitId: 'w2', text: 'Another ask' }), item('do')]);
     await open();
-    click('I did it');
+    click('Done');
     await sent('done', { waitId: 'w1' });
   });
 
@@ -251,12 +252,12 @@ describe('each main button, by what it sends', () => {
     live.sessions = [{ id: 's1', spaceId: 'main', __projectId: 'bp-acme', lastActivity: null }];
     serve(task({ sessionIds: ['s1'], runs: [{ id: 'k', member: 'kim', agent: 'nova', state: 'idle', lastActivityAt: null, here: false }] }), [item('question', { sessionId: 'k' })]);
     await open();
-    expect(screen.queryByRole('button', { name: 'You decide' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Let Atlas decide' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Got it' })).toBeTruthy();
     cleanup(); resetTaskBoardPage(); live.sessions = [];
     serve(task({ runs: [{ id: 'k', member: 'kim', agent: 'nova', state: 'idle', lastActivityAt: null, here: false }] }), [item('do')]);
     await open();
-    expect(screen.getByRole('button', { name: 'I did it' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Done' })).toBeTruthy();
   });
 
   it('a session opened from elsewhere shows its own chat, not that of the session that asks', async () => {
@@ -267,7 +268,7 @@ describe('each main button, by what it sends', () => {
     expect((await screen.findByTestId('session-chat')).textContent).toMatch(/^s2/);
   });
 
-  it('Later and End routine stay put while an action is under way', async () => {
+  it('Park and Close as done stay put while an action is under way', async () => {
     serve(task({ hasSchedule: true, schedule: { crons: ['0 8 * * *'] } }), [item('review')]);
     const real = globalThis.fetch;
     let release = () => {};
@@ -276,8 +277,8 @@ describe('each main button, by what it sends', () => {
     click('Got it');
     click('Park');
     expect(screen.getAllByRole('menuitem').every((m) => (m as HTMLButtonElement).disabled)).toBe(true);
-    click('Change next look');
-    expect((screen.getByRole('menuitem', { name: 'End routine and close' }) as HTMLButtonElement).disabled).toBe(true);
+    click('More task actions');
+    expect((screen.getByRole('menuitem', { name: 'Close as done' }) as HTMLButtonElement).disabled).toBe(true);
     click('Park');
     release();
     await waitFor(() => expect((screen.getAllByRole('menuitem')[0] as HTMLButtonElement).disabled).toBe(false));
@@ -385,11 +386,11 @@ describe('each main button, by what it sends', () => {
     await sent('take');
   });
 
-  it('a parked task opens from Tasks › Parked: Bring back', async () => {
+  it('a parked task opens from Tasks › Parked: Resume', async () => {
     serve(task({ turn: 'parked', group: undefined }), [], [item('question', { until: 'open' })]);
     setTaskView('mine');
     fireEvent.click(within(await screen.findByRole('region', { name: 'Parked' })).getByText('The task'));
-    fireEvent.click(await screen.findByRole('button', { name: 'Bring back' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Resume' }));
     await sent('snooze', { until: 'now', waitId: 'w1' });
   });
 
@@ -409,18 +410,38 @@ describe('each main button, by what it sends', () => {
     await sent('park', { until: 'open' });
   });
 
-  it('the task menu parks the whole task, also one with an ask', async () => {
+  // Decision 4e85c9b7: Park ▸ in the ⋯ menu parks the whole task, only while it asks the viewer nothing; an ask is parked in the box.
+  it('the task menu parks the whole task only while it asks you nothing', async () => {
     serve(task(), [item('question')]);
     await open();
-    pick('More task actions', 'Park with no date');
+    click('More task actions');
+    expect(screen.queryByRole('menuitem', { name: 'Park' })).toBeNull();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    cleanup();
+    serve(task({ turn: 'waiting_on_others', group: undefined, waitingOn: { who: 'outside:Kevin', kind: 'outside' } }), []);
+    setTaskView('mine');
+    fireEvent.click(await screen.findByText('The task'));
+    await screen.findByRole('region', { name: 'Activity' });
+    pick('More task actions', 'Park');
+    fireEvent.click(screen.getByRole('menuitem', { name: 'No date' }));
     await sent('park', { until: 'open' });
+  });
+
+  it('a channel waiting for the OK is allowed in the activity box, where the wait shows', async () => {
+    serve(task({ turn: 'waiting_on_others', group: undefined, waitingOn: { who: 'outside:Kevin', kind: 'outside' }, needsOk: true }), []);
+    setTaskView('mine');
+    fireEvent.click(await screen.findByText('The task'));
+    const box = within(await screen.findByRole('region', { name: 'Activity' }));
+    expect(box.getByText('Waiting for your OK')).toBeTruthy();
+    fireEvent.click(box.getByRole('button', { name: 'Allow' }));
+    await sent('record/approve');
   });
 
   it('a task parked as a whole comes back as a whole', async () => {
     serve(task({ turn: 'parked', group: undefined, waitingOn: { who: 'outside:Kevin', kind: 'outside' } }), []);
     setTaskView('mine');
     fireEvent.click(within(await screen.findByRole('region', { name: 'Parked' })).getByText('The task'));
-    fireEvent.click(await screen.findByRole('button', { name: 'Bring back' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Resume' }));
     await sent('park', { until: 'now' });
   });
 });
@@ -492,20 +513,20 @@ describe('the quiet buttons', () => {
     await waitFor(() => expect((screen.getByRole('textbox', { name: 'Ask for changes…' }) as HTMLTextAreaElement).value).toBe(''));
   });
 
-  it('the next look offers nothing the host would refuse: someone else\'s task, a paused routine, a session at work', async () => {
+  it('the Schedule block offers nothing the host would refuse: someone else\'s task, a paused routine, a session at work', async () => {
     serve(task({ owner: 'kim', hasSchedule: true, schedule: { at: CHECK, by: 'atlas' } }), [item('question')]);
     await open();
-    expect(screen.queryByRole('button', { name: /next look/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Check back' })).toBeNull();
     cleanup(); resetTaskBoardPage();
     serve(task({ hasSchedule: true, schedule: { crons: ['0 8 * * *'], paused: true } }), [item('question')]);
     await open();
-    click('Change next look');
-    expect(screen.getAllByRole('menuitem').map((m) => m.textContent)).toEqual(['Resume', 'End routine and close']);
+    expect(screen.queryByRole('button', { name: 'Check back' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Run now' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Resume runs' })).toBeTruthy();
     cleanup(); resetTaskBoardPage();
-    serve(task({ working: true, hasSchedule: true, nextRunAt: CHECK, schedule: { at: CHECK, by: 'atlas' } }), [item('question')]);
+    serve(task({ working: true, hasSchedule: true, nextRunAt: CHECK, schedule: { crons: ['0 8 * * *'], at: CHECK, by: 'atlas' } }), [item('question')]);
     await open();
-    click('Change next look');
-    expect((screen.getByRole('menuitem', { name: 'Look now' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'Run now' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('Later: tomorrow, no date, or a date picked', async () => {
@@ -533,19 +554,19 @@ describe('the quiet buttons', () => {
   it('a click while the first one is under way sends nothing twice', async () => {
     serve(task(), [item('do')]);
     await open();
-    const button = screen.getByRole('button', { name: 'I did it' });
+    const button = screen.getByRole('button', { name: 'Done' });
     fireEvent.click(button);
     fireEvent.click(button);
     await sent('done');
     expect(posts).toHaveLength(1);
   });
 
-  it('a next look is looked at now, moved, removed, or set where there is none', async () => {
+  it('a check-back is moved, removed, or set where there is none', async () => {
     serve(task({ hasSchedule: true, nextRunAt: CHECK, schedule: { at: CHECK, by: 'atlas' } }), [item('question')]);
     await open();
-    for (const [entry, url] of [['Look now', 'run-now'], [TOMORROW(), 'reschedule-wake'], ['No more looks', 'remove-wake']] as const) {
+    for (const [entry, url] of [[TOMORROW(), 'reschedule-wake'], ['No more check-backs', 'remove-wake']] as const) {
       posts = [];
-      await waitFor(() => { if (!screen.queryByRole('menu')) click('Change next look'); expect((screen.getByRole('menuitem', { name: entry }) as HTMLButtonElement).disabled).toBe(false); });
+      await waitFor(() => { if (!screen.queryByRole('menu')) click('Check back'); expect((screen.getByRole('menuitem', { name: entry }) as HTMLButtonElement).disabled).toBe(false); });
       fireEvent.click(screen.getByRole('menuitem', { name: entry }));
       await sent(url);
     }
@@ -554,7 +575,7 @@ describe('the quiet buttons', () => {
     posts = [];
     serve(task(), [item('question')]);
     await open();
-    pick('Set next look', MONDAY());
+    pick('Check back', MONDAY());
     await sent('set-wake');
   });
 
@@ -585,7 +606,7 @@ describe('a step has news since the ask', () => {
   it('a question: the hint opens that step and disables nothing', async () => {
     serve(task(), [item('question', { news })], [], [links]);
     const panel = await open();
-    expect(panel.getByRole('button', { name: 'You decide' })).toHaveProperty('disabled', false);
+    expect(panel.getByRole('button', { name: 'Let Atlas decide' })).toHaveProperty('disabled', false);
     fireEvent.click(panel.getByRole('button', { name: /^A step has news since this question · Repair the links · / }));
     expect(await screen.findByRole('heading', { name: 'Repair the links' })).toBeTruthy();
   });
@@ -594,7 +615,7 @@ describe('a step has news since the ask', () => {
     serve(task(), [item('do', { news })], [], [links]);
     const panel = await open();
     expect(panel.getByRole('button', { name: /^A step has news since this ask · / })).toBeTruthy();
-    expect(panel.getByRole('button', { name: 'I did it' })).toHaveProperty('disabled', false);
+    expect(panel.getByRole('button', { name: 'Done' })).toHaveProperty('disabled', false);
   });
 
   it('a step that closed opens too', async () => {

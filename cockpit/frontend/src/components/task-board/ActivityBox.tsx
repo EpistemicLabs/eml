@@ -3,7 +3,7 @@
 // now, and what happens next. Now is what is asked when the viewer is needed: an own Inbox item on the task that is
 // not parked (what it is and since when, what is asked), or a task nobody started, nobody is on, or whose channel
 // waits for the OK (neededOf), with the buttons (ActionBar); Next is then what the main button does. Otherwise now is
-// who · state · one time, with its buttons (Bring back, Start) and, on a closed task, Reopen; Next is
+// who · state · one time, with its buttons (Resume, Start) and, on a closed task, Reopen; Next is
 // the next step and when someone looks again. The ground says whose move it is, without a border: the green tint
 // when it is the viewer's, the red tint when an agent stopped or a step stalled, the grey band otherwise.
 import type { ReactNode } from 'react';
@@ -46,7 +46,7 @@ export function neededOf(task: BoardTask, now: number): { head: string; text: st
   if (notStarted(task)) return { head: 'Not started', text: cardLine(task, now) };
   if (task.place === 'with_you' || task.place === 'idle' || task.place === 'not_running') return { head: stateName(task), text: cardLine(task, now) };
   if (task.place === 'nobody' || task.group === 'nobody') return { head: 'Nobody on it', text: cardLine(task, now) };
-  if (task.needsOk) return { head: 'Waiting for your OK', text: 'New channel addresses want to wake this task. Messages for it wait, and its repeating times and Run now are held, until you approve them under Schedule.' };
+  if (task.needsOk) return { head: 'Waiting for your OK', text: 'New channel addresses want to wake this task. Messages for it wait, and its repeating times and Run now are held, until you allow them.' };
   return null;
 }
 

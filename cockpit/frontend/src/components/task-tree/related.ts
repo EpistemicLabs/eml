@@ -6,7 +6,7 @@ import { byTurn, taskState, type NodeState, type TaskLike } from '@/components/t
 import { stateIconOf, stoppedRun, type StateIconKind } from './StateIcon';
 
 /** A row's state: the board's, except a task whose agent stopped says so, as the Inbox does. */
-export const rowState = (task: TaskLike): NodeState => (stoppedRun(task) ? { hue: 'stopped', hollow: false, label: 'Stopped' } : taskState(task));
+export const rowState = (task: TaskLike): NodeState => (stoppedRun(task) ? { icon: 'stopped', hue: 'stopped', hollow: false, label: 'Stopped' } : taskState(task));
 
 export interface RelatedTask {
   id: string;

@@ -135,14 +135,14 @@ function DeskTasksCard({ desk, projects: bySpace }: { desk: DeskState; projects:
 
   const stateOfSession = useCallback((s: AllSession): NodeState => {
     const turn = turns[s.id];
-    if (allSessionState(s, turn) === 'working') return { hue: 'agent', hollow: false, label: workingWord(turn) };
-    // Its turn is over while a command it started runs: the working hue, the tree's dots never pulse.
-    if (waitsForCommand(s, turn)) return { hue: 'agent', hollow: false, label: commandWord(turn) };
+    if (allSessionState(s, turn) === 'working') return { icon: 'working', hue: 'agent', hollow: false, label: workingWord(turn) };
+    // Its turn is over while a command it started runs: still working.
+    if (waitsForCommand(s, turn)) return { icon: 'working', hue: 'agent', hollow: false, label: commandWord(turn) };
     const mark = sessionMark(s, turn);
-    if (mark === 'failed') return { hue: 'stopped', hollow: false, label: MARK_WORD[mark] };
+    if (mark === 'failed') return { icon: 'stopped', hue: 'stopped', hollow: false, label: MARK_WORD[mark] };
     // A question, a wait, a result to check: all the person's turn, so all green.
-    if (mark) return { hue: 'you', hollow: false, label: MARK_WORD[mark] };
-    return { hue: 'waiting', hollow: true, label: 'Idle' };
+    if (mark) return { icon: 'you', hue: 'you', hollow: false, label: MARK_WORD[mark] };
+    return { icon: 'quiet', hue: 'waiting', hollow: true, label: 'Idle' };
   }, [turns]);
 
   const sections = useMemo(() => buildTaskTree({
