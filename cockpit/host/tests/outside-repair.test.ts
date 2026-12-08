@@ -75,8 +75,7 @@ describe('the one-time repair of a carry from a signed-out folder', () => {
     expect(state.spaces.b.on).toEqual([slack])
     // The space outside the repair set is untouched.
     expect(state.spaces.c.on).toEqual([])
-    expect(first.repaired.map((r) => r.spaceId)).toEqual(['a'])
-    expect(first.repaired[0].notice).toContain('claude.ai Slack, plugin:stripe:stripe')
+    expect(first.repaired).toEqual([{ spaceId: 'a', servers: ['claude.ai Slack', 'plugin:stripe:stripe'] }])
     expect((await service.snapshot()).filesFor('a').outsideOn).toEqual([slack, stripe])
     // Once: a switch afterwards stays, and Claude Code is not asked again.
     await service.setOutside('a', slack, false)

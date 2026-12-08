@@ -635,7 +635,7 @@ async function main() {
       const carriedAll = await spacePlugins.carryOutside(outsideSpaces(), outsideKnown)
         .catch((err: Error) => { log(`plugins: outside servers not carried over — ${err.message}`); return false })
       const repairedAll = await spacePlugins.repairOutside(outsideSpaces(repairSet), outsideKnown).then(({ done, repaired }) => {
-        for (const { spaceId, notice } of repaired) log(`plugins: space ${spaces.get(spaceId)?.name ?? spaceId} — ${notice}`)
+        for (const { spaceId, servers } of repaired) log(`plugins: space ${spaceId} — the repair switched on ${servers.length} outside server${servers.length === 1 ? '' : 's'} left off while its Claude folder was signed out`)
         return done
       }, (err: Error) => { log(`plugins: outside servers not repaired — ${err.message}`); return false })
       if ((!carriedAll || !repairedAll) && !outsideRetry) outsideRetry = setTimeout(carryOutside, OUTSIDE_CARRY_RETRY_MS).unref()

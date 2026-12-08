@@ -70,10 +70,10 @@ export function whenSignedIn(outside: OutsideKnown, signInOf: (space: ImportSpac
   }
 }
 
-/** A space the repair switched outside servers on in, and the line that tells the user. */
+/** A space the repair switched outside servers on in, and their names (the Plugins page tells the user, not the log). */
 export interface OutsideRepaired {
   spaceId: string
-  notice: string
+  servers: string[]
 }
 /** The step that moved the remote servers imported before onto the cockpit's sign-in (requireCockpitSignIn). */
 const SIGN_IN_STEP = 'require:cockpit-sign-in'
@@ -163,8 +163,8 @@ export class SpacePluginService {
    * Once per space of `spaces` (domain/space-plugins.ts repairOutsideOn): a space carried while its Claude folder was
    * signed out has no claude.ai connector on its list; it gets the outside servers its folder lists now, but none of
    * its off list. Only such spaces are asked; one whose servers can't be told now (`outside` null: Claude Code missing,
-   * the folder still signed out) waits for a later call. Returns whether every given space is done, and a notice per
-   * space that got servers switched on.
+   * the folder still signed out) waits for a later call. Returns whether every given space is done, and the servers
+   * switched on per space.
    */
   async repairOutside(spaces: ImportSpace[], outside: OutsideKnown): Promise<{ done: boolean; repaired: OutsideRepaired[] }> {
     const before = await this.store.spaces()
@@ -178,7 +178,7 @@ export class SpacePluginService {
       for (const { id } of spaces) {
         const had = new Set(outsideOnFor(id, state).map((server) => server.name))
         const added = outsideOnFor(id, next).filter((server) => !had.has(server.name)).map((server) => server.name)
-        if (added.length > 0) repaired.push({ spaceId: id, notice: repairNotice(added) })
+        if (added.length > 0) repaired.push({ spaceId: id, servers: added })
       }
       return next
     })
@@ -369,11 +369,6 @@ export class SpacePluginService {
     const snapshot = await this.snapshot()
     for (const spaceId of Object.keys(snapshot.state.spaces)) this.rewrite(spaceId, snapshot.filesFor(spaceId))
   }
-}
-
-/** What the user is told of a space the repair switched servers on in. */
-function repairNotice(added: string[]): string {
-  return `switched on ${added.join(', ')}: they were left off when its Claude Code folder was signed out at the carry-over; switch any off in Settings › Plugins`
 }
 
 function newRelayKey(): string {
