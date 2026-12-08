@@ -82,7 +82,7 @@ describe('the open steps of a main task', () => {
     ])
   })
   it('is not covered while one step has nobody on it or stalled', () => {
-    expect(stepsSummary([step({ turn: 'agent_working' }), step({ turn: 'needs_you', group: 'nobody', reason: 'idle' }, { id: 's2' })], NOW)!.covered).toBe(false)
+    expect(stepsSummary([step({ turn: 'agent_working' }), step({ turn: 'needs_you', group: 'own' }, { id: 's2' })], NOW)!.covered).toBe(false)
     const stalled = stepsSummary([step({ turn: 'waiting_on_others' }, { lastActivity: '2026-11-20T00:00:00Z' })], NOW)!
     expect(stalled.covered).toBe(false)
     expect(stalled.stalls).toHaveLength(1)
