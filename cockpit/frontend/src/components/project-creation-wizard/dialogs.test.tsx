@@ -12,9 +12,15 @@ const { never, brainPost, setProjectPath } = vi.hoisted(() => {
 vi.mock('@/lib/api', () => ({ brainGet: async () => ({ projects: [{ id: 'lighthouse' }] }), brainPost }));
 vi.mock('@/utils/api', () => ({ api: { setProjectPath } }));
 vi.mock('@/stores/useTeamStore', () => ({ useWritable: () => ({ writable: true, reason: null }) }));
+vi.mock('@/stores/useSpaceStore', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useSpaces: () => [{ id: 'main', name: 'Private', main: true }, { id: 'team', name: 'Team', main: false }],
+}));
 vi.mock('./data/folderApi', () => ({ fetchFolderListing: async () => ({ path: '/', suggestions: [] }) }));
 
-import ProjectCreationWizard, { kpiMetadata } from './ProjectCreationWizard';
+import { kpiMetadata } from '@/lib/missions';
+
+import ProjectCreationWizard from './ProjectCreationWizard';
 import ProjectFolderDialog from './ProjectFolderDialog';
 
 afterEach(() => {
@@ -71,7 +77,7 @@ describe('add-project dialog', () => {
     expect(await screen.findByText('project.lighthouse-2')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Create project' }));
     await waitFor(() => expect(onProjectCreated).toHaveBeenCalledWith({ id: 'lighthouse-2' }));
-    expect(brainPost).toHaveBeenCalledWith('/object/project', expect.objectContaining({ id: 'lighthouse-2', name: 'Lighthouse', status: 'active' }), undefined);
+    expect(brainPost).toHaveBeenCalledWith('/object/project', expect.objectContaining({ id: 'lighthouse-2', name: 'Lighthouse', status: 'active' }), 'main');
     expect(setProjectPath).not.toHaveBeenCalled();
   });
 
@@ -83,7 +89,7 @@ describe('add-project dialog', () => {
     typeFolder('/work/beacon');
     fireEvent.click(screen.getByRole('button', { name: 'Create project' }));
     await waitFor(() => expect(onProjectCreated).toHaveBeenCalled());
-    expect(setProjectPath).toHaveBeenCalledWith('bp-beacon', '/work/beacon', undefined);
+    expect(setProjectPath).toHaveBeenCalledWith('bp-beacon', '/work/beacon', 'main');
   });
 
   it('from Missions: speaks of a mission, makes it in the given space and saves its KPI', async () => {

@@ -324,7 +324,7 @@ describe('the session an answer starts', () => {
   const limits = { deniedTools: ['Bash'], mcpServers: null }
 
   it('plans first and asks before acting when the task is with its owner', () => {
-    expect(answerSession(base).prompt).toContain('Approval: plan first, ask before acting.')
+    expect(answerSession(base).prompt).toContain('Autonomy level 1: plan first, ask before acting.')
     expect(answerSession(base).prompt).toContain('one answer')
     expect(answerSession(base).promptBy).toBe('slack')
     expect(answerSession(base).prompt).toContain('Slack thread')

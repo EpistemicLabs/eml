@@ -92,10 +92,10 @@ export function firedWords(run: Pick<JobRun, 'trigger' | 'dueAt' | 'fired'>, now
 /**
  * What a run of a task with repeating times (a routine) reads: no run closes it; once its goal is reached the agent
  * ends the repeating times and hands the result over, and its owner closes it. A run of a task with a wake-up alone
- * reads none of this: its Approval says how it closes (application/task-runner.ts stepPrompt), and the wake-up ends
+ * reads none of this: its autonomy level says how it closes (application/task-runner.ts stepPrompt), and the wake-up ends
  * with the task.
  */
-export const ROUTINE_RULE = `The task has repeating times: no run closes it, whatever its Approval. Once its goal is reached, ${END_SCHEDULE_FIRST}; its owner closes it.`
+export const ROUTINE_RULE = `The task has repeating times: no run closes it, whatever its autonomy level. Once its goal is reached, ${END_SCHEDULE_FIRST}; its owner closes it.`
 
 /**
  * The line that names what fired, and after it what belongs to the firing: the wake-up's reason (what the session

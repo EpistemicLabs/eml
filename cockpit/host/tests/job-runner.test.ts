@@ -209,7 +209,7 @@ describe('deriving what is due', () => {
     expect(text.split('\n')[0]).toBe('The task\'s schedule started you for "Task daily" (task daily).')
     expect(text).toContain('Do the work of daily.')
     // a run for a schedule is never told to close the task
-    expect(text).toContain('Approval: run on its own. Do this run to the end on your own; ask only when you cannot go on.')
+    expect(text).toContain('Autonomy level 3: run on its own. Do this run to the end on your own; ask only when you cannot go on.')
     expect(text).not.toContain('Closing means')
     expect(text.split('\n\n').at(-1)).toBe(
       '[From the cockpit, not from your user: run 1 for task "Task daily" (daily). '
@@ -248,10 +248,10 @@ describe('deriving what is due', () => {
     expect(world.started[0].task).toMatchObject({ id: 'daily', scope: 'project.eml' })
   })
 
-  it('tells a routine\'s run what its Approval asks, and that no run closes a task with repeating times', async () => {
+  it('tells a routine\'s run what its autonomy level asks, and that no run closes a task with repeating times', async () => {
     world.task('daily', WEEKDAYS_8, { properties: { mode: 'autonomous', checkpoint: 'after' } })
     await firstSeenThen('2026-11-10T00:00:30Z')
-    expect(world.started[0].text).toMatch(/Approval: act, then ask for review\. /)
+    expect(world.started[0].text).toMatch(/Autonomy level 2: act, then ask for review\. /)
     expect(world.started[0].text).toContain(ROUTINE_RULE)
     expect(world.started[0].text).not.toContain('Closing')
   })

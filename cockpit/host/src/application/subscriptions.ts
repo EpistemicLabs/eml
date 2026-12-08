@@ -1,8 +1,8 @@
 import type { ProviderId } from '../domain/agent-provider.js'
 import type { LoginAccount } from '../domain/login.js'
 import {
-  OWN, agentsUsing, endpointHost, planLabel, nameOf, subscriptionRemovalProblem, validApi, validClaudeToken, validSubscriptionName,
-  type AgentUse, type Subscription, type SubscriptionKind, type SubscriptionSecret,
+  SERVICE_NAMES, OWN, agentsUsing, endpointHost, planLabel, nameOf, subscriptionRemovalProblem, validApi, validClaudeApi, validClaudeToken, validCodexApi, validSubscriptionName,
+  type AgentUse, type Subscription, type SubscriptionEndpoint, type SubscriptionKind, type SubscriptionSecret,
 } from '../domain/subscription.js'
 
 /**
@@ -69,7 +69,7 @@ export interface SubscriptionView {
   agents: Array<{ id: string; name: string }>
   removable: boolean
   removalProblem: string | null
-  endpoint?: { baseUrl: string; model: string }
+  endpoint?: SubscriptionEndpoint
 }
 
 export interface Subscriptions {
@@ -83,6 +83,13 @@ export interface Subscriptions {
   addFromSignIn(signIns: HeldTokens, attemptId: unknown, name: unknown): Promise<SubscriptionView>
   /** The name suggested for a token: its plan and email as Claude Code says them; null when it says neither. */
   nameFor(token: string): Promise<string | null>
+  /**
+   * A Claude Code API (the Anthropic API or Microsoft Foundry), named `name`; without one, by its service and host.
+   * Its key bills per token: it is never a subscription's token.
+   */
+  addClaudeApi(raw: { service?: unknown; baseUrl?: unknown; model?: unknown; apiKey?: unknown; name?: unknown }): Promise<SubscriptionView>
+  /** A Codex API (Azure OpenAI or the OpenAI API), named `name`; without one, by its service, model and host. */
+  addCodexApi(raw: { service?: unknown; baseUrl?: unknown; model?: unknown; apiKey?: unknown; name?: unknown }): Promise<SubscriptionView>
   /** A Qwen Code API, named `name`; without one, by its model and host. */
   addApi(raw: { baseUrl?: unknown; model?: unknown; apiKey?: unknown; name?: unknown }): Promise<SubscriptionView>
   addBrowserSignIn(cli: unknown, name: unknown): Promise<SubscriptionView>
@@ -187,6 +194,34 @@ export function createSubscriptions(deps: SubscriptionsDeps): Subscriptions {
     async nameFor(token) {
       const profile = await deps.profile(token).catch(() => null)
       return profile ? nameOf(planLabel('claude', profile.plan), profile.email) : null
+    },
+
+    async addClaudeApi(raw) {
+      const valid = validClaudeApi(raw)
+      if ('error' in valid) throw new SubscriptionError('INVALID_INPUT', valid.error)
+      const host = endpointHost(valid.baseUrl)
+      const label = [SERVICE_NAMES[valid.service], valid.model].filter(Boolean).join(' · ')
+      const named = validSubscriptionName(isGiven(raw.name) ? raw.name : nameOf(label, host))
+      if ('error' in named) throw new SubscriptionError('INVALID_INPUT', named.error)
+      const made = deps.store.add(
+        { cli: 'claude', kind: 'api', name: named.name, label, who: host, endpoint: { baseUrl: valid.baseUrl, model: valid.model, service: valid.service } },
+        valid.apiKey ? { apiKey: valid.apiKey } : {},
+      )
+      return viewOf(made)
+    },
+
+    async addCodexApi(raw) {
+      const valid = validCodexApi(raw)
+      if ('error' in valid) throw new SubscriptionError('INVALID_INPUT', valid.error)
+      const host = endpointHost(valid.baseUrl)
+      const label = [SERVICE_NAMES[valid.service], valid.model].filter(Boolean).join(' · ')
+      const named = validSubscriptionName(isGiven(raw.name) ? raw.name : nameOf(label, host))
+      if ('error' in named) throw new SubscriptionError('INVALID_INPUT', named.error)
+      const made = deps.store.add(
+        { cli: 'codex', kind: 'api', name: named.name, label, who: host, endpoint: { baseUrl: valid.baseUrl, model: valid.model, service: valid.service } },
+        { apiKey: valid.apiKey },
+      )
+      return viewOf(made)
     },
 
     async addApi(raw) {

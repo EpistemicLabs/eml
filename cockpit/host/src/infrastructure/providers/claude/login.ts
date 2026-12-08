@@ -6,6 +6,7 @@ import type { LoginTarget, SessionAgentRuntime } from '../../../domain/agent-pro
 import { HOME_LOGIN_ID, type LoginAccount, type SessionLogin } from '../../../domain/login.js'
 import { folderFor } from '../../../domain/folder-set.js'
 import { AGENTS_FILE, CLAUDE_LOGIN_FILE, COCKPIT_HOME, CONFIG_DIR, loginById } from '../../../paths.js'
+import { ANTHROPIC_API_URL, type ApiService } from '../../../domain/subscription.js'
 import { CLAUDE_BIN } from './runtime.js'
 
 /**
@@ -167,6 +168,29 @@ export function writeAgentPatch(body: AgentPatch | null, login: SessionLogin = l
     if (error) return error
   }
   return body.permissionMode !== undefined ? writePermissionMode(body.permissionMode) : null
+}
+
+/**
+ * The environment a session on a Claude Code API gets (Settings › Subscriptions & APIs): on Microsoft Foundry,
+ * CLAUDE_CODE_USE_FOUNDRY with the endpoint and, when one is kept, the key (without one Claude Code signs in with
+ * Azure's default credentials, such as `az login`); on the Anthropic API, the key and a base URL other than the API's
+ * own (a gateway). A model, when one is set, is what its sessions start with (on Foundry: the deployment's name).
+ */
+export function claudeApiEnv(api: { service?: ApiService; baseUrl: string; model: string; apiKey: string | null }): Record<string, string> {
+  const model: Record<string, string> = api.model ? { ANTHROPIC_MODEL: api.model } : {}
+  if (api.service === 'foundry') {
+    return {
+      CLAUDE_CODE_USE_FOUNDRY: '1',
+      ANTHROPIC_FOUNDRY_BASE_URL: api.baseUrl,
+      ...(api.apiKey ? { ANTHROPIC_FOUNDRY_API_KEY: api.apiKey } : {}),
+      ...model,
+    }
+  }
+  return {
+    ...(api.apiKey ? { ANTHROPIC_API_KEY: api.apiKey } : {}),
+    ...(api.baseUrl && api.baseUrl !== ANTHROPIC_API_URL ? { ANTHROPIC_BASE_URL: api.baseUrl } : {}),
+    ...model,
+  }
 }
 
 /** The token a session in this folder gets injected: only in token mode, only in the home login's folder. */

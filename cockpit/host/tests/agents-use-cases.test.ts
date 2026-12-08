@@ -280,10 +280,10 @@ describe('what an agent runs on', () => {
     expect(f.live.reopened).toEqual(['juno', 'juno', 'juno', 'juno', 'juno'])
   })
 
-  it('refuses what it can\'t take: a subscription of another CLI or none, Codex on a subscription, Qwen Code on its own', async () => {
+  it('refuses what it can\'t take: a subscription of another CLI or none, Qwen Code on its own', async () => {
     expect(await code(f.uses.setAgentChoices('juno', { use: { claude: 'sub-qwen01' } }))).toBe('NO_SUCH_SUBSCRIPTION')
     expect(await code(f.uses.setAgentChoices('juno', { use: { claude: 'sub-nothere' } }))).toBe('NO_SUCH_SUBSCRIPTION')
-    expect(await code(f.uses.setAgentChoices('juno', { use: { codex: 'sub-claude' } }))).toBe('INVALID_INPUT')
+    expect(await code(f.uses.setAgentChoices('juno', { use: { codex: 'sub-claude' } }))).toBe('NO_SUCH_SUBSCRIPTION')
     expect(await code(f.uses.setAgentChoices('juno', { use: { qwen: 'own' } }))).toBe('INVALID_INPUT')
     expect(await code(f.uses.setAgentChoices('juno', { use: { gemini: null } }))).toBe('INVALID_INPUT')
     expect(await code(f.uses.setAgentChoices('juno', { start: 'gemini' }))).toBe('INVALID_INPUT')

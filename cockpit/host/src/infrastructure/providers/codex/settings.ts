@@ -1,6 +1,7 @@
-import type { AgentSettings, SessionAgentRuntime } from '../../../domain/agent-provider.js'
+import type { AgentCredential, AgentSettings, SessionAgentRuntime } from '../../../domain/agent-provider.js'
 import { DEFAULT_EFFORT, EFFORT_ID, type CodexChoices } from '../../../domain/agent-runtime.js'
 import { readAgentSettings, writeAgentSettings } from '../../../provider-settings.js'
+import { tomlString } from './toml.js'
 
 /**
  * The cockpit-wide Codex settings an agent without a runtime of its own runs on (Settings › Agents, How it works of
@@ -37,6 +38,36 @@ export interface CodexSettings {
 }
 
 export { DEFAULT_EFFORT }
+
+/** The id a Codex API is named by in a session's config overrides. */
+export const CODEX_API_PROVIDER = 'eml_api'
+/** The variable a session gets an API's key in: the overrides name only the variable (env_key), never the key. */
+export const CODEX_API_KEY_ENV = 'EML_CODEX_API_KEY'
+
+/**
+ * What a Codex session on an API (Settings › Subscriptions & APIs) starts with: config overrides that make the API
+ * its model provider (Azure OpenAI's or OpenAI's Responses API, its key read from CODEX_API_KEY_ENV) and, when one is
+ * set, its model (on Azure: the deployment's name); the key in the environment. Overrides on the command line, not
+ * config.toml: the folder keeps no trace of the API, and the agent's own ChatGPT sign-in stays as it is. Null for a
+ * session on a sign-in.
+ */
+export function codexApiLaunch(credential: AgentCredential | null | undefined): { args: string[]; env: Record<string, string>; model: string | null } | null {
+  if (credential?.kind !== 'api') return null
+  const provider = `model_providers.${CODEX_API_PROVIDER}`
+  const overrides = [
+    `model_provider=${tomlString(CODEX_API_PROVIDER)}`,
+    `${provider}.name=${tomlString(credential.service === 'azure' ? 'Azure OpenAI' : 'OpenAI API')}`,
+    `${provider}.base_url=${tomlString(credential.baseUrl)}`,
+    `${provider}.env_key=${tomlString(CODEX_API_KEY_ENV)}`,
+    `${provider}.wire_api="responses"`,
+    ...(credential.model ? [`model=${tomlString(credential.model)}`] : []),
+  ]
+  return {
+    args: overrides.flatMap((override) => ['--config', override]),
+    env: credential.apiKey ? { [CODEX_API_KEY_ENV]: credential.apiKey } : {},
+    model: credential.model || null,
+  }
+}
 
 const MODE_KEY = 'codexPermissionMode'
 const NETWORK_KEY = 'codexSandboxNetwork'

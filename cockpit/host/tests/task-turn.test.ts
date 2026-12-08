@@ -13,17 +13,19 @@ describe('whose turn a task is', () => {
     ['a run failed', { agent: 'atlas', autonomous: true, waitingOn: { who: 'lara', kind: 'stopped' } }, {}, { turn: 'needs_you', group: 'failed', reason: 'stopped' }],
     ['a routine repeats', { agent: 'atlas', autonomous: true, checkpoint: 'after' }, { nextRunAt: '2026-11-20T09:00:00Z', schedule: { crons: ['0 9 * * 1'] } }, { turn: 'agent_scheduled', group: 'routine' }],
     ['a mission checks back until its goal', { agent: 'atlas', autonomous: true, checkpoint: 'after' }, { nextRunAt: '2026-11-20T09:00:00Z', schedule: { at: '2026-11-20T09:00:00Z', by_session: 's1' } }, { turn: 'waiting_on_others', group: 'mission' }],
-    ['a check-back a session set on the viewer\'s own task waits for it', {}, { nextRunAt: '2026-11-20T09:00:00Z', schedule: { at: '2026-11-20T09:00:00Z', by_session: 's1' } }, { turn: 'waiting_on_others', group: 'mission' }],
-    ['a start time the user set on their own task is no wait', {}, { nextRunAt: '2026-11-20T09:00:00Z', schedule: { at: '2026-11-20T09:00:00Z' } }, { turn: 'needs_you', group: 'own' }],
+    ['a check-back a session set on the viewer\'s own task, its chat open: it waits for it', {}, { sessions: 1, nextRunAt: '2026-11-20T09:00:00Z', schedule: { at: '2026-11-20T09:00:00Z', by_session: 's1' } }, { turn: 'waiting_on_others', group: 'mission' }],
+    ['a check-back on the viewer\'s own task, its chat closed: scheduled until then', {}, { nextRunAt: '2026-11-20T09:00:00Z', schedule: { at: '2026-11-20T09:00:00Z', by_session: 's1' } }, { turn: 'agent_scheduled', group: 'mission' }],
+    ['a reminder its owner set on a task with you, its chat closed: scheduled', {}, { nextRunAt: '2026-11-20T09:00:00Z', schedule: { at: '2026-11-20T09:00:00Z' } }, { turn: 'agent_scheduled', group: 'mission' }],
+    ['a reminder its owner set on a task with you, its chat open: it waits for it', {}, { sessions: 1, nextRunAt: '2026-11-20T09:00:00Z', schedule: { at: '2026-11-20T09:00:00Z' } }, { turn: 'waiting_on_others', group: 'mission' }],
     ['it starts later', { agent: 'atlas', autonomous: true, checkpoint: 'after' }, { nextRunAt: '2026-11-20T09:00:00Z', schedule: { at: '2026-11-20T09:00:00Z' } }, { turn: 'agent_scheduled', group: 'at_time' }],
     ['an agent finished with checkpoint after', { agent: 'atlas', autonomous: true, checkpoint: 'after', waitingOn: { who: 'lara', kind: 'review' } }, {}, { turn: 'review' }],
     ['a session works on it', { agent: 'atlas', autonomous: true, checkpoint: 'after' }, { working: true, sessions: 1 }, { turn: 'agent_working' }],
-    ['a delegated task in progress with its session open but idle: the owner\'s move', { agent: 'atlas', autonomous: true, checkpoint: 'after' }, { sessions: 1 }, { turn: 'needs_you', group: 'nobody', reason: 'idle' }],
+    ['a delegated task in progress with its session open but idle: the owner\'s to start again', { agent: 'atlas', autonomous: true, checkpoint: 'after' }, { sessions: 1 }, { turn: 'needs_you', group: 'own' }],
     ['someone else\'s delegated task in progress with an idle session here', { agent: 'atlas', autonomous: true, checkpoint: 'after', owner: 'dominik' }, { sessions: 1 }, { turn: 'waiting_on_others' }],
     ['a delegated task in progress whose session waits for its own subagents', { agent: 'atlas', autonomous: true, checkpoint: 'after' }, { working: true, sessions: 1 }, { turn: 'agent_working' }],
-    ['a delegated task in progress that nothing runs', { agent: 'atlas', autonomous: true, checkpoint: 'after' }, {}, { turn: 'needs_you', group: 'nobody', reason: 'stopped' }],
+    ['a delegated task in progress that nothing runs: the owner\'s to start again', { agent: 'atlas', autonomous: true, checkpoint: 'after' }, {}, { turn: 'needs_you', group: 'own' }],
     ['someone else\'s delegated task in progress with no session here (B1)', { agent: 'atlas', autonomous: true, checkpoint: 'after', owner: 'dominik' }, {}, { turn: 'waiting_on_others' }],
-    ['an unowned delegated task in progress that nothing runs', { agent: 'atlas', autonomous: true, checkpoint: 'after', owner: undefined }, {}, { turn: 'needs_you', group: 'nobody', reason: 'stopped' }],
+    ['an unowned delegated task in progress that nothing runs', { agent: 'atlas', autonomous: true, checkpoint: 'after', owner: undefined }, {}, { turn: 'needs_you', group: 'nobody', reason: 'no_owner' }],
     ['a customer has to answer', { agent: 'atlas', autonomous: true, waitingOn: { who: 'kim@acme', kind: 'outside' } }, {}, { turn: 'waiting_on_others' }],
     ['someone outside has to answer, the owner keeps an eye on it', { waitingOn: { who: 'lara', kind: 'outside', why: 'Waiting for the supplier' } }, {}, { turn: 'waiting_on_others' }],
     ['someone outside has to answer and a job checks back', { agent: 'atlas', autonomous: true, checkpoint: 'before', waitingOn: { who: 'lara', kind: 'outside', why: 'Waiting for the supplier' } }, { nextRunAt: '2026-11-26T02:00:00Z', schedule: { crons: ['0 2 * * *'] } }, { turn: 'agent_scheduled', group: 'routine' }],
@@ -60,7 +62,7 @@ describe('whose turn a task is', () => {
     it('holds back a review asked while steps are open, covered or not', () => {
       const review = { who: 'lara', kind: 'review', why: 'Review: done' }
       expect(turn({ agent: 'atlas', autonomous: true, checkpoint: 'after', waitingOn: review, steps: covered })).toEqual({ turn: 'waiting_on_others', group: 'steps' })
-      expect(turn({ agent: 'atlas', autonomous: true, checkpoint: 'after', waitingOn: review, steps: { open: 1, covered: false } })).toEqual({ turn: 'needs_you', group: 'nobody', reason: 'stopped' })
+      expect(turn({ agent: 'atlas', autonomous: true, checkpoint: 'after', waitingOn: review, steps: { open: 1, covered: false } })).toEqual({ turn: 'needs_you', group: 'own' })
       expect(turn({ waitingOn: review, steps: { open: 0, covered: true } })).toEqual({ turn: 'review' })
     })
     it('holds back only a review on the viewer, also one from before kinds existed', () => {
@@ -75,7 +77,7 @@ describe('whose turn a task is', () => {
       expect(turn({ steps: covered }, { working: true })).toEqual({ turn: 'agent_working' })
     })
     it('stays as it is when one open step is not covered', () => {
-      expect(turn({ agent: 'atlas', autonomous: true, checkpoint: 'after', steps: { open: 2, covered: false } }, { sessions: 1 })).toEqual({ turn: 'needs_you', group: 'nobody', reason: 'idle' })
+      expect(turn({ agent: 'atlas', autonomous: true, checkpoint: 'after', steps: { open: 2, covered: false } }, { sessions: 1 })).toEqual({ turn: 'needs_you', group: 'own' })
     })
   })
 
@@ -139,8 +141,9 @@ describe('coverage: does anything move an important task without the owner', () 
     expect(cover({ waitingOn: { who: 'lara', kind: 'stopped' } })).toEqual({ ok: false, group: 'stopped', reason: 'stopped' })
     expect(cover({ waitingOn: { who: 'kim', kind: 'outside' } })).toEqual({ ok: false, group: 'nofollow' })
     expect(cover({ agent: 'atlas', autonomous: true, checkpoint: 'after', status: 'planned' })).toEqual({ ok: false, group: 'mine' })
-    expect(cover({ agent: 'atlas', autonomous: true, checkpoint: 'after' })).toEqual({ ok: false, group: 'stopped', reason: 'stopped' })
-    expect(cover({ agent: 'atlas', autonomous: true, checkpoint: 'after' }, { sessions: 1 })).toEqual({ ok: false, group: 'stopped', reason: 'idle' })
+    expect(cover({ agent: 'atlas', autonomous: true, checkpoint: 'after' })).toEqual({ ok: false, group: 'mine' })
+    expect(cover({ agent: 'atlas', autonomous: true, checkpoint: 'after' }, { sessions: 1 })).toEqual({ ok: false, group: 'mine' })
+    expect(cover({}, { nextRunAt: '2026-11-20T09:00:00Z', schedule: { at: '2026-11-20T09:00:00Z' } })).toEqual({ ok: true, how: 'checks_back', at: '2026-11-20T09:00:00Z' })
     expect(cover({ owner: undefined })).toEqual({ ok: false, group: 'owner', reason: 'no_owner' })
     expect(cover({ due: '2026-11-24' })).toEqual({ ok: false, group: 'due' })
     expect(cover({ priority: 'high' })).toEqual({ ok: false, group: 'high' })
@@ -174,11 +177,11 @@ describe('Plan: importance and urgency', () => {
 })
 
 describe('a shared space (B1)', () => {
-  it('a delegated task in progress on the owner\'s machine is the owner\'s for everyone else, and stopped only for the owner', () => {
+  it('a delegated task in progress on the owner\'s machine is the owner\'s for everyone else, and the owner\'s to start again', () => {
     const t = task({ agent: 'atlas', autonomous: true, checkpoint: 'after', owner: 'lara' })
     expect(turnOf(t, live(), 'dominik', NOW)).toEqual({ turn: 'waiting_on_others' })
     expect(isImportant(t, live(), 'dominik', NOW)).toBe(false)
-    expect(turnOf(t, live(), 'lara', NOW)).toEqual({ turn: 'needs_you', group: 'nobody', reason: 'stopped' })
+    expect(turnOf(t, live(), 'lara', NOW)).toEqual({ turn: 'needs_you', group: 'own' })
   })
 })
 
@@ -201,14 +204,29 @@ describe('a step the person takes themselves (do, "Your move")', () => {
   })
 })
 
-describe('where Now shows what asks nobody (placeOf)', () => {
-  it('a planned task was never started, unless a step of it was; an active one has nobody on it', () => {
-    const place = (status: string, group: 'own' | 'nobody' | 'asked' | 'failed') => placeOf({ status }, { turn: 'needs_you', group })
-    expect(['own', 'nobody'].map((g) => place('planned', g as 'own'))).toEqual(['not_started', 'not_started'])
-    expect(['own', 'nobody'].map((g) => place('active', g as 'own'))).toEqual(['nobody', 'nobody'])
+describe('where the board shows a turn of the viewer\'s nobody asked for (placeOf)', () => {
+  const own = { turn: 'needs_you', group: 'own' } as const
+  it('a planned task was never started, unless a step of it was', () => {
+    expect(placeOf({ status: 'planned' }, own, { sessions: 0 })).toBe('not_started')
+    expect(placeOf({ status: 'planned' }, { turn: 'needs_you', group: 'nobody', reason: 'no_owner' }, { sessions: 0 })).toBe('not_started')
     // A planned main task with a step under way is in progress (decision runner-starts-steps-regardless-of-parent).
-    expect(placeOf({ status: 'planned', stepStarted: true }, { turn: 'needs_you', group: 'own' })).toBe('nobody')
-    expect(['asked', 'failed'].map((g) => place('planned', g as 'asked'))).toEqual([undefined, undefined])
-    expect(placeOf({ status: 'planned' }, { turn: 'agent_scheduled', group: 'runner' })).toBeUndefined()
+    expect(placeOf({ status: 'planned', stepStarted: true }, own, { sessions: 0 })).toBe('idle')
+  })
+  it('a task with you is with you while a session on it is open, idle once they are all closed', () => {
+    expect(placeOf({ status: 'active' }, own, { sessions: 1 })).toBe('with_you')
+    expect(placeOf({ status: 'planned' }, own, { sessions: 1 })).toBe('with_you')
+    expect(placeOf({ status: 'active' }, own, { sessions: 0 })).toBe('idle')
+  })
+  it('an autonomous task nothing starts is not running, planned or not, with a session open or not', () => {
+    for (const status of ['planned', 'active']) for (const sessions of [0, 1]) expect(placeOf({ status, autonomous: true }, own, { sessions })).toBe('not_running')
+  })
+  it('nobody can move it as it stands: no owner, no project, a dropped step', () => {
+    expect(placeOf({ status: 'active' }, { turn: 'needs_you', group: 'nobody', reason: 'no_owner' }, { sessions: 1 })).toBe('nobody')
+    expect(placeOf({ status: 'active', autonomous: true }, { turn: 'needs_you', group: 'nobody', reason: 'step_dropped' }, { sessions: 0 })).toBe('nobody')
+  })
+  it('an ask, a failed run or another turn has no place', () => {
+    expect(placeOf({ status: 'planned' }, { turn: 'needs_you', group: 'asked' }, { sessions: 0 })).toBeUndefined()
+    expect(placeOf({ status: 'planned' }, { turn: 'needs_you', group: 'failed', reason: 'stopped' }, { sessions: 0 })).toBeUndefined()
+    expect(placeOf({ status: 'planned' }, { turn: 'agent_scheduled', group: 'runner' }, { sessions: 0 })).toBeUndefined()
   })
 })

@@ -2,7 +2,7 @@
 // in the UI only. Pure rules here, so they are tested without a browser; the page is components/missions.
 import { useQueries, useQuery } from '@tanstack/react-query';
 
-import { brainGet } from '@/lib/api';
+import { brainGet, brainPut } from '@/lib/api';
 import { agentName, type Board, boardColumnOf, type BoardTask, cardWaiting, closedAsTask, ENDED, lastActive, TURN_META } from '@/lib/task-board';
 import type { Engram, ListResponse, Project, ProjectBrainState, ProjectsResponse } from '@/lib/types';
 
@@ -17,7 +17,13 @@ export const missionKey = (m: Pick<Mission, 'spaceId' | 'id'>): string => `${m.s
  * A mission's KPI, read from its project's metadata: string keys kpi_label, kpi_unit, kpi_start, kpi_target,
  * kpi_value. No history, so no trend. Missing or not a number: no KPI.
  */
-export interface Kpi { label: string; value: string; target: string; start: string | null; pct: number }
+export interface Kpi {
+  label: string; value: string; target: string; start: string | null; pct: number;
+  /** The value without its unit, for the overview's large number. */
+  amount: string;
+  /** The share of the way as shown: "<1%" once there is any progress, ">99%" until the target is reached. */
+  share: string;
+}
 
 /** A KPI number as the mission reads it: plain digits with one decimal point or comma; anything else is no number. */
 export const kpiNumber = (raw: unknown): number | null => {
@@ -52,7 +58,64 @@ export function kpiOf(metadata: Record<string, unknown> | null | undefined): Kpi
   const span = target - from;
   const raw = span === 0 ? (value === target ? 1 : 0) : (value - from) / span;
   const pct = Math.round(Math.min(1, Math.max(0, raw)) * 100);
-  return { label, value: withUnit(value, unit), target: withUnit(target, unit), start: start === null ? null : withUnit(start, unit), pct };
+  const share = pct === 0 && raw > 0 ? '<1%' : pct === 100 && raw < 1 ? '>99%' : `${pct}%`;
+  return { label, value: withUnit(value, unit), target: withUnit(target, unit), start: start === null ? null : withUnit(start, unit), pct, amount: withUnit(value, ''), share };
+}
+
+/** The KPI fields as typed: label, unit, start, current value, target. */
+export type KpiFields = { label: string; unit: string; start: string; value: string; target: string };
+export const NO_KPI: KpiFields = { label: '', unit: '', start: '', value: '', target: '' };
+
+/**
+ * The KPI as project metadata, or an error. Nothing typed: no KPI. A KPI needs a target; start defaults to 0 and the
+ * current value to the start. Every number must be one the Missions page can read.
+ */
+export function kpiMetadata(kpi: KpiFields): { metadata?: Record<string, string>; error?: string } {
+  const t = { label: kpi.label.trim(), unit: kpi.unit.trim(), start: kpi.start.trim(), value: kpi.value.trim(), target: kpi.target.trim() };
+  if (!t.label && !t.unit && !t.start && !t.value && !t.target) return {};
+  if (!t.target) return { error: 'A KPI needs a target.' };
+  for (const [name, raw] of [['Start', t.start], ['Current value', t.value], ['Target', t.target]] as const) {
+    if (raw && kpiNumber(raw) === null) return { error: `${name} must be a plain number, like 40 or 99.5.` };
+  }
+  const start = t.start || '0';
+  const metadata: Record<string, string> = { kpi_start: start, kpi_value: t.value || start, kpi_target: t.target };
+  if (t.label) metadata.kpi_label = t.label;
+  if (t.unit) metadata.kpi_unit = t.unit;
+  return { metadata };
+}
+
+/** The KPI keys a mission's metadata holds (kpiOf reads them). */
+const KPI_KEYS = ['kpi_label', 'kpi_unit', 'kpi_start', 'kpi_value', 'kpi_target'] as const;
+
+/** The KPI fields filled with what the mission has now, as text the dialog edits. */
+export function kpiFieldsOf(metadata: Record<string, unknown> | null | undefined): KpiFields {
+  const text = (key: string) => {
+    const v = metadata?.[key];
+    return typeof v === 'string' ? v : typeof v === 'number' && Number.isFinite(v) ? String(v) : '';
+  };
+  return { label: text('kpi_label'), unit: text('kpi_unit'), start: text('kpi_start'), value: text('kpi_value'), target: text('kpi_target') };
+}
+
+/**
+ * The mission's metadata with its KPI replaced: every kpi_* key goes, the new ones come in, the other keys stay.
+ * The brain replaces the whole map on an update, so the other keys must be sent along.
+ */
+export function withKpi(metadata: Record<string, unknown> | null | undefined, kpi: Record<string, string> | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(metadata ?? {})) {
+    if ((KPI_KEYS as readonly string[]).includes(k)) continue;
+    if (typeof v === 'string') out[k] = v;
+    else if (v !== null && v !== undefined) out[k] = String(v);
+  }
+  return { ...out, ...(kpi ?? {}) };
+}
+
+/** Changes a mission in its own space's brain: name, goal, description, metadata or status (PUT /object/project/:id). */
+export function updateMission(
+  m: Pick<Mission, 'id' | 'spaceId'>,
+  patch: { goal?: string | null; description?: string | null; metadata?: Record<string, string> | null; status?: 'active' | 'archived' },
+): Promise<unknown> {
+  return brainPut(`/object/project/${encodeURIComponent(m.id)}`, patch, m.spaceId);
 }
 
 // ---- the tree ----

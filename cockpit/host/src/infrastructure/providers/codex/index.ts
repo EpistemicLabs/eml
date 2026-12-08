@@ -20,7 +20,7 @@ import { platform } from '../../platform/index.js'
 import { readRolloutSummary } from './session-summary.js'
 import { asAgentRuntime } from '../managed-runtime.js'
 import { codexRuntime } from './runtime.js'
-import { codexChoicesOf, codexModeOf, codexSettings, readCodexSettings } from './settings.js'
+import { codexApiLaunch, codexChoicesOf, codexModeOf, codexSettings, readCodexSettings } from './settings.js'
 import { hasTable, removeTables, setTopLevelKey, tomlString, upsertTables, type TomlTable } from './toml.js'
 import { codexPluginArgs, codexPluginTables } from './plugin-servers.js'
 import { hooksSourcePath, trustOwnHooks, type CodexHooks } from './hook-trust.js'
@@ -409,6 +409,8 @@ class CodexProvider implements AgentProvider {
         ? ['--dangerously-bypass-approvals-and-sandbox']
         : ['--ask-for-approval', 'on-request', ...sandbox, ...reviewer(permissionMode === 'auto' ? 'auto_review' : 'user')]
     const sandboxed = req.unattended || permissionMode !== 'off'
+    // An agent on an API (Azure OpenAI, OpenAI API): its provider, model and key instead of its ChatGPT sign-in.
+    const api = codexApiLaunch(req.space.runtime?.credential?.('codex'))
     const options = [
       // Without it Codex leaves an app-server daemon behind that outlives the session.
       '--no-daemon',
@@ -421,6 +423,7 @@ class CodexProvider implements AgentProvider {
       ...(sandboxed && settings.sandboxNetwork ? ['--config', 'sandbox_workspace_write.network_access=true'] : []),
       // The plugin servers switched on for the session's space.
       ...codexPluginArgs(pluginServerNames[req.space.id] ?? []),
+      ...(api?.args ?? []),
     ]
     const args = req.resume && req.providerSessionId
       ? ['resume', req.providerSessionId, ...options]
@@ -441,6 +444,7 @@ class CodexProvider implements AgentProvider {
         // Its agent's temp folder (the workspace sandbox lets it write there). Its stdio MCP servers get none of
         // this environment: Codex hands them HOME, LANG, PATH and their entry's own (plugin-servers.ts).
         ...agentTempEnv(req.space),
+        ...(api?.env ?? {}),
       },
     }
   }

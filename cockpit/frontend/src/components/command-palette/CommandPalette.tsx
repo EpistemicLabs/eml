@@ -50,9 +50,9 @@ import { useAllSessions } from '@/components/sidebar/useAllSessions';
 import { typeLabel } from '@/components/media/file-refs';
 import { openMedia, useRecentFiles, type RecentFile } from '@/components/media/files';
 import { taskState } from '@/components/tasks-card/taskTree';
+import { StateIcon } from '@/components/task-tree/StateIcon';
 import { locateTask, locationWords, projectNameOf, searchTasks, type TaskLocation } from '@/lib/open-task';
 import { type BoardTask, readable, taskName, useTaskBoard } from '@/lib/task-board';
-import { Dot } from '@/shared/view/ui';
 import { openTask, TASK_SEARCH_EVENT } from './openTask';
 import { paneSpaceKey, useSpaces } from '@/stores/useSpaceStore';
 import { setTopView } from '@/stores/useTopViewStore';
@@ -152,13 +152,13 @@ function PaletteRow({
   );
 }
 
-/** An open task: its state dot, its title, where it is now, and what Enter does with it. */
+/** An open task: its state icon, its title, where it is now, and what Enter does with it. */
 function TaskRow({ task, where, projectName, onSelect }: { task: BoardTask; where: TaskLocation; projectName: string; onSelect: () => void }) {
   const state = taskState(task);
   const words = locationWords(where);
   return (
     <CommandItem value={`task ${task.spaceId} ${task.id}`} onSelect={onSelect} className="items-start py-1.5">
-      <span className="flex h-(--target-min) shrink-0 items-center"><Dot hue={state.hue} hollow={state.hollow} /></span>
+      <span className="flex h-(--target-min) shrink-0 items-center"><StateIcon kind={state.icon} /></span>
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="truncate font-medium">{taskName(task)}</span>
         <span className="truncate text-caption text-muted-foreground">{[projectName, state.label, words.text].filter(Boolean).join(' · ')}</span>
@@ -178,7 +178,7 @@ const closedDay = (iso: string | null | undefined) => (iso ? formatInZone(iso, {
 function ClosedTaskRow({ task, projectName, onSelect }: { task: BoardTask; projectName: string; onSelect: () => void }) {
   return (
     <CommandItem value={`task ${task.spaceId} ${task.id}`} onSelect={onSelect} className="items-start py-1.5">
-      <span className="flex h-(--target-min) shrink-0 items-center"><Dot hue="done" hollow /></span>
+      <span className="flex h-(--target-min) shrink-0 items-center"><StateIcon kind={task.status === 'resolved' ? 'done' : 'dropped'} /></span>
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="truncate font-medium text-muted-foreground">{taskName(task)}</span>
         <span className="truncate text-caption text-muted-foreground">{[projectName, `${ENDED[task.status] ?? 'Closed'} ${closedDay(task.closedAt)}`.trim(), task.outcome].filter(Boolean).join(' · ')}</span>

@@ -1,7 +1,7 @@
 // The task board (Inbox · Now · Plan): the host's read model (cockpit/host/src/application/task-board.ts),
 // the commands it takes, and the pure helpers the views share. Whose turn a task is comes from the
 // host; the page never works it out again, so every count agrees.
-import { approvalLabel } from '@/lib/approval';
+import { autonomyLabel } from '@/lib/autonomy';
 import { useEffect } from 'react';
 import { keepPreviousData, type QueryClient, type QueryKey, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { runLabel, type RunOutcome, type RunTone } from '@/lib/job-run-label';
@@ -12,11 +12,14 @@ import type { Hue } from '@/shared/view/ui/hue';
 import type { RunningCommand } from '@/stores/useTurnStateStore';
 
 export type Turn = 'needs_you' | 'review' | 'agent_working' | 'agent_scheduled' | 'waiting_on_others' | 'parked' | 'done';
-/** Host domain/task-turn.ts TurnGroup. Under Waiting on others: steps, depends, mission; under Agent scheduled: routine, at_time, runner, blocked. */
+/** Host domain/task-turn.ts TurnGroup. Under Waiting on others: steps, depends, mission; under Agent scheduled: routine, at_time, runner, blocked, mission (a task with you whose chat is closed, until its wake-up). */
 export type TurnGroup = 'asked' | 'failed' | 'own' | 'nobody' | 'steps' | 'depends' | 'mission' | 'routine' | 'at_time' | 'runner' | 'blocked' | 'stale';
-/** A task in Needs you that asks nothing: nobody started it, or nobody is on it any more. */
-export type Place = 'not_started' | 'nobody';
-export type NobodyReason = 'stopped' | 'idle' | 'no_owner' | 'no_project' | 'step_dropped';
+/**
+ * The viewer's turn that nobody asked for (host domain/task-turn.ts placeOf): not started, with you (its chat is open),
+ * idle (its chats are closed), autonomous but not running, or nobody can move it as it stands.
+ */
+export type Place = 'not_started' | 'with_you' | 'idle' | 'not_running' | 'nobody';
+export type NobodyReason = 'stopped' | 'no_owner' | 'no_project' | 'step_dropped';
 export type CoverageGroup = 'ask' | 'review' | 'due' | 'high' | 'idle' | 'nofollow' | 'stopped' | 'owner' | 'mine';
 export type Coverage =
   | { ok: true; how: 'working' | 'at_time' | 'checks_back' | 'runner' | 'parked' | 'steps'; at?: string }
@@ -113,7 +116,7 @@ export interface BoardTask {
   outsideWaits?: Array<{ id: string; who: string; why?: string; since?: string }>;
   updatedAt: string | null;
   turn: Turn | null;
-  /** Where Now shows it instead of Needs you (host domain/task-turn.ts placeOf); missing from an older host. */
+  /** Its place when it is the viewer's turn without an ask (host domain/task-turn.ts placeOf); missing from an older host. */
   place?: Place;
   /** Planned, with one of its open steps started: in progress all the same. Missing from an older host. */
   stepStarted?: true;
@@ -128,6 +131,8 @@ export interface BoardTask {
   working: boolean;
   /** Its next run, worked out by the host. A time in the past is a run that is due and has not started yet (isDue). */
   nextRunAt: string | null;
+  /** The next of its repeating times alone, when it also has a wake-up (nextRunAt is the earlier). Missing otherwise, or from an older host. */
+  nextTimeAt?: string;
   /** It waits for a free place in the cockpit's waiting line. Missing when it does not, or from an older host. */
   line?: LinePlace;
   /**
@@ -311,7 +316,7 @@ export interface Board {
   inbox: InboxItem[];
   snoozed: InboxItem[];
   events: BoardEvent[];
-  counts: { needsYou: number; inbox: number };
+  counts: { inbox: number };
 }
 
 // ---- data ----
@@ -537,7 +542,7 @@ export const withYou = (task: Pick<BoardTask, 'id' | 'spaceId'>, opId = newOpId(
 /** What the page says once a switch went through. */
 export const withYouDone = (agent: string | undefined): string => `With you: ${agentName(agent)} finishes the turn it is in, then the session is yours.`;
 export const autonomousDone = (agent: string | undefined, checkpoint: string): string =>
-  `Autonomous: ${agentName(agent)} works on it on its own (Approval: ${approvalLabel(checkpoint).toLowerCase()}). You stay the owner.`;
+  `Autonomous: ${agentName(agent)} works on it on its own (autonomy ${autonomyLabel(checkpoint).toLowerCase()}). You stay the owner.`;
 export const autonomousLaterDone = (agent: string | undefined, at: string): string => `Autonomous from ${at}: ${agentName(agent)} starts then.`;
 /** Close as done (the ⋯ menu): closes the task as done, after the undo window. On a scheduled task it approves that run only and the task stays open. */
 export const reviewDone = (task: Pick<BoardTask, 'id' | 'spaceId'>, keep?: Keep, opId = newOpId()) =>
@@ -615,7 +620,7 @@ export const removeWake = (task: Pick<BoardTask, 'id' | 'spaceId'>, opId = newOp
   post(`/api/v1/tasks/${encodeURIComponent(task.id)}/remove-wake`, { opId, spaceId: task.spaceId });
 export const rescheduleWake = (task: Pick<BoardTask, 'id' | 'spaceId'>, at: string, opId = newOpId()) =>
   post(`/api/v1/tasks/${encodeURIComponent(task.id)}/reschedule-wake`, { opId, spaceId: task.spaceId, at });
-/** A next look on a task that has none: its agent, else the space's, looks then. At once. */
+/** A check-back on a task that has none: its agent, else the space's, checks back then. At once. */
 export const setWake = (task: Pick<BoardTask, 'id' | 'spaceId'>, at: string, opId = newOpId()) =>
   post(`/api/v1/tasks/${encodeURIComponent(task.id)}/set-wake`, { opId, spaceId: task.spaceId, at });
 /** The owner did the step a do wait asks for: the wait goes and the task's agent is woken; its check-back stays. */
@@ -773,7 +778,7 @@ export function scheduleDone(task: Pick<BoardTask, 'schedule'>, action: Schedule
   if (action.kind === 'run_now') return 'Run started: how it goes shows under its last runs.';
   if (action.kind === 'remove_time') return isLastTime(task.schedule, action.cron) ? 'Time removed and schedule ended. The task stays open.' : 'Time removed.';
   if (action.kind === 'remove_wake') return 'Wake-up removed.';
-  if (action.kind === 'set_wake') return `Next look set: ${when(action.at, Date.now())}.`;
+  if (action.kind === 'set_wake') return `Check-back set: ${when(action.at, Date.now())}.`;
   if (action.kind === 'reschedule_wake') return `Wake-up moved to ${when(action.at, Date.now())}.`;
   const c = action.change;
   if (c.kind === 'approve') return 'Approved: its messages wake the task from now.';
@@ -821,31 +826,63 @@ export const NEEDS_OK = 'waiting for your OK';
 // ---- names and colours ----
 
 export const TURN_META: Record<Turn, { name: string; rule: string; hue: Hue }> = {
-  needs_you: { name: 'Needs you', rule: 'You have the next move: answer an agent, do your own task, or decide what happens.', hue: 'you' },
+  needs_you: { name: 'Your move', rule: 'You have the next move: answer an agent, do your own task, or decide what happens.', hue: 'you' },
   review: { name: 'Review', rule: 'An agent finished. Stays until you looked at it.', hue: 'review' },
   agent_working: { name: 'Agent working', rule: 'An agent session works on it right now.', hue: 'agent' },
-  agent_scheduled: { name: 'Agent scheduled', rule: 'Autonomous and waiting on nothing: its agent picks it up at a set time or when the runner has a free slot.', hue: 'scheduled' },
+  agent_scheduled: { name: 'Agent scheduled', rule: 'Waiting on nothing: its agent picks it up at a set time or when the runner has a free slot, or a task with you whose chat is closed comes back at its wake-up.', hue: 'scheduled' },
   waiting_on_others: { name: 'Waiting', rule: 'Someone or something else has the next move: a person, its own steps, a step it depends on, or what an agent checks back on. It says on what, and when an agent checks back.', hue: 'waiting' },
   parked: { name: 'Parked', rule: 'Its wait is snoozed: it comes back by itself at the date, on every device. Nothing runs meanwhile.', hue: 'waiting' },
   done: { name: 'Done · 24 h', rule: 'Reviewed by you, or closed in the last 24 hours.', hue: 'done' },
 };
 
-/** Now's columns: whose turn it is, and the two places of what asks nobody. */
+/** Where a task stands: whose turn it is, and the places of the viewer's turn that nobody asked for. */
 export type ColumnKey = Turn | Place;
 const PLACE_META: Record<Place, { name: string; rule: string; hue: Hue }> = {
-  nobody: { name: 'Nobody on it', rule: 'In progress, but no agent works on it and no check is set. Write in its chat or switch it to autonomous.', hue: 'stopped' },
+  with_you: { name: 'With you', rule: 'Its agent waits for you in the chat.', hue: 'you' },
+  idle: { name: 'Idle', rule: 'Nobody is on it. Open its chat, or switch it to autonomous.', hue: 'waiting' },
+  not_running: { name: 'Autonomous, not running', rule: 'Its agent works alone but nothing starts it. Start it, or set a time.', hue: 'waiting' },
   not_started: { name: 'Not started', rule: 'Planned. Nobody started it yet.', hue: 'waiting' },
+  nobody: { name: 'Nobody on it', rule: 'Nobody can move it as it stands: it has no owner, its agent has no project to start in, or it waits for a step that will never finish.', hue: 'stopped' },
 };
 export const COLUMN_META: Record<ColumnKey, { name: string; rule: string; hue: Hue }> = { ...TURN_META, ...PLACE_META };
 /** The column a task is in; null: none (it has no turn). */
 export const columnOf = (task: Pick<BoardTask, 'turn' | 'place'>): ColumnKey | null => task.place ?? task.turn;
-/** Whose turn it is, in words, as the panel, the trees and Plan say it. */
-export const stateName = (task: Pick<BoardTask, 'turn' | 'place' | 'status'>): string => { const key = columnOf(task); return key ? COLUMN_META[key].name : task.status; };
+/** What a "Your move" is about, after the term (decision cockpit-term-your-move); null: the term alone. */
+function moveKind(task: Pick<BoardTask, 'turn' | 'place' | 'group' | 'waitingOn'>): string | null {
+  if (task.turn === 'review') return 'review';
+  if (task.place === 'with_you') return 'with you';
+  if (task.place === 'idle') return 'idle';
+  if (task.group === 'failed') return 'failed';
+  const kind = task.group === 'asked' ? task.waitingOn?.kind : undefined;
+  return kind === 'go' ? 'go' : kind === 'question' || kind === 'review' ? kind : null;
+}
+
+/**
+ * Whose turn it is, in words, as the panel, the trees and Plan say it. The viewer's turn is "Your move", with what it is
+ * about after it ("Your move · review"); a place of its own keeps its name (Not started, Autonomous, not running).
+ */
+export const stateName = (task: Pick<BoardTask, 'turn' | 'place' | 'status'> & Partial<Pick<BoardTask, 'group' | 'waitingOn'>>): string => {
+  const key = columnOf(task);
+  if (!key) return task.status;
+  if (key === 'needs_you' || key === 'review' || key === 'with_you' || key === 'idle') {
+    const kind = moveKind(task);
+    return kind ? `Your move · ${kind}` : 'Your move';
+  }
+  return COLUMN_META[key].name;
+};
+
+/**
+ * The viewer has the next move and something calls for it: an ask, a failed run, a review, or its agent waits for them
+ * in the chat (with you). Not a task that is only theirs to pick up (not started, idle, not running): the trees and the
+ * open-task list highlight these first.
+ */
+export const isYourMove = (t: { turn?: Turn | null; place?: Place }): boolean => (t.turn === 'needs_you' && (!t.place || t.place === 'with_you')) || t.turn === 'review';
 
 /** The hue of a task: its turn's, except a stopped or stuck one is red. */
 export function hueOf(task: Pick<BoardTask, 'turn' | 'group' | 'status'> & { place?: Place }): Hue {
-  // Nobody started it, or it is the viewer's own: nothing went wrong.
-  if (task.place === 'not_started' || (task.place === 'nobody' && task.group === 'own')) return 'waiting';
+  // Nobody started it, its chat is closed, nothing starts it: nothing went wrong. Its chat waits for the viewer: theirs.
+  if (task.place === 'with_you') return 'you';
+  if (task.place === 'not_started' || task.place === 'idle' || task.place === 'not_running') return 'waiting';
   if (task.group === 'nobody' || task.group === 'stale') return 'stopped';
   if (task.turn) return TURN_META[task.turn].hue;
   return task.status === 'active' ? 'mark' : 'waiting';
@@ -922,7 +959,7 @@ export const dayTime = (iso: string, zone: string = userTimeZone(), now: number 
 };
 
 /**
- * A snooze choice in a menu (Later, Next look, Autonomous): the day word, then the date and time, "Tomorrow · 6 Dec 09:00",
+ * A snooze choice in a menu (Park, Check back, Autonomous): the day word, then the date and time, "Tomorrow · 6 Dec 09:00",
  * "Monday · 8 Dec 09:00" (Lasse 2026-12-05, refining decision ui-time-formats rule 5). Only these menu choices carry a word.
  */
 export const snoozeLabel = (which: 'tomorrow' | 'monday', iso: string, zone: string = userTimeZone(), now: number = Date.now()): string =>
@@ -980,7 +1017,6 @@ export function nextRunText(iso: string | null | undefined, now: number, word = 
 
 const NOBODY: Record<NobodyReason, string> = {
   stopped: 'Agent stopped without a next step: continue or close.',
-  idle: 'Its session is open but idle: nothing asked, nothing scheduled. Write to it or close the task.',
   no_owner: 'Nobody owns it: claim it or drop it.',
   no_project: 'Autonomous outside a project, so the runner has nowhere to start it: move it into a project.',
   step_dropped: 'Waits for a step that will never finish: change the plan.',
@@ -1064,7 +1100,7 @@ export const hasOpenSteps = (task: Pick<BoardTask, 'steps'> | undefined): boolea
  */
 export function waitsInLine(task: BoardTask): 'first' | 'also' | null {
   if (!task.line || task.pending || task.turn === 'agent_working' || task.turn === 'review' || task.turn === 'done' || task.turn === 'parked') return null;
-  if (task.reason === 'stopped' || task.reason === 'idle') return 'first';
+  if (task.reason === 'stopped' || task.place === 'not_running') return 'first';
   if (task.group === 'asked' || task.reason) return null;
   if (task.turn === 'agent_scheduled' && task.waitingOn?.kind !== 'outside') {
     const starts = task.group === 'runner' || task.group === 'routine' || task.group === 'mission' || task.group === 'at_time';
@@ -1109,6 +1145,7 @@ function cardText(task: BoardTask, now: number): string {
   if (task.turn === 'review') return task.waitingOn?.why?.replace(/^Review:\s*/, '') || 'The result is ready for your review.';
   if (task.reason === 'step_dropped' || task.reason === 'no_project') return runnerLine(task) ?? NOBODY[task.reason];
   if (task.reason) return NOBODY[task.reason];
+  if (task.place && task.place !== 'not_started' && task.place !== 'nobody') return PLACE_META[task.place].rule;
   if (task.group === 'asked' && task.waitingOn?.kind === 'do') return task.waitingOn.why ? `Your move: ${task.waitingOn.why.replace(/\.$/, '')}.` : 'Your move.';
   if (task.group === 'asked') return task.waitingOn?.why || `${agent} asked you something.`;
   if (task.group === 'blocked') return runnerLine(task) ?? `${agent} waits before it starts.`;
@@ -1381,10 +1418,10 @@ export function peopleOf(board: Pick<Board, 'tasks' | 'spaces' | 'viewer'>): Arr
 /** The board's columns (decision 6430c890). */
 export type BoardColumn = 'waiting' | 'running' | 'scheduled' | 'open' | 'parked' | 'done';
 export const BOARD_COLUMNS: ReadonlyArray<{ key: BoardColumn; name: string; tip: string }> = [
-  { key: 'waiting', name: 'Waiting', tip: 'Someone or something has the next move: you (an answer, a review, your OK, your own step), someone else, its own steps, a step it depends on, or what an agent checks back on. The card says on what, and when an agent checks back.' },
+  { key: 'waiting', name: 'Waiting', tip: 'Someone or something has the next move: you (an answer, a review, your OK, your own step, its agent waiting for you in the chat), someone else, its own steps, a step it depends on, or what an agent checks back on. The card says on what, and when an agent checks back.' },
   { key: 'running', name: 'Running', tip: 'An agent session works on it right now, or a command it started still runs.' },
-  { key: 'scheduled', name: 'Scheduled', tip: 'Waits on nothing: it starts at a time someone set, or an agent picks it up when the runner has a free slot.' },
-  { key: 'open', name: 'Open', tip: 'Not started yet, or nobody is on it. A red ! says what is missing.' },
+  { key: 'scheduled', name: 'Scheduled', tip: 'Waits on nothing: it starts at a time someone set, an agent picks it up when the runner has a free slot, or a task with you whose chat is closed comes back at its wake-up.' },
+  { key: 'open', name: 'Open', tip: 'Not started yet, idle (its chats are closed), or autonomous with nothing to start it. A red ! says what is missing.' },
   { key: 'parked', name: 'Parked', tip: 'Its wait is snoozed: it comes back by itself at the date, on every device. Nothing runs meanwhile.' },
   { key: 'done', name: 'Done', tip: 'Closed as done in the last 7 days.' },
 ];
@@ -1427,8 +1464,9 @@ export function boardColumnOf(task: BoardTask, now: number): BoardColumn | null 
   if (task.turn === 'done' || task.status === 'resolved') return 'done';
   if (repeats(task)) return null;
   const turn = task.turn;
-  // Needs you that asks nothing (the viewer's own, nobody on it) is Open; an older host leaves out its place.
-  const asks = turn === 'needs_you' && !task.place && task.group !== 'own' && task.group !== 'nobody';
+  // The viewer's turn that asks nothing (not started, idle, not running, nobody on it) is Open; its chat waiting for the
+  // viewer (with you) is Waiting. An older host leaves out its place.
+  const asks = turn === 'needs_you' && (task.place === 'with_you' || (!task.place && task.group !== 'own' && task.group !== 'nobody'));
   // Waiting means waiting: on a person, its own steps, a step it depends on, or a check-back (decision
   // task-waiting-column-means-waiting), also another member's task with no wait of its own.
   if (turn === 'review' || asks || turn === 'waiting_on_others') return 'waiting';
@@ -1532,6 +1570,8 @@ export function cardWaiting(task: BoardTask, viewer: string, now: number = Date.
     if (task.group === 'depends') return { text: task.runner?.kind === 'depends' ? `Step ${quoted(task.runner.title)}` : 'A step it depends on', you: false };
     if (task.group === 'mission') return { text: checkWhy(task.schedule) ?? `${agentName(task.schedule?.by ?? task.agent)}'s check`, you: false };
     if (task.turn === 'waiting_on_others' && task.owner && task.owner !== viewer) return { text: `${agentName(task.owner)}'s move`, you: false };
+    // Its chat is open and its agent waits for the viewer there (place with_you).
+    if (task.place === 'with_you') return { text: 'With you', you: true };
     return null;
   }
   if (keptOutside(w, [viewer, task.owner])) return { text: w.why ? sentence(w.why) : 'Someone outside', you: false };
@@ -1541,22 +1581,22 @@ export function cardWaiting(task: BoardTask, viewer: string, now: number = Date.
 }
 
 /**
- * The red "!" on a card (decisions 7e319142, b4bcdaad): nobody owns it ("No owner"), its agent stopped, or nobody is
- * on it ("Nobody on it": in progress, no agent, no check).
- * Never on the viewer's own task nobody started. stuckHelp says what each means.
+ * The red "!" on a card (decisions 7e319142, b4bcdaad): nobody owns it ("No owner"), its agent stopped, or nobody can
+ * move it as it stands ("Nobody on it": no project for its agent, a step it waits for was dropped).
+ * Never on the viewer's own task that is not started, idle or not running. stuckHelp says what each means.
  */
 const STUCK = {
   no_owner: { note: 'No owner', help: 'No person owns this task (its assignee_ids are empty): open it and set an owner, or drop it.' },
   failed: { note: 'Agent stopped', help: NOBODY.stopped },
   nobody: { note: 'Nobody on it', help: PLACE_META.nobody.rule },
 } as const;
-type Stuck = (typeof STUCK)[keyof typeof STUCK];
+type Stuck = { note: string; help: string };
 
 function stuckOf(task: BoardTask): Stuck | null {
   if (CLOSED_STATUSES.has(task.status) || task.turn === 'done') return null;
   if (!task.owner) return STUCK.no_owner;
   if (task.group === 'failed') return STUCK.failed;
-  if (task.group === 'nobody') return STUCK.nobody;
+  if (task.group === 'nobody') return task.reason && task.reason !== 'stopped' ? { note: STUCK.nobody.note, help: NOBODY[task.reason] } : STUCK.nobody;
   return null;
 }
 
@@ -1718,16 +1758,18 @@ export function hasName(task: Pick<BoardTask, 'title' | 'displayTitle'>): boolea
 }
 
 /** The one filled button of a task's panel, by what the task needs of the viewer. */
-export type MainAction = 'done' | 'accept_review' | 'again' | 'start' | 'bring_back';
+export type MainAction = 'done' | 'accept_review' | 'again' | 'start' | 'bring_back' | 'allow';
 /** The main buttons with a fixed name. A review's is named by what it does (reviewButton): Approve or Close task. */
 type FixedMain = Exclude<MainAction, 'accept_review'>;
-const MAIN_LABEL: Record<FixedMain, string> = { done: 'I did it', again: 'Try again', start: 'Start', bring_back: 'Bring back' };
+const MAIN_LABEL: Record<FixedMain, string> = { done: 'Done', again: 'Try again', start: 'Start', bring_back: 'Resume', allow: 'Allow' };
 
 /** What the panel offers right under Now: at most one filled button, the quiet ones beside it, and what they do in a line. */
 export interface PanelBar {
   main: MainAction | null;
   label: string;
   decide: boolean;
+  /** The decide button's name: Let <the task's agent> decide. */
+  decideLabel: string;
   gotIt: boolean;
   /** Later, and whether it may be without a date. */
   later: boolean;
@@ -1748,7 +1790,7 @@ export function ownItem(task: Pick<BoardTask, 'id' | 'spaceId' | 'turn'>, board:
   return (opened.ask && all.find((o) => askKey(o.item) === opened.ask))
     || (opened.sessionId && all.find((o) => !o.parked && o.item.sessionId === opened.sessionId))
     // A parked ask stands for the task only when the task is parked: else its live state is the one to act on. A
-    // put-off stalled step has no wait to park, so its put-off item stands for it: opened anywhere, it offers Bring back.
+    // put-off stalled step has no wait to park, so its put-off item stands for it: opened anywhere, it offers Resume.
     || all.find((o) => !o.parked || task.turn === 'parked' || o.item.kind === 'stalled') || null;
 }
 
@@ -1778,10 +1820,13 @@ function reviewButton(task: BoardTask, viewer: string, now: number, bound: numbe
  * The panel's buttons for an open task. `bound`: how many decisions and notes are tied to it; `others`: the viewer's other
  * live asks on it; `elsewhere`: its session runs on another member's cockpit, so nothing here can speak to it.
  */
-export function panelBar(task: BoardTask, own: { item: InboxItem; parked: boolean } | null, viewer: string, now: number, facts: { bound?: number; others?: number; elsewhere?: boolean } = {}): PanelBar {
+export function panelBar(task: BoardTask, own: { item: InboxItem; parked: boolean } | null, viewer: string, now: number, facts: { bound?: number; others?: number; elsewhere?: boolean; spaceAgent?: string } = {}): PanelBar {
   const agent = agentName(task.agent);
+  // The agent told to decide: the task's, else the one this home binds in its space (as tellAgent does).
+  const decider = task.agent ?? facts.spaceAgent;
+  const decideLabel = `Let ${decider ? agentName(decider) : 'the agent'} decide`;
   const bar = (main: FixedMain | null, effect: string, rest: Partial<PanelBar> = {}): PanelBar =>
-    ({ main, label: main ? MAIN_LABEL[main] : '', decide: false, gotIt: false, later: false, noDate: false, effect, ...rest });
+    ({ main, label: main ? MAIN_LABEL[main] : '', decide: false, decideLabel, gotIt: false, later: false, noDate: false, effect, ...rest });
   if (own?.parked) return bar('bring_back', 'Puts it back into your Inbox.');
   if (own) {
     const { item } = own;
@@ -1804,7 +1849,12 @@ export function panelBar(task: BoardTask, own: { item: InboxItem; parked: boolea
   // No ask of the viewer's: Later parks the whole task, its owner's call; not while its agent works on it.
   const park = task.owner === viewer && task.turn !== 'agent_working' ? { later: true, noDate: true } : {};
   if (notStarted(task)) return bar('start', 'Asks for the goal, then who works on it.', park);
-  if (task.place === 'nobody') return bar(null, 'Nobody is on it. Write in its chat or switch it to autonomous to go on.', park);
+  if (task.place === 'not_running') return bar('start', `${agent} works alone but nothing starts it. Start it, or set a time.`, park);
+  if (task.place === 'with_you') return bar(null, `${agent} waits for you in the chat.`, park);
+  if (task.place === 'idle') return bar(null, PLACE_META.idle.rule, park);
+  if (task.place === 'nobody') return bar(null, PLACE_META.nobody.rule, park);
+  // New channel addresses wait for the OK: given where the box says so, not under Schedule (same order as neededOf).
+  if (task.needsOk) return bar('allow', 'Its messages wake the task from now on, and its repeating times and Run now go on.', park);
   // Park alone is no next step: the activity box keeps its own Next line.
   return bar(null, park.later ? '' : 'Nothing to do.', park);
 }

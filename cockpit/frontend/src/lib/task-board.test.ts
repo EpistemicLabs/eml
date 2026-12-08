@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { activeGrants, changeRecord, cronWords, fetchTaskRecord, isDue, isLastTime, nextRunText, pauseSchedule, recordShows, removeTime, resumeSchedule, runLine, runNow, scheduleDone, scheduleZone, timeText, type TaskRecord, type TaskRun, modeWords, setMode, withYou, taskMode, cardLine, closeTask, earlierRunLine, endSchedule, isScheduled, panelBar, reviewOutcome, messageHint, ownAgent, ownItem, repeatsText, sessionState, waitingLine, continueMode, REOPEN_DAYS, dueLabel, fetchClosedTasks, hueOf, inFilter, readable, resolveFilter, snoozeLabel, snoozeTimes, startTaskSession, taskSessionsKey, when, whenDay, type BoardTask, askDueLabel, checkBackText, checkBackWho, checkWhy, markDone, removeWake, repeats, rescheduleWake, agoShort, boardColumnOf, boardColumns, boardTime, parkedUntil, putOffUntil, cardStatus, cardWaiting, doneOf, doneTasks, isBacklog, inPeople, isMine, lastActive, peopleOf, routineRows, stuckHelp, stuckNote, workerOf, type TaskFilter } from './task-board';
+import { activeGrants, changeRecord, cronWords, fetchTaskRecord, isDue, isLastTime, nextRunText, pauseSchedule, recordShows, removeTime, resumeSchedule, runLine, runNow, scheduleDone, scheduleZone, timeText, type TaskRecord, type TaskRun, modeWords, setMode, withYou, taskMode, cardLine, closeTask, earlierRunLine, endSchedule, isScheduled, panelBar, reviewOutcome, messageHint, ownAgent, ownItem, repeatsText, sessionState, waitingLine, continueMode, REOPEN_DAYS, dueLabel, fetchClosedTasks, hueOf, inFilter, readable, resolveFilter, snoozeLabel, snoozeTimes, startTaskSession, taskSessionsKey, when, whenDay, type BoardTask, askDueLabel, checkBackText, checkBackWho, checkWhy, markDone, removeWake, repeats, rescheduleWake, agoShort, boardColumnOf, boardColumns, boardTime, parkedUntil, putOffUntil, cardStatus, cardWaiting, doneOf, doneTasks, isBacklog, inPeople, isMine, lastActive, peopleOf, routineRows, stateName, stuckHelp, stuckNote, workerOf, type TaskFilter } from './task-board';
 import { DAY_MS } from './time';
 import { setTimeZoneForTest } from './time-zone';
 
@@ -122,7 +122,7 @@ describe('what a card says', () => {
     for (const over of [
       { turn: 'agent_scheduled', group: 'runner' }, { turn: 'agent_scheduled', group: 'at_time' }, { turn: 'agent_scheduled', group: 'routine' }, { turn: 'agent_scheduled', group: 'mission' },
       { turn: 'agent_scheduled', group: 'blocked', runner: { kind: 'busy' } }, { turn: 'agent_scheduled', group: 'blocked', runner: { kind: 'held' } },
-      { turn: 'needs_you', group: 'nobody', reason: 'stopped' }, { turn: 'needs_you', group: 'nobody', reason: 'idle' },
+      { turn: 'needs_you', group: 'nobody', reason: 'stopped' }, { turn: 'needs_you', group: 'own', place: 'not_running' },
     ]) {
       expect(says(over)).toEqual([place]);
     }
@@ -315,7 +315,10 @@ describe('the Tasks page', () => {
 
   it('explains each red ! note: No owner and Nobody on it say different things', () => {
     expect(stuckHelp(task({ owner: undefined, place: 'nobody', group: 'nobody', reason: 'no_owner' }))).toContain('No person owns this task');
-    expect(stuckHelp(task({ place: 'nobody', group: 'nobody', reason: 'stopped' }))).toBe('In progress, but no agent works on it and no check is set. Write in its chat or switch it to autonomous.');
+    expect(stuckHelp(task({ place: 'nobody', group: 'nobody', reason: 'step_dropped' }))).toBe('Waits for a step that will never finish: change the plan.');
+    expect(stuckHelp(task({ place: 'with_you', group: 'own' }))).toBeNull();
+    expect(stuckHelp(task({ place: 'idle', group: 'own' }))).toBeNull();
+    expect(stuckHelp(task({ place: 'not_running', group: 'own', mode: 'autonomous' }))).toBeNull();
     expect(stuckHelp(task({ group: 'failed', reason: 'stopped' }))).toBeTruthy();
     expect(stuckHelp(task({ place: 'not_started', group: 'own' }))).toBeNull();
   });
@@ -532,12 +535,14 @@ describe('the task panel logic (v0.23)', () => {
 
 });
 
-describe('an autonomous task whose session is open but idle', () => {
-  it('says the session waits', () => {
+describe('an autonomous task nothing starts', () => {
+  it('says so and how to go on, without the red of a stop, also with its session open', () => {
     const at = new Date(NOW - 45 * 60_000).toISOString();
-    const idle = task({ turn: 'needs_you', group: 'nobody', reason: 'idle', agent: 'atlas', mode: 'autonomous', runs: [{ id: 's1', member: 'lara', agent: 'atlas', state: 'idle' as const, lastActivityAt: at, here: true }] });
-    expect(cardLine(idle, NOW)).toBe('Its session is open but idle: nothing asked, nothing scheduled. Write to it or close the task.');
-    expect(hueOf(idle)).toBe('stopped');
+    const idle = task({ turn: 'needs_you', group: 'own', place: 'not_running', agent: 'atlas', mode: 'autonomous', runs: [{ id: 's1', member: 'lara', agent: 'atlas', state: 'idle' as const, lastActivityAt: at, here: true }] });
+    expect(cardLine(idle, NOW)).toBe('Its agent works alone but nothing starts it. Start it, or set a time.');
+    expect(hueOf(idle)).toBe('waiting');
+    expect(stateName(idle)).toBe('Autonomous, not running');
+    expect(stuckNote(idle)).toBeNull();
   });
 });
 
@@ -718,7 +723,7 @@ describe('a task holds its schedule', () => {
 
   it('says a run in one line: when, what fired it besides its schedule, how it went and why not', () => {
     const run = (patch: Partial<TaskRun>): TaskRun => ({ id: 'r', number: 1, trigger: 'schedule', dueAt: local(19, 8), status: 'finished', sessionId: 's', startedAt: local(19, 8, 1), finishedAt: local(19, 8, 9), outcome: 'review', note: null, session: { projectId: null, chat: true, attention: 'review' }, ...patch });
-    expect(runLine(run({}), NOW, true)).toEqual({ text: '08:01 · check this', tone: 'attention' });
+    expect(runLine(run({}), NOW, true)).toEqual({ text: '08:01 · your move · review', tone: 'attention' });
     expect(runLine(run({ session: { projectId: null, chat: true, attention: null } }), NOW, true)).toEqual({ text: '08:01 · seen', tone: 'muted' });
     expect(runLine(run({ trigger: 'manual', outcome: 'done' }), NOW)).toEqual({ text: '08:01 · run by hand · done', tone: 'ok' });
     expect(runLine(run({ trigger: 'mail', outcome: 'done' }), NOW)).toEqual({ text: '08:01 · on mail · done', tone: 'ok' });
@@ -822,15 +827,21 @@ describe('the panel\'s bar (panelBar)', () => {
   const item = (patch: object) => ({ item: { key: 'task:t@x', kind: 'question' as const, space: 'main', title: 't', text: '', since: '', taskId: 't', waitId: 'w', ...patch }, parked: false });
   const bar = (patch: Partial<BoardTask>, own: ReturnType<typeof item> | null, facts: Parameters<typeof panelBar>[4] = {}) => panelBar(task(patch), own, 'lara', NOW, facts);
   const offers = (b: ReturnType<typeof bar>) => [b.label || null, b.decide, b.gotIt, b.later, b.noDate];
+  it('names the decide button after the task\'s agent, else the space\'s, else the agent', () => {
+    expect(bar({ agent: 'motti' }, item({ kind: 'question' })).decideLabel).toBe('Let Motti decide');
+    expect(bar({ agent: undefined }, item({ kind: 'question' }), { spaceAgent: 'atlas' }).decideLabel).toBe('Let Atlas decide');
+    expect(bar({ agent: undefined }, item({ kind: 'question' })).decideLabel).toBe('Let the agent decide');
+  });
+
   it('has at most one main button by kind, Got it and Later where they mean something', () => {
     expect(offers(bar({}, item({ kind: 'question' })))).toEqual([null, true, true, true, true]);
-    expect(offers(bar({}, item({ kind: 'do' })))).toEqual(['I did it', false, true, true, true]);
+    expect(offers(bar({}, item({ kind: 'do' })))).toEqual(['Done', false, true, true, true]);
     expect(offers(bar({}, item({ kind: 'review' })))).toEqual(['Close task', false, true, true, true]);
     expect(offers(bar({}, item({ kind: 'stopped' })))).toEqual(['Try again', false, false, true, false]);
     expect(offers(bar({}, item({ kind: 'stalled', waitId: undefined })))).toEqual(['Start', false, false, true, false]);
     expect(offers(bar({ place: 'not_started' }, null))).toEqual(['Start', false, false, true, true]);
     expect(offers(bar({ place: 'not_started', owner: 'kim' }, null))).toEqual(['Start', false, false, false, false]);
-    expect(offers(bar({}, { ...item({}), parked: true }))).toEqual(['Bring back', false, false, false, false]);
+    expect(offers(bar({}, { ...item({}), parked: true }))).toEqual(['Resume', false, false, false, false]);
     // Without an ask, Later parks the whole task: its owner's, and not while its agent works on it.
     expect(offers(bar({ turn: 'agent_working', group: undefined }, null))).toEqual([null, false, false, false, false]);
     for (const quiet of [{ turn: 'agent_scheduled' as const, group: 'steps' as const }, { turn: 'waiting_on_others' as const, group: undefined }, { place: 'nobody' as const }]) {
@@ -886,7 +897,7 @@ describe('the panel\'s bar (panelBar)', () => {
     expect(bar({ turn: 'parked', group: undefined, waitingOn: { who: 'acme', kind: 'outside' } }, null).main).toBe('bring_back');
   });
 
-  it('a put-off stalled step stands for its step wherever it opens, so the panel offers Bring back', () => {
+  it('a put-off stalled step stands for its step wherever it opens, so the panel offers Resume', () => {
     const stalled = { ...item({ kind: 'stalled' }).item, waitId: undefined, key: 'stall:t@x', until: 'open' };
     const own = ownItem(task({ id: 't', turn: 'needs_you' }), { inbox: [], snoozed: [stalled] });
     expect(own).toMatchObject({ parked: true, item: { key: 'stall:t@x' } });

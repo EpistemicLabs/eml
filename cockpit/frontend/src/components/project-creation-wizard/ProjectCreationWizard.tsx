@@ -9,18 +9,24 @@
 // projects, not typed. A given folder is set after the project is made
 // (PATCH /api/projects/bp-<id> { path }); without one the cockpit makes a
 // folder on the first session.
-// From the Missions page ("New mission") it speaks of a mission, makes it in
-// the space the page is filtered to, and takes an optional KPI, kept in the
-// project's metadata as the Missions page reads it (lib/missions kpiOf).
+// From the Missions page ("New mission") it speaks of a mission and takes an
+// optional KPI, kept in the project's metadata as the Missions page reads it
+// (lib/missions kpiOf). The Space chip at the top shows where it is made: the
+// asked-for space, else the space active when the dialog opened (lib/create-space).
+// Every call goes to that space, never to the one active when it is sent.
 import { useCallback, useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Brain, X } from 'lucide-react';
 
-import { Button, Dialog, DialogContent, DialogTitle, HUE, Input, Textarea } from '@/shared/view/ui';
+import { Button, Dialog, DialogContent, DialogTitle, HUE, Input, PickChip, StaticChip, Textarea } from '@/shared/view/ui';
 import { brainGet } from '@/lib/api';
-import { kpiNumber } from '@/lib/missions';
+import { initialCreateSpace } from '@/lib/create-space';
+import { kpiMetadata, type KpiFields, NO_KPI } from '@/lib/missions';
 import { hostErrorMessage } from '@/lib/host-error';
 import { projectIdOfBrain } from '@/lib/project-lead';
+import { getActiveSpaceId } from '@/stores/usePaneStore';
+import { paneSpaceKey, useSpaces, type SpaceInfo } from '@/stores/useSpaceStore';
+import { getTaskFilter, setTaskFilter } from '@/stores/useTaskFilterStore';
 import { useWritable } from '@/stores/useTeamStore';
 import { cn } from '@/lib/utils';
 import type { ProjectsResponse } from '@/lib/types';
@@ -30,7 +36,7 @@ import { createBrainProject, errorText, invalidateBrainProjects, slugify, unique
 import FolderPathField from './components/FolderPathField';
 
 type ProjectCreationWizardProps = {
-  /** The space the project is made in; the active space when unset. */
+  /** The space to preselect; the space active at opening when unset or gone. The user can change it. */
   space?: string;
   /** Opened from the Missions page: mission words and the KPI fields. */
   mission?: boolean;
@@ -38,31 +44,25 @@ type ProjectCreationWizardProps = {
   onProjectCreated?: (project?: Record<string, unknown>) => void;
 };
 
-/** The KPI fields as typed: label, unit, start, current value, target. */
-type KpiFields = { label: string; unit: string; start: string; value: string; target: string };
-const NO_KPI: KpiFields = { label: '', unit: '', start: '', value: '', target: '' };
+const NONE_TAKEN: ReadonlySet<string> = new Set();
 
-/**
- * The KPI as project metadata, or an error. Nothing typed: no KPI. A KPI needs a target; start defaults to 0 and the
- * current value to the start. Every number must be one the Missions page can read.
- */
-export function kpiMetadata(kpi: KpiFields): { metadata?: Record<string, string>; error?: string } {
-  const t = { label: kpi.label.trim(), unit: kpi.unit.trim(), start: kpi.start.trim(), value: kpi.value.trim(), target: kpi.target.trim() };
-  if (!t.label && !t.unit && !t.start && !t.value && !t.target) return {};
-  if (!t.target) return { error: 'A KPI needs a target.' };
-  for (const [name, raw] of [['Start', t.start], ['Current value', t.value], ['Target', t.target]] as const) {
-    if (raw && kpiNumber(raw) === null) return { error: `${name} must be a plain number, like 40 or 99.5.` };
-  }
-  const start = t.start || '0';
-  const metadata: Record<string, string> = { kpi_start: start, kpi_value: t.value || start, kpi_target: t.target };
-  if (t.label) metadata.kpi_label = t.label;
-  if (t.unit) metadata.kpi_unit = t.unit;
-  return { metadata };
-}
+/** The space the dialog starts in. The pane store keys main as null; the dialog names every space by its id. */
+const startSpace = (requested: string | undefined, spaces: SpaceInfo[], activeKey: string | null) =>
+  initialCreateSpace(requested, spaces, spaces.find((s) => paneSpaceKey(s) === activeKey)?.id ?? null);
 
 export default function ProjectCreationWizard({ space, mission = false, onClose, onProjectCreated }: ProjectCreationWizardProps) {
   const noun = mission ? 'mission' : 'project';
   const queryClient = useQueryClient();
+
+  // Seeded once: later changes of the active space do not move it.
+  const spaces = useSpaces();
+  const [activeAtOpen] = useState(getActiveSpaceId);
+  const [spaceId, setSpaceId] = useState(() => startSpace(space, spaces, activeAtOpen));
+  const shownSpace = spaces.find((s) => s.id === spaceId);
+  // The space list had not loaded when the dialog opened, or the chosen space went away: it starts again from the list.
+  useEffect(() => {
+    if (!shownSpace && spaces.length > 0) setSpaceId(startSpace(space, spaces, activeAtOpen));
+  }, [activeAtOpen, shownSpace, space, spaces]);
 
   const [brainName, setBrainName] = useState('');
   const [brainGoal, setBrainGoal] = useState('');
@@ -70,16 +70,19 @@ export default function ProjectCreationWizard({ space, mission = false, onClose,
   const [folderPath, setFolderPath] = useState('');
   const [kpi, setKpi] = useState<KpiFields>(NO_KPI);
   const setKpiField = (field: keyof KpiFields) => (event: React.ChangeEvent<HTMLInputElement>) => setKpi((k) => ({ ...k, [field]: event.target.value }));
-  // Ids the brain already has (all statuses) — the minted id steps around them.
-  const [takenIds, setTakenIds] = useState<ReadonlySet<string>>(() => new Set());
+  // Ids the brain already has (all statuses), read per space — the minted id steps around them. Until the chosen
+  // space's ids are in, none are known, and Create leaves the read to createBrainProject.
+  const [taken, setTaken] = useState<{ space: string; ids: ReadonlySet<string> } | null>(null);
   useEffect(() => {
+    if (spaceId === null) return;
     let cancelled = false;
-    brainGet<ProjectsResponse>('/projects', undefined, space)
-      .then((res) => { if (!cancelled) setTakenIds(new Set(res.projects.map((p) => p.id))); })
+    brainGet<ProjectsResponse>('/projects', undefined, spaceId)
+      .then((res) => { if (!cancelled) setTaken({ space: spaceId, ids: new Set(res.projects.map((p) => p.id)) }); })
       .catch(() => { /* unreachable brain: the server's 400 ("already exists") still guards the id */ });
     return () => { cancelled = true; };
-  }, [space]);
-  const brainId = uniqueId(slugify(brainName), takenIds);
+  }, [spaceId]);
+  const takenIds = taken && taken.space === spaceId ? taken.ids : undefined;
+  const brainId = uniqueId(slugify(brainName), takenIds ?? NONE_TAKEN);
 
   const [isCreating, setIsCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -93,6 +96,7 @@ export default function ProjectCreationWizard({ space, mission = false, onClose,
 
   const handleCreate = useCallback(async () => {
     if (created) { close(); return; }
+    if (spaceId === null || !shownSpace) return;
     setError(null);
     const name = brainName.trim();
     if (!name || !brainId) {
@@ -108,11 +112,16 @@ export default function ProjectCreationWizard({ space, mission = false, onClose,
     let made: { id: string; project: Record<string, unknown> } | null = null;
     try {
       // v0.19: projects are created through the object routes (core objects.ts).
-      made = await createBrainProject({ name, goal: brainGoal, description: brainDescription, metadata: kpiResult.metadata }, { space, taken: takenIds });
+      made = await createBrainProject({ name, goal: brainGoal, description: brainDescription, metadata: kpiResult.metadata }, { space: spaceId, taken: takenIds });
       invalidateBrainProjects(queryClient);
+      // Missions filtered to another single space would not list the new mission: show its space instead.
+      if (mission) {
+        const filtered = getTaskFilter().spaceId;
+        if (filtered && filtered !== spaceId) setTaskFilter({ spaceId });
+      }
       const folder = folderPath.trim();
       if (folder) {
-        const response = await api.setProjectPath(projectIdOfBrain(made.id), folder, space);
+        const response = await api.setProjectPath(projectIdOfBrain(made.id), folder, spaceId);
         if (!response.ok) throw new Error(await hostErrorMessage(response));
       }
       onProjectCreated?.(made.project);
@@ -127,11 +136,11 @@ export default function ProjectCreationWizard({ space, mission = false, onClose,
     } finally {
       setIsCreating(false);
     }
-  }, [brainDescription, brainGoal, brainId, brainName, close, created, folderPath, kpi, mission, noun, onClose, onProjectCreated, queryClient, space, takenIds]);
+  }, [brainDescription, brainGoal, brainId, brainName, close, created, folderPath, kpi, mission, noun, onClose, onProjectCreated, queryClient, shownSpace, spaceId, takenIds]);
 
   // A brain project is a write; a shared brain that is not live takes none (useTeamStore).
-  const brain = useWritable(space);
-  const canCreate = Boolean(created) || (Boolean(brainId) && brain.writable);
+  const brain = useWritable(spaceId ?? undefined);
+  const canCreate = Boolean(created) || (Boolean(brainId) && Boolean(shownSpace) && brain.writable);
   const locked = isCreating || Boolean(created);
   const submitOnEnter = (event: React.KeyboardEvent) => {
     if (event.key === 'Enter' && !event.shiftKey) {
@@ -157,6 +166,11 @@ export default function ProjectCreationWizard({ space, mission = false, onClose,
         </div>
 
         <div className="space-y-4 p-4">
+          <div className="flex flex-wrap gap-2">
+            {spaces.length > 1 && !locked
+              ? <PickChip label="Space" value={shownSpace?.name ?? '…'} items={spaces.map((s) => ({ label: s.name, checked: s.id === spaceId, onSelect: () => setSpaceId(s.id) }))} />
+              : <StaticChip label="Space" value={shownSpace?.name ?? '…'} />}
+          </div>
           <div className="space-y-1.5">
             <label htmlFor="add-project-name" className="text-ui font-medium text-foreground">Name</label>
             <Input

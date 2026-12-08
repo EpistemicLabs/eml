@@ -257,13 +257,16 @@ html.dark {
   --grid-tasks-row: minmax(0, 2fr) minmax(0, 2.6fr) 7.5rem 7rem 5rem;
   /* A Routines row: next run, routine, repeats, last run, mission, who. */
   --grid-routines-row: 6rem minmax(0, 1.6fr) 8rem minmax(0, 1.4fr) 7rem 6rem;
-  /* A Missions row: mission, KPI, latest update, tasks, owner, updated. */
-  --grid-missions-row: minmax(0, 1.3fr) 13rem minmax(0, 1.5fr) 11rem 7rem 4.5rem;
+  /* A Missions row: mission, KPI, latest update, tasks, owner, updated. The mission column is fixed: a goal of
+     at most 100 characters fits its two lines. */
+  --grid-missions-row: 20rem 13rem minmax(0, 1.5fr) 11rem 7rem 4.5rem;
+  /* The same without the owner column: only a shared space has owners to tell apart. */
+  --grid-missions-row-solo: 20rem 13rem minmax(0, 1.5fr) 11rem 4.5rem;
   /* A mission's head: name, goal and people, then its KPI. A journal line: its time, then what happened. */
   --grid-mission-head: minmax(0, 1fr) 17rem;
   --grid-mission-journal: 5.5rem minmax(0, 1fr);
   /* How far a sub-mission sits in from its parent, per level. */
-  --space-mission-indent: calc(var(--spacing) * 5.5);
+  --space-mission-indent: calc(var(--spacing) * 6);
   --glass-blur: 24px;
   --glass-blur-thick: 32px;
   --glass-saturate: 180%;
@@ -400,6 +403,8 @@ html.dark {
   /* A task journal row: the timeline rail and its entry dot, then the entry. */
   --grid-journal: 14px 1fr;
   --size-journal-dot: 7px;
+  /* A form row in the New task window: the field's label, then the field. */
+  --grid-form-row: 7rem minmax(0, 1fr);
   /* The review screen's drafts strip takes at most this much of the screen's height. */
   --size-drafts: 45%;
   /* A worktree's opened details line up under its name (chevron + branch icon); a session row bleeds into the card's padding. */

@@ -1,5 +1,5 @@
 // A date and a time, read in the user's zone (Settings) as the host reads a time: the one field set of Later's and
-// Next look's "Pick a date…".
+// the Schedule block's "Pick a date…".
 import { useState } from 'react';
 
 import { escapes } from '@/lib/escapes';

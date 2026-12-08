@@ -281,13 +281,13 @@ export function TaskBoard() {
 
   // Parking puts the snooze on the task's wait in the brain, so it holds on every device and for every member.
   const park = useCallback(async (item: InboxItem, until: string) => {
-    const said = until === 'open' ? 'Parked with no date: find it under Tasks › Parked.' : until === 'now' ? 'Brought back.' : `Parked until ${when(until, Date.now())}.`;
+    const said = until === 'open' ? 'Parked with no date: find it under Tasks › Parked.' : until === 'now' ? 'Resumed.' : `Parked until ${when(until, Date.now())}.`;
     await answered(await snooze(item, until), said);
   }, [answered]);
 
   // Parking the whole task: every wait on it, so it shows under Parked whatever it waits on; its owner's call.
   const parkWhole = useCallback(async (t: BoardTask, until: string) => {
-    const said = until === 'open' ? 'Parked with no date: find it under Tasks › Parked.' : until === 'now' ? 'Brought back.' : `Parked until ${when(until, Date.now())}.`;
+    const said = until === 'open' ? 'Parked with no date: find it under Tasks › Parked.' : until === 'now' ? 'Resumed.' : `Parked until ${when(until, Date.now())}.`;
     await answered(await parkTask(t, until), said);
   }, [answered]);
 
@@ -309,6 +309,8 @@ export function TaskBoard() {
   /** The panel's bar, on the viewer's own ask. After what takes a row out of the Inbox, the panel stays on the task. */
   const onBar = useCallback(async (t: BoardTask, action: BarAction, item: InboxItem | null) => {
     if (action.kind === 'start') startTask(t, 'autonomous');
+    // New channel addresses: the OK the Schedule section used to give.
+    else if (action.kind === 'allow') await scheduleAct(t, { kind: 'record', change: { kind: 'approve' } });
     else if (action.kind === 'accept_review') {
       const outcome = reviewOutcome(t);
       const done = outcome === 'run' ? 'Run approved. The task stays open.' : outcome === 'check' ? `Approved. The check ${when(t.schedule?.at, Date.now())} stays.` : 'Closed as done.';
@@ -327,7 +329,7 @@ export function TaskBoard() {
       const agent = (t.mode === 'autonomous' ? t.agent : undefined) ?? by;
       await atOnce(await markDone(item), item.sessionId || t.mode === 'autonomous' ? `Done: ${agent ? agentName(agent) : 'the agent'} is told.` : 'Done: the reminder is off.');
     } else await tellAgent(t, { how: action.kind, waitId: item.waitId ?? '' }, newOpId());
-  }, [closing, park, parkWhole, atOnce, tellAgent, board?.viewer]);
+  }, [closing, park, parkWhole, atOnce, tellAgent, scheduleAct, board?.viewer]);
 
   const unreadSessions = useMemo(
     () => (board && sessions ? unreadAnswers(sessions, board, turns, now, inboxSpace).filter((s) => !readHere.has(readKey(s))) : []),
@@ -436,7 +438,6 @@ export function TaskBoard() {
       onAddStep={(t) => openNewTask({ mode: 'only', spaceId: t.spaceId, ...(t.project ? { projectId: projectIdOfBrain(t.project) } : {}), partOf: { taskId: t.id, name: taskName(t), relation: 'sub', fixed: true } })}
       desk={deskActions}
       onCloseDone={(t) => void oneAtATime(t.id, () => closeDone(t))}
-      onEndSchedule={(t) => void oneAtATime(t.id, () => endTaskSchedule(t))}
       onSchedule={scheduleAct}
       onDrop={(t) => void oneAtATime(t.id, () => drop(t))}
       onReopen={async (t, reason) => answered(await reopenTask(t, reason), 'Reopened: active again, nothing started. Start it, or switch it to autonomous, when its agent should go on.')}
@@ -460,7 +461,7 @@ export function TaskBoard() {
   if (view !== 'inbox') {
     const tabView = view === 'routines'
       ? <RoutinesView board={board} now={now} onOpen={(t) => openTask(t)} />
-      : <NowBoard board={board} now={now} tab={view} compact={compact} onOpen={(t) => openTask(t)} movedId={board.events[0]?.taskId ?? null} />;
+      : <NowBoard board={board} now={now} tab={view} compact={compact} onOpen={(t) => openTask(t)} onStart={(t) => startTask(t, 'autonomous')} movedId={board.events[0]?.taskId ?? null} />;
     return (
       <div className="flex min-h-0 flex-1 flex-col bg-background">
         {compact ? (

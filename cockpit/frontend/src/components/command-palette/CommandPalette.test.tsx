@@ -15,7 +15,7 @@ const task = (id: string, patch: Partial<BoardTask> = {}): BoardTask => ({
 const board = {
   tasks: [task('phone-close-button', { turn: 'needs_you', sessionIds: ['s-here'] }), task('cockpit-media-viewer', { status: 'planned', turn: null }), task('northwind-rescue', { project: 'northwind' })],
   projects: [{ spaceId: 'eml', id: 'ui', name: 'EML UI/UX', goal: null }, { spaceId: 'eml', id: 'northwind', name: 'Northwind', goal: null }],
-  spaces: [], inbox: [], snoozed: [], events: [], counts: { needsYou: 1, inbox: 0 }, at: '', viewer: 'me',
+  spaces: [], inbox: [], snoozed: [], events: [], counts: { inbox: 0 }, at: '', viewer: 'me',
 } as unknown as Board;
 
 vi.mock('@/lib/task-board', async (importOriginal) => ({ ...(await importOriginal<object>()), useTaskBoard: () => ({ data: board }) }));

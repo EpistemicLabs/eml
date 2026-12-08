@@ -29,7 +29,7 @@ describe('PushNotifier', () => {
     const { notifier, sent } = setup()
     await notifier.deliver(input())
     expect(sent.map((entry) => entry.device)).toEqual(['phone', 'mac'])
-    expect(sent[0]).toMatchObject({ urgency: 'high', message: { notification: { title: 'Needs you · Push plan', navigate: 'https://cockpit.example/?session=s1' } } })
+    expect(sent[0]).toMatchObject({ urgency: 'high', message: { notification: { title: 'Your move · question · Push plan', navigate: 'https://cockpit.example/?session=s1' } } })
     expect(sent[0].topic).toMatch(/^[A-Za-z0-9_-]{32}$/)
   })
 

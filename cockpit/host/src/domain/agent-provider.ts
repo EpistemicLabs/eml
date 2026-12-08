@@ -3,6 +3,7 @@ import type { ToolProfile, McpServerSpec } from './tool-profile.js'
 import type { LoginAccount, SessionLogin } from './login.js'
 import type { FolderSet } from './folder-set.js'
 import type { CodexChoices } from './agent-runtime.js'
+import type { ApiService } from './subscription.js'
 
 /**
  * The agent CLI a cockpit session runs, as the host sees it (ARCHITECTURE.md,
@@ -115,7 +116,8 @@ export interface SessionAgentRuntime extends FolderSet {
 export type AgentCredential =
   | { kind: 'own' }
   | { kind: 'token'; token: string }
-  | { kind: 'api'; baseUrl: string; model: string; apiKey: string | null }
+  /** An endpoint with its key (none: a local server, or Foundry's Azure sign-in); `service` for Claude Code and Codex. */
+  | { kind: 'api'; baseUrl: string; model: string; apiKey: string | null; service?: ApiService }
 
 export interface LaunchRequest {
   /** The cockpit's id of the session; a provider that takes its ids from the caller starts under it. */

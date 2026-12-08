@@ -3,7 +3,7 @@
 // sent again as the same operation, a missing draft says why, a sub-task needs a task, and an open task the topic
 // already has is offered instead of a new one.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 import type { Board } from '@/lib/task-board';
@@ -26,7 +26,7 @@ vi.mock('@/lib/task-board', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   useTaskBoard: () => ({ data: {
     at: '', viewer: 'dominik', spaces: [{ id: 'main', name: 'Main', agents: ['atlas'], agent: 'atlas' }],
-    projects: [], tasks: [], inbox: [], snoozed: [], events: [], counts: { needsYou: 0, inbox: 0 },
+    projects: [], tasks: [], inbox: [], snoozed: [], events: [], counts: { inbox: 0 },
   } as unknown as Board }),
 }));
 vi.mock('@/lib/split', async (importOriginal) => ({
@@ -76,7 +76,7 @@ describe('a split in the New task window', () => {
   it('fills in the draft and its mission, and parks it with Only create', async () => {
     const onDone = open({ upTo: 'u2' });
     await waitFor(() => expect(title().value).toBe('Media viewer'));
-    expect(button('Mission: EML Code')).toBeTruthy();
+    expect((screen.getByRole('combobox', { name: 'Mission' }) as HTMLSelectElement).selectedOptions[0]?.textContent).toBe('EML Code');
     fireEvent.click(screen.getByRole('radio', { name: 'Only create' }));
     fireEvent.click(button('Create'));
     await waitFor(() => expect(onDone).toHaveBeenCalled());
@@ -109,16 +109,16 @@ describe('a split in the New task window', () => {
     live.draft = drafted(context({ hasTask: false }));
     open();
     await waitFor(() => expect(title().value).toBe('Media viewer'));
-    fireEvent.click(await screen.findByRole('button', { name: /^Part of:/ }));
-    expect(screen.queryByRole('menuitemradio', { name: /a step of/ })).toBeNull();
-    expect(screen.getByRole('menuitemradio', { name: /unrelated to/ })).toBeTruthy();
+    const partOf = await screen.findByRole('combobox', { name: 'Part of' });
+    expect(within(partOf).queryByRole('option', { name: /a step of/ })).toBeNull();
+    expect(within(partOf).getByRole('option', { name: /unrelated to/ })).toBeTruthy();
   });
 
   it('takes the agent\'s own draft without asking for another, and finds its project by name', async () => {
     open({ offered: { title: 'Media viewer', relation: 'spun', projectId: 'EML Code', brief: 'Goal: files.' } });
     await waitFor(() => expect(title().value).toBe('Media viewer'));
-    expect(await screen.findByRole('button', { name: 'Mission: EML Code' })).toBeTruthy();
-    expect(screen.getByText(/written by the agent/)).toBeTruthy();
+    await waitFor(() => expect((screen.getByRole('combobox', { name: 'Mission' }) as HTMLSelectElement).selectedOptions[0]?.textContent).toBe('EML Code'));
+    expect(screen.getByText(/written by the agent/i)).toBeTruthy();
   });
 
   it('preselects the open task the topic looks like, and adds to it without making a new one', async () => {

@@ -19,8 +19,8 @@ export type SessionMark = 'question' | 'failed' | 'waiting' | 'review' | 'result
 export const MARK_WORD: Record<SessionMark, string> = {
   question: 'Question',
   failed: 'Failed',
-  waiting: 'Waiting for you',
-  review: 'Check this',
+  waiting: 'Your move',
+  review: 'Your move · review',
   result: 'New result',
 };
 

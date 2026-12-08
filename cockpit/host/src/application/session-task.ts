@@ -9,6 +9,7 @@ import { workerMode, type WorkerTaskHolds } from './worker-task.js'
 import { ownerOf, ownersFor, projectScope, type OwnedTask } from '../domain/task-owner.js'
 import { DISPLAY_TITLE_MAX, displayTitleOf, kebabTitle, PLACEHOLDER_TITLE } from '../domain/task-title.js'
 import { waitsOf } from '../domain/task-waits.js'
+import { autonomyName } from '../domain/task-mode.js'
 import { BEFORE_IDLE_STOP, FOR_PARENT_RULES, COCKPIT_ROUTES, END_SCHEDULE_FIRST, FOR_REVIEW, STEPS_COVER, STEPS_HOLD_REVIEW, NEW_WORK_AT_STOP, turnEndRules, untilDoneRules, userZoneLine, type EndTurnAccess } from '../domain/turn-end.js'
 
 /**
@@ -141,7 +142,7 @@ export interface TurnParty {
  * by the task's mode, whoever started the session.
  */
 export function taskContext(task: Task, placeholder: boolean, turn: TurnParty, unattended = false, parent: Parent | null = null, steps: string[] = []): string {
-  const state = [task.status, task.properties?.stage, task.properties?.checkpoint ? `Approval ${task.properties.checkpoint}` : null, task.properties?.agent ? `agent ${task.properties.agent}` : null, task.properties?.mode === 'autonomous' ? 'autonomous' : 'with you'].filter(Boolean).join(' · ')
+  const state = [task.status, task.properties?.stage, task.properties?.checkpoint ? autonomyName(task.properties.checkpoint) : null, task.properties?.agent ? `agent ${task.properties.agent}` : null, task.properties?.mode === 'autonomous' ? 'autonomous' : 'with you'].filter(Boolean).join(' · ')
   return [
     '# Your task (cockpit task system)',
     task.properties?.display_title
@@ -167,13 +168,13 @@ export function taskContext(task: Task, placeholder: boolean, turn: TurnParty, u
     '- Progress, plans and decisions of this session go to this task: eml_track_task, eml_note / eml_decide with task_id.',
     `- ${HAND_OUT_WORK_RULE}`,
     '- A task has an owner and an agent: assignee_ids names the person who owns it, agent the one of their agents that works on it, and mode says how — autonomous (the agent works on its own; the runner starts it) or with_you (with its owner in the chat). Only the owner, or their agent, sets autonomous. Never put an agent into assignee_ids.',
-    '- Approval (the field checkpoint) says where an autonomous agent stops for its owner: before = plan first, ask before acting (it prepares, asks for the go as a question and stops until it has it) · after = act, then ask for review · none = run on its own. It counts only while the task is autonomous.',
+    '- The autonomy level (the field checkpoint) says how much an autonomous agent does on its own before it stops for its owner: level 1 = before: plan first, ask before acting (it prepares, asks for the go as a question and stops until it has it) · level 2 = after: act, then ask for review · level 3 = none: run on its own. It counts only while the task is autonomous.',
     '- Planned steps of this task: eml_create_task with parent_id, depends_on, mode autonomous, a goal and a checkpoint (before · after · none); the runner starts them.',
-    '- A task you create that an agent can do gets mode autonomous, a goal and a checkpoint (default after; before when the owner should see the plan before anything is done): the runner starts it at once, also as a standalone task. Leave it with_you only when the person does it themselves or the user says so. Name the mode and Approval you set in your reply.',
-    '- A step is done when it is closed: eml_track_task with status resolved and the outcome. The runner starts every step once the steps in its depends_on are done; a step with Approval none also runs to its end without anyone, so plan with care.',
+    '- A task you create that an agent can do gets mode autonomous, a goal and a checkpoint (default after; before when the owner should see the plan before anything is done): the runner starts it at once, also as a standalone task. Leave it with_you only when the person does it themselves or the user says so. Name the mode and autonomy level you set in your reply.',
+    '- A step is done when it is closed: eml_track_task with status resolved and the outcome. The runner starts every step once the steps in its depends_on are done; a step with autonomy level 3 (checkpoint none) also runs to its end without anyone, so plan with care.',
     `- ${STEPS_HOLD_REVIEW}. A turn needs no check when it ${STEPS_COVER}.`,
     '- Never suggest closing a step that has a wake-up or a schedule: its check-back is still to come.',
-    `- Closing: a task with Approval before or after you never close on your own. ${FOR_REVIEW[0].toUpperCase()}${FOR_REVIEW.slice(1)}; its owner closes it, or tells you explicitly in the chat to close it, and only then you do. Code work is ready for review only once it runs in the user's cockpit (merged, released and installed), not when its PR is open or merged. A task with Approval none you close yourself when it is done. A task with repeating times (a routine) no run closes, whatever its Approval: once its goal is reached, ${END_SCHEDULE_FIRST}; its owner closes it. A wake-up (a check-back) keeps no task open: it ends when the task closes.`,
+    `- Closing: a task with autonomy level 1 or 2 (checkpoint before or after) you never close on your own. ${FOR_REVIEW[0].toUpperCase()}${FOR_REVIEW.slice(1)}; its owner closes it, or tells you explicitly in the chat to close it, and only then you do. Code work is ready for review only once it runs in the user's cockpit (merged, released and installed), not when its PR is open or merged. A task with autonomy level 3 (checkpoint none) you close yourself when it is done. A task with repeating times (a routine) no run closes, whatever its autonomy level: once its goal is reached, ${END_SCHEDULE_FIRST}; its owner closes it. A wake-up (a check-back) keeps no task open: it ends when the task closes.`,
     '- Outputs (texts, drafts, results) go into the brain only when the task asks for it.',
     `- ${COCKPIT_ROUTES}`,
     '- When the work drifts from the task\'s name (the scope changed), rename it: eml_track_task display_title, with text saying why. The journal keeps the old name; the kebab title stays.',

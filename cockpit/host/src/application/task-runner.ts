@@ -135,12 +135,12 @@ export const CLOSING_RULE = 'Never close the task yourself: its owner reviews th
  */
 export function stepPrompt(step: { id: string; title: string; content: string; brief?: string; startedBy?: string; ofJob?: boolean; routine?: boolean; continued?: boolean }, approval: string): string {
   const how = approval === 'before'
-    ? `Approval: plan first, ask before acting. ${CHECKPOINT_STOP.before}`
+    ? `Autonomy level 1: plan first, ask before acting. ${CHECKPOINT_STOP.before}`
     : approval === 'after'
-      ? `Approval: act, then ask for review. ${CHECKPOINT_STOP.after}`
+      ? `Autonomy level 2: act, then ask for review. ${CHECKPOINT_STOP.after}`
       : step.ofJob
-        ? 'Approval: run on its own. Do this run to the end on your own; ask only when you cannot go on.'
-        : 'Approval: run on its own. Do the step to the end on your own and close it; ask only when you cannot go on.'
+        ? 'Autonomy level 3: run on its own. Do this run to the end on your own; ask only when you cannot go on.'
+        : 'Autonomy level 3: run on its own. Do the step to the end on your own and close it; ask only when you cannot go on.'
   const reviewed = approval === 'before' || approval === 'after'
   return [
     // A session that already works on the task (domain/own-session.ts) carries on; any other one starts on it.

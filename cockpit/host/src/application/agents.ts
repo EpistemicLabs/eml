@@ -3,7 +3,7 @@ import type { ProviderId } from '../domain/agent-provider.js'
 import type { FolderSet } from '../domain/folder-set.js'
 import { startedOn, type LoginAccount, type SessionLogin } from '../domain/login.js'
 import type { LoginAgents, Logins } from './logins.js'
-import { KINDS, OWN, isUseValue, takesShared, usualChoices, type AgentUse } from '../domain/subscription.js'
+import { KINDS, OWN, isUseValue, usualChoices, type AgentUse } from '../domain/subscription.js'
 import { PROVIDER_IDS } from '../domain/agent-provider.js'
 import type { SubscriptionAgents, SubscriptionStore } from './subscriptions.js'
 
@@ -447,9 +447,7 @@ export function createAgents(deps: AgentsDeps): Agents {
         if (!(PROVIDER_IDS as readonly string[]).includes(cli)) throw new AgentError('INVALID_INPUT', `There is no agent CLI "${cli}".`)
         const id = cli as ProviderId
         if (!isUseValue(id, value)) {
-          throw new AgentError('INVALID_INPUT', !takesShared(id)
-            ? 'Codex is signed in per agent; it takes no subscription.'
-            : `${value === OWN && !KINDS[id].includes('own') ? 'This agent CLI has no sign-in of its own' : 'That is no subscription'}.`)
+          throw new AgentError('INVALID_INPUT', `${value === OWN && !KINDS[id].includes('own') ? 'This agent CLI has no sign-in of its own' : 'That is no subscription'}.`)
         }
         if (typeof value === 'string' && value !== OWN && deps.subscriptions.get(value)?.cli !== id) throw new AgentError('NO_SUCH_SUBSCRIPTION', 'There is no such subscription.')
         next[id] = value

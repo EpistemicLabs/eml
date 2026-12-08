@@ -20,7 +20,7 @@ const board = (...tasks: BoardTask[]): Board => ({
   at: '2026-02-01T12:00:00.000Z', viewer: 'lara',
   spaces: [{ id: 'main', name: 'Main', agents: ['atlas'] }],
   projects: [{ spaceId: 'main', id: 'acme', name: 'Acme', goal: null }],
-  tasks, inbox: [], snoozed: [], events: [], counts: { needsYou: 0, inbox: 0 },
+  tasks, inbox: [], snoozed: [], events: [], counts: { inbox: 0 },
 });
 const noop = () => {};
 const show = (b: Board) => render(<NowBoard board={b} now={now} tab="mine" onOpen={noop} movedId={null} />);
@@ -80,7 +80,7 @@ describe('a task card', () => {
 
   it('keeps every card its height in a long column: cards do not shrink', () => {
     show(board(...Array.from({ length: 40 }, (_, i) => task({ id: `t${i}`, displayTitle: `Task ${i}`, turn: 'needs_you', group: 'own', place: 'not_started', nextRunAt: null }))));
-    expect(card('Task 39').className).toContain('shrink-0');
+    expect(card('Task 39').parentElement!.className).toContain('shrink-0');
   });
 
   it('folds open tasks nobody touched for 4 weeks at the end of Open, counted on their own, and opens them inline', () => {
@@ -95,6 +95,79 @@ describe('a task card', () => {
     expect(fold.getAttribute('aria-expanded')).toBe('false');
     fireEvent.click(fold);
     expect(open.getByText('Stale')).toBeTruthy();
+  });
+
+  it('puts a task with you under Waiting while its chat is open, under Open once it is idle', () => {
+    const own = { turn: 'needs_you', group: 'own', mode: 'with_you', nextRunAt: null, coverage: { ok: false, group: 'mine' } } as const;
+    show(board(task({ ...own, id: 'chat', displayTitle: 'Chat open', place: 'with_you' }), task({ ...own, id: 'quiet', displayTitle: 'Chat closed', place: 'idle' })));
+    const waiting = within(screen.getByRole('region', { name: 'Waiting' }));
+    expect(waiting.getByText('Chat open')).toBeTruthy();
+    expect(waiting.getByText('With you')).toBeTruthy();
+    expect(within(screen.getByRole('region', { name: 'Open' })).getByText('Chat closed')).toBeTruthy();
+  });
+
+  it('puts a task with you whose chat is closed under Scheduled until its wake-up', () => {
+    show(board(task({ id: 'later', displayTitle: 'Back on Friday', turn: 'agent_scheduled', group: 'mission', mode: 'with_you', nextRunAt: '2026-02-06T02:00:00.000Z', schedule: { at: '2026-02-06T02:00:00.000Z', by: 'atlas' }, coverage: { ok: true, how: 'checks_back', at: '2026-02-06T02:00:00.000Z' } })));
+    expect(within(screen.getByRole('region', { name: 'Scheduled' })).getByText('Back on Friday')).toBeTruthy();
+  });
+
+  it('offers Start on an autonomous task nothing starts, apart from opening it', () => {
+    const calls: string[] = [];
+    render(<NowBoard board={board(task({ turn: 'needs_you', group: 'own', place: 'not_running', nextRunAt: null, coverage: { ok: false, group: 'mine' } }))} now={now} tab="mine"
+      onOpen={() => calls.push('open')} onStart={(t) => calls.push(`start ${t.id}`)} movedId={null} />);
+    const open = within(screen.getByRole('region', { name: 'Open' }));
+    expect(open.getByText('Autonomous, not running')).toBeTruthy();
+    fireEvent.click(open.getByRole('button', { name: 'Start' }));
+    expect(calls).toEqual(['start t']);
+    fireEvent.click(card('Rescue Acme'));
+    expect(calls).toEqual(['start t', 'open']);
+  });
+});
+
+describe('the state icons (decision 6112ec0e)', () => {
+  const list = (b: Board, tab: 'mine' | 'team' = 'mine') => {
+    setTaskFilter({ ...DEFAULT_TASK_FILTER, layout: 'list' });
+    return render(<NowBoard board={b} now={now} tab={tab} onOpen={noop} movedId={null} />);
+  };
+  const iconOf = (name: string) => screen.getByText(name).closest('button')!.querySelector('svg[data-kind]')?.getAttribute('data-kind');
+
+  it(`puts the state icon before a list row's name: green for the viewer's wait, quiet for another member's, no green edge`, () => {
+    list(board(task({ id: 'a', displayTitle: 'Mine waits', turn: 'needs_you', group: 'asked', waitingOn: { who: 'lara', kind: 'question' } }),
+      task({ id: 'b', displayTitle: 'Sam waits', owner: 'sam', turn: 'needs_you', group: 'asked', waitingOn: { who: 'sam', kind: 'question' } }),
+      task({ id: 'c', displayTitle: 'Runs now', turn: 'agent_working', nextRunAt: null })), 'team');
+    expect(iconOf('Mine waits')).toBe('you');
+    expect(iconOf('Sam waits')).toBe('quiet');
+    expect(iconOf('Runs now')).toBe('working');
+    expect(document.querySelector('[data-you-edge]')).toBeNull();
+    expect(screen.getByText('Mine waits').closest('button')!.querySelector('svg')!.getAttribute('aria-label')).toBe('Your move');
+  });
+
+  it(`turns a list row's red "!" into the red icon and keeps its text`, () => {
+    list(board(task({ owner: undefined, agent: undefined, mode: 'with_you', turn: 'needs_you', group: 'nobody', reason: 'no_owner', place: 'nobody', nextRunAt: null, coverage: { ok: false, group: 'idle' } })));
+    const row = screen.getByText('Rescue Acme').closest('button')!;
+    expect(iconOf('Rescue Acme')).toBe('stopped');
+    expect(within(row).getByText('No owner')).toBeTruthy();
+    expect(within(row).queryByText('!')).toBeNull();
+  });
+
+  it('leaves the cards without an icon and draws the column heads as state glyphs, Scheduled and Parked as before', () => {
+    show(board(task({ turn: 'needs_you', group: 'asked', waitingOn: { who: 'lara', kind: 'go' } }), task({ id: 's', displayTitle: 'Later' })));
+    expect(card('Rescue Acme').querySelector('svg[data-kind]')).toBeNull();
+    const head = (name: string) => screen.getByRole('region', { name }).querySelector('svg')!;
+    expect(head('Waiting').getAttribute('data-kind')).toBe('you');
+    expect(head('Waiting').getAttribute('class')).toContain('text-muted-foreground');
+    expect(head('Running').getAttribute('data-kind')).toBe('working');
+    expect(head('Running').getAttribute('class')).toContain('animate-(--animate-v2-pulse)');
+    expect(head('Waiting').getAttribute('class')).not.toContain('animate-');
+    expect(head('Open').getAttribute('data-kind')).toBe('planned');
+    expect(head('Scheduled').getAttribute('data-kind')).toBeNull();
+  });
+
+  it(`gives the rows of the task window's left list no state icon, only its bands`, () => {
+    const t = task({ turn: 'needs_you', group: 'asked', waitingOn: { who: 'lara', kind: 'go' } });
+    render(<TaskWindowList board={board(t)} now={now} tab="mine" current={undefined} onOpen={noop} onBack={noop} />);
+    expect(screen.getByText('Rescue Acme').closest('button')!.querySelector('svg')).toBeNull();
+    expect(document.querySelector('svg[data-kind="you"]')).not.toBeNull();
   });
 });
 

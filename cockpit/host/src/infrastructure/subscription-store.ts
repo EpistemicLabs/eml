@@ -2,7 +2,7 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { PROVIDER_IDS, type ProviderId } from '../domain/agent-provider.js'
-import { KIND_NAMES, SUBSCRIPTION_ID, nameOf, type Subscription, type SubscriptionSecret } from '../domain/subscription.js'
+import { CLAUDE_SERVICES, CODEX_SERVICES, KIND_NAMES, SUBSCRIPTION_ID, nameOf, type ApiService, type Subscription, type SubscriptionSecret } from '../domain/subscription.js'
 import type { SubscriptionStore } from '../application/subscriptions.js'
 import { SUBSCRIPTIONS_FILE } from '../paths.js'
 
@@ -22,6 +22,7 @@ interface StoredSubscription extends Subscription {
 }
 
 const isCli = (value: unknown): value is ProviderId => (PROVIDER_IDS as readonly unknown[]).includes(value)
+const isService = (value: unknown): value is ApiService => typeof value === 'string' && ([...CLAUDE_SERVICES, ...CODEX_SERVICES] as readonly string[]).includes(value)
 const text = (value: unknown): string | null => (typeof value === 'string' && value ? value : null)
 
 function parseEntry(raw: unknown): StoredSubscription | null {
@@ -40,7 +41,9 @@ function parseEntry(raw: unknown): StoredSubscription | null {
     name: text(e.name) ?? nameOf(label, who) ?? KIND_NAMES[e.kind],
     label,
     who,
-    ...(endpoint && typeof endpoint.baseUrl === 'string' && typeof endpoint.model === 'string' ? { endpoint: { baseUrl: endpoint.baseUrl, model: endpoint.model } } : {}),
+    ...(endpoint && typeof endpoint.baseUrl === 'string' && typeof endpoint.model === 'string'
+      ? { endpoint: { baseUrl: endpoint.baseUrl, model: endpoint.model, ...(isService(endpoint.service) ? { service: endpoint.service } : {}) } }
+      : {}),
     ...(text(e.fromLogin) ? { fromLogin: e.fromLogin as string } : {}),
     since: text(e.since) ?? new Date(0).toISOString(),
     secret: { ...(text(secret.token) ? { token: secret.token as string } : {}), ...(text(secret.apiKey) ? { apiKey: secret.apiKey as string } : {}) },

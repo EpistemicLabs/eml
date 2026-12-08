@@ -35,7 +35,8 @@ export function credentialOf(use: AgentUse | null, provider: ProviderId, store: 
   }
   if (!subscription || subscription.cli !== provider || !secret) return null
   if (subscription.kind === 'token') return secret.token ? { kind: 'token', token: secret.token } : null
-  return subscription.endpoint ? { kind: 'api', baseUrl: subscription.endpoint.baseUrl, model: subscription.endpoint.model, apiKey: secret.apiKey ?? null } : null
+  const endpoint = subscription.endpoint
+  return endpoint ? { kind: 'api', baseUrl: endpoint.baseUrl, model: endpoint.model, apiKey: secret.apiKey ?? null, ...(endpoint.service ? { service: endpoint.service } : {}) } : null
 }
 
 /** Why what is named for a CLI can't run a session now; null when it can (or when nothing is named: its own folders). */

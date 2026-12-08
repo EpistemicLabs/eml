@@ -6,7 +6,7 @@ import { Link } from 'react-router';
 import { ChevronRight } from 'lucide-react';
 
 import { TaskHubBlocks, TaskJournal, useTaskHub } from '@/components/task-sections';
-import { approvalLabel } from '@/lib/approval';
+import { autonomyLabel } from '@/lib/autonomy';
 import { dueLabel, readable, repeatsText, TASK_PROVIDERS, type BoardTask, when } from '@/lib/task-board';
 import type { Engram } from '@/lib/types';
 import { cn } from '@/lib/utils';
@@ -47,15 +47,13 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-export function TaskFolds({ task, engram, projectName, now, nextLook, schedule, broughtBack, relationHref }: {
+export function TaskFolds({ task, engram, projectName, now, schedule, broughtBack, relationHref }: {
   task: BoardTask;
   /** The task's engram, once loaded: description, context, stage, tags, provenance, decisions and notes, journal. */
   engram: Engram | undefined;
   projectName: string | undefined;
   now: number;
-  /** When someone looks again, with its controls (NextLook); left out on a closed task. */
-  nextLook: ReactNode;
-  /** A routine's schedule section (ScheduleSection); left out on a closed task. */
+  /** The Schedule block (ScheduleSection): when the task comes back, with its controls; left out on a closed task. */
   schedule: ReactNode;
   /** A reopened task's decisions and notes that closed with it. */
   broughtBack: ReactNode;
@@ -75,7 +73,7 @@ export function TaskFolds({ task, engram, projectName, now, nextLook, schedule, 
   ].filter(Boolean).join(' · ') : '';
   const repeats = (task.schedule?.crons?.length ?? 0) > 0 ? repeatsText(task.schedule) : '';
   const detailsHint = [
-    stage && `stage ${stage}`, due?.text, task.priority, task.checkpoint && `approval: ${approvalLabel(task.checkpoint).toLowerCase()}`,
+    stage && `stage ${stage}`, due?.text, task.priority, task.checkpoint && `autonomy ${autonomyLabel(task.checkpoint).toLowerCase()}`,
     repeats && repeats.charAt(0).toLowerCase() + repeats.slice(1),
   ].filter(Boolean).join(' · ');
   const journal = (engram?.entries ?? []).filter((e) => e.kind === 'note' || e.kind === 'change');
@@ -92,12 +90,12 @@ export function TaskFolds({ task, engram, projectName, now, nextLook, schedule, 
         {engram?.content && <p className="m-0 whitespace-pre-wrap text-body">{engram.content}</p>}
       </Fold>
       <Fold title="Details" hint={detailsHint}>
+        {schedule}
         <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1.5 text-body">
-          {nextLook && <Fact label="Next look">{nextLook}</Fact>}
           {due && <Fact label="Due">{due.text}</Fact>}
           {task.priority && <Fact label="Priority">{task.priority}</Fact>}
           {stage && <Fact label="Stage">{stage}</Fact>}
-          {task.checkpoint && <Fact label="Approval">{approvalLabel(task.checkpoint)}</Fact>}
+          {task.checkpoint && <Fact label="Autonomy level">{autonomyLabel(task.checkpoint)}</Fact>}
           <Fact label="Space">{task.spaceName} · {projectName ?? (task.project ? readable(task.project) : 'No project')}</Fact>
           {(engram?.tags ?? []).length > 0 && <Fact label="Tags">{engram!.tags.join(', ')}</Fact>}
           {(engram?.subjects ?? []).length > 0 && <Fact label="Subjects">{engram!.subjects.join(', ')}</Fact>}
@@ -105,7 +103,6 @@ export function TaskFolds({ task, engram, projectName, now, nextLook, schedule, 
           {provenance && <Fact label="Written">{provenance}</Fact>}
           <Fact label="Id"><span className="flex flex-wrap gap-x-3 gap-y-1 tabular-nums text-caption text-muted-foreground"><span>project.{task.project ?? '–'}</span><span>{task.status}</span><span>{task.id}</span></span></Fact>
         </dl>
-        {schedule}
       </Fold>
       {context && (
         <Fold title="Context" hint={firstLine(context)}>

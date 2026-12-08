@@ -81,7 +81,7 @@ export interface TurnContext {
   user?: string
   agent: string
   members: readonly string[]
-  /** The task's checkpoint (its Approval), only while the task is autonomous: with you, a question is a question. */
+  /** The task's checkpoint (its autonomy level), only while the task is autonomous: with you, a question is a question. */
   checkpoint?: string
   /** The session's task as the call was read: a session that moved to another task since is read anew there. */
   taskId?: string
@@ -402,7 +402,7 @@ export function deriveTurn(call: EndTurn, ctx: TurnContext): DerivedTurn {
   // Questions and failures go to the user in the chat; an ask goes to whom it names.
   if (call.failed) return { status: 'failed', wait: wait(userOf(ctx), 'stopped', call.failed), wake }
   if (call.questions?.length) {
-    // An autonomous task with Approval before asks before it acts: its question is the go (ctx.checkpoint is only set
+    // An autonomous task at autonomy level 1 (checkpoint before) asks before it acts: its question is the go (ctx.checkpoint is only set
     // while the task is autonomous).
     const kind = ctx.checkpoint === 'before' ? 'go' : 'question'
     return { status: 'question', wait: wait(userOf(ctx), kind, call.questions.map(shortQuestion).join(' · ')), wake }
@@ -456,7 +456,7 @@ const FIELD = {
   due: `when the step is due, as ${DUE_FORMAT}`,
   when: `the time you look again, as ${WHEN_FORMAT} in the user's time zone`,
   why: 'what you will check then; you read it when the cockpit wakes you',
-  questions: 'what only the user can decide, before you go on or before the task can close. Every open decision goes here, never into a review\'s what. On an autonomous task with Approval before, the go you ask for is a question here',
+  questions: 'what only the user can decide, before you go on or before the task can close. Every open decision goes here, never into a review\'s what. On an autonomous task at autonomy level 1 (checkpoint before), the go you ask for is a question here',
   failed: 'what went wrong, in one sentence',
   checked: 'what you verified yourself',
   claimed: 'what you took over unverified',
@@ -675,9 +675,9 @@ export const NEW_WORK_AT_STOP = 'Name it when you end the turn, as a question fo
 export function untilDoneRules(checkpoint?: string): string {
   return [
     '## Until it is done',
-    // Only Approval before holds back what goes out: after and none act on their own.
+    // Only level 1 (before) holds back what goes out: after and none act on their own.
     `- At every wake-up, check the task against its goal first.${checkpoint === 'before' ? ' Nothing goes out before the owner\'s go.' : ''}`,
-    // Approval none: nobody reviews it, so the agent closes it, as the closing rule says, which also keeps a task with
+    // Level 3 (none): nobody reviews it, so the agent closes it, as the closing rule says, which also keeps a task with
     // repeating times open.
     checkpoint === 'none'
       ? '- Reached: close it yourself (eml_track_task with status resolved and the outcome), unless it has repeating times (see Closing).'
@@ -689,7 +689,7 @@ export function untilDoneRules(checkpoint?: string): string {
 }
 
 /**
- * How a step's start prompt asks for each Approval's stop (application/task-runner.ts stepPrompt). Before: the go is a
+ * How a step's start prompt asks for each autonomy level's stop (application/task-runner.ts stepPrompt). Before: the go is a
  * question, and the cockpit keeps the owner's answer in the task's journal (application/task-router.ts goAnswerNote),
  * so a later session of the task does not ask again.
  */

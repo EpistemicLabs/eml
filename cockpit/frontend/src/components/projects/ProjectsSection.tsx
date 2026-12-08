@@ -45,6 +45,8 @@ export function ProjectsSection({ projects, spaces, actions }: { projects: Proje
     space,
     project: project.__spaceId ? project : { ...project, __spaceId: spaceIdOf(space.key) },
   })));
+  // Add project preselects the space the list shows; showing several, the wizard starts in the active one.
+  const shownSpace = spaces.length === 1 ? spaceIdOf(spaces[0].key) : undefined;
   const hiddenCount = rows.filter((r) => r.project.hidden).length;
   const shown = sortProjects(rows.filter((r) => showHidden || !r.project.hidden), readSettings().projectSortOrder);
 
@@ -59,7 +61,7 @@ export function ProjectsSection({ projects, spaces, actions }: { projects: Proje
           </label>
         )}
         <span className="flex-1" />
-        <Button variant="outline" size="sm" onClick={actions.startAdd}><Plus aria-hidden />Add project</Button>
+        <Button variant="outline" size="sm" onClick={() => actions.startAdd({ space: shownSpace })}><Plus aria-hidden />Add project</Button>
       </div>
       {actions.error && (
         <div role="alert" className="flex items-center gap-2 rounded-lg bg-status-stopped/10 px-3 py-1 text-ui text-stopped-ink">

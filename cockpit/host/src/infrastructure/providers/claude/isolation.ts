@@ -141,6 +141,30 @@ export function ensureProjectTrusted(projectPath: string, configDir: string = CO
   writeClaudeJson(configDir, { ...existing, projects })
 }
 
+/** How much of an API key Claude Code keeps to remember that the user approved it (its customApiKeyResponses). */
+const APPROVED_KEY_TAIL = 20
+
+/**
+ * Approve an Anthropic API key in the folder's .claude.json, as Claude Code does when the user answers Yes to
+ * "Detected a custom API key in your environment": else a session that gets the key as ANTHROPIC_API_KEY opens with
+ * that question, and its default answer is No. Claude Code keeps only the key's last 20 characters, and so does this.
+ * Idempotent; called before every launch on an Anthropic API.
+ */
+export function ensureApiKeyApproved(apiKey: string, configDir: string): void {
+  const existing = readClaudeJson(configDir)
+  if (existing === null) return
+  const tail = apiKey.slice(-APPROVED_KEY_TAIL)
+  const responses = (existing.customApiKeyResponses && typeof existing.customApiKeyResponses === 'object' ? existing.customApiKeyResponses : {}) as Record<string, unknown>
+  const list = (value: unknown): string[] => (Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [])
+  const approved = list(responses.approved)
+  const rejected = list(responses.rejected)
+  if (approved.includes(tail) && !rejected.includes(tail)) return
+  writeClaudeJson(configDir, {
+    ...existing,
+    customApiKeyResponses: { ...responses, approved: approved.includes(tail) ? approved : [...approved, tail], rejected: rejected.filter((r) => r !== tail) },
+  })
+}
+
 export { HOOK_TOKEN_HEADER, brainMcpServer }
 
 /** The files a brain space's sessions start with (brain-space.ts). */
