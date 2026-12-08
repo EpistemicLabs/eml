@@ -193,6 +193,10 @@ export function ScheduleSection({ task, viewer, now, mine, canSet, onAct, onAddT
           })}
         </ul>
       )}
+      {/* A task with only a wake-up gets its first repeating time here too (Dominik 2026-12-08). */}
+      {mine && task.hasSchedule && schedule && crons.length === 0 && (
+        <button type="button" className={cn(LINK, 'self-start')} onClick={() => onAddTime(task)}>Add a time…</button>
+      )}
       {crons.length > 0 && zone && <span className="text-caption text-muted-foreground">Times in {zone}.</span>}
 
       {crons.length > 0 && record && (

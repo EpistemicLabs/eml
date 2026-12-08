@@ -147,8 +147,9 @@ describe('the schedule section of a task', () => {
     const { onAct } = show(task({ hasSchedule: true, nextRunAt: at(23, 9), schedule: { at: at(23, 9), by: 'motti', why: 'waits for Kevin' } }));
     expect(section().getByText('Motti checks back 23 Nov 09:00')).toBeTruthy();
     expect(section().getByText('waits for Kevin')).toBeTruthy();
-    // a wake-up alone is no routine
-    for (const name of ['Run now', 'Pause runs', 'Add a time…']) expect(section().queryByRole('button', { name })).toBeNull();
+    // a wake-up alone is no routine, but it can get a first repeating time
+    for (const name of ['Run now', 'Pause runs']) expect(section().queryByRole('button', { name })).toBeNull();
+    expect(section().getByRole('button', { name: 'Add a time…' })).toBeTruthy();
     fireEvent.click(section().getByRole('button', { name: 'Check back' }));
     expect(screen.getAllByRole('menuitem').map((m) => m.textContent)).toEqual(['Tomorrow · 20 Nov 09:00', 'Monday · 23 Nov 09:00', 'Pick a date…', 'No more check-backs']);
     fireEvent.click(screen.getByRole('menuitem', { name: 'No more check-backs' }));

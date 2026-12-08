@@ -437,8 +437,8 @@ describe('the task panel on the task state model (v0.23)', () => {
     // the goal is in its fold
     expect(screen.getByLabelText('Goal').textContent).toBe('GoalOrders sync both ways');
     expect(screen.getByLabelText('Goal').closest('details')?.textContent).toMatch(/^Goal & description/);
-    expect(section.queryByRole('button', { name: 'Add a time…' })).toBeNull();
-    expect(onSwitchMode).not.toHaveBeenCalled();
+    fireEvent.click(section.getByRole('button', { name: 'Add a time…' }));
+    expect(onSwitchMode).toHaveBeenCalledWith(expect.objectContaining({ id: 't' }), 'schedule');
   });
 });
 
