@@ -10,16 +10,20 @@ import type { Project } from '@/types/app';
 
 import { Banner, BannerButton } from './Banner';
 
-export default function LinkFoldersBanner({ projects, onChanged, onRemoved }: {
+export default function LinkFoldersBanner({ space, projects, onChanged, onRemoved }: {
+  /** The space `projects` were loaded for; null while the space list has not loaded. */
+  space: string | null;
   /** The open space's projects. */
   projects: Project[];
   onChanged: () => void;
   onRemoved: (projectId: string) => void;
 }) {
-  // The folders as they were when the list opened: it keeps its rows while they are linked away.
-  const [listed, setListed] = useState<Project[] | null>(null);
+  // The folders as they were when the list opened, each with its space: it keeps its rows while they are linked
+  // away, and every call of the list goes to that space when another one is opened meanwhile.
+  const [listed, setListed] = useState<{ space: string; projects: Project[] } | null>(null);
   const linkable = projects.filter((project) => project.linkable);
-  const count = linkable.length;
+  // Until the space list is loaded the strip waits: the list must know which space it links in.
+  const count = space ? linkable.length : 0;
 
   return (
     <>
@@ -28,12 +32,12 @@ export default function LinkFoldersBanner({ projects, onChanged, onRemoved }: {
           tone="info"
           icon={FolderInput}
           dismissKey={`link-folders:${linkable.map((p) => p.projectId).sort().join('|')}`}
-          actions={<BannerButton onClick={() => setListed(linkable)}>{count === 1 ? 'Link it' : 'Link them'}</BannerButton>}
+          actions={<BannerButton onClick={() => { if (space) setListed({ space, projects: linkable.map((project) => ({ ...project, __spaceId: space })) }); }}>{count === 1 ? 'Link it' : 'Link them'}</BannerButton>}
         >
           {count === 1 ? '1 folder isn’t in a brain project yet.' : `${count} folders aren’t in a brain project yet.`}
         </Banner>
       )}
-      {listed && <LinkFoldersDialog projects={listed} onClose={() => setListed(null)} onChanged={onChanged} onRemoved={onRemoved} />}
+      {listed && <LinkFoldersDialog space={listed.space} projects={listed.projects} onClose={() => setListed(null)} onChanged={onChanged} onRemoved={onRemoved} />}
     </>
   );
 }

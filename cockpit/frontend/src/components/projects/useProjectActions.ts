@@ -10,7 +10,10 @@ import { api } from '@/utils/api';
 /** The session launcher's "New project…" and the Missions page's "New mission" ask for the add-project wizard with this window event. */
 export const ADD_PROJECT_EVENT = 'cockpit-add-project';
 
-/** What the wizard opens for: the space the project goes into (the active one when unset), and whether it is a mission (Missions page: mission words and a KPI). */
+/**
+ * What the wizard opens for: the space to preselect (the space active at opening when unset; the wizard shows it and
+ * the user can change it), and whether it is a mission (Missions page: mission words and a KPI).
+ */
 export interface AddProjectRequest { space?: string; mission?: boolean }
 
 /** Opens the add-project wizard from anywhere. */
@@ -76,7 +79,7 @@ export function useProjectActions({ onChanged, onRemoved }: { onChanged: () => v
     linking, startLink: setLinking, endLink: () => setLinking(null),
     /** A folder-only project being linked to a brain project. */
     joining, startJoin: setJoining, endJoin: () => setJoining(null),
-    adding, startAdd: () => setAdding({}), endAdd: () => setAdding(null),
+    adding, startAdd: (request: AddProjectRequest = {}) => setAdding(request), endAdd: () => setAdding(null),
   };
 }
 

@@ -131,6 +131,8 @@ export function useProjectsState() {
   // not answer keeps what was last seen of it.
   const allView = useAllView();
   const spaces = useSpaces();
+  // The id of the space `projects` belong to (the same key picked them); null while the space list has not loaded.
+  const projectsSpaceId = spaces.find((space) => paneSpaceKey(space) === activeSpaceId)?.id ?? null;
   useEffect(() => {
     if (!allView) return;
     const fetchOtherSpaces = () => {
@@ -186,6 +188,7 @@ export function useProjectsState() {
 
   return {
     projects,
+    projectsSpaceId,
     projectsBySpace,
     isLoadingProjects,
     showSettings,

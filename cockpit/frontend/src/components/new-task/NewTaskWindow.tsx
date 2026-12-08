@@ -5,7 +5,7 @@
 // Start · Autonomous… · add time · Advance task · + Add step, Review's + New task, a follow-up and a split.
 // A field that must be filled in is always in view; More holds only Part of and After. The owner is always you and is
 // not shown. Space and Mission sit at the top. What it sends: lib/new-task.ts.
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Folder, Loader2 } from 'lucide-react';
 
 import { useAgentChoice } from '@/components/agent-picker/AgentPicker';
@@ -26,7 +26,7 @@ import {
 import { durationMs } from '@/lib/time';
 import { inputStamp, useTimeZone } from '@/lib/time-zone';
 import { cn } from '@/lib/utils';
-import { BUTTON, Dialog, DialogContent, DialogTitle, FOCUS, LINK, Menu, type MenuItem, PRIMARY } from '@/shared/view/ui';
+import { BUTTON, CHIP, Dialog, DialogContent, DialogTitle, FOCUS, LINK, Menu, type MenuItem, PickChip, PRIMARY, StaticChip } from '@/shared/view/ui';
 import { Toast, type ToastMessage } from '@/shared/view/ui/Toast';
 import {
   activateDesk, addPaneToDesk, addWorkerPane, ensureDeskBySlug, getDesks, isEmptyPane, removePane, useActiveDeskId, useActiveSpaceId, useDesks,
@@ -43,25 +43,6 @@ const PANE_WAIT_MS = 30_000;
 
 const readLast = (spaceId: string): string | null => { try { return localStorage.getItem(`${LAST_PROJECT_KEY}:${spaceId}`); } catch { return null; } };
 const writeLast = (spaceId: string, projectId: string) => { try { localStorage.setItem(`${LAST_PROJECT_KEY}:${spaceId}`, projectId); } catch { /* non-fatal */ } };
-
-/** A chip in the row of choices: a label in the quiet ink, the value, and ▾ when it opens a menu. */
-const CHIP = cn('inline-flex size-auto min-h-(--target-min) max-w-full items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 text-ui text-foreground hover:bg-muted', FOCUS);
-function ChipBody({ label, value, menu = true, icon }: { label: string; value: ReactNode; menu?: boolean; icon?: ReactNode }) {
-  return (
-    <>
-      {icon}
-      <span className="text-muted-foreground">{label}</span>
-      <span className="truncate">{value}</span>
-      {menu && <span aria-hidden className="text-muted-foreground">▾</span>}
-    </>
-  );
-}
-function PickChip({ label, value, items, icon }: { label: string; value: string; items: MenuItem[]; icon?: ReactNode }) {
-  return <Menu label={`${label}: ${value}`} items={items} align="start" className={CHIP}><ChipBody label={label} value={value} icon={icon} /></Menu>;
-}
-function StaticChip({ label, value, icon }: { label: string; value: ReactNode; icon?: ReactNode }) {
-  return <span className={cn(CHIP, 'hover:bg-card')}><ChipBody label={label} value={value} menu={false} icon={icon} /></span>;
-}
 
 /** The space's missions (registry projects with a brain project), as the sidebar loads them. */
 function useMissions(spaceId: string | null): Project[] | null {
