@@ -302,6 +302,25 @@ describe('a space\'s runtime', () => {
     expect(runtime.credential?.('claude')).toBeNull()
   })
 
+  it('signs in with what `use` names, asked at every call; without it, with what its record names', () => {
+    const store = fileSubscriptionStore(join(dir, '..', 'subscriptions.json'))
+    const kept = store.add({ cli: 'claude', kind: 'token', name: 'Max', label: null, who: null }, { token: 'sk-ant-oat01-x' })
+    writeRecord({ ...v2(), use: { claude: 'own', codex: 'own', qwen: null } })
+    mkdirSync(join(configDir, 'spaces', 'space-1'), { recursive: true })
+    writeFileSync(generated('claude', configDir), '{}')
+    let use: { claude: string | null; codex: string | null; qwen: string | null } | null = { claude: kept.id, codex: 'own', qwen: null }
+    const runtime = openSpaceRuntime(AGENT, generated, store, () => use)
+    expect(runtime.credential?.('claude')).toEqual({ kind: 'token', token: 'sk-ant-oat01-x' })
+    use = { claude: null, codex: 'own', qwen: null }
+    expect(runtime.credential?.('claude')).toBeNull()
+    expect(runtime.problem('claude')).toBe(stop('it has no Claude Code subscription; pick one in Settings › Agents'))
+    // Nothing named: its own folders' sign-ins, as a v1 record.
+    use = null
+    expect(runtime.credential?.('claude')).toEqual({ kind: 'own' })
+    expect(runtime.problem('claude')).toBeNull()
+    expect(openSpaceRuntime(AGENT, generated, store).credential?.('claude')).toEqual({ kind: 'own' })
+  })
+
   it('hands a v2 record\'s start, ask and API to its sessions', () => {
     const store = fileSubscriptionStore(join(dir, '..', 'subscriptions.json'))
     const api = store.add({ cli: 'qwen', kind: 'api', name: 'm · h', label: 'm', who: 'h', endpoint: { baseUrl: 'https://h/v1', model: 'm' } }, { apiKey: 'k' })

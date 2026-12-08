@@ -1,7 +1,7 @@
 import type { AgentRecord, HomeSpaceRuntime } from './domain/agent-runtime.js'
 import type { AgentCredential, LoginTarget, ProviderId, SessionAgentRuntime } from './domain/agent-provider.js'
 import { HOME_LOGIN_ID } from './domain/login.js'
-import { OWN, useProblem, type Subscription, type SubscriptionSecret } from './domain/subscription.js'
+import { OWN, useProblem, type AgentUse, type Subscription, type SubscriptionSecret } from './domain/subscription.js'
 import { isPresent } from './infrastructure/agent-folders.js'
 import { subscriptionStore } from './infrastructure/subscription-store.js'
 import type { SubscriptionStore } from './application/subscriptions.js'
@@ -12,11 +12,12 @@ const CLI_LABEL: Record<ProviderId, string> = { claude: 'Claude Code', codex: 'C
 
 /**
  * What a session of an agent's CLI signs in with, read from the store at launch (domain/subscription.ts): its own
- * folder's sign-in for a v1 record or 'own', a subscription's token or API, null for none or one that is gone.
+ * folder's sign-in when nothing is named (a v1 record) or 'own', a subscription's token or API, null for none or one
+ * that is gone.
  */
-export function credentialOf(record: AgentRecord | null, provider: ProviderId, store: SubscriptionStore = subscriptionStore): AgentCredential | null {
-  if (!record || record.version !== 2) return { kind: 'own' }
-  const value = record.use[provider]
+export function credentialOf(use: AgentUse | null, provider: ProviderId, store: SubscriptionStore = subscriptionStore): AgentCredential | null {
+  if (!use) return { kind: 'own' }
+  const value = use[provider]
   if (value === null) return null
   if (value === OWN) return { kind: 'own' }
   let subscription: Subscription | undefined
@@ -33,15 +34,18 @@ export function credentialOf(record: AgentRecord | null, provider: ProviderId, s
   return subscription.endpoint ? { kind: 'api', baseUrl: subscription.endpoint.baseUrl, model: subscription.endpoint.model, apiKey: secret.apiKey ?? null } : null
 }
 
-/** Why the record's choice for a CLI can't run a session now; null when it can (or for a v1 record, on its own folders). */
-function choiceProblem(record: AgentRecord | null, provider: ProviderId, store: SubscriptionStore): string | null {
-  if (!record || record.version !== 2) return null
+/** Why what is named for a CLI can't run a session now; null when it can (or when nothing is named: its own folders). */
+function choiceProblem(use: AgentUse | null, provider: ProviderId, store: SubscriptionStore): string | null {
+  if (!use) return null
   try {
-    return useProblem(provider, CLI_LABEL[provider], record.use, (id) => store.get(id) !== undefined)
+    return useProblem(provider, CLI_LABEL[provider], use, (id) => store.get(id) !== undefined)
   } catch (err) {
     return (err as Error).message
   }
 }
+
+/** What a record names per CLI; null for a v1 record, which runs on its own folders' sign-ins. */
+const useOfRecord = (record: AgentRecord | null): AgentUse | null => (record?.version === 2 ? record.use : null)
 
 /**
  * The runtime every space's sessions run in. Its kind says which:
@@ -76,8 +80,15 @@ const stop = (agentId: string, why: string) => `Agent "${agentId}": ${why}. The 
  * files are looked at again before every launch, since they can go at any time.
  * `generated` names the file the cockpit writes into a CLI's folder with the MCP servers its sessions get
  * (Claude Code: the space's mcp.json; Codex: config.toml; Qwen Code: settings.json).
+ * `use` names what its sessions sign in with per CLI, asked at every launch; null names nothing (its own folders'
+ * sign-ins). Absent: what its record names.
  */
-export function openSpaceRuntime(agentId: string, generated: (provider: ProviderId, configDir: string) => string, store: SubscriptionStore = subscriptionStore): OwnSpaceRuntime {
+export function openSpaceRuntime(
+  agentId: string,
+  generated: (provider: ProviderId, configDir: string) => string,
+  store: SubscriptionStore = subscriptionStore,
+  use?: () => AgentUse | null,
+): OwnSpaceRuntime {
   let record: AgentRecord | null = null
   let bootProblem: string | null = null
   try {
@@ -85,6 +96,7 @@ export function openSpaceRuntime(agentId: string, generated: (provider: Provider
   } catch (err) {
     bootProblem = (err as Error).message
   }
+  const useNow = use ?? (() => useOfRecord(record))
   const runtime: OwnSpaceRuntime = {
     kind: 'own',
     id: agentId,
@@ -93,12 +105,12 @@ export function openSpaceRuntime(agentId: string, generated: (provider: Provider
     tempDir: record?.tempDir ?? '',
     chrome: record?.chrome ?? false,
     ...(record?.version === 2 ? { ask: record.ask, start: record.start, codex: record.codex } : {}),
-    credential: (provider) => credentialOf(record, provider, store),
+    credential: (provider) => credentialOf(useNow(), provider, store),
     setProblem(why) { bootProblem = why },
     problem(provider) {
       if (bootProblem) return stop(agentId, bootProblem)
-      // A v2 record runs on what it names per CLI: none, or a subscription that is gone, starts nothing.
-      const choice = choiceProblem(record, provider, store)
+      // What is named per CLI: none, or a subscription that is gone, starts nothing.
+      const choice = choiceProblem(useNow(), provider, store)
       if (choice) return stop(agentId, choice)
       const configDir = record?.harnesses[provider]?.configDir
       if (!configDir) return stop(agentId, `it has no config folder for ${provider}`)
@@ -133,7 +145,7 @@ export function agentSignInTarget(agentId: string): LoginTarget {
     tempDir: record?.tempDir ?? '',
     chrome: record?.chrome ?? false,
     ...(record?.version === 2 ? { ask: record.ask, start: record.start, codex: record.codex } : {}),
-    credential: (provider) => credentialOf(record, provider),
+    credential: (provider) => credentialOf(useOfRecord(record), provider),
     setProblem(why) { problem = why },
     problem(provider) {
       if (problem) return stop(agentId, problem)
