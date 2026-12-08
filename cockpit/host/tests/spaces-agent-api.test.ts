@@ -128,7 +128,7 @@ describe('a space and its agent over HTTP', () => {
     expect(provisioned.map(([name]) => name)).not.toContain('Ghost town')
   })
 
-  it('makes the agent a new space asks for, then binds the space to it; a bad name makes no agent', async () => {
+  it('makes the agent a new space asks for, then binds the space to it; a bad name makes no agent, a login it names is ignored', async () => {
     const before = calls.length
     const unnamed = await call('POST', '/api/spaces', { name: '', newAgent: { name: 'Nova', login: 'home' } })
     expect([unnamed.status, unnamed.body?.error.code]).toEqual([400, 'NAME_REQUIRED'])
@@ -140,7 +140,8 @@ describe('a space and its agent over HTTP', () => {
     const made = await call('POST', '/api/spaces', { name: 'Garden', newAgent: { name: 'Nova', login: 'home' } })
     expect(made.status).toBe(201)
     expect(made.body?.space).toMatchObject({ name: 'Garden', agent: 'nova' })
-    expect(calls.at(-1)).toEqual(['create', { name: 'Nova', login: 'home' }])
+    // Agents no longer run on logins (subscription per space): the login the body names never reaches the agent.
+    expect(calls.at(-1)).toEqual(['create', { name: 'Nova' }])
     expect(provisioned.at(-1)).toEqual(['Garden', 'nova'])
   })
 
