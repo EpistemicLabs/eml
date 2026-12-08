@@ -43,11 +43,12 @@ export interface TimeNames {
  * connectors and Claude Code plugin servers switched off in it. Brain off hides
  * only the pane view; the brain itself and the header's Brain tab stay.
  *
- *   GET    /api/plugins?space=                  → { plugins: [PluginView] }, enabled for that space
+ *   GET    /api/plugins?space=                  → { plugins: [PluginView], importNotice, repairNotice }, enabled for that space
  *   PATCH  /api/plugins  { id, enabled, space?, connections? } → in one space (with the sign-ins it uses), or every open one
  *   PATCH  /api/plugins/parts  { id, part, enabled } → a part off or on for every space; `note` when a linked number
  *          could not be unlinked as its channel went off
  *   DELETE /api/plugins/import-notice           → the user has seen the notice about the imported servers
+ *   DELETE /api/plugins/repair-notice           → the user has seen the notice about the connectors switched on again
  *   GET    /api/plugins/outside                 → { servers: [{ name, kind, on: [space], off: [space] }] }
  *   PATCH  /api/plugins/outside  { space, server, enabled } → a connector on or off in a space
  *   GET    /api/plugins/connections             → { connections: [{ id, plugin, label, secrets }] }
@@ -417,7 +418,15 @@ export async function handlePluginsApi(
     const state = await ctx.store.spaces()
     // The notice about the import, until the user has seen it: how many servers became plugins.
     const importNotice = !state.importNoticeDone && state.imported.length > 0 ? { count: state.imported.length } : null
-    json(res, 200, { plugins: await pluginViews(ctx, space), importNotice })
+    // The notice about the connector repair, until the user has seen it: per space the servers it switched on.
+    const repaired = Object.entries(state.repaired).map(([id, servers]) => ({ id, servers }))
+    const repairNotice = repaired.length > 0 ? { spaces: repaired } : null
+    json(res, 200, { plugins: await pluginViews(ctx, space), importNotice, repairNotice })
+    return true
+  }
+  if (pathname === '/api/plugins/repair-notice' && method === 'DELETE') {
+    await ctx.store.updateSpaces((state) => ({ ...state, repaired: {} }))
+    json(res, 200, { repairNotice: null })
     return true
   }
   if (pathname === '/api/plugins/import-notice' && method === 'DELETE') {

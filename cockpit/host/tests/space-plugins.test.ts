@@ -148,12 +148,15 @@ describe('repairOutsideOn', () => {
     expect(state.spaces.a.off).toEqual(['claude.ai Drive'])
     expect(outsideRepaired(state, 'a')).toBe(true)
     expect(state.done).toContain('repair:outside-signed-out:a')
+    // Kept for the notice on the Plugins page until the user has seen it.
+    expect(state.repaired).toEqual({ a: ['claude.ai Slack'] })
   })
 
   it('leaves a space with a connector on its list as it is, and marks it', () => {
     const state = repairOutsideOn(carriedEmpty(), ['b'], { b: [slack, stripe] })
     expect(outsideOnFor('b', state)).toEqual([slack])
     expect(outsideRepaired(state, 'b')).toBe(true)
+    expect(state.repaired).toEqual({})
   })
 
   it('runs once per space: a repaired space keeps what the user switched afterwards', () => {

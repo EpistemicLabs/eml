@@ -13,12 +13,14 @@ import { spaceTone } from '@/lib/space-color';
 import {
   useConnections,
   useDismissImportNotice,
+  useDismissRepairNotice,
   useOutsideServers,
   usePluginList,
   useSetOutside,
   type ConnectionView,
   type OutsideServerView,
   type PluginView,
+  type RepairNotice as RepairNoticeData,
 } from '@/lib/plugins-admin';
 import { cn } from '@/lib/utils';
 import { Button, FOCUS, HUE, Select, Switch } from '@/shared/view/ui';
@@ -58,6 +60,9 @@ export default function PluginsTab() {
       {view !== 'add' && list.data?.importNotice && (
         <ImportNotice count={list.data.importNotice.count} onReview={() => { setView('installed'); setOnlyImported(true); }} />
       )}
+      {view !== 'add' && list.data?.repairNotice && (
+        <RepairNotice notice={list.data.repairNotice} spaces={spaces} onReview={() => { setView('spaces'); setOnlyImported(false); }} />
+      )}
       {view === 'installed' && list.data && (
         <Installed
           plugins={onlyImported ? plugins.filter((p) => p.imported) : plugins}
@@ -85,6 +90,30 @@ function ImportNotice({ count, onReview }: { count: number; onReview: () => void
       </span>
       <span className="flex gap-2">
         <Button size="sm" variant="outline" onClick={onReview}>Review imported</Button>
+        <Button size="sm" variant="ghost" onClick={() => dismiss.mutate()} disabled={dismiss.isPending}>Done</Button>
+      </span>
+    </div>
+  );
+}
+
+/**
+ * A neutral band like the import's: the cockpit switched connectors on by itself once, in the spaces whose carry-over
+ * missed them while Claude Code was signed out; it says where and what, so the user can switch any off again.
+ */
+function RepairNotice({ notice, spaces, onReview }: { notice: RepairNoticeData; spaces: SpaceInfo[]; onReview: () => void }) {
+  const dismiss = useDismissRepairNotice();
+  const spaceName = (id: string) => spaces.find((s) => s.id === id)?.name ?? id;
+  return (
+    <div role="status" className="flex flex-wrap items-center gap-3 rounded-lg bg-(--color-v2-band) px-3 py-2.5 text-body">
+      <span className="min-w-0 flex-1 text-foreground">
+        <b className="font-semibold">Connectors switched on again</b>
+        {' '}that were left off while Claude Code was signed out:
+        {notice.spaces.map((space) => (
+          <span key={space.id} className="block">{spaceName(space.id)}: {space.servers.join(', ')}</span>
+        ))}
+      </span>
+      <span className="flex gap-2">
+        <Button size="sm" variant="outline" onClick={onReview}>Review in Spaces</Button>
         <Button size="sm" variant="ghost" onClick={() => dismiss.mutate()} disabled={dismiss.isPending}>Done</Button>
       </span>
     </div>

@@ -93,17 +93,26 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
 
 const send = (method: string, body: unknown): RequestInit => ({ method, body: JSON.stringify(body) });
 
-/** The plugins, and the notice about the imported servers until the user has seen it. */
+/** Per space, the claude.ai connectors and Claude Code servers the one-time repair switched on again there. */
+export interface RepairNotice {
+  spaces: Array<{ id: string; servers: string[] }>;
+}
+
+/** The plugins, and the notices about the imported servers and the repaired connectors until the user has seen them. */
 export function usePluginList() {
   return useQuery({
     queryKey: [...adminKey, 'list'],
-    queryFn: () => request<{ plugins: PluginView[]; importNotice?: { count: number } | null }>('/api/plugins')
-      .then((b) => ({ plugins: b.plugins, importNotice: b.importNotice ?? null })),
+    queryFn: () => request<{ plugins: PluginView[]; importNotice?: { count: number } | null; repairNotice?: RepairNotice | null }>('/api/plugins')
+      .then((b) => ({ plugins: b.plugins, importNotice: b.importNotice ?? null, repairNotice: b.repairNotice ?? null })),
   });
 }
 
 export function useDismissImportNotice() {
   return useChange(() => request('/api/plugins/import-notice', { method: 'DELETE' }));
+}
+
+export function useDismissRepairNotice() {
+  return useChange(() => request('/api/plugins/repair-notice', { method: 'DELETE' }));
 }
 
 /** The user's sign-ins: names and labels only, never the values. */
