@@ -131,6 +131,8 @@ export interface BoardTask {
   working: boolean;
   /** Its next run, worked out by the host. A time in the past is a run that is due and has not started yet (isDue). */
   nextRunAt: string | null;
+  /** The next of its repeating times alone, when it also has a wake-up (nextRunAt is the earlier). Missing otherwise, or from an older host. */
+  nextTimeAt?: string;
   /** It waits for a free place in the cockpit's waiting line. Missing when it does not, or from an older host. */
   line?: LinePlace;
   /**
@@ -618,7 +620,7 @@ export const removeWake = (task: Pick<BoardTask, 'id' | 'spaceId'>, opId = newOp
   post(`/api/v1/tasks/${encodeURIComponent(task.id)}/remove-wake`, { opId, spaceId: task.spaceId });
 export const rescheduleWake = (task: Pick<BoardTask, 'id' | 'spaceId'>, at: string, opId = newOpId()) =>
   post(`/api/v1/tasks/${encodeURIComponent(task.id)}/reschedule-wake`, { opId, spaceId: task.spaceId, at });
-/** A next look on a task that has none: its agent, else the space's, looks then. At once. */
+/** A check-back on a task that has none: its agent, else the space's, checks back then. At once. */
 export const setWake = (task: Pick<BoardTask, 'id' | 'spaceId'>, at: string, opId = newOpId()) =>
   post(`/api/v1/tasks/${encodeURIComponent(task.id)}/set-wake`, { opId, spaceId: task.spaceId, at });
 /** The owner did the step a do wait asks for: the wait goes and the task's agent is woken; its check-back stays. */
@@ -776,7 +778,7 @@ export function scheduleDone(task: Pick<BoardTask, 'schedule'>, action: Schedule
   if (action.kind === 'run_now') return 'Run started: how it goes shows under its last runs.';
   if (action.kind === 'remove_time') return isLastTime(task.schedule, action.cron) ? 'Time removed and schedule ended. The task stays open.' : 'Time removed.';
   if (action.kind === 'remove_wake') return 'Wake-up removed.';
-  if (action.kind === 'set_wake') return `Next look set: ${when(action.at, Date.now())}.`;
+  if (action.kind === 'set_wake') return `Check-back set: ${when(action.at, Date.now())}.`;
   if (action.kind === 'reschedule_wake') return `Wake-up moved to ${when(action.at, Date.now())}.`;
   const c = action.change;
   if (c.kind === 'approve') return 'Approved: its messages wake the task from now.';
@@ -957,7 +959,7 @@ export const dayTime = (iso: string, zone: string = userTimeZone(), now: number 
 };
 
 /**
- * A snooze choice in a menu (Later, Next look, Autonomous): the day word, then the date and time, "Tomorrow · 6 Dec 09:00",
+ * A snooze choice in a menu (Park, Check back, Autonomous): the day word, then the date and time, "Tomorrow · 6 Dec 09:00",
  * "Monday · 8 Dec 09:00" (Lasse 2026-12-05, refining decision ui-time-formats rule 5). Only these menu choices carry a word.
  */
 export const snoozeLabel = (which: 'tomorrow' | 'monday', iso: string, zone: string = userTimeZone(), now: number = Date.now()): string =>

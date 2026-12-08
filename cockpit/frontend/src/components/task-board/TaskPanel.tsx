@@ -5,8 +5,8 @@
 // happened, now and next), the task tree, and the folds (TaskFolds). The mode is changed at its chip in the Owner ·
 // Agent · Mode row; the chat header has none (decision 381698a1). The ⋯ menu has what concerns the task as a whole
 // (decision 4e85c9b7): Park ▸, Remove wait, Close as done, Not needed. Answering, asking for changes and going on are
-// writing in the chat; without a session the message box starts one. When someone looks again is edited in Details
-// (NextLook), the owner by Take it. A closed task keeps its chat: writing there reopens it or starts a follow-up, and
+// writing in the chat; without a session the message box starts one. When the task comes back is said and changed in
+// Details' Schedule block (ScheduleSection, decision f06cea3c), the owner by Take it. A closed task keeps its chat: writing there reopens it or starts a follow-up, and
 // Reopen still reopens without a message. On a phone (mockup v4) the task and its chat are two full screens: the task with "‹ Inbox" and a Chat bar at its bottom, the chat (PhoneChat, as on a desk) with "‹" back.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
@@ -35,7 +35,6 @@ import type { BarAction } from './ActionBar';
 import { ModeChip } from './ModeChip';
 import { ContinueComposer } from './ContinueComposer';
 import { MessageBox, passDraft } from './MessageBox';
-import { NextLook } from './NextLook';
 import { PickTime } from './PickTime';
 import { ScheduleSection } from './ScheduleSection';
 import { TaskRelated } from './TaskRelated';
@@ -78,7 +77,7 @@ export function showReply(): void {
 }
 
 
-export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, spaces, sessionId, ask: openedAsk, openedAt, acting = false, phone = false, onClose, onOpenTask, onSwitchMode, onBar, onTell, onTake, onRemoveWait, onPark, onAddStep, desk, onCloseDone, onDrop, onEndSchedule, onSchedule, onReopen, onContinue }: {
+export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, spaces, sessionId, ask: openedAsk, openedAt, acting = false, phone = false, onClose, onOpenTask, onSwitchMode, onBar, onTell, onTake, onRemoveWait, onPark, onAddStep, desk, onCloseDone, onDrop, onSchedule, onReopen, onContinue }: {
   task: BoardTask;
   board: Board;
   now: number;
@@ -120,8 +119,6 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
   onCloseDone: (task: BoardTask) => void;
   /** Close an open task as not needed (dropped). */
   onDrop: (task: BoardTask) => void;
-  /** End a scheduled task's schedule and close it as done. */
-  onEndSchedule: (task: BoardTask) => void;
   /** The schedule's controls and this cockpit's settings for the task: each applies at once, without Undo. True once done. */
   onSchedule?: (task: BoardTask, action: ScheduleAction) => Promise<boolean>;
   /** Reopen a closed task (owner only), with an optional reason for its journal. */
@@ -361,8 +358,7 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
           journal's: siblings sharing a key make React leave copies of the block behind. */}
       <TaskRelated key={`related-${task.id}`} task={task} board={board} onOpen={(r) => (r.task ? onOpenTask(r.task) : go(r.id))} {...(!closed && onAddStep ? { onAddStep: () => onAddStep(task) } : {})} />
       <TaskFolds key={`folds-${task.id}`} task={task} engram={engram.data} projectName={project?.name} now={now} relationHref={hrefFor} broughtBack={broughtBack || null}
-        nextLook={!closed && onSchedule ? <NextLook key={`look-${task.id}`} mine={!task.owner || task.owner === board.viewer} cannotClose={cannotClose || acting} task={task} viewer={board.viewer} now={now} onAct={(a) => onSchedule(task, a)} onEndSchedule={() => onEndSchedule(task)} canSet={Boolean(task.agent) || spaceAgents.length > 0} /> : null}
-        schedule={!closed && onSchedule ? <ScheduleSection task={task} now={now} onAct={onSchedule} onAddTime={(t) => onSwitchMode(t, 'schedule')} /> : null} />
+        schedule={!closed && onSchedule ? <ScheduleSection key={`schedule-${task.id}`} task={task} viewer={board.viewer} now={now} mine={mine} canSet={Boolean(task.agent) || spaceAgents.length > 0} onAct={onSchedule} onAddTime={(t) => onSwitchMode(t, 'schedule')} /> : null} />
     </>
   );
   const deskTool = current && <DeskTool onDesk={onDesk} onOpen={() => desk.open(current)} onBack={() => desk.back(current.id)} />;

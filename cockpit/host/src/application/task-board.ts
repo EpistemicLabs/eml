@@ -6,7 +6,7 @@ import { ownerOf } from '../domain/task-owner.js'
 import { holdsSlot, isStandaloneRunnerTask, newestStart, runnerBlock, type GateTask, type RunnerBlock } from '../domain/runner-gate.js'
 import { isStale, liveFactsOf, openRunsByTask, runsOf, sessionOfRun, type RunFacts } from '../domain/runs.js'
 import { lastStartsOf, requestOpen, type ModeFields, type ScheduleFields, type TaskMode } from '../domain/task-mode.js'
-import { runComingAt, scheduleOf, type ScheduleFacts } from '../domain/task-schedule.js'
+import { nextRunOfSchedule, runComingAt, scheduleOf, type ScheduleFacts } from '../domain/task-schedule.js'
 import { JOB_LIMITS } from '../domain/job.js'
 import { reviewsOn, urgentWaitOf, waitFor, waitsOf, withoutReviewsOn, withoutWaits } from '../domain/task-waits.js'
 import { inboxItems, type InboxItem, type Snooze, type StallTask } from '../domain/inbox.js'
@@ -105,6 +105,11 @@ export interface BoardTask {
   /** It waits for a free place in the cockpit's waiting line. */
   line?: LinePlace
   nextRunAt: string | null
+  /**
+   * The next of its repeating times alone, when it also has a wake-up: nextRunAt is the earlier of the two, and the
+   * panel's Schedule block shows each on its own line.
+   */
+  nextTimeAt?: string
   /**
    * It has a schedule (domain/task-schedule.ts hasSchedule), also a paused one. With repeating times the review's Approve
    * approves one run, and it closes with End schedule; a wake-up alone ends with the task. Not the runner's `scheduled`, which
@@ -836,6 +841,10 @@ export function createTaskBoard(deps: TaskBoardDeps) {
             return line ? { line } : {}
           })(),
           nextRunAt: live.nextRunAt,
+          ...(() => {
+            const next = schedule?.at && schedule.crons?.length ? nextRunOfSchedule({ ...schedule, at: undefined }, now) : null
+            return next ? { nextTimeAt: next } : {}
+          })(),
           hasSchedule: schedule !== null,
           ...(schedule ? { schedule } : {}),
           ...(!CLOSED_STATUSES.has(row.status) && deps.scheduleFacts?.(row.id).needsOk ? { needsOk: true as const } : {}),

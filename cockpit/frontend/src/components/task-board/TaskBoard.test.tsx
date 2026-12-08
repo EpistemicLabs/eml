@@ -1017,7 +1017,9 @@ describe('the Unread fold', () => {
       }
       return new Response('{}', { status: 404 });
     }));
-    const look = async (entry: string) => { fireEvent.click(await screen.findByRole('button', { name: 'Change next look' })); fireEvent.click(screen.getByRole('menuitem', { name: entry })); };
+    // The Schedule block (decision f06cea3c): a routine's buttons, and Check back ▾ for the wake-up.
+    const press = async (name: string) => fireEvent.click(await screen.findByRole('button', { name }));
+    const look = async (entry: string) => { fireEvent.click(await screen.findByRole('button', { name: 'Check back' })); fireEvent.click(screen.getByRole('menuitem', { name: entry })); };
     const withRoutine = (patch: Partial<BoardTask> = {}): Board => ({ ...board(), tasks: [...board().tasks, routine(patch)] });
     // A routine is on no board: it opens from the Routines tab.
     beforeEach(() => setTaskView('routines'));
@@ -1063,7 +1065,7 @@ describe('the Unread fold', () => {
       mount();
       fireEvent.click(await screen.findByText('Daily brief'));
       const section = within(await screen.findByRole('region', { name: 'Schedule' }));
-      await look('Pause');
+      await press('Pause runs');
       await waitFor(() => expect(posts[0]).toEqual({ url: '/api/v1/tasks/daily/pause-schedule', body: { opId: expect.any(String), spaceId: 'main' } }));
       const status = await screen.findByRole('status');
       await waitFor(() => expect(status.textContent).toContain('Schedule paused: nothing runs until you resume it.'));
@@ -1080,14 +1082,14 @@ describe('the Unread fold', () => {
       serve(withRoutine({ schedule: { crons: ['0 8 * * 1-5'], at, by: 'atlas' } }));
       mount();
       fireEvent.click(await screen.findByText('Daily brief'));
-      await look('No more looks');
+      await look('No more check-backs');
       await waitFor(() => expect(posts[0]).toEqual({ url: '/api/v1/tasks/daily/remove-wake', body: { opId: expect.any(String), spaceId: 'main' } }));
       const status = await screen.findByRole('status');
       await waitFor(() => expect(status.textContent).toContain('Wake-up removed.'));
       expect(within(status).queryByRole('button', { name: 'Undo' })).toBeNull();
-      await waitFor(() => expect(screen.getByRole('button', { name: 'Change next look' })).toBeTruthy());
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Check back' })).toBeTruthy());
       await look('Pick a date…');
-      const form = within(screen.getByRole('group', { name: 'Next look: pick a date' }));
+      const form = within(screen.getByRole('group', { name: 'Check back: pick a date' }));
       fireEvent.click(form.getByRole('button', { name: 'Save' }));
       await waitFor(() => expect(posts[1]).toEqual({ url: '/api/v1/tasks/daily/reschedule-wake', body: { opId: expect.any(String), spaceId: 'main', at: expect.any(String) } }));
       // the form starts at the wake-up's own time, to the minute
@@ -1099,7 +1101,7 @@ describe('the Unread fold', () => {
       serve(withRoutine({ nextRunAt: null, schedule: { crons: ['0 8 * * 1-5'], paused: true } }));
       mount();
       fireEvent.click(await screen.findByText('Daily brief'));
-      await look('Resume');
+      await press('Resume runs');
       await waitFor(() => expect(posts[0]?.url).toBe('/api/v1/tasks/daily/resume-schedule'));
       await waitFor(() => expect(screen.getByRole('status').textContent).toContain('Schedule resumed.'));
     });
@@ -1108,7 +1110,7 @@ describe('the Unread fold', () => {
       serve(withRoutine(), { code: 'task_working', message: 'A session of the task is working right now: nothing is started beside it.' });
       mount();
       fireEvent.click(await screen.findByText('Daily brief'));
-      await look('Look now');
+      await press('Run now');
       await waitFor(() => expect(posts[0]?.url).toBe('/api/v1/tasks/daily/run-now'));
       const status = await screen.findByRole('status');
       await waitFor(() => expect(status.textContent).toContain('A session of the task is working right now: nothing is started beside it.'));
@@ -1119,21 +1121,10 @@ describe('the Unread fold', () => {
       serve(withRoutine(), { code: 'no_project', message: 'The task has no project to run in: move it into a project first.' });
       mount();
       fireEvent.click(await screen.findByText('Daily brief'));
-      await look('Look now');
+      await press('Run now');
       const status = await screen.findByRole('status');
       await waitFor(() => expect(status.textContent).toContain('The task has no project to run in: move it into a project first.'));
       expect(status.textContent).not.toContain('Run started');
-    });
-
-    it('End routine and close sits at its next look: it closes the task, with Undo', async () => {
-      serve(withRoutine());
-      mount();
-      fireEvent.click(await screen.findByText('Daily brief'));
-      fireEvent.click(await screen.findByRole('button', { name: 'Change next look' }));
-      fireEvent.click(screen.getByRole('menuitem', { name: 'End routine and close' }));
-      await waitFor(() => expect(posts[0]?.url).toBe('/api/v1/tasks/daily/end-schedule'));
-      const status = await screen.findByRole('status');
-      expect(await within(status).findByRole('button', { name: 'Undo' })).toBeTruthy();
     });
 
     it('shows the host\'s refusal when Not needed reaches a scheduled task after all', async () => {

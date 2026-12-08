@@ -438,7 +438,6 @@ export function TaskBoard() {
       onAddStep={(t) => openNewTask({ mode: 'only', spaceId: t.spaceId, ...(t.project ? { projectId: projectIdOfBrain(t.project) } : {}), partOf: { taskId: t.id, name: taskName(t), relation: 'sub', fixed: true } })}
       desk={deskActions}
       onCloseDone={(t) => void oneAtATime(t.id, () => closeDone(t))}
-      onEndSchedule={(t) => void oneAtATime(t.id, () => endTaskSchedule(t))}
       onSchedule={scheduleAct}
       onDrop={(t) => void oneAtATime(t.id, () => drop(t))}
       onReopen={async (t, reason) => answered(await reopenTask(t, reason), 'Reopened: active again, nothing started. Start it, or switch it to autonomous, when its agent should go on.')}
