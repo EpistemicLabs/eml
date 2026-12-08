@@ -67,14 +67,14 @@ export function UnreadDot({ count }: { count: number }) {
 
 /**
  * A column's glyph, matched to the state icons (decision 6112ec0e): Waiting a ring around a dot, Running a filled dot
- * (no pulse), Open a dotted ring, Done a ring with a tick, all in the head grey; Scheduled keeps the clock and Parked
+ * that pulses like the working icon (Dominik 2026-12-08), Open a dotted ring, Done a ring with a tick, all in the head grey; Scheduled keeps the clock and Parked
  * the pause (decision 6430c890).
  */
 const STATE_GLYPH: Partial<Record<BoardColumn, StateIconKind>> = { waiting: 'you', running: 'working', open: 'planned', done: 'done' };
 const LUCIDE_GLYPH: Partial<Record<BoardColumn, typeof Clock>> = { scheduled: Clock, parked: CirclePause };
 export function ColumnGlyph({ column, className }: { column: BoardColumn; className?: string }) {
   const kind = STATE_GLYPH[column];
-  if (kind) return <StateIcon kind={kind} glyph className={cn('size-3.75', className)} />;
+  if (kind) return <StateIcon kind={kind} glyph className={cn('size-3.75', kind === 'working' && 'animate-(--animate-v2-pulse)', className)} />;
   const Icon = LUCIDE_GLYPH[column]!;
   return <Icon aria-hidden className={cn('size-3.75 shrink-0 text-muted-foreground', className)} />;
 }

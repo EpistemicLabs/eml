@@ -157,6 +157,8 @@ describe('the state icons (decision 6112ec0e)', () => {
     expect(head('Waiting').getAttribute('data-kind')).toBe('you');
     expect(head('Waiting').getAttribute('class')).toContain('text-muted-foreground');
     expect(head('Running').getAttribute('data-kind')).toBe('working');
+    expect(head('Running').getAttribute('class')).toContain('animate-(--animate-v2-pulse)');
+    expect(head('Waiting').getAttribute('class')).not.toContain('animate-');
     expect(head('Open').getAttribute('data-kind')).toBe('planned');
     expect(head('Scheduled').getAttribute('data-kind')).toBeNull();
   });

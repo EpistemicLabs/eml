@@ -10,8 +10,8 @@ afterEach(cleanup);
 const kindOf = (el: Element) => el.querySelector('svg[data-kind]')?.getAttribute('data-kind') ?? null;
 
 describe('the sidebar markers', () => {
-  it('shows a desk session by its state icon: asks → you, working, stopped, nothing → quiet', () => {
-    for (const [marker, kind] of [[{ kind: 'asks', count: 1 }, 'you'], [{ kind: 'working' }, 'working'], [{ kind: 'stopped' }, 'stopped'], [{ kind: 'none' }, 'quiet']] as const) {
+  it('shows a desk session by its state icon: asks → you, working, stopped; nothing to show keeps the small ring', () => {
+    for (const [marker, kind] of [[{ kind: 'asks', count: 1 }, 'you'], [{ kind: 'working' }, 'working'], [{ kind: 'stopped' }, 'stopped'], [{ kind: 'none' }, null]] as const) {
       expect(kindOf(render(<SessionMarker marker={marker} label="x" />).container)).toBe(kind);
       cleanup();
     }
