@@ -17,7 +17,13 @@ export const missionKey = (m: Pick<Mission, 'spaceId' | 'id'>): string => `${m.s
  * A mission's KPI, read from its project's metadata: string keys kpi_label, kpi_unit, kpi_start, kpi_target,
  * kpi_value. No history, so no trend. Missing or not a number: no KPI.
  */
-export interface Kpi { label: string; value: string; target: string; start: string | null; pct: number }
+export interface Kpi {
+  label: string; value: string; target: string; start: string | null; pct: number;
+  /** The value without its unit, for the overview's large number. */
+  amount: string;
+  /** The share of the way as shown: "<1%" once there is any progress, ">99%" until the target is reached. */
+  share: string;
+}
 
 /** A KPI number as the mission reads it: plain digits with one decimal point or comma; anything else is no number. */
 export const kpiNumber = (raw: unknown): number | null => {
@@ -52,7 +58,8 @@ export function kpiOf(metadata: Record<string, unknown> | null | undefined): Kpi
   const span = target - from;
   const raw = span === 0 ? (value === target ? 1 : 0) : (value - from) / span;
   const pct = Math.round(Math.min(1, Math.max(0, raw)) * 100);
-  return { label, value: withUnit(value, unit), target: withUnit(target, unit), start: start === null ? null : withUnit(start, unit), pct };
+  const share = pct === 0 && raw > 0 ? '<1%' : pct === 100 && raw < 1 ? '>99%' : `${pct}%`;
+  return { label, value: withUnit(value, unit), target: withUnit(target, unit), start: start === null ? null : withUnit(start, unit), pct, amount: withUnit(value, ''), share };
 }
 
 /** The KPI fields as typed: label, unit, start, current value, target. */

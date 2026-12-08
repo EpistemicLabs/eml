@@ -18,7 +18,12 @@ const task = (id: string, project: string | null, o: Partial<BoardTask> = {}): B
 describe('kpiOf', () => {
   it('reads the KPI from the metadata strings and works out the share of the way', () => {
     expect(kpiOf({ kpi_label: 'Weekly installs', kpi_value: '41', kpi_target: '100', kpi_start: '20' }))
-      .toEqual({ label: 'Weekly installs', value: '41', target: '100', start: '20', pct: 26 });
+      .toEqual({ label: 'Weekly installs', value: '41', target: '100', start: '20', pct: 26, amount: '41', share: '26%' });
+  });
+  it('shows any progress as at least <1%, and >99% until the target is reached', () => {
+    expect(kpiOf({ kpi_value: '3', kpi_target: '1000', kpi_unit: 'Users' })).toMatchObject({ amount: '3', value: '3 Users', target: '1,000 Users', share: '<1%' });
+    expect(kpiOf({ kpi_value: '0', kpi_target: '1000' })?.share).toBe('0%');
+    expect(kpiOf({ kpi_value: '999', kpi_target: '1000' })?.share).toBe('>99%');
   });
   it('counts a falling target too (hours down from 14 to 4)', () => {
     expect(kpiOf({ kpi_value: '9', kpi_target: '4', kpi_start: '14', kpi_unit: 'h' })?.pct).toBe(50);

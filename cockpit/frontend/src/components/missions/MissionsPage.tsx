@@ -10,6 +10,7 @@ import { SpaceFilter } from '@/components/task-board/FilterBar';
 import { countsOf, type Mission, missionActivity, missionKey, missionTree, tasksIn, useMissions, withSubMissions } from '@/lib/missions';
 import { resolveFilter, useTaskBoard } from '@/lib/task-board';
 import { Button, Empty, PageHeader } from '@/shared/view/ui';
+import { useSpaces } from '@/stores/useSpaceStore';
 import { setTaskFilter, useTaskFilter } from '@/stores/useTaskFilterStore';
 
 import { MissionDetail } from './MissionDetail';
@@ -36,6 +37,7 @@ export function MissionsPage() {
   useEffect(() => { const t = window.setInterval(() => setNow(Date.now()), NOW_TICK_MS); return () => window.clearInterval(t); }, []);
   useEffect(() => { if (board) setNow(Date.now()); }, [board]);
   const current = useOpenMission();
+  const spaces = useSpaces();
 
   // Every mission with its place in the tree, and its tasks' counts: a sub-mission's tasks count into its parent.
   const rows = useMemo<MissionRowData[]>(() => {
@@ -86,7 +88,8 @@ export function MissionsPage() {
             <Empty>No missions {filter.spaceId ? 'in this space ' : ''}yet. Create one with + New mission; its tasks and updates show here.</Empty>
           </div>
         )}
-        {rows.length > 0 && <MissionsTable rows={rows} now={now} onOpen={openMission} />}
+        {rows.length > 0 && <MissionsTable rows={rows} now={now} onOpen={openMission} showSpace={!filter.spaceId && (board?.spaces.length ?? 0) > 1}
+          showOwner={rows.some((r) => spaces.some((s) => s.id === r.node.mission.spaceId && s.shared))} />}
       </div>
     </div>
   );

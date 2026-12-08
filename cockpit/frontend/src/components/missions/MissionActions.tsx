@@ -128,18 +128,30 @@ function useSave(onSaved: () => void, onClose: () => void) {
   return { busy, error, setError, save };
 }
 
+/** A goal fits the two lines the Missions overview gives it. The cockpit's own limit; the brain does not enforce it yet. */
+const GOAL_MAX = 100;
+
 function GoalDialog({ mission, onClose, onSaved }: { mission: Mission; onClose: () => void; onSaved: () => void }) {
   const [goal, setGoal] = useState(mission.goal ?? '');
   const [description, setDescription] = useState(mission.description ?? '');
   const { busy, error, save } = useSave(onSaved, onClose);
-  const submit = () => void save(() => updateMission(mission, { goal: goal.trim() || null, description: description.trim() || null }), 'The goal was not saved');
+  const length = goal.trim().length;
+  const over = Math.max(0, length - GOAL_MAX);
+  const submit = () => {
+    if (over > 0) return;
+    void save(() => updateMission(mission, { goal: goal.trim() || null, description: description.trim() || null }), 'The goal was not saved');
+  };
   return (
-    <MissionDialog title="Goal and description" titleId="mission-goal-title" busy={busy} error={error} action="Save" onClose={onClose} onAction={submit}>
+    <MissionDialog title="Goal and description" titleId="mission-goal-title" busy={busy} error={error} action="Save" disabled={over > 0} onClose={onClose} onAction={submit}>
       <div className="space-y-1.5">
         <label htmlFor="mission-goal" className="text-ui font-medium text-foreground">Goal</label>
         <Input id="mission-goal" type="text" value={goal} autoFocus disabled={busy} onChange={(e) => setGoal(e.target.value)}
+          aria-describedby="mission-goal-hint" aria-invalid={over > 0 || undefined}
           onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); submit(); } }} />
-        <p className="text-ui text-muted-foreground">One line: what done looks like. Shown under the mission’s name.</p>
+        <p id="mission-goal-hint" className={cn('flex justify-between gap-3 text-ui', over > 0 ? 'text-warn-ink' : 'text-muted-foreground')}>
+          <span>{over > 0 ? `${over} character${over === 1 ? '' : 's'} too long; shorten it to save.` : 'One line: what done looks like. Shown under the mission’s name.'}</span>
+          <span className="flex-none tabular-nums">{length} / {GOAL_MAX}</span>
+        </p>
       </div>
       <div className="space-y-1.5">
         <label htmlFor="mission-description" className="text-ui font-medium text-foreground">Description</label>
