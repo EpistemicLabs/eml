@@ -85,7 +85,7 @@ export interface AgentRecordV1 extends AgentRecordBase {
 /**
  * agent.json version 2: what it runs on per CLI (`use`), the CLI it starts with, whether it asks before risky actions,
  * and its skills. Its tools are the space's plugins, not listed here. A file from before `use` reads with the defaults
- * below; the boot settles it (infrastructure/agent-records.ts settleAgentChoices).
+ * below; the boot settles it (infrastructure/legacy-choices.ts settleAgentChoices).
  */
 export interface AgentRecordV2 extends AgentRecordBase {
   version: 2
