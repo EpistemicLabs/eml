@@ -108,7 +108,7 @@ const REFUSAL_MS = 20
 /** Long enough for a rewind to have started its session again and taken it. */
 const rewound = () => new Promise((resolve) => setTimeout(resolve, REFUSAL_MS * 3))
 
-function setup(opts: { announce?: boolean; rewindPoint?: (messageId: string) => Promise<RewindPoint | null>; provider?: 'claude' | 'codex'; chatRuntime?: SessionRuntimeFactory; reportsTurns?: boolean; endTurnTool?: ChatContext['endTurnTool']; transcript?: boolean; history?: RuntimeEvent[]; runtimeOf?: string; terminalRunning?: boolean; busy?: () => 'working' | 'waiting' | null; handoffBeforeStop?: (id: string) => string | null; turnDone?: ChatContext['turnDone']; worksAlone?: ChatContext['worksAlone']; taskStanding?: ChatContext['taskStanding']; turnContext?: ChatContext['turnContext']; turnWake?: ChatContext['turnWake']; agent?: string | null; tracker?: TurnTracker; zone?: string; modelsOffered?: ChatContext['modelsOffered']; handBacks?: ChatContext['handBacks']; stepReads?: ChatContext['stepReads']; forgetsUnseen?: boolean; stepsRead?: ChatContext['stepsRead']; presence?: ChatContext['presence']; answered?: ChatContext['answered']; sessionTemp?: ChatContext['sessionTemp']; onSessionEvent?: ChatContext['onSessionEvent']; launchEnv?: Record<string, string>; envOnly?: readonly string[]; sessionEnv?: Record<string, string> } = {}) {
+function setup(opts: { announce?: boolean; rewindPoint?: (messageId: string) => Promise<RewindPoint | null>; provider?: 'claude' | 'codex'; chatRuntime?: SessionRuntimeFactory; reportsTurns?: boolean; endTurnTool?: ChatContext['endTurnTool']; transcript?: boolean; history?: RuntimeEvent[]; runtimeOf?: string; terminalRunning?: boolean; busy?: () => 'working' | 'waiting' | null; handoffBeforeStop?: (id: string) => string | null; turnDone?: ChatContext['turnDone']; worksAlone?: ChatContext['worksAlone']; taskStanding?: ChatContext['taskStanding']; turnContext?: ChatContext['turnContext']; turnWake?: ChatContext['turnWake']; agent?: string | null; tracker?: TurnTracker; zone?: string; modelsOffered?: ChatContext['modelsOffered']; handBacks?: ChatContext['handBacks']; stepReads?: ChatContext['stepReads']; forgetsUnseen?: boolean; stepsRead?: ChatContext['stepsRead']; presence?: ChatContext['presence']; answered?: ChatContext['answered']; sessionTemp?: ChatContext['sessionTemp']; onSessionEvent?: ChatContext['onSessionEvent']; launchEnv?: Record<string, string>; envOnly?: readonly string[]; sessionEnv?: Record<string, string>; ownRuntime?: false } = {}) {
   const runtimes: FakeRuntime[] = []
   const factory: SessionRuntimeFactory = {
     workerMode: 'auto',
@@ -144,13 +144,17 @@ function setup(opts: { announce?: boolean; rewindPoint?: (messageId: string) => 
     trustProject: () => {},
     launch: () => ({ bin: 'x', args: [], env: { PROVIDER_VAR: '1', CLAUDE_CODE_OAUTH_TOKEN: 'fake-setup-token', ...opts.launchEnv }, ...(opts.envOnly ? { envOnly: opts.envOnly } : {}) }),
   }
+  // The space's agent runs in its own runtime: a space without one starts no session (ownRuntime: false shows that).
+  const agentId = opts.agent ?? 'cleo'
+  const ownProblem: { now: string | null } = { now: null }
+  const own = { id: agentId, configDirs: { claude: '/c', codex: '/x', qwen: '/q' }, tempDir: '/t', chrome: false, record: null, problem: () => ownProblem.now }
   const space = withRuntime({
-    id: 'main', url: 'u', token: 't', ledgerKey: null, agent: opts.agent ?? null,
+    id: 'main', url: 'u', token: 't', ledgerKey: null, agent: opts.ownRuntime === false ? null : agentId,
     login: { id: 'home', label: 'My login', configDirs: { claude: '/c', codex: '/x', qwen: '/q' } }, loginProblem: null as string | null,
     files: { mcpConfig: '/m.json', settings: '/s.json', emlConfig: '/e' },
     registry: { get: () => ({ projectId: 'p1', path: '/work' }) },
     projects: { cached: () => [] },
-  })
+  }, opts.ownRuntime === false ? null : own)
   const turns: Array<[string, string] | [string, string, number]> = []
   const helpers: number[] = []
   const workflows: WorkflowWait[][] = []
@@ -229,7 +233,7 @@ function setup(opts: { announce?: boolean; rewindPoint?: (messageId: string) => 
   let handoff: SessionHandoff
   const bridge = new ChatBridge(ctx, () => handoff)
   handoff = new SessionHandoff({ terminal, sdk: bridge })
-  return { bridge, runtimes, ledgerEntries, turns, helpers, workflows, commands, terminal, handoff, cockpitMessages, chatFiles, space }
+  return { bridge, runtimes, ledgerEntries, turns, helpers, workflows, commands, terminal, handoff, cockpitMessages, chatFiles, space, ownProblem }
 }
 
 /** A file attached in the session as the upload route stores it; its upload id and path. */
@@ -2929,33 +2933,68 @@ describe('ChatBridge with a runtime that reports its turns', () => {
 })
 
 
-describe('a space whose login is gone', () => {
-  it('starts no process for a pane, says why, and refuses a worker with the same reason', async () => {
-    const { bridge, runtimes, space } = setup()
-    ;(space as { loginProblem: string | null }).loginProblem = 'This space\'s login "gone" is gone; pick one in Settings › Spaces.'
+// Decided (subscription per space, question 10): a space without an agent of its own no longer runs on the home login.
+describe('a space without an agent of its own', () => {
+  it('starts no process for a pane, says what to do, and refuses a worker with the same sentence', async () => {
+    const unbound = 'Bind an agent with its own runtime in Settings › Spaces.'
+    const { bridge, runtimes } = setup({ ownRuntime: false })
     const ws = connect(bridge)
     await flush()
-    expect(ws.frames).toContainEqual({ type: 'error', message: 'This space\'s login "gone" is gone; pick one in Settings › Spaces.' })
+    expect(ws.frames).toContainEqual({ type: 'error', message: unbound })
     expect(runtimes).toHaveLength(0)
-    expect(bridge.startWorker({ id: 's2', projectId: 'p1', prompt: 'x', title: null, fromSessionId: 'r', createdAt: '' })).toBe('This space\'s login "gone" is gone; pick one in Settings › Spaces.')
+    expect(bridge.startWorker({ id: 's2', projectId: 'p1', prompt: 'x', title: null, fromSessionId: 'r', createdAt: '' })).toBe(unbound)
+    expect(runtimes).toHaveLength(0)
+  })
+
+  it('refuses a message to a chat open in a view', async () => {
+    const { bridge, runtimes, ledgerEntries } = setup({ ownRuntime: false, runtimeOf: 'sdk', transcript: true })
+    ;(ledgerEntries.get('s1') as { projectId?: string }).projectId = 'p1'
+    connect(bridge)
+    await flush()
+    const outcome = await bridge.deliver('s1', 'go on', { origin: 'session' })
+    await flush()
+    expect(runtimes).toHaveLength(0)
+    expect(outcome).toBe('refused')
+  })
+
+  it('refuses a message to a stored chat', async () => {
+    const { bridge, runtimes, ledgerEntries } = setup({ ownRuntime: false, runtimeOf: 'sdk', transcript: true })
+    ;(ledgerEntries.get('s1') as { projectId?: string }).projectId = 'p1'
+    expect(await bridge.deliver('s1', 'go on', { origin: 'session' })).toBe('refused')
     expect(runtimes).toHaveLength(0)
   })
 })
 
-describe('a session that started on another login than its space runs on now', () => {
-  it('shows its conversation, starts no process, and refuses a message with the reason', async () => {
+describe('a space whose agent\'s own runtime has a problem', () => {
+  it('starts no process for a pane, says why, and refuses a worker with the same reason', async () => {
+    const problem = 'Agent "cleo": its config folder /c is missing. The session did not start; it never falls back to the shared config.'
+    const { bridge, runtimes, ownProblem } = setup()
+    ownProblem.now = problem
+    const ws = connect(bridge)
+    await flush()
+    expect(ws.frames).toContainEqual({ type: 'error', message: problem })
+    expect(runtimes).toHaveLength(0)
+    expect(bridge.startWorker({ id: 's2', projectId: 'p1', prompt: 'x', title: null, fromSessionId: 'r', createdAt: '' })).toBe(problem)
+    expect(runtimes).toHaveLength(0)
+  })
+})
+
+// Sessions run in the agent's own folders, not on a login: the login a session's ledger entry names stops nothing.
+describe('a session whose ledger entry says it started on another login', () => {
+  it('shows its conversation, starts in the agent\'s runtime, and takes a message', async () => {
     const stored = (id: string): RuntimeEvent => ({ kind: 'user_message', id, text: id, queued: false })
     const { bridge, runtimes, ledgerEntries } = setup({ runtimeOf: 'sdk', transcript: true, history: [stored('u1'), { kind: 'history_end' }] })
     ;(ledgerEntries.get('s1') as { loginId?: string }).loginId = 'work'
     const ws = connect(bridge)
     await flush()
     expect(ws.events().filter((e) => e.kind === 'user_message')).toEqual([stored('u1')])
-    expect(ws.events()).toContainEqual({ kind: 'error', message: expect.stringContaining('another login') })
-    expect(runtimes).toHaveLength(0)
-    expect(await bridge.deliver('s1', 'go on', { origin: 'session' })).toBe('refused')
-    expect(runtimes).toHaveLength(0)
+    expect(ws.events()).not.toContainEqual({ kind: 'error', message: expect.stringContaining('another login') })
+    expect(runtimes).toHaveLength(1)
+    expect(await bridge.deliver('s1', 'go on', { origin: 'session' })).toBe('delivered')
+    expect(runtimes[0].sent).toContain('go on')
   })
-  it('is not started again by a restart once its space runs on another login', async () => {
+
+  it('is started again by a restart', async () => {
     const { bridge, runtimes, ledgerEntries } = setup({ runtimeOf: 'sdk', transcript: true })
     const ws = connect(bridge)
     await flush()
@@ -2964,8 +3003,8 @@ describe('a session that started on another login than its space runs on now', (
     ws.client({ type: 'restart' })
     for (let i = 0; i < 5; i += 1) await flush()
     expect(runtimes[0].closed).toBe(true)
-    expect(runtimes).toHaveLength(1)
-    expect(ws.events().at(-1)).toEqual({ kind: 'error', message: expect.stringContaining('another login') })
+    expect(runtimes).toHaveLength(2)
+    expect(ws.events()).not.toContainEqual({ kind: 'error', message: expect.stringContaining('another login') })
   })
 })
 
