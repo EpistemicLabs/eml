@@ -1,6 +1,6 @@
 import { ownerOf, runsHere, type OwnedTask } from './task-owner.js'
 import { requestOpen, type ModeFields, type ScheduleFields } from './task-mode.js'
-import { mostUrgent, waitsOf } from './task-waits.js'
+import { mostUrgent, taskParked, waitsOf } from './task-waits.js'
 import { waitKind } from './task-turn.js'
 
 /**
@@ -8,7 +8,7 @@ import { waitKind } from './task-turn.js'
  * task board both ask this one function, so the board never says "next in line" for a task the runner skips.
  *
  * The checks come in the order a person needs the reason: something that is not runner work at all first, then a
- * wait on someone, a hold, its depends_on steps, then that the task runs on another member's cockpit (this
+ * parked task, a wait on someone, a hold, its depends_on steps, then that the task runs on another member's cockpit (this
  * cockpit's cap says nothing about it), the cap, and last a task outside a project. Every check has to pass for a
  * start, so the order only picks which reason is named.
  */
@@ -90,11 +90,15 @@ export interface GateInput {
   scheduled?: boolean
   /** When the newest run on the task started (any state), or null: a request is open while no run started after it. */
   lastRunStartedAt?: string | null
+  /** The time the gate is read at (epoch ms): a task parked until then does not start. */
+  now?: number
 }
 
 export type RunnerBlock =
   /** Not runner work: closed, not autonomous, or no open request (domain/task-mode.ts). */
   | { kind: 'not_runner_work' }
+  /** Its owner parked it: nothing runs on it until it comes back, whatever it waits on. */
+  | { kind: 'parked' }
   | { kind: 'waiting'; who: string }
   | { kind: 'scheduled' }
   | { kind: 'held' }
@@ -114,6 +118,7 @@ export function runnerBlock(input: GateInput): RunnerBlock | null {
   const { task } = input
   const props = task.properties ?? {}
   if (!requestOpen(task, input.lastRunStartedAt ?? null)) return { kind: 'not_runner_work' }
+  if (taskParked(props, input.now ?? Date.now())) return { kind: 'parked' }
   // A wait on someone outside does not hold an open request back: the agent is not waiting for an answer it needs to
   // start, and the request is someone's explicit word to start it (setting it autonomous, eml_track_task start, a task
   // created autonomous). Any other wait (a question, a go, a do, a review) still does: its answer comes first.

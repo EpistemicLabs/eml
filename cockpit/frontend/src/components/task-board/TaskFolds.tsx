@@ -6,6 +6,7 @@ import { Link } from 'react-router';
 import { ChevronRight } from 'lucide-react';
 
 import { TaskHubBlocks, TaskJournal, useTaskHub } from '@/components/task-sections';
+import { approvalLabel } from '@/lib/approval';
 import { dueLabel, readable, repeatsText, TASK_PROVIDERS, type BoardTask, when } from '@/lib/task-board';
 import type { Engram } from '@/lib/types';
 import { cn } from '@/lib/utils';
@@ -74,7 +75,7 @@ export function TaskFolds({ task, engram, projectName, now, nextLook, schedule, 
   ].filter(Boolean).join(' · ') : '';
   const repeats = (task.schedule?.crons?.length ?? 0) > 0 ? repeatsText(task.schedule) : '';
   const detailsHint = [
-    stage && `stage ${stage}`, due?.text, task.priority, task.checkpoint && `checkpoint ${task.checkpoint}`,
+    stage && `stage ${stage}`, due?.text, task.priority, task.checkpoint && `approval: ${approvalLabel(task.checkpoint).toLowerCase()}`,
     repeats && repeats.charAt(0).toLowerCase() + repeats.slice(1),
   ].filter(Boolean).join(' · ');
   const journal = (engram?.entries ?? []).filter((e) => e.kind === 'note' || e.kind === 'change');
@@ -96,7 +97,7 @@ export function TaskFolds({ task, engram, projectName, now, nextLook, schedule, 
           {due && <Fact label="Due">{due.text}</Fact>}
           {task.priority && <Fact label="Priority">{task.priority}</Fact>}
           {stage && <Fact label="Stage">{stage}</Fact>}
-          {task.checkpoint && <Fact label="Checkpoint">{task.checkpoint}</Fact>}
+          {task.checkpoint && <Fact label="Approval">{approvalLabel(task.checkpoint)}</Fact>}
           <Fact label="Space">{task.spaceName} · {projectName ?? (task.project ? readable(task.project) : 'No project')}</Fact>
           {(engram?.tags ?? []).length > 0 && <Fact label="Tags">{engram!.tags.join(', ')}</Fact>}
           {(engram?.subjects ?? []).length > 0 && <Fact label="Subjects">{engram!.subjects.join(', ')}</Fact>}

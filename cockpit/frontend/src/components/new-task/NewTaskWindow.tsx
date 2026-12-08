@@ -557,7 +557,7 @@ function NewTaskForm({ prefill, onClose, say }: { prefill: NewTaskPrefill; onClo
           : <PickChip label="Desk" value={deskId === NEW_DESK ? 'New desk' : desk?.name ?? '…'} items={[...spaceDesks.map((d) => ({ label: d.name, checked: d.id === deskId, onSelect: () => setDeskId(d.id) })), { label: 'New desk for this task', checked: deskId === NEW_DESK, onSelect: () => setDeskId(NEW_DESK) }]} />)}
         {fields.when && !advanceAlone && <PickChip label="When" value={whenText} items={whenItems} />}
         {fields.eachRun && <PickChip label="Each run" value={sameSession ? 'continues the last one' : 'starts fresh'} items={[{ label: 'starts fresh', checked: !sameSession, onSelect: () => setSameSession(false) }, { label: 'continues the last one', checked: sameSession, onSelect: () => setSameSession(true) }]} />}
-        {fields.checkpoint && !advanceAlone && <PickChip label="Check with me" value={CHECKPOINTS.find(([c]) => c === checkpoint)?.[1] ?? checkpoint} items={CHECKPOINTS.map(([c, label]) => ({ label, checked: c === checkpoint, onSelect: () => setCheckpoint(c) }))} />}
+        {fields.checkpoint && !advanceAlone && <PickChip label="Approval" value={CHECKPOINTS.find(([c]) => c === checkpoint)?.[1] ?? checkpoint} items={CHECKPOINTS.map(([c, label]) => ({ label, checked: c === checkpoint, onSelect: () => setCheckpoint(c) }))} />}
         {kind === 'existing' && mode === 'alone' && when === 'now' && continuable && !advance && (
           <PickChip label="Session" value={fresh ? 'start fresh' : 'continue the last one'} items={[{ label: 'continue the last one', checked: !fresh, onSelect: () => setFresh(false) }, { label: 'start fresh', checked: fresh, onSelect: () => setFresh(true) }]} />
         )}

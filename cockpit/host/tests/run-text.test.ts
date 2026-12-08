@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
-import { cronInWords, firedText, firedWords, SCHEDULE_TASK_RULE, startedBy } from '../src/domain/run-text.js'
+import { cronInWords, firedText, firedWords, ROUTINE_RULE, startedBy } from '../src/domain/run-text.js'
 import type { JobRun } from '../src/domain/job.js'
 
 // What a session reads when the cockpit fires its task's schedule: one line naming what fired, each repeating time
@@ -83,13 +83,19 @@ describe('firedWords', () => {
 describe('firedText', () => {
   const task = { id: '11111111-2222-4333-8444-555555555555', name: 'Daily brief' }
 
-  it('is one bracketed line: who sends it, the run, what fired, how to end the turn, and never to close a scheduled task', () => {
-    const text = firedText(run({ fired: { crons: [{ cron: '0 8 * * 1-5', dueAt: '2026-11-09T00:00:00.000Z' }], timeZone: 'Asia/Makassar' } }), task, NOW, 'UTC')
+  it('is one bracketed line: who sends it, the run, what fired, how to end the turn, and for a routine how it closes', () => {
+    const text = firedText(run({ fired: { crons: [{ cron: '0 8 * * 1-5', dueAt: '2026-11-09T00:00:00.000Z' }], timeZone: 'Asia/Makassar' } }), { ...task, routine: true }, NOW, 'UTC')
     expect(text).toBe(
       '[From the cockpit, not from your user: run 3 for task "Daily brief" (11111111). '
       + 'What fired: the repeating time on weekdays at 08:00 (cron "0 8 * * 1-5", Asia/Makassar), due Mon 9 Nov 08:00. '
-      + `Nobody may be watching: end your turn with end_turn if you have it. ${SCHEDULE_TASK_RULE}]`,
+      + `Nobody may be watching: end your turn with end_turn if you have it. ${ROUTINE_RULE}]`,
     )
+  })
+
+  it('says nothing about closing to a run of a task with a wake-up alone: its Approval says it', () => {
+    const text = firedText(run({ fired: { wake: { at: '2026-11-09T00:00:00.000Z', why: null, by: null, bySession: null } } }), task, NOW, 'UTC')
+    expect(text).not.toContain(ROUTINE_RULE)
+    expect(text).not.toMatch(/close/i)
   })
 
   it('gives the wake-up\'s reason after the line, and a channel message\'s text', () => {

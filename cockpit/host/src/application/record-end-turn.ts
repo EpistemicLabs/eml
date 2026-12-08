@@ -1,6 +1,6 @@
 import type { EndTurnRecorded } from '../domain/session-runtime.js'
 import { stateEcho } from '../domain/turn-state-echo.js'
-import { deriveTurn, missingOf, passedWhen, storedDue, type DerivedTurn, type EndTurn, type TurnContext, type WakeEdit } from '../domain/turn-end.js'
+import { deriveTurn, missingOf, passedWhen, storedDue, userOf, type DerivedTurn, type EndTurn, type TurnContext, type WakeEdit } from '../domain/turn-end.js'
 import type { SessionTurn } from './turn-context.js'
 import type { WakeSettled } from './turn-wake.js'
 
@@ -77,7 +77,7 @@ export async function recordEndTurn(deps: RecordEndTurnDeps, sessionId: string, 
       status: wake.task.status,
       // The task's other waits, and the one this call puts on it (the router writes it as the turn ends).
       waits: [...wake.task.waits.filter((w) => (w.session_id ?? w.id) !== sessionId), ...(final.wait ? [final.wait] : [])],
-      schedule: wake.after ?? null, outcome: wake.outcome, zone: wake.zone, now: time.now, people: { me: ctx.owner, owners: wake.task.owners },
+      schedule: wake.after ?? null, outcome: wake.outcome, zone: wake.zone, now: time.now, people: { me: userOf(ctx), owners: wake.task.owners },
     })
     : null
   return {

@@ -3,12 +3,12 @@ import type { DeliveryOutcome } from '../domain/session-delivery.js'
 import type { WorkerStatus } from '../domain/session-attention.js'
 import {
   activeGrants, CLOSED_BEFORE_START, isHeld, isNewRecord, isOpenRun, JOB_LIMITS, newRecord, recordKeeping, readySince, retryDelay, waitsForRoom, waitsForSession,
-  takesTimes, waitsInChannel, closeToNext, HELD_FOR_OK, LEFT_OUT, MOVED_BEFORE_START, NO_ROOM, PAUSED_BEFORE_START, REMOVED_BEFORE_START, SKIPPED_NOT_STARTED, SKIPPED_WORKING, WAITS_FOR_SESSION,
+  takesTimes, waitsInChannel, closeToNext, HELD_FOR_OK, LEFT_OUT, MOVED_BEFORE_START, PARKED_BEFORE_START, NO_ROOM, PAUSED_BEFORE_START, REMOVED_BEFORE_START, SKIPPED_NOT_STARTED, SKIPPED_WORKING, WAITS_FOR_SESSION,
   type GrantTool, type Job, type JobRun, type ReplyChannel, type RunFired, type RunNowRefusal, runsLeft, withRunsLeft,
 } from '../domain/job.js'
 import type { InLine } from '../domain/waiting-line.js'
 import type { Place } from './start-line.js'
-import type { ScheduleFields } from '../domain/task-mode.js'
+import { approvalOf, type ScheduleFields } from '../domain/task-mode.js'
 import type { ToolProfile } from '../domain/tool-profile.js'
 import { LONG_CONTEXT_TOKENS } from '../domain/own-session.js'
 import { decideFiring, type Fired, type FiringFacts } from '../domain/firing-order.js'
@@ -18,7 +18,7 @@ import { isOpenTask, nameOfTask } from '../domain/schedule-tool.js'
 import { firesHere, firingOf, type TaskFiring } from '../domain/task-owner.js'
 import { clearWake, type DueCron, type DueWake, dueOf, hasSchedule, isReminder, nextRunOfSchedule, sameInstant, scheduleIsOff, scheduleOf, setCrons, setPaused } from '../domain/task-schedule.js'
 import { waitKind } from '../domain/task-turn.js'
-import { waitsOf } from '../domain/task-waits.js'
+import { taskParked, waitsOf } from '../domain/task-waits.js'
 import type { WakeOutcome } from '../domain/job-contract.js'
 import type { NotificationInput, NotificationKind } from '../notifications.js'
 import type { JobStore } from '../job-store.js'
@@ -110,6 +110,7 @@ export interface RunnerTask {
     assignee_ids?: string[]
     schedule?: ScheduleFields | null
     checkpoint?: string
+    mode?: string
     display_title?: string
     waits?: unknown
     waiting_on?: unknown
@@ -680,6 +681,9 @@ export class JobRunner {
       save()
     }
     if (schedule.paused) return rests()
+    // A parked task runs nothing (domain/task-waits.ts taskParked): its repeating times hold as in a pause, and its
+    // wake-up is not fired: it stays on the task and falls due when the task comes back.
+    if (taskParked(task.properties, now)) return rests()
     const ended = scheduleIsOff(schedule, now)
     // A channel message that waits for its turn is no run of the schedule: it skips no time and carries no wake-up.
     const openRuns = store.runs(task.id).filter((run) => isOpenRun(run) && !waitsInChannel(run))
@@ -1065,6 +1069,15 @@ export class JobRunner {
       this.deps.log(`[jobs] ${tagOf(record.id)}: run ${run.number} does not start, ${MOVED_BEFORE_START}`)
       return 'skipped'
     }
+    // Parked while the run waited to start: its repeating times are skipped, and a wake-up it carries stays due for
+    // the task's return (deriveTask fires nothing while it is parked). Run now and a channel message still start.
+    if (run.trigger === 'schedule' && taskParked(task.properties, now)) {
+      const times = run.fired?.crons ?? []
+      if (times.length > 0) this.record(record.id, times.map((c) => c.dueAt).sort()[0], 'skipped', PARKED_BEFORE_START, { crons: times, ...(run.fired?.timeZone ? { timeZone: run.fired.timeZone } : {}) })
+      this.drop(this.current(run))
+      this.deps.log(`[jobs] ${tagOf(record.id)}: run ${run.number} does not start, ${PARKED_BEFORE_START}`)
+      return 'skipped'
+    }
     if (run.trigger === 'schedule' && run.fired && !this.keepToSchedule(record, run, task)) return 'skipped'
     run = this.current(run)
     // A repeating time that waited for room or for a working session until it is too late to be useful is missed:
@@ -1105,7 +1118,9 @@ export class JobRunner {
       message: run.trigger !== 'schedule' && run.trigger !== 'manual',
       repeats: run.trigger === 'manual' || Boolean(run.fired?.crons?.length),
     }
-    const message = firedText(run, { id: task.id, name }, now, this.deps.timeZone())
+    // A routine's run reads how a task with repeating times closes; a wake-up alone goes by the task's Approval.
+    const routine = Boolean(scheduleOf(task)?.crons?.length)
+    const message = firedText(run, { id: task.id, name, routine }, now, this.deps.timeZone())
     // The wake-up this text names. Only it has fired once a session has the text: one that joins the run after this
     // point (while the start is under way) is not in the text, and stays due.
     const saidWake = run.fired?.wake?.at
@@ -1154,8 +1169,7 @@ export class JobRunner {
         // A new session: its id is named before the start, so a restart in between finds it (recover).
         const sessionId = randomUUID()
         this.update(run, { status: 'starting', attempts: this.current(run).attempts + 1, sessionId, newSession: true, saidWake })
-        const checkpoint = task.properties?.checkpoint ?? 'none'
-        const prompt = stepPrompt({ id: task.id, title: name, content: task.content ?? '', startedBy: startedBy(run), ofJob: true }, checkpoint)
+        const prompt = stepPrompt({ id: task.id, title: name, content: task.content ?? '', startedBy: startedBy(run), ofJob: true, routine }, approvalOf(task))
         let problem: string | null = 'it did not start'
         try {
           problem = this.deps.startWorker(this.deps.store.get(record.id) ?? record, task, sessionId, `${prompt}\n\n${message}`)

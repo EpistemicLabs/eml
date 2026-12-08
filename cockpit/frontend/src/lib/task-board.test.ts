@@ -315,7 +315,7 @@ describe('the Tasks page', () => {
 
   it('explains each red ! note: No owner and Nobody on it say different things', () => {
     expect(stuckHelp(task({ owner: undefined, place: 'nobody', group: 'nobody', reason: 'no_owner' }))).toContain('No person owns this task');
-    expect(stuckHelp(task({ place: 'nobody', group: 'nobody', reason: 'stopped' }))).toBe('In progress, but no agent works on it and no check is set. Write in its chat or hand it over.');
+    expect(stuckHelp(task({ place: 'nobody', group: 'nobody', reason: 'stopped' }))).toBe('In progress, but no agent works on it and no check is set. Write in its chat or switch it to autonomous.');
     expect(stuckHelp(task({ group: 'failed', reason: 'stopped' }))).toBeTruthy();
     expect(stuckHelp(task({ place: 'not_started', group: 'own' }))).toBeNull();
   });

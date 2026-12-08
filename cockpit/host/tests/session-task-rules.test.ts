@@ -13,17 +13,17 @@ describe('what a session reads about its task', () => {
   it('names the agent and the mode and says the owner stays a person', async () => {
     const { taskContext } = await import('../src/application/session-task.js')
     const text = taskContext({ id: 't1', title: 'acme-rescue', content: 'Keep Acme.', status: 'active', properties: { checkpoint: 'after', agent: 'atlas', mode: 'autonomous' } } as never, false, WHO)
-    expect(text).toContain('[active · checkpoint after · agent atlas · autonomous]')
+    expect(text).toContain('[active · Approval after · agent atlas · autonomous]')
     expect(taskContext({ id: 't1', title: 'acme-rescue', content: 'Keep Acme.', status: 'active', properties: { agent: 'atlas' } } as never, false, WHO)).toContain('[active · agent atlas · with you]')
     expect(text).toContain('Never put an agent into assignee_ids.')
     expect(text).toContain('Only the owner, or their agent, sets autonomous.')
-    expect(text).toContain('gets mode autonomous, a goal and a checkpoint (default after; before when it needs the user\'s OK first)')
+    expect(text).toContain('gets mode autonomous, a goal and a checkpoint (default after; before when the owner should see the plan before anything is done): the runner starts it at once')
   })
 
   it('tells the session to hand finished work over for review and close only on the owner\'s word', async () => {
     const { taskContext } = await import('../src/application/session-task.js')
     const text = taskContext({ id: 't1', title: 'acme-rescue', content: 'Keep Acme.', status: 'active', properties: { checkpoint: 'before', agent: 'atlas', mode: 'autonomous' } } as never, false, WHO)
-    expect(text).toContain('a task with checkpoint before or after you never close on your own')
+    expect(text).toContain('a task with Approval before or after you never close on your own')
     expect(text).toContain('tells you explicitly in the chat to close it')
     expect(text).toContain('not when its PR is open or merged')
     expect(text).not.toContain('A task with checkpoint after you only close once')
@@ -69,7 +69,10 @@ describe('what a session reads about its task', () => {
     for (const worker of [false, true]) {
       const text = taskContext(handed, false, WHO, worker)
       expect(text).toContain('## Until it is done')
-      expect(text).toContain('- Reached: hand the result over for review (an ask for the owner, kind review). Do not close it yourself.')
+      expect(text).toContain('- Reached: hand the result over for review (an ask for the owner, kind review); a task with repeating times ends them first (see Closing). Do not close it yourself.')
+      // Only Approval before holds back what goes out.
+      expect(text).toContain('- At every wake-up, check the task against its goal first.\n')
+      expect(text).not.toContain('read-only')
       expect(text).toContain('- Not reached: set a check with the time you look again (check.when); a task that keeps a wake-up, or has a next run from its schedule, needs none. The cockpit wakes you then: a simple check needs no schedule tool call.')
       // The owner's own step is an ask of kind do, and the check stays next to it.
       expect(text).toContain('ask them for it (kind do) and keep your check: it shows as their move, and their Done wakes you.')
@@ -77,10 +80,25 @@ describe('what a session reads about its task', () => {
     }
   })
 
+  it('holds back what goes out until the owner\'s go only on an autonomous task with Approval before', async () => {
+    const { taskContext } = await import('../src/application/session-task.js')
+    const text = taskContext({ id: 't1', title: 'acme-offer', content: 'Offer.', status: 'active', properties: { checkpoint: 'before', agent: 'atlas', mode: 'autonomous' } } as never, false, WHO, true)
+    expect(text).toContain('- At every wake-up, check the task against its goal first. Nothing goes out before the owner\'s go.')
+  })
+
+  it('says every step starts once its depends_on are done, and what each Approval means', async () => {
+    const { taskContext } = await import('../src/application/session-task.js')
+    const text = taskContext({ id: 't1', title: 'x', content: 'X.', status: 'active', properties: {} } as never, false, WHO)
+    expect(text).toContain('The runner starts every step once the steps in its depends_on are done; a step with Approval none also runs to its end without anyone')
+    expect(text).toContain('before = plan first, ask before acting (it prepares, asks for the go as a question and stops until it has it) · after = act, then ask for review · none = run on its own.')
+    expect(text).not.toContain('OK first')
+    expect(text).not.toContain('starts on its own')
+  })
+
   it('a task handed over with checkpoint none is closed by its agent once its goal is reached, not handed over for review', async () => {
     const { taskContext } = await import('../src/application/session-task.js')
     const text = taskContext({ id: 't1', title: 'acme-sync', content: 'Sync.', status: 'active', properties: { checkpoint: 'none', agent: 'atlas', mode: 'autonomous' } } as never, false, WHO, true)
-    expect(text).toContain('- Reached: close it yourself (eml_track_task with status resolved and the outcome), unless its schedule is still on (see Closing).')
+    expect(text).toContain('- Reached: close it yourself (eml_track_task with status resolved and the outcome), unless it has repeating times (see Closing).')
     expect(text).not.toContain('Do not close it yourself.')
   })
 
@@ -89,8 +107,8 @@ describe('what a session reads about its task', () => {
     for (const checkpoint of ['after', 'none']) {
       const text = taskContext({ id: 't1', title: 'daily-brief', content: 'Write it.', status: 'active', properties: { checkpoint, agent: 'atlas', mode: 'autonomous' } } as never, false, WHO, true)
       const closing = text.split('\n').find((line) => line.startsWith('- Closing:'))!
-      expect(closing).toContain('A task with checkpoint none you close yourself when it is done.')
-      expect(closing).toContain('A task with repeating times (a routine) no run closes, whatever its checkpoint: once its goal is reached, end its repeating times first with the schedule tool (action finish), then hand the result over for review (an ask for the owner, kind review); a wake-up needs no step of yours: it ends when the task closes; its owner closes it.')
+      expect(closing).toContain('A task with Approval none you close yourself when it is done.')
+      expect(closing).toContain('A task with repeating times (a routine) no run closes, whatever its Approval: once its goal is reached, end its repeating times first with the schedule tool (action finish), then hand the result over for review (an ask for the owner, kind review); a wake-up needs no step of yours: it ends when the task closes; its owner closes it.')
       // A wake-up alone keeps no task open; a hand-over does not clear it, the task's end does.
       expect(closing.endsWith('A wake-up (a check-back) keeps no task open: it ends when the task closes.')).toBe(true)
       expect(closing).not.toContain('clears with the hand-over')

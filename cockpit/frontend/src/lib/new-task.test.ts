@@ -14,7 +14,7 @@ describe('the New task window: fields per mode (mockups NT31*)', () => {
     expect(fieldsFor('with_me', 'now')).toEqual({ agent: true, runsOn: 'model', desk: true, when: false, checkpoint: false, eachRun: false, priority: false, due: false, goalRequired: false });
   });
 
-  it('Autonomous: agent CLI only, When and Check with me; Each run only once When repeats; Done when required', () => {
+  it('Autonomous: agent CLI only, When and Approval; Each run only once When repeats; Done when required', () => {
     expect(fieldsFor('alone', 'now')).toMatchObject({ runsOn: 'provider', desk: false, when: true, checkpoint: true, eachRun: false, goalRequired: true });
     expect(fieldsFor('alone', 'tomorrow').eachRun).toBe(false);
     expect(fieldsFor('alone', 'pick').eachRun).toBe(false);

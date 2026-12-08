@@ -323,8 +323,8 @@ describe('the session an answer starts', () => {
   const base = { id: 's-9', at: '2026-11-30T10:00:00.000Z', task, text: 'one answer', channel: 'slack' as const, projectId: 'p', spaceId: null, record: undefined, sender: undefined }
   const limits = { deniedTools: ['Bash'], mcpServers: null }
 
-  it('prepares without acting when the task was never handed over', () => {
-    expect(answerSession(base).prompt).toContain('Checkpoint before')
+  it('plans first and asks before acting when the task is with its owner', () => {
+    expect(answerSession(base).prompt).toContain('Approval: plan first, ask before acting.')
     expect(answerSession(base).prompt).toContain('one answer')
     expect(answerSession(base).promptBy).toBe('slack')
     expect(answerSession(base).prompt).toContain('Slack thread')

@@ -44,7 +44,7 @@ afterEach(() => { cleanup(); setTimeZoneForTest(null); });
 describe('the list\'s helpers', () => {
   it('gives each kind its sign and what it needs; a question its own text; an unknown kind reads as a question', () => {
     expect(kindOf(item({ kind: 'question' }))).toEqual({ glyph: '?', tone: 'you', need: null });
-    expect(kindOf(item({ kind: 'do' }))).toEqual({ glyph: '→', tone: 'neutral', need: 'Start it or hand it to an agent' });
+    expect(kindOf(item({ kind: 'do' }))).toEqual({ glyph: '→', tone: 'neutral', need: 'Your step: do it, then mark it done' });
     expect(kindOf(item({ kind: 'review' }))).toEqual({ glyph: '✓', tone: 'neutral', need: 'Check the result and close it' });
     expect(kindOf(item({ kind: 'stopped' }))).toEqual({ glyph: '!', tone: 'stopped', need: 'Look at why the agent stopped' });
     expect(kindOf(item({ kind: 'stalled' }))).toEqual({ glyph: '!', tone: 'stopped', need: 'Restart, switch to autonomous or close the step' });

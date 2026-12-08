@@ -158,3 +158,19 @@ describe('contactItems', () => {
     expect(contactItems([{ ...entry, address: null }], ['atlas'])[0]?.title).toBe('A number WhatsApp does not show')
   })
 })
+
+describe('a run that went silent', () => {
+  const task = (owner: string, since: string): InboxTask => ({ id: 't9', space: 'main', title: 'Sync Acme', waits: [], silent: { since, owner } })
+
+  it('is an item of kind stopped for the task\'s owner: no sign of life for so long', () => {
+    const { live } = inboxItems([task('kim', '2026-11-19T07:00:00.000Z')], 'kim', [], NOW)
+    expect(live).toEqual([{ key: 'silent:t9@2026-11-19T07:00:00.000Z', kind: 'stopped', space: 'main', title: 'Sync Acme', text: 'No sign of life for 3 h', since: '2026-11-19T07:00:00.000Z', taskId: 't9' }])
+    expect(inboxItems([task('sam', '2026-11-19T07:00:00.000Z')], 'kim', [], NOW).live).toEqual([])
+  })
+
+  it('is put off in this cockpit, as a stalled step is', () => {
+    const { live, snoozed } = inboxItems([task('kim', '2026-11-19T08:00:00.000Z')], 'kim', [{ key: 'silent:t9@2026-11-19T08:00:00.000Z', until: '2026-11-20T08:00:00.000Z' }], NOW)
+    expect(live).toEqual([])
+    expect(snoozed[0]).toMatchObject({ kind: 'stopped', until: '2026-11-20T08:00:00.000Z' })
+  })
+})

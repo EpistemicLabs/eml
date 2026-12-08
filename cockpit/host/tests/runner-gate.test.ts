@@ -41,6 +41,14 @@ describe('the runner gate', () => {
     expect(gate({ task: ready({ waits: [outside] }), lastRunStartedAt: '2026-11-24T10:00:01.000Z' })).toEqual({ kind: 'not_runner_work' })
   })
 
+  it('starts nothing on a parked task, also when it waits only on someone outside; it starts once it comes back', () => {
+    const outside = { id: 'waiting_on', who: 'lara', kind: 'outside', why: 'Waits on the accountant' }
+    expect(gate({ task: ready({ waits: [{ ...outside, snoozed_until: 'open' }] }) })).toEqual({ kind: 'parked' })
+    expect(gate({ task: ready({ waits: [{ id: 'parked', who: 'lara', kind: 'do', why: 'Pick this up again', snoozed_until: '2026-12-31' }] }), now: Date.parse('2026-12-01') })).toEqual({ kind: 'parked' })
+    // Past its date it is back: the outside wait holds nothing back again.
+    expect(gate({ task: ready({ waits: [{ ...outside, snoozed_until: '2026-12-31' }] }), now: Date.parse('2027-01-02') })).toBeNull()
+  })
+
   it('starts a step whatever its parent\'s status: the parent is only its cap group', () => {
     // Decision runner-starts-steps-regardless-of-parent: the gate does not read the parent at all.
     expect(gate({ parentId: 'plan' })).toBeNull()

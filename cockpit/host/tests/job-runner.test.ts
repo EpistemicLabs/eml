@@ -8,7 +8,7 @@ import { newRecord, RECORD_GRACE_MS, scheduleFactsOf, type Job, type JobRun, run
 import type { ScheduleFields } from '../src/domain/task-mode.js'
 import type { DeliveryOutcome } from '../src/domain/session-delivery.js'
 import type { WorkerStatus } from '../src/domain/session-attention.js'
-import { SCHEDULE_TASK_RULE } from '../src/domain/run-text.js'
+import { ROUTINE_RULE } from '../src/domain/run-text.js'
 import { planJobMigration } from '../src/domain/job-migration.js'
 
 // The engine fires the tasks' schedules: it reads the open tasks of each space, works out what is due against the
@@ -200,7 +200,7 @@ describe('deriving what is due', () => {
   })
 
   it('starts a new session with the prompt built from the task and a line naming what fired, and not again for the same time', async () => {
-    world.task('daily', WEEKDAYS_8)
+    world.task('daily', WEEKDAYS_8, { properties: { mode: 'autonomous', checkpoint: 'none' } })
     await firstSeenThen('2026-11-10T00:00:30Z')
     await runner.tick()
     await runner.tick()
@@ -209,12 +209,12 @@ describe('deriving what is due', () => {
     expect(text.split('\n')[0]).toBe('The task\'s schedule started you for "Task daily" (task daily).')
     expect(text).toContain('Do the work of daily.')
     // a run for a schedule is never told to close the task
-    expect(text).toContain('No checkpoint: do this run to the end on your own; ask only when you cannot go on.')
+    expect(text).toContain('Approval: run on its own. Do this run to the end on your own; ask only when you cannot go on.')
     expect(text).not.toContain('Closing means')
     expect(text.split('\n\n').at(-1)).toBe(
       '[From the cockpit, not from your user: run 1 for task "Task daily" (daily). '
       + 'What fired: the repeating time on weekdays at 08:00 (cron "0 8 * * 1-5", Asia/Makassar), due Tue 10 Nov 08:00. '
-      + `Nobody may be watching: end your turn with end_turn if you have it. ${SCHEDULE_TASK_RULE}]`,
+      + `Nobody may be watching: end your turn with end_turn if you have it. ${ROUTINE_RULE}]`,
     )
     expect(world.store.get('daily')).toMatchObject({ cursor: '2026-11-10T00:00:30.000Z', runCount: 1, lastRunAt: '2026-11-10T00:00:30.000Z' })
     expect(runs('daily')).toEqual([expect.objectContaining({
@@ -223,13 +223,19 @@ describe('deriving what is due', () => {
     })])
   })
 
-  it('fires a wake-up and a repeating time while the task is parked: parking snoozes attention only', async () => {
+  it('fires nothing while the task is parked: its wake-up fires once it comes back, a repeating time due meanwhile is not made up', async () => {
     const parked = [{ id: 's', who: 'member', kind: 'question', why: 'Before the sale?', snoozed_until: 'open' }]
+    const wake = { at: '2026-11-09T23:30:00.000Z', by: 'atlas' }
     world.task('daily', WEEKDAYS_8, { properties: { waits: parked } })
-    world.task('check', { at: '2026-11-09T23:30:00.000Z', by: 'atlas' }, { properties: { waits: parked } })
+    world.task('check', wake, { properties: { waits: parked } })
     await firstSeenThen('2026-11-10T00:00:30Z')
     await runner.tick()
-    expect(world.started.map((s) => s.task.id).sort()).toEqual(['check', 'daily'])
+    expect(world.started).toEqual([])
+    world.task('daily', WEEKDAYS_8)
+    world.task('check', wake)
+    world.now = Date.parse('2026-11-10T00:05:00Z')
+    await runner.tick()
+    expect(world.started.map((s) => s.task.id)).toEqual(['check'])
   })
 
   it('starts the session with the record\'s project and limits, for the task and the record', async () => {
@@ -242,11 +248,12 @@ describe('deriving what is due', () => {
     expect(world.started[0].task).toMatchObject({ id: 'daily', scope: 'project.eml' })
   })
 
-  it('tells a run with a checkpoint what the checkpoint asks, and never to close the task itself', async () => {
-    world.task('daily', WEEKDAYS_8, { properties: { checkpoint: 'after' } })
+  it('tells a routine\'s run what its Approval asks, and that no run closes a task with repeating times', async () => {
+    world.task('daily', WEEKDAYS_8, { properties: { mode: 'autonomous', checkpoint: 'after' } })
     await firstSeenThen('2026-11-10T00:00:30Z')
-    expect(world.started[0].text).toMatch(/Checkpoint after: /)
-    expect(world.started[0].text).toContain('Never close the task yourself')
+    expect(world.started[0].text).toMatch(/Approval: act, then ask for review\. /)
+    expect(world.started[0].text).toContain(ROUTINE_RULE)
+    expect(world.started[0].text).not.toContain('Closing')
   })
 
   it('makes one firing of several times due at once, naming all of them: the wake-up and every repeating time', async () => {

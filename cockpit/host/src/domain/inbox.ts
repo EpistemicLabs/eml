@@ -7,7 +7,9 @@ import type { TreeStep } from './step-tree.js'
  * The Inbox holds what waits for the viewer to answer or look at: a question or a go an agent
  * asked for, a result to review, a step that is theirs to take (do, "Your move": an agent asked
  * for it, or a reminder they set fired), and a worker that stopped (it failed, went silent or
- * ended without a next step). A wait of kind outside is someone else's move and never an item.
+ * ended without a next step), and a run that went silent: one that says running but showed no sign of life for an
+ * hour (domain/runs.ts STALE_MS) is an item of kind stopped for the task's owner, until it moves or ends. A wait of
+ * kind outside is someone else's move and never an item.
  * Items are derived, never stored; an item clears itself when its wait clears. A parked wait
  * (snoozed_until on the wait, brain schema 23) is listed as snoozed until its date, on every device.
  * A snooze from before parking lives in this cockpit's store, keyed by the task and the moment its
@@ -54,6 +56,8 @@ export interface InboxTask {
   newsSince?(since: string): TreeStep | null
   /** When a session asked what it asks now, where this cockpit knows it. */
   askedAt?(sessionId: string): string | null
+  /** A run on it went silent (domain/runs.ts isStale): when it last showed a sign of life, and the task's owner, who gets the item. */
+  silent?: { since: string; owner?: string }
 }
 
 /** A main task's stalled steps, for its owner. */
@@ -135,8 +139,14 @@ export function itemKey(item: { taskId: string; since?: string }): string {
   return `task:${item.taskId}@${item.since ?? ''}`
 }
 
-/** A stalled step's item has no wait behind it: its key names the step and since when nothing happened on it. */
-export const isStallKey = (key: string): boolean => key.startsWith('stall:')
+/**
+ * An item with no wait behind it, put off in this cockpit's store: a stalled step (its key names the step and since
+ * when nothing happened on it) and a silent run (the task and its last sign of life).
+ */
+export const isStallKey = (key: string): boolean => key.startsWith('stall:') || key.startsWith('silent:')
+
+/** The text of a silent run's item. */
+export const silentText = (since: string, now: number): string => (since ? `No sign of life for ${ago(since, now)}` : 'No sign of life for over 1 h')
 
 /** How long ago a moment was, in hours or days, for a stall's text. */
 function ago(since: string, now: number): string {
@@ -179,6 +189,12 @@ export function inboxItems(tasks: InboxTask[], viewer: string, snoozes: Snooze[]
     const until = snoozedUntil.get(i.key)
     return until ? { ...i, until } : i
   })
+  for (const t of tasks) {
+    if (!t.silent || t.silent.owner !== viewer) continue
+    const key = `silent:${t.id}@${t.silent.since}`
+    const until = snoozedUntil.get(key)
+    items.push({ key, kind: 'stopped', space: t.space, title: t.title, text: silentText(t.silent.since, now), since: t.silent.since, taskId: t.id, ...(until ? { until } : {}) })
+  }
   for (const t of tasks) for (const w of t.waits) {
     if (w.who !== viewer) continue
     const kind = waitKind(w)

@@ -69,11 +69,19 @@ export interface EndTurn {
   decided?: string
 }
 
-/** Who a call is read against: the task's owner, the session's agent, the handles of the space. */
+/**
+ * Who a call is read against. Two people can be meant: the user, the member who sits in the session's chat (this
+ * cockpit's), who gets its questions and failures; and the task's owner (domain/task-owner.ts ownerOf), who reviews and
+ * closes it. Most of the time they are the same person. With them the session's agent and the handles of the space.
+ */
 export interface TurnContext {
+  /** The task's owner: an ask for them is a review or a step of theirs. Without a task, the user. */
   owner: string
+  /** The member in the session's chat; left out, the owner. */
+  user?: string
   agent: string
   members: readonly string[]
+  /** The task's checkpoint (its Approval), only while the task is autonomous: with you, a question is a question. */
   checkpoint?: string
   /** The session's task as the call was read: a session that moved to another task since is read anew there. */
   taskId?: string
@@ -87,6 +95,9 @@ export interface TurnContext {
   /** The task is a step of a main task. */
   step?: true
 }
+
+/** The member in the session's chat: who gets its questions. */
+export const userOf = (ctx: Pick<TurnContext, 'owner' | 'user'>): string => ctx.user ?? ctx.owner
 
 /** Whom a wait names that an older cockpit or session wrote on a step: application/step-questions.ts makes it its owner's. */
 export const MAIN_TASK = 'main task'
@@ -166,21 +177,25 @@ export const HANDOFF_LABELS = {
 // ── Who ──────────────────────────────────────────────────────────────────────
 
 const SELF_ALIASES = ['me', 'self', 'agent', 'myself']
-const OWNER_ALIASES = ['user', 'owner']
 const OUTSIDE = 'outside:'
 
+/** owner: the task's owner or the user in the chat (the name says which): a person whose Inbox gets the ask. */
 export type Who =
   | { kind: 'owner' | 'member' | 'self'; name: string }
   | { kind: 'outside'; name: string }
 
 const handle = (text: string) => text.trim().replace(/^@/, '').toLowerCase()
 
-/** Whom a `who` names. A who that is no known handle is someone outside the space. */
-export function whoOf(who: string, ctx: Pick<TurnContext, 'owner' | 'agent' | 'members'>): Who {
+/**
+ * Whom a `who` names. The task's owner ("owner") and the user in the chat ("user") are both people the task's asks
+ * reach in their Inbox: kind owner, with their own handle. A who that is no known handle is someone outside the space.
+ */
+export function whoOf(who: string, ctx: Pick<TurnContext, 'owner' | 'user' | 'agent' | 'members'>): Who {
   const written = who.trim()
   if (written.toLowerCase().startsWith(OUTSIDE)) return { kind: 'outside', name: written.slice(OUTSIDE.length).trim() }
   const h = handle(written)
-  if (h === handle(ctx.owner) || OWNER_ALIASES.includes(h)) return { kind: 'owner', name: ctx.owner }
+  if (h === handle(ctx.owner) || h === 'owner') return { kind: 'owner', name: ctx.owner }
+  if (h === handle(userOf(ctx)) || h === 'user') return { kind: 'owner', name: userOf(ctx) }
   if (h === handle(ctx.agent) || SELF_ALIASES.includes(h)) return { kind: 'self', name: ctx.agent }
   const member = ctx.members.find((m) => handle(m) === h)
   if (member) return { kind: 'member', name: member }
@@ -191,7 +206,7 @@ export function whoOf(who: string, ctx: Pick<TurnContext, 'owner' | 'agent' | 'm
 export const withoutOutside = (who: string): string => (who.trim().toLowerCase().startsWith(OUTSIDE) ? who.trim().slice(OUTSIDE.length) : who).trim()
 
 /** A who as the journal keeps it: the handle itself, never an alias; someone outside with the prefix. */
-function writtenWho(who: string, ctx: Pick<TurnContext, 'owner' | 'agent' | 'members'>): string {
+function writtenWho(who: string, ctx: Pick<TurnContext, 'owner' | 'user' | 'agent' | 'members'>): string {
   const w = whoOf(who, ctx)
   return w.kind === 'outside' ? `${OUTSIDE}${w.name}` : w.name
 }
@@ -321,7 +336,7 @@ export function readEndTurn(raw: unknown): { ok: true; call: EndTurn } | { ok: f
 }
 
 /** The ask and the check a call stands for: as it says them, a check without a why getting the one checkPrompt writes. */
-export function askAndCheckOf(call: Pick<EndTurn, 'ask' | 'check' | 'questions'>, ctx: Pick<TurnContext, 'owner' | 'agent' | 'members'>): { ask?: Ask; check?: Check | 'none' } {
+export function askAndCheckOf(call: Pick<EndTurn, 'ask' | 'check' | 'questions'>, ctx: Pick<TurnContext, 'owner' | 'user' | 'agent' | 'members'>): { ask?: Ask; check?: Check | 'none' } {
   const out: { ask?: Ask; check?: Check | 'none' } = {}
   if (call.ask) out.ask = call.ask
   const check = call.check && call.check !== 'none' && !call.check.why ? { ...call.check, why: checkPrompt({ ask: call.ask, questions: call.questions }, ctx) } : call.check
@@ -336,11 +351,11 @@ export function askAndCheckOf(call: Pick<EndTurn, 'ask' | 'check' | 'questions'>
  *   - the owner without one → a review ask;
  *   - anyone else → an outside ask, and a check when it has a when.
  */
-function nextLineAsAskAndCheck(step: { who: string; what: string; when?: string | null }, questions: string[] | undefined, ctx: Pick<TurnContext, 'owner' | 'agent' | 'members'>): { ask?: Ask; check?: Check } {
+function nextLineAsAskAndCheck(step: { who: string; what: string; when?: string | null }, questions: string[] | undefined, ctx: Pick<TurnContext, 'owner' | 'user' | 'agent' | 'members'>): { ask?: Ask; check?: Check } {
   const { who: written, what, when } = step
   const who = whoOf(written, ctx)
   if (who.kind === 'self') return when ? { check: { when, why: checkPrompt({ questions, planned: what }, ctx) } } : {}
-  const ask: Ask = who.kind === 'owner' ? { who: ctx.owner, what, kind: when ? 'do' : 'review' } : { who: written, what }
+  const ask: Ask = who.kind === 'owner' ? { who: who.name, what, kind: when ? 'do' : 'review' } : { who: written, what }
   return when ? { ask, check: { when, why: checkPrompt({ ask, questions }, ctx) } } : { ask }
 }
 
@@ -348,7 +363,7 @@ function nextLineAsAskAndCheck(step: { who: string; what: string; when?: string 
  * Why a call whose check has passed is not recorded, or null: a check at that time would never wake anyone.
  * `at`: the moment the call is read and the zone its when is read in.
  */
-export function passedWhen(call: Pick<EndTurn, 'ask' | 'check' | 'questions'>, at: { now: number; zone: string }, ctx: Pick<TurnContext, 'owner' | 'agent' | 'members'>): string | null {
+export function passedWhen(call: Pick<EndTurn, 'ask' | 'check' | 'questions'>, at: { now: number; zone: string }, ctx: Pick<TurnContext, 'owner' | 'user' | 'agent' | 'members'>): string | null {
   const { check } = askAndCheckOf(call, ctx)
   if (!check || check === 'none') return null
   const time = parseAt(check.when, at.zone)
@@ -384,18 +399,20 @@ export function deriveTurn(call: EndTurn, ctx: TurnContext): DerivedTurn {
   const wait = (who: string, kind: WaitKind, why: string, due?: string): TurnWait => ({ who, kind, why: why.slice(0, WHY_MAX), ...(due ? { due } : {}) })
   const { ask, check } = askAndCheckOf(call, ctx)
   const wake = wakeEditOf(check)
-  if (call.failed) return { status: 'failed', wait: wait(ctx.owner, 'stopped', call.failed), wake }
+  // Questions and failures go to the user in the chat; an ask goes to whom it names.
+  if (call.failed) return { status: 'failed', wait: wait(userOf(ctx), 'stopped', call.failed), wake }
   if (call.questions?.length) {
-    // A step with checkpoint before asks before it acts: its question is the go.
+    // An autonomous task with Approval before asks before it acts: its question is the go (ctx.checkpoint is only set
+    // while the task is autonomous).
     const kind = ctx.checkpoint === 'before' ? 'go' : 'question'
-    return { status: 'question', wait: wait(ctx.owner, kind, call.questions.map(shortQuestion).join(' · ')), wake }
+    return { status: 'question', wait: wait(userOf(ctx), kind, call.questions.map(shortQuestion).join(' · ')), wake }
   }
   if (ask) {
     const who = whoOf(ask.who, ctx)
     if (who.kind === 'owner') {
       // The owner's own step is finished work for the agent, as a review is: nothing it asks holds its turn open.
-      if (ask.kind === 'do') return { status: 'review', wait: wait(ctx.owner, 'do', ask.what || call.result, ask.due), wake }
-      return { status: 'review', wait: wait(ctx.owner, 'review', ask.what || `Review: ${call.result}`, ask.due), wake }
+      if (ask.kind === 'do') return { status: 'review', wait: wait(who.name, 'do', ask.what || call.result, ask.due), wake }
+      return { status: 'review', wait: wait(who.name, 'review', ask.what || `Review: ${call.result}`, ask.due), wake }
     }
     // A step for anyone but the owner counts only with something that brings it back up: the agent's check, or the
     // next run of the task's schedule. Without either it is no step, from a call and from a block alike.
@@ -412,7 +429,7 @@ export function deriveTurn(call: EndTurn, ctx: TurnContext): DerivedTurn {
  * a next run (when): the owner sees theirs in the Inbox, nothing else brings a wait on someone else back up.
  * `nextRun`: the task has a next run from its schedule once the call is applied (a wake-up the call kept counts).
  */
-export function missingOf(call: EndTurn | null, facts: { taskOpen: boolean; ctx: Pick<TurnContext, 'owner' | 'agent' | 'members' | 'steps'>; nextRun?: boolean }): Array<'call' | 'next' | 'when'> {
+export function missingOf(call: EndTurn | null, facts: { taskOpen: boolean; ctx: Pick<TurnContext, 'owner' | 'user' | 'agent' | 'members' | 'steps'>; nextRun?: boolean }): Array<'call' | 'next' | 'when'> {
   if (!call) return ['call']
   if (call.failed || call.questions?.length) return []
   const { ask, check } = askAndCheckOf(call, facts.ctx)
@@ -433,13 +450,13 @@ export function resultOfTurn(call: Pick<EndTurn, 'result'> | null | undefined, h
 /** What each field holds. The tool's description and the block's template both read from here. */
 const FIELD = {
   result: 'where the task stands now, in one sentence',
-  who: `the handle of the user, or of another member or agent; ${OUTSIDE}<name> for someone outside the space`,
+  who: `the handle of the user (or of the task's owner, when that is someone else), or of another member or agent; ${OUTSIDE}<name> for someone outside the space`,
   what: 'what they do',
-  kind: 'for the user: do (a step they take themselves, outside this chat: sign, call, send; their Inbox shows it as their move) or review (a finished result, with nothing left for them to decide and nothing left for you to do after their yes: approving it can close the task; the default)',
+  kind: 'for the user or the task\'s owner: do (a step they take themselves, outside this chat: sign, call, send; their Inbox shows it as their move) or review (a finished result, with nothing left for them to decide and nothing left for you to do after their yes: approving it can close the task; the default)',
   due: `when the step is due, as ${DUE_FORMAT}`,
   when: `the time you look again, as ${WHEN_FORMAT} in the user's time zone`,
   why: 'what you will check then; you read it when the cockpit wakes you',
-  questions: 'what only the user can decide, before you go on or before the task can close. Every open decision goes here, never into a review\'s what',
+  questions: 'what only the user can decide, before you go on or before the task can close. Every open decision goes here, never into a review\'s what. On an autonomous task with Approval before, the go you ask for is a question here',
   failed: 'what went wrong, in one sentence',
   checked: 'what you verified yourself',
   claimed: 'what you took over unverified',
@@ -610,7 +627,7 @@ export const userZoneLine = (zone: string) => `Times: the user's time zone is ${
  * without it (a Claude Code session in the terminal fallback) has no turn routing and gets no section
  * (application/session-task.ts). `zone`: the user's time zone as the session is told it ("Asia/Bangkok (UTC+7)").
  */
-export function turnEndRules(opts: { owner: string; agent?: string | null; tool: true | { mcpServer: string }; zone?: string | null }): string {
+export function turnEndRules(opts: { owner: string; user?: string | null; agent?: string | null; tool: true | { mcpServer: string }; zone?: string | null }): string {
   const rule = `The ${END_TURN_TOOL} tool's description is the whole rule for ending a turn.`
   const lines = opts.tool === true ? [rule]
       : [
@@ -619,7 +636,10 @@ export function turnEndRules(opts: { owner: string; agent?: string | null; tool:
         'A note on the task does not replace the call: only the call says whose move it is.',
       ]
   // The handles a who can name here: the tool's description says what a who is, this line who is who.
-  const handles = `Handles for who: the user is ${opts.owner}${opts.agent ? `, you are ${opts.agent}` : ''}.`
+  // The user (questions) and the task's owner (review, closing) are named apart when they are two people.
+  const user = opts.user || opts.owner
+  const owner = user === opts.owner ? '' : `, the task's owner is ${opts.owner} (a review, and their own steps, go to them)`
+  const handles = `Handles for who: the user is ${user}${owner}${opts.agent ? `, you are ${opts.agent}` : ''}.`
   return ['## Ending a turn', ...lines, handles, ...(opts.zone ? [userZoneLine(opts.zone)] : [])].join('\n')
 }
 
@@ -655,21 +675,26 @@ export const NEW_WORK_AT_STOP = 'Name it when you end the turn, as a question fo
 export function untilDoneRules(checkpoint?: string): string {
   return [
     '## Until it is done',
-    '- At every wake-up, check the task against its goal first. Checks are read-only; nothing goes out without the user\'s OK.',
-    // Checkpoint none: nobody reviews it, so the agent closes it, as the closing rule says, which also keeps a task
-    // whose schedule is still on open.
+    // Only Approval before holds back what goes out: after and none act on their own.
+    `- At every wake-up, check the task against its goal first.${checkpoint === 'before' ? ' Nothing goes out before the owner\'s go.' : ''}`,
+    // Approval none: nobody reviews it, so the agent closes it, as the closing rule says, which also keeps a task with
+    // repeating times open.
     checkpoint === 'none'
-      ? '- Reached: close it yourself (eml_track_task with status resolved and the outcome), unless its schedule is still on (see Closing).'
-      : `- Reached: ${FOR_REVIEW}. Do not close it yourself.`,
+      ? '- Reached: close it yourself (eml_track_task with status resolved and the outcome), unless it has repeating times (see Closing).'
+      : `- Reached: ${FOR_REVIEW}; a task with repeating times ends them first (see Closing). Do not close it yourself.`,
     '- Not reached: set a check with the time you look again (check.when); a task that keeps a wake-up, or has a next run from its schedule, needs none. The cockpit wakes you then: a simple check needs no schedule tool call. You decide whether and when to check again; do not ask the user about it.',
     '- When the user has to do something before you can go on (sign, call, send), ask them for it (kind do) and keep your check: it shows as their move, and their Done wakes you.',
     '- Ask the user only what only they can decide. A stop without an ask, a check, a question or the task closed is caught by the cockpit.',
   ].join('\n')
 }
 
-/** How a step's start prompt asks for each checkpoint's stop (application/task-runner.ts stepPrompt). */
+/**
+ * How a step's start prompt asks for each Approval's stop (application/task-runner.ts stepPrompt). Before: the go is a
+ * question, and the cockpit keeps the owner's answer in the task's journal (application/task-router.ts goAnswerNote),
+ * so a later session of the task does not ask again.
+ */
 export const CHECKPOINT_STOP = {
-  before: `Ask the user for the go and stop. Once you have it, do the work and ${FOR_REVIEW}.`,
+  before: `If the task's journal shows that the owner gave the go, do the work and ${FOR_REVIEW}. Otherwise prepare everything the step needs without acting (nothing sent, deployed, published or changed outside drafts), ask the owner for the go as a question (${END_TURN_TOOL} questions) and stop. Once you have it, do the work and ${FOR_REVIEW}.`,
   after: `Do the step, then ${FOR_REVIEW}.`,
 } as const
 
@@ -683,12 +708,12 @@ export const JOB_HEADER_STATUS = `end your turn with ${END_TURN_TOOL} if you hav
  * The reason of a wake-up a call sets without a why of its own (schedule.why): what the session reads when it fires.
  * `planned`: what the agent planned for itself (an older call's next for itself).
  */
-export function checkPrompt(call: { ask?: Ask; questions?: string[]; planned?: string }, ctx: Pick<TurnContext, 'owner' | 'agent' | 'members'>): string {
+export function checkPrompt(call: { ask?: Ask; questions?: string[]; planned?: string }, ctx: Pick<TurnContext, 'owner' | 'user' | 'agent' | 'members'>): string {
   const who = call.ask ? whoOf(call.ask.who, ctx) : null
   const what = call.ask?.what.replace(/[.\s]+$/, '')
   const planned = call.planned?.replace(/[.\s]+$/, '')
-  const why = call.questions?.length ? ` You asked ${ctx.owner}: ${call.questions.map(shortQuestion).join(' · ')}`
-    : who?.kind === 'owner' ? ` You asked ${ctx.owner}${what ? ` to: ${what}` : ' for a step'}.`
+  const why = call.questions?.length ? ` You asked ${userOf(ctx)}: ${call.questions.map(shortQuestion).join(' · ')}`
+    : who?.kind === 'owner' ? ` You asked ${who.name}${what ? ` to: ${what}` : ' for a step'}.`
       : who ? ` You waited on ${who.name}${what ? `: ${what}` : ''}.`
         : planned ? ` You planned: ${planned}.` : ''
   return `The check you set with ${END_TURN_TOOL} is due.${why} See where the task stands and act on it.`
@@ -739,7 +764,7 @@ export function readCheckLine(value: string): Check | 'none' | null {
 }
 
 /** A call as the "### Handoff" block: what goes into the task's journal. */
-export function handoffBlock(call: EndTurn, ctx: Pick<TurnContext, 'owner' | 'agent' | 'members'>): string {
+export function handoffBlock(call: EndTurn, ctx: Pick<TurnContext, 'owner' | 'user' | 'agent' | 'members'>): string {
   const L = HANDOFF_LABELS
   const verified = [call.checked && `${L.checked}: ${oneLine(call.checked)}`, call.claimed && `${L.claimed}: ${oneLine(call.claimed)}`].filter(Boolean).join(' · ')
   const { ask, check } = askAndCheckOf(call, ctx)
@@ -756,7 +781,7 @@ export function handoffBlock(call: EndTurn, ctx: Pick<TurnContext, 'owner' | 'ag
     ...(call.for_parent ?? []).map((i) => `${L.forParent}: ${i.kind}: ${i.text}${i.ref ? ` (${i.ref})` : ''}`),
     askLine && `${L.ask}: ${askLine}`,
     checkLine && `${L.check}: ${checkLine}`,
-    ...(call.questions?.length ? [`${L.questions}:`, ...call.questions.map((q) => `- [${ctx.owner}] ${oneLine(q)}`)] : []),
+    ...(call.questions?.length ? [`${L.questions}:`, ...call.questions.map((q) => `- [${userOf(ctx)}] ${oneLine(q)}`)] : []),
   ].filter(Boolean).join('\n')
 }
 
@@ -765,7 +790,7 @@ export function handoffBlock(call: EndTurn, ctx: Pick<TurnContext, 'owner' | 'ag
  * [who] names nobody: no ask. A block written before asks and checks were separate has a Next line: it is read as the
  * ask and the check it stands for (nextLineAsAskAndCheck).
  */
-export function fromHandoff(handoff: Handoff, ctx: Pick<TurnContext, 'owner' | 'agent' | 'members'>): EndTurn | null {
+export function fromHandoff(handoff: Handoff, ctx: Pick<TurnContext, 'owner' | 'user' | 'agent' | 'members'>): EndTurn | null {
   const ask = handoff.ask?.who ? handoff.ask : null
   const step = !ask && !handoff.check && handoff.nextStep?.who ? handoff.nextStep : null
   const result = handoff.result ?? handoff.failed ?? handoff.forUser[0] ?? ask?.what ?? step?.what

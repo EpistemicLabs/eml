@@ -1,6 +1,7 @@
 // The task board (Inbox · Now · Plan): the host's read model (cockpit/host/src/application/task-board.ts),
 // the commands it takes, and the pure helpers the views share. Whose turn a task is comes from the
 // host; the page never works it out again, so every count agrees.
+import { approvalLabel } from '@/lib/approval';
 import { useEffect } from 'react';
 import { keepPreviousData, type QueryClient, type QueryKey, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { runLabel, type RunOutcome, type RunTone } from '@/lib/job-run-label';
@@ -65,6 +66,7 @@ export interface StepState { turn: Turn | null; group?: TurnGroup; reason?: Nobo
 
 /** Why the runner does not start a planned autonomous task: the runner's own check (host domain/runner-gate.ts). */
 export type RunnerBlock =
+  | { kind: 'parked' }
   | { kind: 'waiting'; who: string }
   | { kind: 'scheduled' }
   | { kind: 'held' }
@@ -535,7 +537,7 @@ export const withYou = (task: Pick<BoardTask, 'id' | 'spaceId'>, opId = newOpId(
 /** What the page says once a switch went through. */
 export const withYouDone = (agent: string | undefined): string => `With you: ${agentName(agent)} finishes the turn it is in, then the session is yours.`;
 export const autonomousDone = (agent: string | undefined, checkpoint: string): string =>
-  `Autonomous: ${agentName(agent)} works on it on its own (checkpoint ${checkpoint}). You stay the owner.`;
+  `Autonomous: ${agentName(agent)} works on it on its own (Approval: ${approvalLabel(checkpoint).toLowerCase()}). You stay the owner.`;
 export const autonomousLaterDone = (agent: string | undefined, at: string): string => `Autonomous from ${at}: ${agentName(agent)} starts then.`;
 /** Close as done (the ⋯ menu): closes the task as done, after the undo window. On a scheduled task it approves that run only and the task stays open. */
 export const reviewDone = (task: Pick<BoardTask, 'id' | 'spaceId'>, keep?: Keep, opId = newOpId()) =>
@@ -831,7 +833,7 @@ export const TURN_META: Record<Turn, { name: string; rule: string; hue: Hue }> =
 /** Now's columns: whose turn it is, and the two places of what asks nobody. */
 export type ColumnKey = Turn | Place;
 const PLACE_META: Record<Place, { name: string; rule: string; hue: Hue }> = {
-  nobody: { name: 'Nobody on it', rule: 'In progress, but no agent works on it and no check is set. Write in its chat or hand it over.', hue: 'stopped' },
+  nobody: { name: 'Nobody on it', rule: 'In progress, but no agent works on it and no check is set. Write in its chat or switch it to autonomous.', hue: 'stopped' },
   not_started: { name: 'Not started', rule: 'Planned. Nobody started it yet.', hue: 'waiting' },
 };
 export const COLUMN_META: Record<ColumnKey, { name: string; rule: string; hue: Hue }> = { ...TURN_META, ...PLACE_META };
@@ -1026,6 +1028,7 @@ export function runnerLine(task: Pick<BoardTask, 'runner' | 'agent'>): string | 
   if (b.kind === 'no_project') return NOBODY.no_project;
   if (b.kind === 'other_member') return `${agent} is next in line on ${b.owner ? `${agentName(b.owner)}'s` : 'its owner\'s'} cockpit.`;
   if (b.kind === 'waiting') return `Waiting on ${b.who}.`;
+  if (b.kind === 'parked') return 'Parked: the runner starts it once it comes back.';
   return null;
 }
 
@@ -1790,6 +1793,8 @@ export function panelBar(task: BoardTask, own: { item: InboxItem; parked: boolea
       const { label, effect } = reviewButton(task, viewer, now, facts.bound ?? 0, facts.others ?? 0);
       return { ...bar(null, effect, asks), main: 'accept_review', label };
     }
+    // A run that went silent (host domain/inbox.ts): no wait behind it, it clears once the run moves or ends.
+    if (item.kind === 'stopped' && item.key.startsWith('silent:')) return bar(null, `Its run shows no sign of life: the cockpit it ran on may be gone. Write in its chat, or put it off.`, { later: true });
     if (item.kind === 'stopped') return bar(item.waitId ? 'again' : null, `${agent} continues and is told what failed.`, { later: true });
     if (item.kind === 'stalled') return bar('start', 'Opens the start window: the goal first, then who works on it.', { later: true });
     return bar(null, 'Write your answer in the chat.', { ...asks, decide: Boolean(item.waitId) });
@@ -1799,7 +1804,7 @@ export function panelBar(task: BoardTask, own: { item: InboxItem; parked: boolea
   // No ask of the viewer's: Later parks the whole task, its owner's call; not while its agent works on it.
   const park = task.owner === viewer && task.turn !== 'agent_working' ? { later: true, noDate: true } : {};
   if (notStarted(task)) return bar('start', 'Asks for the goal, then who works on it.', park);
-  if (task.place === 'nobody') return bar(null, 'Nobody is on it. Write in its chat or hand it over to go on.', park);
+  if (task.place === 'nobody') return bar(null, 'Nobody is on it. Write in its chat or switch it to autonomous to go on.', park);
   // Park alone is no next step: the activity box keeps its own Next line.
   return bar(null, park.later ? '' : 'Nothing to do.', park);
 }

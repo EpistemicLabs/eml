@@ -4,7 +4,7 @@ import type { EmlApi } from '@engramprotocol/mcp-server'
 import type { BrainSpace, BrainSpaces } from '../brain-space.js'
 import { parseHandoff, type Handoff } from '../domain/handoff.js'
 import { needsAnswer } from '../domain/session-attention.js'
-import type { WaitKind } from '../domain/task-turn.js'
+import { waitKind, type WaitKind } from '../domain/task-turn.js'
 import { deriveTurn, fromHandoff, handoffBlock, waitsOnSteps, WHY_MAX, type EndTurn, type TurnContext } from '../domain/turn-end.js'
 import { mostUrgent, sameWaits, waitsBody, waitsOf, withoutSession, withSessionWait, type Wait } from '../domain/task-waits.js'
 import type { SessionLedger } from '../session-ledger.js'
@@ -125,6 +125,20 @@ export function journaledSince(task: JournaledTask, text: string, since: string)
   return (task.entries ?? []).some((e) => e.kind === 'note' && e.text === text && (e.at ?? '') >= since)
 }
 
+/** The longest part of an answer to a go the journal keeps. */
+const GO_ANSWER_MAX = 500
+
+/**
+ * The journal line for an answer to a go (decision task-checkpoint-named-approval): the request and the answer as the
+ * owner wrote it. Whether it is a yes the agent reads from the answer; a later session of the task finds it here and
+ * does not ask again (domain/turn-end.ts CHECKPOINT_STOP).
+ */
+export function goAnswerNote(go: Pick<Wait, 'who' | 'why'>, answer: string): string {
+  const flat = answer.replace(/\s+/g, ' ').trim()
+  const said = flat.length > GO_ANSWER_MAX ? `${flat.slice(0, GO_ANSWER_MAX - 1)}…` : flat
+  return `Go answered by ${go.who}${go.why ? ` (asked: ${go.why})` : ''}: "${said}"`
+}
+
 export interface WaitingOn {
   who: string
   /** question · go · review · stopped (domain/task-turn.ts WaitKind). */
@@ -180,8 +194,11 @@ export interface TaskRouter {
   turnEnded(sessionId: string, message: string, call?: EndTurn | null, turn?: { unsaid?: boolean; ctx?: TurnContext | null; keepAsk?: boolean }): Promise<void>
   /** Whether a turn end of the session is being routed right now (application/unrouted-turns.ts leaves it alone). */
   routing(sessionId: string): boolean
-  /** The user answered the session, or it was put away: a wait it set on its task is over. Never throws. */
-  answered(sessionId: string): Promise<void>
+  /**
+   * The user answered the session, or it was put away: a wait it set on its task is over. Never throws. `answer`: what
+   * the user wrote; an answer to a go is kept in the task's journal (goAnswerNote), so a later session of the task reads it.
+   */
+  answered(sessionId: string, answer?: string): Promise<void>
   /**
    * Moves the waits a cockpit before brain schema 23 held back in held-waits.json
    * into their tasks' waits, then removes the file. Never throws.
@@ -328,7 +345,7 @@ export function createTaskRouter(deps: TaskRouterDeps): TaskRouter {
   }
 
   return {
-    async answered(sessionId) {
+    async answered(sessionId, answer) {
       try {
         const entry = deps.ledger.get(sessionId)
         if (!entry?.taskId) return
@@ -341,7 +358,8 @@ export function createTaskRouter(deps: TaskRouterDeps): TaskRouter {
           const left = withoutSession(waits, sessionId)
           if (left.length === waits.length) return null
           next = mostUrgent(left)
-          return waitsBody(left)
+          const go = answer?.trim() ? waits.find((w) => !left.includes(w) && waitKind(w) === 'go') : undefined
+          return { ...waitsBody(left), ...(go ? { text: goAnswerNote(go, answer!) } : {}) }
         }))
         lastRouted.delete(sessionId)
         fromCall.delete(sessionId)

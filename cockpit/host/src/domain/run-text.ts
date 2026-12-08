@@ -1,5 +1,5 @@
 import { formatInZone, parseCron } from './schedule.js'
-import { JOB_HEADER_STATUS } from './turn-end.js'
+import { END_SCHEDULE_FIRST, JOB_HEADER_STATUS } from './turn-end.js'
 import type { JobRun, RunFired } from './job.js'
 
 /**
@@ -90,18 +90,20 @@ export function firedWords(run: Pick<JobRun, 'trigger' | 'dueAt' | 'fired'>, now
 }
 
 /**
- * What every run for a task's schedule reads: while the schedule is on, the task is not closed (a review approves one
- * run; its owner ends the schedule and closes the task).
+ * What a run of a task with repeating times (a routine) reads: no run closes it; once its goal is reached the agent
+ * ends the repeating times and hands the result over, and its owner closes it. A run of a task with a wake-up alone
+ * reads none of this: its Approval says how it closes (application/task-runner.ts stepPrompt), and the wake-up ends
+ * with the task.
  */
-export const SCHEDULE_TASK_RULE = 'While the task has a schedule, never close it, whatever its checkpoint: hand the result over; its owner ends the schedule and closes the task.'
+export const ROUTINE_RULE = `The task has repeating times: no run closes it, whatever its Approval. Once its goal is reached, ${END_SCHEDULE_FIRST}; its owner closes it.`
 
 /**
  * The line that names what fired, and after it what belongs to the firing: the wake-up's reason (what the session
  * that set it wanted done then) and a channel message's text (counts, never content).
  */
-export function firedText(run: Pick<JobRun, 'number' | 'trigger' | 'dueAt' | 'fired' | 'message' | 'waitedFor'>, task: { id: string; name: string }, now: number, zone: string): string {
+export function firedText(run: Pick<JobRun, 'number' | 'trigger' | 'dueAt' | 'fired' | 'message' | 'waitedFor'>, task: { id: string; name: string; routine?: boolean }, now: number, zone: string): string {
   const line = `[From the cockpit, not from your user: run ${run.number} for task "${task.name}" (${task.id.slice(0, 8)}). `
-    + `What fired: ${firedWords(run, now, zone)}. Nobody may be watching: ${JOB_HEADER_STATUS}. ${SCHEDULE_TASK_RULE}]`
+    + `What fired: ${firedWords(run, now, zone)}. Nobody may be watching: ${JOB_HEADER_STATUS}.${task.routine ? ` ${ROUTINE_RULE}` : ''}]`
   const why = run.fired?.wake?.why?.trim()
   const waited = run.waitedFor ? `This run waited until session ${run.waitedFor.slice(0, 8)}, which worked on this task, was done: read the task's journal first and do only what is left.` : null
   return [line, ...(waited ? [waited] : []), ...(why ? [`The wake-up's reason: ${why}`] : []), ...(run.message ? [run.message] : [])].join('\n\n')

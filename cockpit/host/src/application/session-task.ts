@@ -6,7 +6,7 @@ import { LEAD_HANDOFF } from '../domain/project-lead.js'
 import { MAX_RUNNING, MAX_STANDALONE } from '../domain/runner-gate.js'
 import { childrenOf, parentOf } from '../domain/task-relations.js'
 import { workerMode, type WorkerTaskHolds } from './worker-task.js'
-import { ownersFor, projectScope, type OwnedTask } from '../domain/task-owner.js'
+import { ownerOf, ownersFor, projectScope, type OwnedTask } from '../domain/task-owner.js'
 import { DISPLAY_TITLE_MAX, displayTitleOf, kebabTitle, PLACEHOLDER_TITLE } from '../domain/task-title.js'
 import { waitsOf } from '../domain/task-waits.js'
 import { BEFORE_IDLE_STOP, FOR_PARENT_RULES, COCKPIT_ROUTES, END_SCHEDULE_FIRST, FOR_REVIEW, STEPS_COVER, STEPS_HOLD_REVIEW, NEW_WORK_AT_STOP, turnEndRules, untilDoneRules, userZoneLine, type EndTurnAccess } from '../domain/turn-end.js'
@@ -53,12 +53,12 @@ export interface SessionTaskDeps {
   now?: () => Date
 }
 
-interface Task {
+interface Task extends OwnedTask {
   id: string
   title: string | null
   content: string
   status: string
-  properties?: { stage?: string; checkpoint?: string; depends_on?: string[]; goal?: string; agent?: string; mode?: string; display_title?: string; outcome?: string; waits?: unknown; waiting_on?: unknown }
+  properties?: { stage?: string; checkpoint?: string; depends_on?: string[]; goal?: string; agent?: string; mode?: string; display_title?: string; outcome?: string; waits?: unknown; waiting_on?: unknown; assignee_ids?: string[] }
   relations?: Array<{ relation: string; source_id: string; target_id: string }>
 }
 
@@ -123,9 +123,13 @@ export function stepsContext(steps: readonly Task[], chat = true): string[] {
   ]
 }
 
-/** Who ends the turns of this session: the user's handle, the agent's, whether and how it has the end_turn tool, and the user's time zone. */
+/**
+ * Who ends the turns of this session: the task's owner, the user in the chat when that is someone else, the agent's
+ * handle, whether and how it has the end_turn tool, and the user's time zone.
+ */
 export interface TurnParty {
   owner: string
+  user?: string | null
   agent?: string | null
   tool: EndTurnAccess
   zone?: string | null
@@ -137,7 +141,7 @@ export interface TurnParty {
  * by the task's mode, whoever started the session.
  */
 export function taskContext(task: Task, placeholder: boolean, turn: TurnParty, unattended = false, parent: Parent | null = null, steps: string[] = []): string {
-  const state = [task.status, task.properties?.stage, task.properties?.checkpoint ? `checkpoint ${task.properties.checkpoint}` : null, task.properties?.agent ? `agent ${task.properties.agent}` : null, task.properties?.mode === 'autonomous' ? 'autonomous' : 'with you'].filter(Boolean).join(' · ')
+  const state = [task.status, task.properties?.stage, task.properties?.checkpoint ? `Approval ${task.properties.checkpoint}` : null, task.properties?.agent ? `agent ${task.properties.agent}` : null, task.properties?.mode === 'autonomous' ? 'autonomous' : 'with you'].filter(Boolean).join(' · ')
   return [
     '# Your task (cockpit task system)',
     task.properties?.display_title
@@ -163,12 +167,13 @@ export function taskContext(task: Task, placeholder: boolean, turn: TurnParty, u
     '- Progress, plans and decisions of this session go to this task: eml_track_task, eml_note / eml_decide with task_id.',
     `- ${HAND_OUT_WORK_RULE}`,
     '- A task has an owner and an agent: assignee_ids names the person who owns it, agent the one of their agents that works on it, and mode says how — autonomous (the agent works on its own; the runner starts it) or with_you (with its owner in the chat). Only the owner, or their agent, sets autonomous. Never put an agent into assignee_ids.',
+    '- Approval (the field checkpoint) says where an autonomous agent stops for its owner: before = plan first, ask before acting (it prepares, asks for the go as a question and stops until it has it) · after = act, then ask for review · none = run on its own. It counts only while the task is autonomous.',
     '- Planned steps of this task: eml_create_task with parent_id, depends_on, mode autonomous, a goal and a checkpoint (before · after · none); the runner starts them.',
-    '- A task you create that an agent can do gets mode autonomous, a goal and a checkpoint (default after; before when it needs the user\'s OK first): the runner starts it, also as a standalone task. Leave it with_you only when the person does it themselves or the user says so. Name the mode and checkpoint you set in your reply.',
-    '- A step is done when it is closed: eml_track_task with status resolved and the outcome. The runner then starts the steps that depend on it; a step with checkpoint none starts on its own, so plan with care.',
+    '- A task you create that an agent can do gets mode autonomous, a goal and a checkpoint (default after; before when the owner should see the plan before anything is done): the runner starts it at once, also as a standalone task. Leave it with_you only when the person does it themselves or the user says so. Name the mode and Approval you set in your reply.',
+    '- A step is done when it is closed: eml_track_task with status resolved and the outcome. The runner starts every step once the steps in its depends_on are done; a step with Approval none also runs to its end without anyone, so plan with care.',
     `- ${STEPS_HOLD_REVIEW}. A turn needs no check when it ${STEPS_COVER}.`,
     '- Never suggest closing a step that has a wake-up or a schedule: its check-back is still to come.',
-    `- Closing: a task with checkpoint before or after you never close on your own. ${FOR_REVIEW[0].toUpperCase()}${FOR_REVIEW.slice(1)}; its owner closes it, or tells you explicitly in the chat to close it, and only then you do. Code work is ready for review only once it runs in the user's cockpit (merged, released and installed), not when its PR is open or merged. A task with checkpoint none you close yourself when it is done. A task with repeating times (a routine) no run closes, whatever its checkpoint: once its goal is reached, ${END_SCHEDULE_FIRST}; its owner closes it. A wake-up (a check-back) keeps no task open: it ends when the task closes.`,
+    `- Closing: a task with Approval before or after you never close on your own. ${FOR_REVIEW[0].toUpperCase()}${FOR_REVIEW.slice(1)}; its owner closes it, or tells you explicitly in the chat to close it, and only then you do. Code work is ready for review only once it runs in the user's cockpit (merged, released and installed), not when its PR is open or merged. A task with Approval none you close yourself when it is done. A task with repeating times (a routine) no run closes, whatever its Approval: once its goal is reached, ${END_SCHEDULE_FIRST}; its owner closes it. A wake-up (a check-back) keeps no task open: it ends when the task closes.`,
     '- Outputs (texts, drafts, results) go into the brain only when the task asks for it.',
     `- ${COCKPIT_ROUTES}`,
     '- When the work drifts from the task\'s name (the scope changed), rename it: eml_track_task display_title, with text saying why. The journal keeps the old name; the kebab title stays.',
@@ -312,8 +317,11 @@ export function createSessionTask(deps: SessionTaskDeps): SessionTask {
       // Its steps, live; one that cannot be read is left out.
       const steps = (await Promise.all(childrenOf(task).map((id) => (t.brain.get(`/engram/${id}`) as Promise<Task>).catch(() => null)))).filter((s): s is Task => s !== null)
       const entry = deps.ledger.get(sessionId)
-      const agent = deps.spaces.resolve(entry?.spaceId ?? null).agent
-      return taskContext(task, isPlaceholder(task), { owner: deps.me, agent, tool: deps.endTurnTool(sessionId), zone: deps.zone?.() ?? null }, entry?.worker === true, parent, stepsContext(steps, entry?.runtime === 'sdk'))
+      const space = deps.spaces.resolve(entry?.spaceId ?? null)
+      const agent = space.agent
+      // The task's owner reviews and closes it; the user in the chat answers its questions (application/turn-context.ts).
+      const owner = space.shared === false ? deps.me : ownerOf(task) ?? deps.me
+      return taskContext(task, isPlaceholder(task), { owner, user: deps.me, agent, tool: deps.endTurnTool(sessionId), zone: deps.zone?.() ?? null }, entry?.worker === true, parent, stepsContext(steps, entry?.runtime === 'sdk'))
     },
 
     async renamed(sessionId, title) {

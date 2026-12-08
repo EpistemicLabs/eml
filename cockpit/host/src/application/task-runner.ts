@@ -2,7 +2,7 @@ import type { EmlApi } from '@engramprotocol/mcp-server'
 import type { BrainSpace } from '../brain-space.js'
 import { MAX_RUNNING, MAX_STANDALONE, holdsSlot, isStandaloneRunnerTask, newestStart, runnerBlock } from '../domain/runner-gate.js'
 import { openRunsByTask, runsOf, type RunFacts } from '../domain/runs.js'
-import { lastStartsOf, requestOpen, type ScheduleFields } from '../domain/task-mode.js'
+import { approvalOf, lastStartsOf, requestOpen, type ScheduleFields } from '../domain/task-mode.js'
 import { runComingAt, type ScheduleFacts } from '../domain/task-schedule.js'
 import { JOB_LIMITS } from '../domain/job.js'
 import { childrenOf, parentOf } from '../domain/task-relations.js'
@@ -127,19 +127,21 @@ interface Task {
 export const CLOSING_RULE = 'Never close the task yourself: its owner reviews the result and closes it. Close it only when the owner explicitly tells you in this chat to close it. Code work is ready for review only once it runs in the user\'s cockpit (merged, released and installed), not when its PR is open or merged.'
 
 /**
- * The prompt a step's session starts with (or, `continued`, the one its own session carries on with); its task, the rules, how a turn ends and what happens until it is done come
- * with its start hook. The prompt of a run for the task's schedule (ofJob) never tells the run to close the task: the
- * line that names what fired carries the rule (domain/run-text.ts SCHEDULE_TASK_RULE).
+ * The prompt a step's session starts with (or, `continued`, the one its own session carries on with); its task, the
+ * rules, how a turn ends and what happens until it is done come with its start hook. `approval`: how the session works,
+ * from domain/task-mode.ts approvalOf. `ofJob`: a run for the task's schedule; `routine`: the task has repeating times,
+ * and the line that names what fired carries how such a task closes (domain/run-text.ts ROUTINE_RULE), so this prompt
+ * says nothing about closing.
  */
-export function stepPrompt(step: { id: string; title: string; content: string; brief?: string; startedBy?: string; ofJob?: boolean; continued?: boolean }, checkpoint: string): string {
-  const how = checkpoint === 'before'
-    ? `Checkpoint before: prepare everything the step needs, but do not act yet (nothing sent, deployed, published or changed outside drafts). ${CHECKPOINT_STOP.before}`
-    : checkpoint === 'after'
-      ? `Checkpoint after: ${CHECKPOINT_STOP.after[0].toLowerCase()}${CHECKPOINT_STOP.after.slice(1)}`
+export function stepPrompt(step: { id: string; title: string; content: string; brief?: string; startedBy?: string; ofJob?: boolean; routine?: boolean; continued?: boolean }, approval: string): string {
+  const how = approval === 'before'
+    ? `Approval: plan first, ask before acting. ${CHECKPOINT_STOP.before}`
+    : approval === 'after'
+      ? `Approval: act, then ask for review. ${CHECKPOINT_STOP.after}`
       : step.ofJob
-        ? 'No checkpoint: do this run to the end on your own; ask only when you cannot go on.'
-        : 'No checkpoint: do the step to the end on your own and close it; ask only when you cannot go on.'
-  const reviewed = checkpoint === 'before' || checkpoint === 'after'
+        ? 'Approval: run on its own. Do this run to the end on your own; ask only when you cannot go on.'
+        : 'Approval: run on its own. Do the step to the end on your own and close it; ask only when you cannot go on.'
+  const reviewed = approval === 'before' || approval === 'after'
   return [
     // A session that already works on the task (domain/own-session.ts) carries on; any other one starts on it.
     step.continued
@@ -149,10 +151,9 @@ export function stepPrompt(step: { id: string; title: string; content: string; b
     step.content,
     '',
     how,
-    ...(reviewed ? [CLOSING_RULE] : []),
-    ...(reviewed
-      ? ['Closing, once the owner told you to: eml_track_task with status resolved and the outcome.']
-      : step.ofJob ? [] : ['Closing means eml_track_task with status resolved and the outcome.']),
+    ...(step.routine ? []
+      : reviewed ? [CLOSING_RULE, 'Closing, once the owner told you to: eml_track_task with status resolved and the outcome.']
+        : ['Closing means eml_track_task with status resolved and the outcome.']),
   ].join('\n')
 }
 
@@ -253,7 +254,7 @@ export function createTaskRunner(deps: TaskRunnerDeps): TaskRunner {
       const title = step.title ?? step.id
       const brief = deps.brief?.(step.id, lastStarts.get(step.id) ?? null)
       const question = deps.question?.(step.id)
-      const runnerStep: RunnerStep = { id: step.id, title, content: step.content, projectId: projectIdForBrain(brainProject), checkpoint: step.properties!.checkpoint!, ...(brief ? { brief } : {}), ...(question ? { question } : {}), ...(step.properties?.provider ? { provider: step.properties.provider } : {}) }
+      const runnerStep: RunnerStep = { id: step.id, title, content: step.content, projectId: projectIdForBrain(brainProject), checkpoint: approvalOf(step), ...(brief ? { brief } : {}), ...(question ? { question } : {}), ...(step.properties?.provider ? { provider: step.properties.provider } : {}) }
       // The task's own session carries on with the start prompt; one that does not take it falls back to a new session.
       const own = deps.resume ? deps.ownSession?.(step.id) ?? null : null
       let resumed: ResumeOutcome | null = null
@@ -277,7 +278,7 @@ export function createTaskRunner(deps: TaskRunnerDeps): TaskRunner {
       startedAt.set(step.id, Date.now())
       await brain.post(`/task/${step.id}/track`, { ...(step.status === 'planned' ? { status: 'active' } : {}), text: continued ? 'Continued in its own session by the task runner.' : 'Started by the task runner.' })
       started.set(group, started.get(group)! + 1)
-      deps.log(`[runner] ${continued ? `continued step ${step.id.slice(0, 8)} in session ${own!.slice(0, 8)}` : `started step ${step.id.slice(0, 8)}`} (checkpoint ${step.properties?.checkpoint})`)
+      deps.log(`[runner] ${continued ? `continued step ${step.id.slice(0, 8)} in session ${own!.slice(0, 8)}` : `started step ${step.id.slice(0, 8)}`} (approval ${approvalOf(step)})`)
     }
     await deps.stepQuestions.check(space, brain)
     await deps.handBacks?.check(space, brain)

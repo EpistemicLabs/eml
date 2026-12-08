@@ -2,6 +2,7 @@
 // place that makes or starts one (note new-task-window-change-list, mockups row "New task v3.1"). This file holds
 // what it opens with, which fields each mode shows, and the request it sends; the window holds the rest.
 import type { SplitDraft } from '@/lib/split';
+import { APPROVAL_LABELS } from '@/lib/approval';
 import type { BoardTask, ModeInput } from '@/lib/task-board';
 
 /**
@@ -12,7 +13,7 @@ export type NewTaskMode = 'with_me' | 'alone' | 'only';
 export const MODES: ReadonlyArray<[NewTaskMode, string]> = [['with_me', 'With you'], ['alone', 'Autonomous'], ['only', 'Only create']];
 
 export type Checkpoint = NonNullable<ModeInput['checkpoint']>;
-export const CHECKPOINTS: ReadonlyArray<[Checkpoint, string]> = [['after', 'when done'], ['before', 'before it starts'], ['none', 'never']];
+export const CHECKPOINTS: ReadonlyArray<[Checkpoint, string]> = (['after', 'before', 'none'] as const).map((c) => [c, APPROVAL_LABELS[c]]);
 
 /** When an autonomous agent starts: now, at one time, or on a rhythm. "Until the goal is reached" is the same as Now (section 0). */
 export type When = 'now' | 'tomorrow' | 'monday' | 'pick' | 'weekdays' | 'mondays';
