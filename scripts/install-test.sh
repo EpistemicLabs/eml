@@ -59,7 +59,10 @@ done
 echo "restarted after a crash: pid $pid -> $new_pid"
 
 # Again: an installed and registered cockpit is left as it is.
-bash "$root/scripts/install.sh" | grep -q "already installed" || { echo "a second install.sh run did not see the installed cockpit"; exit 1; }
+# The output is read whole: `grep -q` in a pipe exits at the first match and closes
+# the pipe, so install.sh'"'"'s next echo fails with "Broken pipe" (a race under pipefail).
+out="$(bash "$root/scripts/install.sh")" || { echo "a second install.sh run failed:"; echo "$out"; exit 1; }
+grep -q "already installed" <<<"$out" || { echo "a second install.sh run did not see the installed cockpit:"; echo "$out"; exit 1; }
 
 node "$entry" service uninstall
 sleep 2
