@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } 
 import { join } from 'node:path'
 import { AGENTS_DIR, LOGINS_DIR } from '../src/paths.js'
 import { openSpaceRuntime } from '../src/agent-runtime.js'
-import { allowedMcpServers, newAgentRecord, type AgentRecordV1, type AgentRecordV2 } from '../src/domain/agent-runtime.js'
+import { allowedMcpServers, foldersOf, newAgentRecord, type AgentRecordV1, type AgentRecordV2 } from '../src/domain/agent-runtime.js'
 import { readAgentMcpDefinitions, readAgentRuntime, writeAgentMcpDefinitions, writeAgentRuntime } from '../src/infrastructure/agent-records.js'
 import { fileSubscriptionStore } from '../src/infrastructure/subscription-store.js'
 
@@ -168,6 +168,13 @@ describe('what a v2 record runs on', () => {
     const made = newAgentRecord({ agentId: AGENT, login: 'work', folder: dir, skills: 'all', use: { claude: 'sub-abcdef', codex: 'own', qwen: null }, start: 'codex', ask: false, codex: { sandboxNetwork: true, reasoningEffort: 'low' } })
     expect(made).toMatchObject({ use: { claude: 'sub-abcdef', codex: 'own', qwen: null }, start: 'codex', ask: false, codex: { sandboxNetwork: true, reasoningEffort: 'low' } })
     expect(() => newAgentRecord({ agentId: AGENT, login: 'work', folder: dir, skills: 'all', use: { claude: 'own', codex: 'own', qwen: 'own' } })).toThrow('use.qwen')
+  })
+})
+
+describe('the folders of a record', () => {
+  it('gives the folder set its record names, a folder per CLI it runs with', () => {
+    expect(foldersOf(v2())).toEqual([{ configDirs: { claude: configDir, codex: join(dir, 'codex-config'), qwen: join(dir, 'qwen-config') } }])
+    expect(foldersOf(validRead())).toEqual([{ configDirs: { claude: configDir } }])
   })
 })
 

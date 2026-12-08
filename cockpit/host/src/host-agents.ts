@@ -8,7 +8,7 @@ import type { LoginAgents, Logins } from './application/logins.js'
 import type { SubscriptionAgents } from './application/subscriptions.js'
 import type { SpacePluginFiles } from './application/space-plugins.js'
 import type { AgentProvider } from './domain/agent-provider.js'
-import type { AgentRecord } from './domain/agent-runtime.js'
+import { foldersOf, type AgentRecord } from './domain/agent-runtime.js'
 import { readBrainInfo } from './brain-info.js'
 import { readCockpitConfig } from './config.js'
 import { diskAgentRecords } from './infrastructure/agent-records.js'
@@ -90,17 +90,13 @@ export function hostAgentPorts(deps: HostAgentsDeps): HostAgentPorts {
       }
     },
     async signedIn(record) {
-      const folders = foldersOfRecord(record)
-      const answers = await Promise.all(deps.providers()
-        .filter((provider) => record.harnesses[provider.id])
-        .map(async (provider) => [provider.id, await provider.auth.signedIn(folders).catch(() => false)] as const))
+      const answers = await Promise.all(signInsOf(record, deps.providers())
+        .map(async ({ provider, folders }) => [provider.id, await provider.auth.signedIn(folders).catch(() => false)] as const))
       return Object.fromEntries(answers)
     },
     async accounts(record) {
-      const folders = foldersOfRecord(record)
-      const answers = await Promise.all(deps.providers()
-        .filter((provider) => record.harnesses[provider.id])
-        .map(async (provider) => {
+      const answers = await Promise.all(signInsOf(record, deps.providers())
+        .map(async ({ provider, folders }) => {
           const signedIn = await provider.auth.signedIn(folders).catch(() => false)
           return [provider.id, signedIn ? await provider.auth.account(folders).catch(() => null) : null] as const
         }))
@@ -118,13 +114,17 @@ export function hostAgentPorts(deps: HostAgentsDeps): HostAgentPorts {
 /** The login an agent's sessions run on: its v2 record's, else the home login. */
 const loginOfRecord = (record: AgentRecord) => loginById(record.version === 2 ? record.login : 'home')
 
-/** The login an agent runs on, with its own folders in place of the login's: where its sign-ins are. */
-const foldersOfRecord = (record: AgentRecord) => {
+/**
+ * Where an agent's sign-in is per CLI it runs with: the login it runs on, with the folder set of its record
+ * (domain/agent-runtime.ts foldersOf) that has a folder for that CLI in place of the login's.
+ */
+const signInsOf = (record: AgentRecord, providers: AgentProvider[]) => {
   const login = loginOfRecord(record)
-  return { ...login, configDirs: { ...login.configDirs, ...ownDirs(record) } }
+  return providers.flatMap((provider) => {
+    const set = foldersOf(record).find((folders) => folders.configDirs[provider.id])
+    return set ? [{ provider, folders: { ...login, configDirs: { ...login.configDirs, ...set.configDirs } } }] : []
+  })
 }
-
-const ownDirs = (record: AgentRecord) => Object.fromEntries(Object.entries(record.harnesses).map(([id, h]) => [id, h.configDir]))
 
 export function hostAgents(deps: HostAgentsDeps, ports: HostAgentPorts, logins: Pick<Logins, 'catalog' | 'assignAgent'>): Agents {
   const spaces: AgentSpaces = {

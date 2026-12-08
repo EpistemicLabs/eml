@@ -97,6 +97,11 @@ export interface AgentRecordV2 extends AgentRecordBase {
 
 export type AgentRecord = AgentRecordV1 | AgentRecordV2
 
+/** The folder sets an agent's sessions run in, from its record: the folder per CLI it runs with. */
+export function foldersOf(record: AgentRecord): FolderSet[] {
+  return [{ configDirs: Object.fromEntries(Object.entries(record.harnesses).map(([id, harness]) => [id, harness.configDir])) }]
+}
+
 /** Also the agent's name in the brain (scope agent.<id>). */
 export const AGENT_ID = /^[a-z0-9][a-z0-9-]{0,62}$/
 /** The MCP server name of the brain, which the host always adds itself. */
