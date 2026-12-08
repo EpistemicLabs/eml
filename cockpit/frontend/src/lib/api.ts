@@ -47,6 +47,16 @@ export async function brainGet<T>(
   return parse<T>(res);
 }
 
+/** PUT a brain-relative path via the proxy (an object's update: PUT /object/:object/:id). */
+export async function brainPut<T>(path: string, body: unknown, space?: string): Promise<T> {
+  const res = await fetch(`/api/brain${path}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", ...spaceHeaders(space) },
+    body: JSON.stringify(body),
+  });
+  return parse<T>(res);
+}
+
 /** POST a brain-relative path via the proxy. */
 export async function brainPost<T>(path: string, body: unknown, space?: string): Promise<T> {
   const res = await fetch(`/api/brain${path}`, {

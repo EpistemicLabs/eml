@@ -3,16 +3,18 @@
 // did. Its knowledge (decisions, rules, graph) stays in Brain.
 import { ChevronRight } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 
 import { LayoutSwitch, ToggleFilter } from '@/components/task-board/FilterBar';
 import { DonePanel, NowBoard } from '@/components/task-board/NowBoard';
 import { journalOf, kpiOf, latestUpdate, type Mission, peopleOn, tasksIn, useEarlierUpdates, useMissionState, withSubMissions } from '@/lib/missions';
 import { agentName, agentsOf, type Board, type BoardTask, type TaskFilter, type TasksLayout, when } from '@/lib/task-board';
 import { cn } from '@/lib/utils';
-import { Empty, FOCUS, LABEL } from '@/shared/view/ui';
+import { Empty, FOCUS, Input, LABEL } from '@/shared/view/ui';
 import { getTaskView, requestTaskPanel, setTaskOrigin, switchTaskView } from '@/stores/useTaskViewStore';
 import { setTopView } from '@/stores/useTopViewStore';
 
+import { MissionMenu, renameMission } from './MissionActions';
 import { CountsText, KpiBar, UpdateBy } from './MissionParts';
 import type { MissionRowData } from './MissionsTable';
 
@@ -45,6 +47,28 @@ export function MissionDetail({ board, now, row, rows, onBack, onOpenMission }: 
   const parent = row.node.parentKey ? rows.find((r) => r.node.key === row.node.parentKey) : undefined;
   const kpi = kpiOf(m.metadata);
   const openTask = (t: BoardTask) => openTaskFrom(m, t);
+  const qc = useQueryClient();
+  // Renaming in place: the title becomes a field; Enter saves, Escape or leaving it unchanged cancels.
+  const [renaming, setRenaming] = useState(false);
+  const [name, setName] = useState('');
+  const [renameError, setRenameError] = useState<string | null>(null);
+  const [savingName, setSavingName] = useState(false);
+  const startRename = () => { setName(m.name); setRenameError(null); setRenaming(true); };
+  const saveName = async () => {
+    const next = name.trim();
+    if (!next || next === m.name) { setRenaming(false); return; }
+    setSavingName(true);
+    try {
+      await renameMission(m, next);
+      void qc.invalidateQueries({ queryKey: ['missions'] });
+      void qc.invalidateQueries({ queryKey: ['projects'] });
+      setRenaming(false);
+    } catch (e) {
+      setRenameError(e instanceof Error && e.message ? e.message : 'The name was not saved.');
+    } finally {
+      setSavingName(false);
+    }
+  };
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-card">
@@ -58,6 +82,7 @@ export function MissionDetail({ board, now, row, rows, onBack, onOpenMission }: 
         <span className="flex-1" />
         <ToggleFilter label="Show done" title="Show what was done in this mission in the last 7 days" on={doneOpen} onChange={setDoneOpen} />
         <span className="max-md:hidden"><LayoutSwitch layout={layout} onChange={setLayout} /></span>
+        <MissionMenu mission={m} onRename={startRename} />
       </div>
 
       <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_var(--container-mission-journal)] max-md:flex max-md:flex-col max-md:overflow-y-auto">
@@ -69,7 +94,21 @@ export function MissionDetail({ board, now, row, rows, onBack, onOpenMission }: 
                   Part of {parent.node.mission.name}
                 </button>
               )}
-              <h2 className="m-0 text-display font-semibold">{m.name}</h2>
+              {renaming ? (
+                <div>
+                  <Input aria-label="Mission name" type="text" value={name} autoFocus disabled={savingName} className="text-display font-semibold"
+                    onChange={(e) => setName(e.target.value)} onBlur={() => { if (!savingName && !renameError) void saveName(); }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') { e.preventDefault(); void saveName(); }
+                      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setRenaming(false); }
+                    }} />
+                  <p role={renameError ? 'alert' : undefined} className={cn('m-0 mt-1 text-ui', renameError ? 'text-stopped-ink' : 'text-muted-foreground')}>
+                    {renameError ?? 'Enter saves · Esc cancels. The name changes in the brain too, so agents see it.'}
+                  </p>
+                </div>
+              ) : (
+                <h2 className="m-0 text-display font-semibold">{m.name}</h2>
+              )}
               <p className="m-0 mt-1.5 max-w-(--container-measure) text-body text-muted-foreground">{m.goal || 'No goal yet.'}</p>
               {people.length > 0 && (
                 <div aria-label="People on this mission" className="mt-3 flex flex-wrap gap-1.5">

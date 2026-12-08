@@ -21,9 +21,13 @@ import { Button, Dialog, DialogContent, DialogTitle, Select } from '@/shared/vie
 type PlanState = { status: 'loading' } | { status: 'ready'; plan: MovePlanView } | { status: 'error'; text: string };
 type RunState = { status: 'idle' } | { status: 'running' } | { status: 'answered'; outcome: MoveOutcome };
 
-export default function MoveProjectDialog({ projectId, projectName, open, onOpenChange }: {
+export default function MoveProjectDialog({ projectId, projectName, space, open, onOpenChange, onMoved }: {
   projectId: string;
   projectName: string;
+  /** The space it moves out of (the Missions page names the mission's); the main space when unset. */
+  space?: string;
+  /** After the move went through: the project lives in the shared space now. */
+  onMoved?: () => void;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
@@ -47,11 +51,11 @@ export default function MoveProjectDialog({ projectId, projectName, open, onOpen
     setRun({ status: 'idle' });
   }, [open]); // on open only: the options' identity changes with every poll
 
-  const loadPlan = useCallback(async (space: string) => {
+  const loadPlan = useCallback(async (to: string) => {
     setPlan({ status: 'loading' });
     let answer: Awaited<ReturnType<typeof fetchMovePlan>>;
     try {
-      answer = await fetchMovePlan(projectId, space);
+      answer = await fetchMovePlan(projectId, to, space);
     } catch {
       setPlan({ status: 'error', text: 'Could not reach the cockpit to work out the move. Close this and try again.' });
       return;
@@ -61,7 +65,7 @@ export default function MoveProjectDialog({ projectId, projectName, open, onOpen
       return;
     }
     setPlan({ status: 'ready', plan: answer.body });
-  }, [projectId]);
+  }, [projectId, space]);
 
   useEffect(() => {
     if (!open || !targetId) return;
@@ -81,7 +85,7 @@ export default function MoveProjectDialog({ projectId, projectName, open, onOpen
     setRun({ status: 'running' });
     let outcome: MoveOutcome;
     try {
-      outcome = moveOutcome(await runMove(projectId, target.id, plan.plan.plan_hash), projectName, target.name);
+      outcome = moveOutcome(await runMove(projectId, target.id, plan.plan.plan_hash, space), projectName, target.name);
     } catch {
       // no answer at all: without this the dialog stayed on "Moving…" with Cancel disabled
       outcome = lostOutcome(projectName);
@@ -89,6 +93,7 @@ export default function MoveProjectDialog({ projectId, projectName, open, onOpen
     setRun({ status: 'answered', outcome });
     if (outcome.kind === 'changed') void loadPlan(target.id);
     if (outcome.kind === 'done' || outcome.kind === 'lost') readAgain();
+    if (outcome.kind === 'done') onMoved?.();
   };
 
   const nameOf = (id: string) => allProjects.data?.projects.find((p) => p.id === id)?.name ?? id;

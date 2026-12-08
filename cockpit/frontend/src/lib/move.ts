@@ -7,6 +7,7 @@
 // shown as they are; the sentences here are the only wording of the UI's own.
 // No DOM in this module, so it is unit-tested as it is.
 import { count } from './count';
+import { SPACE_HEADER } from './space-header';
 import { errorText, hostCall, stateTitle, writable, type HostAnswer, type Team } from './team';
 import type { SpaceInfo } from '@/stores/useSpaceStore';
 
@@ -41,11 +42,14 @@ export interface MoveDoneView {
 
 const projectPath = (projectId: string, rest = '') => `/api/projects/${encodeURIComponent(projectId)}${rest}`;
 
-export const fetchMovePlan = (projectId: string, targetId: string): Promise<HostAnswer<MovePlanView>> =>
-  hostCall<MovePlanView>(projectPath(projectId, `/move-plan?target=${encodeURIComponent(targetId)}`), { cache: 'no-store' });
+/** The space the project moves out of, as a header; without one the host takes the main space. */
+const fromSpace = (source?: string): Record<string, string> => (source ? { [SPACE_HEADER]: source } : {});
 
-export const runMove = (projectId: string, targetId: string, planHash: string): Promise<HostAnswer<MoveDoneView>> =>
-  hostCall<MoveDoneView>(projectPath(projectId, '/move'), { method: 'POST', body: JSON.stringify({ target: targetId, plan_hash: planHash }) });
+export const fetchMovePlan = (projectId: string, targetId: string, source?: string): Promise<HostAnswer<MovePlanView>> =>
+  hostCall<MovePlanView>(projectPath(projectId, `/move-plan?target=${encodeURIComponent(targetId)}`), { cache: 'no-store', headers: fromSpace(source) });
+
+export const runMove = (projectId: string, targetId: string, planHash: string, source?: string): Promise<HostAnswer<MoveDoneView>> =>
+  hostCall<MoveDoneView>(projectPath(projectId, '/move'), { method: 'POST', body: JSON.stringify({ target: targetId, plan_hash: planHash }), headers: fromSpace(source) });
 
 /** One op into a shared brain carries at most this much (protocol MAX_PAYLOAD); the plan's size line names it. */
 export const MOVE_LIMIT_BYTES = 16 * 1024 * 1024;

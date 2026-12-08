@@ -21,7 +21,7 @@ import { Brain, X } from 'lucide-react';
 import { Button, Dialog, DialogContent, DialogTitle, HUE, Input, PickChip, StaticChip, Textarea } from '@/shared/view/ui';
 import { brainGet } from '@/lib/api';
 import { initialCreateSpace } from '@/lib/create-space';
-import { kpiNumber } from '@/lib/missions';
+import { kpiMetadata, type KpiFields, NO_KPI } from '@/lib/missions';
 import { hostErrorMessage } from '@/lib/host-error';
 import { projectIdOfBrain } from '@/lib/project-lead';
 import { getActiveSpaceId } from '@/stores/usePaneStore';
@@ -44,28 +44,7 @@ type ProjectCreationWizardProps = {
   onProjectCreated?: (project?: Record<string, unknown>) => void;
 };
 
-/** The KPI fields as typed: label, unit, start, current value, target. */
-type KpiFields = { label: string; unit: string; start: string; value: string; target: string };
-const NO_KPI: KpiFields = { label: '', unit: '', start: '', value: '', target: '' };
 const NONE_TAKEN: ReadonlySet<string> = new Set();
-
-/**
- * The KPI as project metadata, or an error. Nothing typed: no KPI. A KPI needs a target; start defaults to 0 and the
- * current value to the start. Every number must be one the Missions page can read.
- */
-export function kpiMetadata(kpi: KpiFields): { metadata?: Record<string, string>; error?: string } {
-  const t = { label: kpi.label.trim(), unit: kpi.unit.trim(), start: kpi.start.trim(), value: kpi.value.trim(), target: kpi.target.trim() };
-  if (!t.label && !t.unit && !t.start && !t.value && !t.target) return {};
-  if (!t.target) return { error: 'A KPI needs a target.' };
-  for (const [name, raw] of [['Start', t.start], ['Current value', t.value], ['Target', t.target]] as const) {
-    if (raw && kpiNumber(raw) === null) return { error: `${name} must be a plain number, like 40 or 99.5.` };
-  }
-  const start = t.start || '0';
-  const metadata: Record<string, string> = { kpi_start: start, kpi_value: t.value || start, kpi_target: t.target };
-  if (t.label) metadata.kpi_label = t.label;
-  if (t.unit) metadata.kpi_unit = t.unit;
-  return { metadata };
-}
 
 /** The space the dialog starts in. The pane store keys main as null; the dialog names every space by its id. */
 const startSpace = (requested: string | undefined, spaces: SpaceInfo[], activeKey: string | null) =>
