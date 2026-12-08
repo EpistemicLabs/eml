@@ -48,12 +48,14 @@ const start = (opts: { launchEnv: Record<string, string>; sessionTemp?: SpawnCon
     trustProject: () => {},
     launch: () => ({ bin: process.execPath, args: ['-e', PRINT_ENV], env: opts.launchEnv, ...(opts.envOnly ? { envOnly: opts.envOnly } : {}) }),
   }
+  // Sessions start only in an agent's own runtime (a space without one is refused).
+  const own = { id: 'nova', configDirs: { claude: '/a/claude', codex: '/a/codex', qwen: '/a/qwen' }, tempDir: '/a/tmp', chrome: false, record: null, problem: () => null }
   const space = withRuntime({
-    id: 'main', ledgerKey: null, login, loginProblem: null,
+    id: 'main', ledgerKey: null, agent: 'nova', login, loginProblem: null,
     files: { mcpConfig: '/m.json', settings: '/s.json', emlConfig: '/e' },
     registry: { get: () => ({ projectId: 'p1', path: home }) },
     projects: { cached: () => [] },
-  })
+  }, own)
   const ledger = {
     has: () => false,
     get: () => undefined,
