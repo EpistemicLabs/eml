@@ -144,12 +144,13 @@ describe('the activity box', () => {
     expect(points(region).at(-1)).toMatch(/^Next · Nobody can move it as it stands/);
   });
 
-  it('is green while a channel waits for the OK; Approve stays in the schedule section', () => {
+  it('is green while a channel waits for the OK, with Allow right there', () => {
     const { region } = box(task({ turn: 'agent_scheduled', group: 'routine', agent: 'otto', mode: 'autonomous', hasSchedule: true, needsOk: true }), null);
     expect(tone(region)).toBe('you');
     expect(within(region).getByText('Waiting for your OK')).toBeTruthy();
-    expect(within(region).getByText(/until you approve them under Schedule\.$/)).toBeTruthy();
-    expect(within(region).queryAllByRole('button')).toEqual([]);
+    expect(within(region).getByText(/until you allow them\.$/)).toBeTruthy();
+    expect(within(region).getByRole('button', { name: 'Allow' })).toBeTruthy();
+    expect(points(region).at(-1)).toBe('Next · Its messages wake the task from now on, and its repeating times and Run now go on.');
   });
 
   it('is grey for a parked ask, with Bring back', async () => {

@@ -1,7 +1,7 @@
 // A task's schedule in its panel: the repeating times, each with Remove, and where the schedule stands. The next look
 // itself (look now, another time, pause, end) is edited at its line in the panel (NextLook). Below it, what only this
 // cockpit keeps for the task (its record): the last runs, and the settings of a task that messages wake or that runs limited. Those show
-// only when the record has something to show; addresses waiting for the user's OK show first.
+// only when the record has something to show; addresses waiting for the user's OK are allowed in the activity box.
 // Everything here applies at once and cannot be undone, so nothing offers Undo.
 import { type ReactNode, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
@@ -9,7 +9,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { activeGrants, type BoardTask, type GrantTool, GRANT_TOOLS, isDue, isLastTime, NEEDS_OK, nextRunText, RECORD_KEY, type RecordChange, recordShows, REPLY_CHANNELS, runLine, type ScheduleAction, scheduleZone, timeText, unrunText, useTaskRecord, waitsForSession, when, yourTimes } from '@/lib/task-board';
 import type { RunTone } from '@/lib/job-run-label';
 import { cn } from '@/lib/utils';
-import { Chip, FIELD, FOCUS, HUE, LABEL, LINK, MINI, PRIMARY } from '@/shared/view/ui';
+import { Chip, FIELD, FOCUS, HUE, LABEL, LINK, MINI } from '@/shared/view/ui';
 
 /** The second step of something that cannot be taken back: red. */
 const CONFIRM = cn(MINI, HUE.stopped.edge, HUE.stopped.ink, 'hover:text-stopped-ink');
@@ -89,14 +89,6 @@ export function ScheduleSection({ task, now, onAct, onAddTime }: {
         {paused && <Chip>paused</Chip>}
         {record?.pendingApproval && <Chip hue="you">{NEEDS_OK}</Chip>}
       </div>
-
-      {record?.pendingApproval && (
-        // A safety step: new addresses do not wake the task until the user says so.
-        <div role="group" aria-label="Waiting for your OK" className="flex flex-col gap-2 rounded-xl border border-status-you/40 bg-status-you/10 px-3 py-2.5">
-          <span><b className="text-you-ink">This task wants to be woken by {channels.length > 0 ? channels.join(' and ') : 'messages'}.</b> Messages for it wait, and its repeating times and Run now are held, until you approve.</span>
-          <span><button type="button" className={PRIMARY} disabled={busy} onClick={() => void change({ kind: 'approve' })}>Approve</button></span>
-        </div>
-      )}
 
       {crons.length > 0 && (
         <ul aria-label="Repeating times" className="m-0 flex list-none flex-col p-0">

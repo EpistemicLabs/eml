@@ -161,13 +161,11 @@ describe('the schedule section of a task', () => {
   });
 
   describe('what this cockpit keeps for it', () => {
-    it('shows addresses waiting for the user\'s OK first and clearly, and approves them', async () => {
-      const { onAct } = show(task(), { record: record({ triggers: [{ type: 'mail' }], pendingApproval: true }) });
-      const waiting = within(await screen.findByRole('group', { name: 'Waiting for your OK' }));
-      expect(section().getByText('waiting for your OK')).toBeTruthy();
-      expect(waiting.getByText('This task wants to be woken by mail.')).toBeTruthy();
-      fireEvent.click(waiting.getByRole('button', { name: 'Approve' }));
-      await waitFor(() => expect(onAct).toHaveBeenCalledWith(expect.anything(), { kind: 'record', change: { kind: 'approve' } }));
+    it('says addresses wait for the user\'s OK, and leaves the OK to the activity box', async () => {
+      show(task(), { record: record({ triggers: [{ type: 'mail' }], pendingApproval: true }) });
+      expect(await screen.findByText('waiting for your OK')).toBeTruthy();
+      expect(screen.queryByRole('group', { name: 'Waiting for your OK' })).toBeNull();
+      expect(section().queryByRole('button', { name: 'Approve' })).toBeNull();
     });
 
     it('a channel drafts its replies until the user lets it send, asked twice; back to drafts at once', async () => {

@@ -1756,10 +1756,10 @@ export function hasName(task: Pick<BoardTask, 'title' | 'displayTitle'>): boolea
 }
 
 /** The one filled button of a task's panel, by what the task needs of the viewer. */
-export type MainAction = 'done' | 'accept_review' | 'again' | 'start' | 'bring_back';
+export type MainAction = 'done' | 'accept_review' | 'again' | 'start' | 'bring_back' | 'allow';
 /** The main buttons with a fixed name. A review's is named by what it does (reviewButton): Approve or Close task. */
 type FixedMain = Exclude<MainAction, 'accept_review'>;
-const MAIN_LABEL: Record<FixedMain, string> = { done: 'I did it', again: 'Try again', start: 'Start', bring_back: 'Bring back' };
+const MAIN_LABEL: Record<FixedMain, string> = { done: 'I did it', again: 'Try again', start: 'Start', bring_back: 'Bring back', allow: 'Allow' };
 
 /** What the panel offers right under Now: at most one filled button, the quiet ones beside it, and what they do in a line. */
 export interface PanelBar {
@@ -1846,6 +1846,8 @@ export function panelBar(task: BoardTask, own: { item: InboxItem; parked: boolea
   if (task.place === 'with_you') return bar(null, `${agent} waits for you in the chat.`, park);
   if (task.place === 'idle') return bar(null, PLACE_META.idle.rule, park);
   if (task.place === 'nobody') return bar(null, PLACE_META.nobody.rule, park);
+  // New channel addresses wait for the OK: given where the box says so, not under Schedule (same order as neededOf).
+  if (task.needsOk) return bar('allow', 'Its messages wake the task from now on, and its repeating times and Run now go on.', park);
   // Park alone is no next step: the activity box keeps its own Next line.
   return bar(null, park.later ? '' : 'Nothing to do.', park);
 }

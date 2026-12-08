@@ -46,7 +46,7 @@ export function neededOf(task: BoardTask, now: number): { head: string; text: st
   if (notStarted(task)) return { head: 'Not started', text: cardLine(task, now) };
   if (task.place === 'with_you' || task.place === 'idle' || task.place === 'not_running') return { head: stateName(task), text: cardLine(task, now) };
   if (task.place === 'nobody' || task.group === 'nobody') return { head: 'Nobody on it', text: cardLine(task, now) };
-  if (task.needsOk) return { head: 'Waiting for your OK', text: 'New channel addresses want to wake this task. Messages for it wait, and its repeating times and Run now are held, until you approve them under Schedule.' };
+  if (task.needsOk) return { head: 'Waiting for your OK', text: 'New channel addresses want to wake this task. Messages for it wait, and its repeating times and Run now are held, until you allow them.' };
   return null;
 }
 

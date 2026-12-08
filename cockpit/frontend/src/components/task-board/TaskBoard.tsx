@@ -309,6 +309,8 @@ export function TaskBoard() {
   /** The panel's bar, on the viewer's own ask. After what takes a row out of the Inbox, the panel stays on the task. */
   const onBar = useCallback(async (t: BoardTask, action: BarAction, item: InboxItem | null) => {
     if (action.kind === 'start') startTask(t, 'autonomous');
+    // New channel addresses: the OK the Schedule section used to give.
+    else if (action.kind === 'allow') await scheduleAct(t, { kind: 'record', change: { kind: 'approve' } });
     else if (action.kind === 'accept_review') {
       const outcome = reviewOutcome(t);
       const done = outcome === 'run' ? 'Run approved. The task stays open.' : outcome === 'check' ? `Approved. The check ${when(t.schedule?.at, Date.now())} stays.` : 'Closed as done.';
@@ -327,7 +329,7 @@ export function TaskBoard() {
       const agent = (t.mode === 'autonomous' ? t.agent : undefined) ?? by;
       await atOnce(await markDone(item), item.sessionId || t.mode === 'autonomous' ? `Done: ${agent ? agentName(agent) : 'the agent'} is told.` : 'Done: the reminder is off.');
     } else await tellAgent(t, { how: action.kind, waitId: item.waitId ?? '' }, newOpId());
-  }, [closing, park, parkWhole, atOnce, tellAgent, board?.viewer]);
+  }, [closing, park, parkWhole, atOnce, tellAgent, scheduleAct, board?.viewer]);
 
   const unreadSessions = useMemo(
     () => (board && sessions ? unreadAnswers(sessions, board, turns, now, inboxSpace).filter((s) => !readHere.has(readKey(s))) : []),

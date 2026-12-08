@@ -416,6 +416,16 @@ describe('each main button, by what it sends', () => {
     await sent('park', { until: 'open' });
   });
 
+  it('a channel waiting for the OK is allowed in the activity box, where the wait shows', async () => {
+    serve(task({ turn: 'waiting_on_others', group: undefined, waitingOn: { who: 'outside:Kevin', kind: 'outside' }, needsOk: true }), []);
+    setTaskView('mine');
+    fireEvent.click(await screen.findByText('The task'));
+    const box = within(await screen.findByRole('region', { name: 'Activity' }));
+    expect(box.getByText('Waiting for your OK')).toBeTruthy();
+    fireEvent.click(box.getByRole('button', { name: 'Allow' }));
+    await sent('record/approve');
+  });
+
   it('a task parked as a whole comes back as a whole', async () => {
     serve(task({ turn: 'parked', group: undefined, waitingOn: { who: 'outside:Kevin', kind: 'outside' } }), []);
     setTaskView('mine');
