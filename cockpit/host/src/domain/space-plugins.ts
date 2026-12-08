@@ -240,6 +240,47 @@ export function carryOutsideOn(
 }
 
 /**
+ * The one-time step that switches on again, per space, what its carry left off: a carry read from a Claude folder that
+ * was signed out found no claude.ai connector (repairOutsideOn).
+ */
+export const OUTSIDE_REPAIR = 'repair:outside-signed-out'
+const repairStepOf = (spaceId: string) => `${OUTSIDE_REPAIR}:${spaceId}`
+
+/** Whether the repair has looked at a space's carry already. */
+export function outsideRepaired(state: SpacePlugins, spaceId: string): boolean {
+  return state.done.includes(repairStepOf(spaceId))
+}
+
+/** Whether a space waits for the repair's answer: carried, not repaired yet, and no claude.ai connector on its list. */
+export function awaitsOutsideRepair(state: SpacePlugins, spaceId: string): boolean {
+  return outsideCarried(state, spaceId) && !outsideRepaired(state, spaceId)
+    && !outsideOnFor(spaceId, state).some((server) => server.kind === 'connector')
+}
+
+/**
+ * Once per space of `spaces` (those carried while their Claude folder may have been signed out): a carried space
+ * without a claude.ai connector on its list gets every server known now (`known`, by space) that is not on its list
+ * and not on its off list. A space with a connector stays as it is. Either is marked, so it never runs twice. A space
+ * whose servers are not known, or whose carry is still pending, waits. Pure: returns the new state.
+ */
+export function repairOutsideOn(state: SpacePlugins, spaces: string[], known: Record<string, OutsideOn[]>): SpacePlugins {
+  let next = state
+  for (const id of spaces) {
+    if (!outsideCarried(next, id) || outsideRepaired(next, id)) continue
+    if (awaitsOutsideRepair(next, id)) {
+      const found = known[id]
+      if (!found) continue
+      const space = next.spaces[id] ?? { plugins: {}, off: [] }
+      const on = space.on ?? []
+      const added = found.filter((server) => !space.off.includes(server.name) && !on.some((current) => current.name === server.name))
+      next = { ...next, spaces: { ...next.spaces, [id]: { ...space, on: [...on, ...added] } } }
+    }
+    next = { ...next, done: [...next.done, repairStepOf(id)] }
+  }
+  return next
+}
+
+/**
  * The servers a Claude folder's .claude.json keeps per project (local scope, `local`: project path → its servers)
  * that load in one space on that folder: a project's go to the spaces on the folder that work in it (`projectsOf`:
  * space → its project paths), a project no space there works in to every space on the folder (`onFolder`).
