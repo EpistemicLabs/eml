@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 import type { Mission } from '@/lib/missions';
+import { resetMissionsCollapsed } from '@/stores/useMissionsCollapsedStore';
 import type { Board, BoardTask } from '@/lib/task-board';
 
 const mission = (id: string, o: Partial<Mission> = {}): Mission => ({
@@ -41,6 +42,12 @@ vi.mock('@/lib/missions', async (importOriginal) => ({
   useEarlierUpdates: () => ({ data: [], isPending: false, isError: false }),
 }));
 
+const spacesNow = vi.hoisted(() => ({ list: [] as Array<{ id: string; shared: boolean }> }));
+vi.mock('@/stores/useSpaceStore', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useSpaces: () => spacesNow.list,
+}));
+
 import { ADD_PROJECT_EVENT, type AddProjectRequest } from '@/components/projects/useProjectActions';
 import { setTaskFilter } from '@/stores/useTaskFilterStore';
 
@@ -71,15 +78,46 @@ describe('the Missions overview', () => {
   it('shows a row per mission, sub-missions under their parent, with KPI, update and counts', () => {
     render(<QueryClientProvider client={new QueryClient()}><MissionsPage /></QueryClientProvider>);
     const rows = within(screen.getByRole('table', { name: 'Missions' })).getAllByRole('row').slice(1);
-    expect(rows.map((r) => r.querySelector('.font-semibold')?.textContent)).toEqual(['EML Code', 'EML UI/UX', 'EML Outreach']);
+    expect(rows.map((r) => r.querySelector('[data-mission-name]')?.textContent)).toEqual(['EML Code', 'EML UI/UX', 'EML Outreach']);
     const code = rows[0];
     expect(within(code).getByText('41')).toBeTruthy();
-    expect(within(code).getByText('26% of the way · from 20')).toBeTruthy();
+    expect(within(code).getByText('/ 100')).toBeTruthy();
+    expect(within(code).getByText('26%')).toBeTruthy();
     // The sub-mission's task that waits for the viewer counts into its parent.
-    expect(code.textContent).toContain('Your move: 1');
-    expect(code.textContent).toContain('1 running · 2 tasks');
+    expect(code.textContent).toContain('2 tasks');
+    expect(code.textContent).toContain('1 waiting for you·1 running');
     expect(within(code).getByText('alpha.7 out')).toBeTruthy();
-    expect(within(rows[2]).getByText('No KPI yet')).toBeTruthy();
+    expect(within(rows[2]).getByLabelText('No KPI yet')).toBeTruthy();
+  });
+
+  it('shows the owner column only for missions of a shared space', () => {
+    const headers = () => within(screen.getByRole('table', { name: 'Missions' })).getAllByRole('columnheader').map((h) => h.textContent);
+    render(<QueryClientProvider client={new QueryClient()}><MissionsPage /></QueryClientProvider>);
+    expect(headers()).not.toContain('Owner');
+    cleanup();
+    spacesNow.list = [{ id: 's1', shared: true }];
+    try {
+      render(<QueryClientProvider client={new QueryClient()}><MissionsPage /></QueryClientProvider>);
+      expect(headers()).toContain('Owner');
+    } finally {
+      spacesNow.list = [];
+    }
+  });
+
+  it('hides a mission\'s sub-missions and shows them again', () => {
+    render(<QueryClientProvider client={new QueryClient()}><MissionsPage /></QueryClientProvider>);
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Hide the sub-missions of EML Code' }));
+      const table = screen.getByRole('table', { name: 'Missions' });
+      expect(within(table).queryByText('EML UI/UX')).toBeNull();
+      expect(within(table).getByText('1 sub-mission hidden')).toBeTruthy();
+      // Folding doesn't open the mission.
+      expect(screen.queryByRole('heading', { name: 'EML Code' })).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Show the sub-missions of EML Code' }));
+      expect(within(table).getByText('EML UI/UX')).toBeTruthy();
+    } finally {
+      act(() => { resetMissionsCollapsed(); });
+    }
   });
 
   it('opens a mission with its update, sub-missions and tasks, and goes back', () => {

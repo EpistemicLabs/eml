@@ -66,6 +66,17 @@ describe('the mission menu', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
+  it('counts the goal against 100 characters and saves nothing longer', () => {
+    menu();
+    pick('Goal and description…');
+    fireEvent.change(screen.getByLabelText('Goal'), { target: { value: 'x'.repeat(104) } });
+    expect(screen.getByText('4 characters too long; shorten it to save.')).toBeTruthy();
+    expect(screen.getByText('104 / 100')).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.keyDown(screen.getByLabelText('Goal'), { key: 'Enter' });
+    expect(brainPut).not.toHaveBeenCalled();
+  });
+
   it('edits the KPI from its current values and keeps the other metadata', async () => {
     menu();
     pick('KPI…');
