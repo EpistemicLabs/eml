@@ -18,7 +18,9 @@ vi.mock('@/stores/useSpaceStore', async (importOriginal) => ({
 }));
 vi.mock('./data/folderApi', () => ({ fetchFolderListing: async () => ({ path: '/', suggestions: [] }) }));
 
-import ProjectCreationWizard, { kpiMetadata } from './ProjectCreationWizard';
+import { kpiMetadata } from '@/lib/missions';
+
+import ProjectCreationWizard from './ProjectCreationWizard';
 import ProjectFolderDialog from './ProjectFolderDialog';
 
 afterEach(() => {

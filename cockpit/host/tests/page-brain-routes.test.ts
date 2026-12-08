@@ -65,11 +65,11 @@ describe('host brain proxy: the page\'s routes only', () => {
       ['GET', '/engram/0b5c6c1e-1111-4222-8333-944455556666?with_relations=true'],
       ['GET', '/project/eml'], ['GET', '/project/eml-app/engrams?type=task'], ['GET', '/project/eml/relations'],
       ['POST', '/engram/task'], ['POST', '/recall'], ['POST', '/relate'], ['POST', '/update'],
-      ['POST', '/engram/abc-123/confirm-review'], ['POST', '/task/abc_123/track'], ['POST', '/object/project'],
+      ['POST', '/engram/abc-123/confirm-review'], ['POST', '/task/abc_123/track'], ['POST', '/object/project'], ['PUT', '/object/project/eml-app'],
     ]
     for (const [method, path] of passed) {
       seen.length = 0
-      const res = await send(method, `/api/brain${path}`, method === 'POST' ? '{}' : undefined)
+      const res = await send(method, `/api/brain${path}`, method === 'POST' || method === 'PUT' ? '{}' : undefined)
       expect(res.status, `${method} ${path}`).toBe(200)
       expect(seen).toEqual([{ method, url: path }])
     }
@@ -81,7 +81,7 @@ describe('host brain proxy: the page\'s routes only', () => {
       ['POST', '/team/create'], ['POST', '/team/join'], ['POST', '/team/invites'],
       ['POST', '/team/invites/AAAAAAAAAAAAAAAAAAAAAA/accept'],
       ['POST', '/move/plan'], ['POST', '/move'],
-      ['POST', '/retag'], ['POST', '/rescope'], ['POST', '/engram/note'], ['POST', '/object/user'], ['PUT', '/object/project/eml'],
+      ['POST', '/retag'], ['POST', '/rescope'], ['POST', '/engram/note'], ['POST', '/object/user'], ['PUT', '/object/user/dominik'], ['PUT', '/object/project'], ['PUT', '/object/project/../user/x'], ['DELETE', '/object/project/eml'],
       ['GET', '/hygiene'], ['HEAD', '/stats'], ['DELETE', '/list'], ['POST', '/list'],
       ['POST', '/update?x=1'],
       // a path that would resolve to another route upstream
@@ -111,9 +111,9 @@ describe('host brain proxy: the page\'s routes only', () => {
     walk(root)
     const calls: Array<[string, string]> = []
     for (const file of files) {
-      for (const m of readFileSync(file, 'utf8').matchAll(/brain(Get|Post)(?:<.*?>)?\(\s*(["'`])(\/[^"'`]*)\2/g)) {
+      for (const m of readFileSync(file, 'utf8').matchAll(/brain(Get|Post|Put)(?:<.*?>)?\(\s*(["'`])(\/[^"'`]*)\2/g)) {
         // a template's ${…} stands for an id
-        calls.push([m[1] === 'Get' ? 'GET' : 'POST', m[3].replace(/\$\{[^}]+\}/g, 'some-id')])
+        calls.push([m[1] === 'Get' ? 'GET' : m[1] === 'Put' ? 'PUT' : 'POST', m[3].replace(/\$\{[^}]+\}/g, 'some-id')])
       }
     }
     expect(calls.length).toBeGreaterThanOrEqual(17)

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 import type { Mission } from '@/lib/missions';
 import type { Board, BoardTask } from '@/lib/task-board';
@@ -43,6 +44,9 @@ vi.mock('@/lib/missions', async (importOriginal) => ({
 import { ADD_PROJECT_EVENT, type AddProjectRequest } from '@/components/projects/useProjectActions';
 import { setTaskFilter } from '@/stores/useTaskFilterStore';
 
+const { renameProject } = vi.hoisted(() => ({ renameProject: vi.fn(async () => new Response('{}')) }));
+vi.mock('@/utils/api', () => ({ api: { renameProject } }));
+
 import { MissionsPage, openMission } from './MissionsPage';
 
 afterEach(() => { cleanup(); openMission(null); });
@@ -53,7 +57,7 @@ describe('the Missions overview', () => {
     const listen = (e: Event) => asked.push((e as CustomEvent<AddProjectRequest>).detail);
     window.addEventListener(ADD_PROJECT_EVENT, listen);
     try {
-      render(<MissionsPage />);
+      render(<QueryClientProvider client={new QueryClient()}><MissionsPage /></QueryClientProvider>);
       fireEvent.click(screen.getByRole('button', { name: 'New mission' }));
       act(() => { setTaskFilter({ spaceId: 's1' }); });
       fireEvent.click(screen.getByRole('button', { name: 'New mission' }));
@@ -65,7 +69,7 @@ describe('the Missions overview', () => {
   });
 
   it('shows a row per mission, sub-missions under their parent, with KPI, update and counts', () => {
-    render(<MissionsPage />);
+    render(<QueryClientProvider client={new QueryClient()}><MissionsPage /></QueryClientProvider>);
     const rows = within(screen.getByRole('table', { name: 'Missions' })).getAllByRole('row').slice(1);
     expect(rows.map((r) => r.querySelector('.font-semibold')?.textContent)).toEqual(['EML Code', 'EML UI/UX', 'EML Outreach']);
     const code = rows[0];
@@ -79,7 +83,7 @@ describe('the Missions overview', () => {
   });
 
   it('opens a mission with its update, sub-missions and tasks, and goes back', () => {
-    render(<MissionsPage />);
+    render(<QueryClientProvider client={new QueryClient()}><MissionsPage /></QueryClientProvider>);
     fireEvent.click(screen.getByText('EML Code'));
     expect(screen.getByRole('heading', { name: 'EML Code' })).toBeTruthy();
     expect(screen.queryByText(/Knowledge in Brain/)).toBeNull();
@@ -91,8 +95,25 @@ describe('the Missions overview', () => {
     expect(screen.getByRole('table', { name: 'Missions' })).toBeTruthy();
   });
 
+  it('renames a mission in place: Escape cancels, Enter saves through the host', async () => {
+    render(<QueryClientProvider client={new QueryClient()}><MissionsPage /></QueryClientProvider>);
+    fireEvent.click(screen.getByText('EML Code'));
+    fireEvent.click(screen.getByRole('button', { name: 'Mission actions' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }));
+    const field = screen.getByLabelText('Mission name') as HTMLInputElement;
+    expect(field.value).toBe('EML Code');
+    fireEvent.keyDown(field, { key: 'Escape' });
+    expect(screen.getByRole('heading', { name: 'EML Code' })).toBeTruthy();
+    expect(renameProject).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Mission actions' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }));
+    fireEvent.change(screen.getByLabelText('Mission name'), { target: { value: 'EML' } });
+    fireEvent.keyDown(screen.getByLabelText('Mission name'), { key: 'Enter' });
+    await waitFor(() => expect(renameProject).toHaveBeenCalledWith('bp-code', 'EML', 's1'));
+  });
+
   it('opens a sub-mission with only its own tasks and a way up to its parent', () => {
-    render(<MissionsPage />);
+    render(<QueryClientProvider client={new QueryClient()}><MissionsPage /></QueryClientProvider>);
     fireEvent.click(screen.getByText('EML UI/UX'));
     const tasks = screen.getByLabelText('Tasks');
     expect(within(tasks).getByText('Cut stable')).toBeTruthy();
