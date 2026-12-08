@@ -9,6 +9,7 @@ import { codexRuntime } from '../src/infrastructure/providers/codex/runtime.js'
 import { codexSettings } from '../src/infrastructure/providers/codex/settings.js'
 import { CODEX_CONFIG_DIR, loginById } from '../src/paths.js'
 import type { SessionLogin } from '../src/domain/login.js'
+import type { SessionAgentRuntime } from '../src/domain/agent-provider.js'
 import { FakeAppServer, RefusedRequest, fakeSpawn, recorded } from './helpers/fake-app-server.js'
 
 /**
@@ -59,7 +60,7 @@ describe('the Codex chat runtime, a start', () => {
   })
 
   it('runs an agent on an API with its provider as overrides, and its deployment as the one model', async () => {
-    const runtime = { id: 'agent', configDirs: { codex: '/codex-home' }, tempDir: '', chrome: false, problem: () => null, setProblem: () => {}, credential: () => ({ kind: 'api', service: 'azure', baseUrl: 'https://res.openai.azure.com/openai/v1', model: 'my-deploy', apiKey: 'az-key-123' }) }
+    const runtime: SessionAgentRuntime = { id: 'agent', configDirs: { codex: '/codex-home' }, tempDir: '', chrome: false, problem: () => null, setProblem: () => {}, credential: () => ({ kind: 'api', service: 'azure', baseUrl: 'https://res.openai.azure.com/openai/v1', model: 'my-deploy', apiKey: 'az-key-123' }) }
     const { runtime: chat, events, server } = start({ space: { id: 'space', mcpToken: 't', login: WORK, files: { mcpConfig: '/m.json', settings: '/s.json', emlConfig: '/e' }, runtime } })
     await flush()
     expect(server.spawned?.args.slice(0, 3)).toEqual(['app-server', '--config', 'features.memories=false'])
