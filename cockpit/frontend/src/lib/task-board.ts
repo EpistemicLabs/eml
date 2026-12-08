@@ -1,6 +1,7 @@
 // The task board (Inbox · Now · Plan): the host's read model (cockpit/host/src/application/task-board.ts),
 // the commands it takes, and the pure helpers the views share. Whose turn a task is comes from the
 // host; the page never works it out again, so every count agrees.
+import { approvalLabel } from '@/lib/approval';
 import { useEffect } from 'react';
 import { keepPreviousData, type QueryClient, type QueryKey, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { runLabel, type RunOutcome, type RunTone } from '@/lib/job-run-label';
@@ -535,19 +536,6 @@ export const createTask = (body: Record<string, unknown>) => post('/api/v1/tasks
 export const withYou = (task: Pick<BoardTask, 'id' | 'spaceId'>, opId = newOpId()) => setMode(task, { mode: 'with_you' }, opId);
 /** What the page says once a switch went through. */
 export const withYouDone = (agent: string | undefined): string => `With you: ${agentName(agent)} finishes the turn it is in, then the session is yours.`;
-/**
- * A task's checkpoint as people read it: its Approval (decision task-checkpoint-named-approval). The brain field stays
- * checkpoint (before · after · none).
- */
-export const APPROVAL_LABELS: Readonly<Record<'before' | 'after' | 'none', string>> = {
-  before: 'Plan first, ask before acting',
-  after: 'Act, then ask for review',
-  none: 'Run on its own',
-};
-
-/** The Approval label of a checkpoint; an unknown value as it is. */
-export const approvalLabel = (checkpoint: string): string => APPROVAL_LABELS[checkpoint as keyof typeof APPROVAL_LABELS] ?? checkpoint;
-
 export const autonomousDone = (agent: string | undefined, checkpoint: string): string =>
   `Autonomous: ${agentName(agent)} works on it on its own (Approval: ${approvalLabel(checkpoint).toLowerCase()}). You stay the owner.`;
 export const autonomousLaterDone = (agent: string | undefined, at: string): string => `Autonomous from ${at}: ${agentName(agent)} starts then.`;

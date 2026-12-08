@@ -6,7 +6,8 @@ import { Link } from 'react-router';
 import { ChevronRight } from 'lucide-react';
 
 import { TaskHubBlocks, TaskJournal, useTaskHub } from '@/components/task-sections';
-import { approvalLabel, dueLabel, readable, repeatsText, TASK_PROVIDERS, type BoardTask, when } from '@/lib/task-board';
+import { approvalLabel } from '@/lib/approval';
+import { dueLabel, readable, repeatsText, TASK_PROVIDERS, type BoardTask, when } from '@/lib/task-board';
 import type { Engram } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { FOCUS, LABEL } from '@/shared/view/ui';

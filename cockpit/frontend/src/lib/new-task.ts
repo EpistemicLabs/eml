@@ -2,7 +2,8 @@
 // place that makes or starts one (note new-task-window-change-list, mockups row "New task v3.1"). This file holds
 // what it opens with, which fields each mode shows, and the request it sends; the window holds the rest.
 import type { SplitDraft } from '@/lib/split';
-import { APPROVAL_LABELS, type BoardTask, type ModeInput } from '@/lib/task-board';
+import { APPROVAL_LABELS } from '@/lib/approval';
+import type { BoardTask, ModeInput } from '@/lib/task-board';
 
 /**
  * The window's choice (the host's create modes): with_me is the task's mode with you, you work on it now in a session of
