@@ -181,7 +181,7 @@ export function MissionDetail({ board, now, row, rows, onBack, onOpenMission }: 
                 <div key={`${j.at}-${j.taskId}-${i}`} className="grid grid-cols-(--grid-mission-journal) gap-2 border-b border-border/60 px-4 py-1.75 text-compact">
                   <time className="text-caption tabular-nums text-muted-foreground">{when(j.at, now)}</time>
                   <span className="min-w-0 text-muted-foreground">
-                    {t ? <button type="button" onClick={() => openTask(t)} className={cn('font-medium text-foreground hover:underline', FOCUS)}>{j.task}</button> : <span className="font-medium text-foreground">{j.task}</span>}
+                    {t ? <button type="button" onClick={() => openTask(t)} className={cn('text-left font-medium text-foreground hover:underline', FOCUS)}>{j.task}</button> : <span className="font-medium text-foreground">{j.task}</span>}
                     {' · '}{j.what}
                   </span>
                 </div>
