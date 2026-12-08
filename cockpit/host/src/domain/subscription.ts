@@ -18,15 +18,15 @@ import type { ProviderId } from './agent-provider.js'
 
 export type SubscriptionKind = 'token' | 'api' | 'own'
 
-/** The shareable kinds each agent CLI takes; Codex takes none (per-agent sign-in only). */
-export const SHARED_KINDS: Record<ProviderId, ReadonlyArray<Exclude<SubscriptionKind, 'own'>>> = {
-  claude: ['token'],
-  codex: [],
+/** The kinds each agent CLI runs on: the shareable ones, and 'own' where it can run on its agent's own folder sign-in. */
+export const KINDS: Record<ProviderId, ReadonlyArray<SubscriptionKind>> = {
+  claude: ['token', 'own'],
+  codex: ['own'],
   qwen: ['api'],
 }
 
-/** Whether a CLI can run on its agent's own folder sign-in. */
-export const OWN_SIGN_IN: Record<ProviderId, boolean> = { claude: true, codex: true, qwen: false }
+/** Whether a CLI takes a shareable subscription (token or API). */
+export const takesShared = (cli: ProviderId): boolean => KINDS[cli].some((kind) => kind !== 'own')
 
 /** A subscription as the store keeps it, without its secret. */
 export interface Subscription {
@@ -64,8 +64,8 @@ export const SUBSCRIPTION_ID = /^sub-[a-z0-9]{6,32}$/
 /** Whether a value can stand in a record's `use` for a CLI. */
 export function isUseValue(cli: ProviderId, value: unknown): value is string | null {
   if (value === null) return true
-  if (value === OWN) return OWN_SIGN_IN[cli]
-  return typeof value === 'string' && SHARED_KINDS[cli].length > 0 && SUBSCRIPTION_ID.test(value)
+  if (value === OWN) return KINDS[cli].includes('own')
+  return typeof value === 'string' && takesShared(cli) && SUBSCRIPTION_ID.test(value)
 }
 
 const PRODUCTS: Partial<Record<ProviderId, string>> = { claude: 'Claude', codex: 'ChatGPT' }
@@ -166,21 +166,28 @@ export function subscriptionRemovalProblem(usedBy: string[]): string | null {
   return `${usedBy.join(', ')} ${usedBy.length === 1 ? 'runs' : 'run'} on it; pick another subscription for ${usedBy.length === 1 ? 'that agent' : 'those agents'} in Settings › Agents first.`
 }
 
+/** Whoever runs on subscriptions, as usualChoices counts them: what it names per CLI, and the CLI it starts with if it has one. */
+export interface SubscriptionUser {
+  use: AgentUse | null
+  start?: ProviderId | null
+}
+
 /**
- * What a new agent runs on: per CLI what most agents use now, a subscription or their own sign-in (the first added
- * subscription on a tie, the own sign-in after them), else none; it starts with the CLI most agents start with (Claude Code on a tie).
+ * What a new agent runs on: per CLI what most users (the agents) run on now, a subscription or their own sign-in (the
+ * first added subscription on a tie, the own sign-in after them), else none; it starts with the CLI most users start
+ * with (Claude Code on a tie).
  */
-export function usualChoices(subscriptions: Pick<Subscription, 'id' | 'cli' | 'since'>[], agents: Pick<SubscriptionAgent, 'use' | 'start'>[]): { use: AgentUse; start: ProviderId } {
+export function usualChoices(subscriptions: Pick<Subscription, 'id' | 'cli' | 'since'>[], users: SubscriptionUser[]): { use: AgentUse; start: ProviderId } {
   const pick = (cli: ProviderId): string | null => {
-    // The agents' own sign-in counts like a subscription, after them on a tie (a subscription runs without signing in).
-    const ids = [...subscriptions.filter((s) => s.cli === cli).map((s) => s.id), ...(OWN_SIGN_IN[cli] ? [OWN] : [])]
+    // The own sign-in counts like a subscription, after them on a tie (a subscription runs without signing in).
+    const ids = [...subscriptions.filter((s) => s.cli === cli).map((s) => s.id), ...(KINDS[cli].includes('own') ? [OWN] : [])]
     const counted = ids
-      .map((id, order) => ({ id, order, n: agents.filter((a) => a.use?.[cli] === id).length }))
+      .map((id, order) => ({ id, order, n: users.filter((u) => u.use?.[cli] === id).length }))
       .sort((a, b) => b.n - a.n || a.order - b.order)
     return counted[0]?.id ?? null
   }
   const starts = new Map<ProviderId, number>()
-  for (const a of agents) if (a.start) starts.set(a.start, (starts.get(a.start) ?? 0) + 1)
+  for (const u of users) if (u.start) starts.set(u.start, (starts.get(u.start) ?? 0) + 1)
   const order: ProviderId[] = ['claude', 'codex', 'qwen']
   const start = order.reduce((best, cli) => ((starts.get(cli) ?? 0) > (starts.get(best) ?? 0) ? cli : best), 'claude' as ProviderId)
   return { use: { claude: pick('claude'), codex: pick('codex'), qwen: pick('qwen') }, start }
@@ -189,7 +196,7 @@ export function usualChoices(subscriptions: Pick<Subscription, 'id' | 'cli' | 's
 /** Why an agent's sessions of a CLI can't start for what its record names; null when they can. */
 export function useProblem(cli: ProviderId, label: string, use: AgentUse, known: (id: string) => boolean): string | null {
   const value = use[cli]
-  if (value === null) return `it has no ${label} ${SHARED_KINDS[cli].includes('api') ? 'API' : 'subscription'}; pick one in Settings › Agents`
+  if (value === null) return `it has no ${label} ${KINDS[cli].includes('api') ? 'API' : 'subscription'}; pick one in Settings › Agents`
   if (value !== OWN && !known(value)) return `its ${label} subscription is gone; pick another one in Settings › Agents`
   return null
 }

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
-  agentsUsing, endpointHost, planLabel, isUseValue, nameOf, subscriptionRemovalProblem, usualChoices, useProblem, validApi, validClaudeToken,
+  agentsUsing, endpointHost, KINDS, planLabel, isUseValue, nameOf, subscriptionRemovalProblem, usualChoices, useProblem, validApi, validClaudeToken,
   validSubscriptionName,
 } from '../src/domain/subscription.js'
 
@@ -80,6 +80,20 @@ describe('the subscriptions', () => {
     ]
     expect(usualChoices(subs, agents)).toEqual({ use: { claude: 'sub-bbbbbb', codex: 'own', qwen: null }, start: 'codex' })
     expect(usualChoices([], [])).toEqual({ use: { claude: 'own', codex: 'own', qwen: null }, start: 'claude' })
+  })
+
+  it('names per agent CLI the kinds it runs on: one table for the shared kinds and the own sign-in', () => {
+    expect(KINDS).toEqual({ claude: ['token', 'own'], codex: ['own'], qwen: ['api'] })
+    expect(isUseValue('codex', 'sub-aaaaaa')).toBe(false)
+    expect(isUseValue('codex', 'own')).toBe(true)
+    expect(isUseValue('qwen', 'own')).toBe(false)
+    expect(isUseValue('qwen', 'sub-aaaaaa')).toBe(true)
+  })
+
+  it('counts what any users run on, with or without a start of their own', () => {
+    const subs = [{ id: 'sub-aaaaaa', cli: 'claude' as const, since: '1' }]
+    const users = [{ use: { claude: 'sub-aaaaaa', codex: null, qwen: null } }, { use: null }]
+    expect(usualChoices(subs, users)).toEqual({ use: { claude: 'sub-aaaaaa', codex: 'own', qwen: null }, start: 'claude' })
   })
 
   it('counts the agents on their own sign-in too: an unused subscription does not beat what most agents use', () => {
