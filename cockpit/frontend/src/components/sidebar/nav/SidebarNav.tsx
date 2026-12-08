@@ -175,8 +175,9 @@ function DeskRow({ desk, index, desks, onNavigate }: { desk: DeskState; index: n
           aria-current={current && s.pane.id === desk.activePaneId ? 'page' : undefined}
           title={markerLabel(s.marker, 'session') ? `${s.name} · ${markerLabel(s.marker, 'session')}` : s.name}
           className={cn(V2_ROW, 'pl-7')}>
-          {/* A session's marker starts where the desk name starts (left-aligned under it), its name follows. */}
-          <span className="flex w-(--size-state-icon) shrink-0 items-center justify-start"><SessionMarker marker={s.marker} label={markerLabel(s.marker, 'session')} /></span>
+          {/* A session's marker sits centred in a column as wide as a state icon, so the small idle ring and every icon
+              share one centre line under the desk name; its name follows. */}
+          <span data-session-marker className="flex w-(--size-state-icon) shrink-0 items-center justify-center"><SessionMarker marker={s.marker} label={markerLabel(s.marker, 'session')} /></span>
           <span className={V2_LABEL}>{s.name}</span>
         </button>
       ))}
