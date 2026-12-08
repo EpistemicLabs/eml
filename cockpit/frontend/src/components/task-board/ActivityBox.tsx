@@ -8,7 +8,7 @@
 // when it is the viewer's, the red tint when an agent stopped or a step stalled, the grey band otherwise.
 import type { ReactNode } from 'react';
 
-import { askKey, type BoardTask, cardLine, CLOSED_STATUSES, type InboxItem, nextLine, notStarted, nowLine, type PanelBar, readableTimes, taskName, when } from '@/lib/task-board';
+import { askKey, type BoardTask, cardLine, CLOSED_STATUSES, type InboxItem, nextLine, notStarted, nowLine, type PanelBar, readableTimes, stateName, taskName, when } from '@/lib/task-board';
 import { LINK } from '@/shared/view/ui';
 import { cn } from '@/lib/utils';
 import { StateIcon, stateIconOf, type StateIconKind } from '@/components/task-tree/StateIcon';
@@ -37,12 +37,14 @@ const STOPPED_ASKS: ReadonlySet<InboxItem['kind']> = new Set(['stopped', 'stalle
 export const quietBar = (bar: PanelBar): boolean => !bar.main && !bar.decide && !bar.gotIt && !bar.later && bar.effect === 'Nothing to do.';
 
 /**
- * The viewer is needed without an Inbox item of theirs: nobody started the task, nobody is on it, or a new channel
+ * The viewer is needed without an Inbox item of theirs: nobody started the task, its chat waits for them, its chats are
+ * closed (idle), nothing starts its agent, nobody can move it, or a new channel
  * address of it waits for the OK. The first line, and what alpha says about it. Null: none of these.
  */
 export function neededOf(task: BoardTask, now: number): { head: string; text: string } | null {
   if (CLOSED_STATUSES.has(task.status) || task.turn === 'parked' || task.pending) return null;
   if (notStarted(task)) return { head: 'Not started', text: cardLine(task, now) };
+  if (task.place === 'with_you' || task.place === 'idle' || task.place === 'not_running') return { head: stateName(task), text: cardLine(task, now) };
   if (task.place === 'nobody' || task.group === 'nobody') return { head: 'Nobody on it', text: cardLine(task, now) };
   if (task.needsOk) return { head: 'Waiting for your OK', text: 'New channel addresses want to wake this task. Messages for it wait, and its repeating times and Run now are held, until you approve them under Schedule.' };
   return null;

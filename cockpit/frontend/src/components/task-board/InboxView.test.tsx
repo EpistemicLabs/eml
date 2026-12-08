@@ -23,7 +23,7 @@ const item = (patch: Partial<InboxItem> = {}): InboxItem => ({
 const board = (items: InboxItem[], tasks: BoardTask[] = [task()]): Board => ({
   at: new Date(NOW).toISOString(), viewer: 'dev-user', spaces: [{ id: 'main', name: 'Main', agents: ['nova'] }, { id: 'ebisu', name: 'Ebisu', agents: ['nova'] }],
   projects: [{ spaceId: 'main', id: 'acme', name: 'Acme', goal: null }],
-  tasks, inbox: items, snoozed: [], events: [], counts: { needsYou: items.length, inbox: items.length },
+  tasks, inbox: items, snoozed: [], events: [], counts: { inbox: items.length },
 });
 const noUnread: UnreadProps = { sessions: [], open: false, onToggle: () => {}, onOpen: () => {}, onMarkAllRead: () => {} };
 const noRunning: RunningProps = { rows: [], current: null, onOpen: () => {} };

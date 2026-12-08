@@ -84,7 +84,7 @@ export interface BoardTask {
   outsideWaits?: Array<{ id: string; who: string; why?: string; since?: string }>
   updatedAt: string | null
   turn: Turn | null
-  /** Where Now shows it instead of Needs you: nobody started it, or nobody is on it (domain/task-turn.ts placeOf). */
+  /** Where the board shows it when it is the viewer's turn without an ask: not started, with you, idle, autonomous not running, or nobody on it (domain/task-turn.ts placeOf). */
   place?: Place
   /** Planned, with one of its open steps started: in progress all the same (domain/task-turn.ts TaskFacts.stepStarted). */
   stepStarted?: true
@@ -224,7 +224,7 @@ export interface Board {
   inbox: InboxItem[]
   snoozed: InboxItem[]
   events: BoardEvent[]
-  counts: { needsYou: number; inbox: number }
+  counts: { inbox: number }
 }
 
 export interface TaskBoardDeps {
@@ -641,7 +641,7 @@ export function createTaskBoard(deps: TaskBoardDeps) {
     const places: ReadonlyMap<string, LinePlace> = deps.places?.() ?? new Map()
     const pending = deps.pendingCommands()
     const commandOf = (taskId: string) => pending.filter((c) => c.taskId === taskId).at(-1)
-    const board: Board = { at: new Date(now).toISOString(), viewer: deps.viewer, spaces: [], projects: [], tasks: [], closed: [], lineage: [], inbox: [], snoozed: [], events: [], counts: { needsYou: 0, inbox: 0 } }
+    const board: Board = { at: new Date(now).toISOString(), viewer: deps.viewer, spaces: [], projects: [], tasks: [], closed: [], lineage: [], inbox: [], snoozed: [], events: [], counts: { inbox: 0 } }
     const inboxTasks: Parameters<typeof inboxItems>[0] = []
     const stallTasks: StallTask[] = []
 
@@ -819,7 +819,7 @@ export function createTaskBoard(deps: TaskBoardDeps) {
             return outside.length ? { outsideWaits: outside.map((w) => ({ id: w.id, who: w.who, ...(w.why ? { why: w.why } : {}), ...(w.since ? { since: w.since } : {}) })) } : {}
           })(),
           turn: turn?.turn ?? null,
-          ...(() => { const place = placeOf(facts, turn); return place ? { place } : {} })(),
+          ...(() => { const place = placeOf(facts, turn, live); return place ? { place } : {} })(),
           ...(facts.stepStarted && row.status === 'planned' ? { stepStarted: true as const } : {}),
           ...(turn?.group ? { group: turn.group } : {}),
           ...(turn?.reason ? { reason: turn.reason } : {}),
@@ -924,7 +924,7 @@ export function createTaskBoard(deps: TaskBoardDeps) {
     if (contacts.length > 0) inbox.live = [...inbox.live, ...contacts].sort((a, b) => b.since.localeCompare(a.since))
     board.inbox = inbox.live
     board.snoozed = inbox.snoozed
-    board.counts = { needsYou: board.tasks.filter((t) => t.turn === 'needs_you' && !t.place).length, inbox: inbox.live.length }
+    board.counts = { inbox: inbox.live.length }
 
     // What moved since the last refresh; the first build only records where everything stands.
     const changes: BoardEvent[] = []

@@ -5,7 +5,7 @@
 // sessions, each under the session that started it. Pure, so the rules (where a
 // tree starts, which trees a filter adds, which done branches fold) are tested
 // without a browser.
-import { agentName, checkBackText, checkBackWho, closedAsTask, hueOf, OPEN_STATUSES, stateName, stepsLine, taskName, when, type Board, type BoardTask, type LineageTask } from '@/lib/task-board';
+import { agentName, checkBackText, checkBackWho, closedAsTask, hueOf, isYourMove, OPEN_STATUSES, stateName, stepsLine, taskName, when, type Board, type BoardTask, type LineageTask } from '@/lib/task-board';
 import type { Hue } from '@/shared/view/ui/hue';
 import type { AllSession } from '@/components/sidebar/allSessions';
 
@@ -123,11 +123,11 @@ export function taskState(task: TaskLike): NodeState {
   if (task.status === 'resolved') return { hue: 'done', hollow: false, label: 'Done' };
   if (task.status === 'invalidated') return { hue: 'done', hollow: false, label: 'Dropped' };
   if (task.status === 'superseded') return { hue: 'done', hollow: false, label: 'Replaced' };
-  // Review is the person's turn too: green like Needs you, so a finished result never looks like work in progress.
+  // Review is the person's turn too: green like any other Your move, so a finished result never looks like work in progress.
   const hue = task.turn === 'review' ? 'you' : hueOf({ turn: task.turn ?? null, place: task.place, group: task.group, status: task.status });
   if (!task.turn) return task.status === 'planned' ? { hue: 'waiting', hollow: true, label: 'Parked' } : { hue, hollow: false, label: 'Active' };
   const hollow = task.turn === 'agent_scheduled' || task.turn === 'waiting_on_others';
-  return { hue, hollow, label: task.group === 'steps' ? 'Waiting on its steps' : stateName({ turn: task.turn, place: task.place, status: task.status }) };
+  return { hue, hollow, label: task.group === 'steps' ? 'Waiting on its steps' : stateName({ turn: task.turn, place: task.place, status: task.status, group: task.group }) };
 }
 
 /**
@@ -144,7 +144,8 @@ export function taskChips(task: TaskLike, viewer: string | undefined, now: numbe
     let label: string | null;
     if (w.kind === 'outside') label = w.who === task.owner || mine ? 'Waiting outside' : `Waiting on ${w.who}`;
     else if (!mine) label = `Waiting on ${agentName(w.who)}`;
-    else label = w.kind === 'do' ? 'Your move' : w.kind === 'review' ? 'Review' : w.kind === 'go' ? 'Your go' : 'Question';
+    // The row's state already says "Your move" and "Your move · review": the chip names only a question or a go.
+    else label = w.kind === 'go' ? 'Your go' : w.kind === 'do' || w.kind === 'review' ? null : 'Question';
     if (label) chips.push({ kind: 'wait', label, words: label, ...(mine && w.kind !== 'outside' ? { hue: 'you' as const } : {}) });
   }
   if (task.group === 'steps') {
@@ -305,7 +306,7 @@ export function buildTaskTree(input: TreeInput): TreeSection[] {
       rel: t.parentId ? 'sub' : t.originId ? 'spun' : null,
       otherProject: t.project !== project ? brainProjectName(t.spaceId, t.project) : null,
       sessions: sessionsOfTask(t).map(leaf),
-      needsYou: OPEN_STATUSES.has(t.status) && ((t.turn === 'needs_you' && !t.place) || t.turn === 'review'),
+      needsYou: OPEN_STATUSES.has(t.status) && isYourMove(t),
       chips: taskChips(t, input.viewer, input.now ?? Date.now()),
       children: kids.map((k) => taskNode(k, section, project, nextPath)).sort(byTurn),
     };

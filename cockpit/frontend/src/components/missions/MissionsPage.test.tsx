@@ -21,7 +21,7 @@ const board: Board = {
     task('Cut stable', 'code-ui', { turn: 'review', working: false, waitingOn: { who: 'dominik', kind: 'review' } }),
     task('Invite users', 'code'),
   ],
-  inbox: [], snoozed: [], events: [], counts: { needsYou: 1, inbox: 1 },
+  inbox: [], snoozed: [], events: [], counts: { inbox: 1 },
 };
 const missions = [
   mission('code', { name: 'EML Code', metadata: { kpi_label: 'Weekly installs', kpi_value: '41', kpi_target: '100', kpi_start: '20' } }),
@@ -72,7 +72,7 @@ describe('the Missions overview', () => {
     expect(within(code).getByText('41')).toBeTruthy();
     expect(within(code).getByText('26% of the way · from 20')).toBeTruthy();
     // The sub-mission's task that waits for the viewer counts into its parent.
-    expect(code.textContent).toContain('1 needs you');
+    expect(code.textContent).toContain('Your move: 1');
     expect(code.textContent).toContain('1 running · 2 tasks');
     expect(within(code).getByText('alpha.7 out')).toBeTruthy();
     expect(within(rows[2]).getByText('No KPI yet')).toBeTruthy();

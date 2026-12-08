@@ -1,5 +1,5 @@
 // The Brain page: a reference built on a timeline. The filters sit in one row under the page header (search,
-// mission, status, subject, tag, the type chips, Day · Type · Graph); the Day view shows "Needs you" first, then a
+// mission, status, subject, tag, the type chips, Day · Type · Graph); the Day view shows "Due for review" first, then a
 // column per day, newest first. A card opens the entry drawer as everywhere. Managing missions lives on Missions.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { keepPreviousData, useQueries } from '@tanstack/react-query';
@@ -325,7 +325,7 @@ function NeedsYou({ f, projects, names }: { f: BrainFilter; projects: Project[];
   const ids = due.map((e) => e.id);
   const empty = reviews.isLoading ? 'Loading…' : reviews.error ? 'Failed to load what is due.' : due.length === 0 ? 'Nothing due for a review.' : null;
   return (
-    <Column title="Needs you" count={due.length} you empty={empty}>
+    <Column title="Due for review" count={due.length} you empty={empty}>
       {due.map((e) => <EntryCard key={e.id} engram={e} names={names} ids={ids} />)}
     </Column>
   );

@@ -65,10 +65,10 @@ describe('searching open tasks', () => {
     projects: [{ spaceId: 'eml', id: 'northwind', name: 'Northwind GmbH', goal: null }, { spaceId: 'eml', id: 'ui', name: 'EML UI/UX', goal: null }],
   } as unknown as Board;
 
-  it('shows what needs you first when nothing is typed, then the other open tasks', () => {
+  it('shows your move first when nothing is typed, then the other open tasks', () => {
     const groups = searchTasks(board, '');
     expect(groups.map((g) => [g.name, g.tasks.map((t) => t.id)])).toEqual([
-      ['Needs you', ['phone-close-button', 'northwind-cancellation-rescue']],
+      ['Your move', ['phone-close-button', 'northwind-cancellation-rescue']],
       ['Other open tasks', ['cockpit-media-viewer']],
     ]);
   });

@@ -46,7 +46,7 @@ const board = (): Board => ({
     task({ id: 'ebisu', title: 'ebisu-onboarding', spaceId: 'ebisu', spaceName: 'Ebisu', project: null }),
   ],
   inbox: [{ key: 'task:asked@x', kind: 'question', space: 'main', title: 'acme-cancellation-rescue', text: 'One last check on Thursday?', since: iso(5), taskId: 'asked' }],
-  snoozed: [], events: [], counts: { needsYou: 2, inbox: 1 },
+  snoozed: [], events: [], counts: { inbox: 1 },
 });
 
 let posts: Array<{ url: string; body: Record<string, unknown> }>;
@@ -133,7 +133,7 @@ describe('the task board', () => {
 
   it('shows the green edge of what waits on the viewer in Team only, not in Mine', async () => {
     mount();
-    const edge = async () => within(await screen.findByRole('region', { name: 'Waiting' })).getByText('Acme cancellation rescue').closest('button')!.querySelector('[data-you-edge]');
+    const edge = async () => within(await screen.findByRole('region', { name: 'Waiting' })).getByText('Acme cancellation rescue').closest('button')!.parentElement!.querySelector('[data-you-edge]');
     expect(await edge()).toBeNull();
     fireEvent.click(screen.getByRole('tab', { name: 'Team' }));
     await waitFor(async () => expect(await edge()).not.toBeNull());
@@ -438,7 +438,7 @@ describe('the task board', () => {
   it('lists a stopped agent in the Inbox as a kind of its own, counted and opened like a question', async () => {
     const stopped = { key: 'task:running@x', kind: 'stopped' as const, space: 'main', title: 'kit-v4-rollout', text: 'No activity for 1 h', since: iso(3), taskId: 'running' };
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
-      if (url === '/api/v1/tasks/board') return new Response(JSON.stringify({ ...board(), inbox: [...board().inbox, stopped], counts: { needsYou: 3, inbox: 2 } }), { status: 200 });
+      if (url === '/api/v1/tasks/board') return new Response(JSON.stringify({ ...board(), inbox: [...board().inbox, stopped], counts: { inbox: 2 } }), { status: 200 });
       return new Response('{}', { status: 404 });
     }));
     setTaskView('inbox');
@@ -454,7 +454,7 @@ describe('the task board', () => {
   it('shows an Inbox item of a kind this build does not know as a question: it is the viewer\'s turn either way', async () => {
     const newer = { key: 'task:running@x', kind: 'handover', space: 'main', title: 'kit-v4-rollout', text: 'Take over the rollout', since: iso(3), taskId: 'running' };
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
-      if (url === '/api/v1/tasks/board') return new Response(JSON.stringify({ ...board(), inbox: [...board().inbox, newer], counts: { needsYou: 3, inbox: 2 } }), { status: 200 });
+      if (url === '/api/v1/tasks/board') return new Response(JSON.stringify({ ...board(), inbox: [...board().inbox, newer], counts: { inbox: 2 } }), { status: 200 });
       return new Response('{}', { status: 404 });
     }));
     setTaskView('inbox');
@@ -471,7 +471,7 @@ describe('the task board', () => {
     const contact = { key: `contact:${REF}@x`, kind: 'contact', space: 'main', title: '+491701234567', text: '1 new message on WhatsApp', since: iso(1), contact: { ref: REF, count: 1 } };
     let boards = 0;
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
-      if (url === '/api/v1/tasks/board') { boards += 1; return new Response(JSON.stringify({ ...board(), inbox: [contact, ...board().inbox], counts: { needsYou: 2, inbox: 2 } }), { status: 200 }); }
+      if (url === '/api/v1/tasks/board') { boards += 1; return new Response(JSON.stringify({ ...board(), inbox: [contact, ...board().inbox], counts: { inbox: 2 } }), { status: 200 }); }
       if (url.startsWith(`/api/v1/contacts/${encodeURIComponent(REF)}?`)) return new Response(JSON.stringify({ ref: REF, address: '+491701234567', name: 'Kim', earlierTaskId: null, handled: false, messages: [{ id: 'm1', from: 'contact', text: 'Hello', receivedAt: iso(1), files: [] }] }), { status: 200 });
       if (init?.method === 'POST' && url.endsWith('/ignore')) return new Response(JSON.stringify({ ignored: 1 }), { status: 200 });
       return new Response('{}', { status: 404 });
@@ -509,7 +509,7 @@ describe('the Inbox window', () => {
       { key: 'task:ebisu@x', kind: 'question', space: 'ebisu', title: 'ebisu-onboarding', text: 'Which plan for Ebisu?', since: iso(2), taskId: 'ebisu' },
       ...b.inbox,
     ];
-    b.counts = { needsYou: 2, inbox: 2 };
+    b.counts = { inbox: 2 };
     vi.stubGlobal('fetch', vi.fn(async (url: string) => (url === '/api/v1/tasks/board' ? new Response(JSON.stringify(b), { status: 200 }) : new Response('{}', { status: 404 }))));
   };
   const title = () => document.getElementById('task-board-title')?.textContent ?? '';
@@ -605,7 +605,7 @@ describe('the Inbox window', () => {
   });
 
   it('an empty Inbox leaves the middle empty', async () => {
-    vi.stubGlobal('fetch', vi.fn(async (url: string) => (url === '/api/v1/tasks/board' ? new Response(JSON.stringify({ ...board(), inbox: [], counts: { needsYou: 0, inbox: 0 } }), { status: 200 }) : new Response('{}', { status: 404 }))));
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => (url === '/api/v1/tasks/board' ? new Response(JSON.stringify({ ...board(), inbox: [], counts: { inbox: 0 } }), { status: 200 }) : new Response('{}', { status: 404 }))));
     setTaskView('inbox');
     mount();
     expect(await screen.findByText('Nothing waits for you')).toBeTruthy();
@@ -702,7 +702,7 @@ describe('Working now', () => {
 describe('opening a session of a space with no desk (an unread answer, a Running row)', () => {
   const spaceList = [{ id: 'main', name: 'Main', main: true }, { id: 'ebisu', name: 'Ebisu', main: false }];
   const serveSpaces = (list: unknown[]) => vi.stubGlobal('fetch', vi.fn(async (url: string) => {
-    if (url === '/api/v1/tasks/board') return new Response(JSON.stringify({ ...board(), inbox: [], counts: { needsYou: 0, inbox: 0 } }), { status: 200 });
+    if (url === '/api/v1/tasks/board') return new Response(JSON.stringify({ ...board(), inbox: [], counts: { inbox: 0 } }), { status: 200 });
     if (url === '/api/spaces') return new Response(JSON.stringify({ spaces: list }), { status: 200 });
     return new Response('{}', { status: 200 });
   }));
@@ -767,7 +767,7 @@ describe('the Unread fold', () => {
 
   it('opens by itself when nothing needs you, and leaves out a session the Inbox lists', async () => {
     live.sessions = [answer('s2', 3), answer('listed', 4, { taskId: 'asked' })];
-    withBoard({ inbox: [], snoozed: [{ key: 'task:asked@x', kind: 'question', space: 'main', title: 'acme-cancellation-rescue', text: '', since: iso(5), taskId: 'asked', until: iso(-600) }], counts: { needsYou: 0, inbox: 0 } });
+    withBoard({ inbox: [], snoozed: [{ key: 'task:asked@x', kind: 'question', space: 'main', title: 'acme-cancellation-rescue', text: '', since: iso(5), taskId: 'asked', until: iso(-600) }], counts: { inbox: 0 } });
     setTaskView('inbox');
     mount();
     expect(await screen.findByText('Nothing waits for you')).toBeTruthy();
@@ -798,7 +798,7 @@ describe('the Unread fold', () => {
 
   it('Mark all read reads only the answers of the picked space', async () => {
     live.sessions = [answer('s2', 3), answer('e1', 4, { spaceId: 'ebisu', __projectId: undefined })];
-    withBoard({ inbox: [], counts: { needsYou: 0, inbox: 0 } });
+    withBoard({ inbox: [], counts: { inbox: 0 } });
     setTaskFilter({ spaceId: 'ebisu' });
     setTaskView('inbox');
     mount();
@@ -809,7 +809,7 @@ describe('the Unread fold', () => {
 
   it('opening a row reads it: the row leaves and the host is told', async () => {
     live.sessions = [answer('s2', 3), answer('s3', 10)];
-    withBoard({ inbox: [], counts: { needsYou: 0, inbox: 0 } });
+    withBoard({ inbox: [], counts: { inbox: 0 } });
     setTaskView('inbox');
     mount();
     fireEvent.click(await screen.findByText('Answer of s2'));
@@ -820,7 +820,7 @@ describe('the Unread fold', () => {
 
   it('a row without a task opens beside the list with its chat, not on its desk', async () => {
     live.sessions = [answer('s2', 3), answer('s3', 10)];
-    withBoard({ inbox: [], counts: { needsYou: 0, inbox: 0 } });
+    withBoard({ inbox: [], counts: { inbox: 0 } });
     setTaskView('inbox');
     mount();
     fireEvent.click(await screen.findByText('Answer of s2'));
@@ -853,7 +853,7 @@ describe('the Unread fold', () => {
   it('Mark all read empties it, and Undo puts back what each session had', async () => {
     const result = iso(10);
     live.sessions = [answer('s2', 3), answer('s3', 10, { attention: null, resultAt: result })];
-    withBoard({ inbox: [], counts: { needsYou: 0, inbox: 0 } });
+    withBoard({ inbox: [], counts: { inbox: 0 } });
     setTaskView('inbox');
     mount();
     fireEvent.click(await screen.findByRole('button', { name: 'Mark all read' }));
@@ -873,7 +873,7 @@ describe('the Unread fold', () => {
     window.matchMedia = media as never;
     try {
       live.sessions = [answer('s2', 3)];
-      withBoard({ inbox: [], counts: { needsYou: 0, inbox: 0 } });
+      withBoard({ inbox: [], counts: { inbox: 0 } });
       setTaskView('mine');
       mount();
       const tab = await screen.findByRole('tab', { name: /Inbox/ });

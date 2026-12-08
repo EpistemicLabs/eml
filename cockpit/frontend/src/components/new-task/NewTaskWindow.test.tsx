@@ -39,7 +39,7 @@ const task = (patch: Partial<BoardTask>): BoardTask => ({
 } as BoardTask);
 const board = (tasks: BoardTask[] = []): Board => ({
   at: '', viewer: 'dominik', spaces: [{ id: 'main', name: 'Main', agents: ['atlas'], agent: 'atlas' }],
-  projects: [{ spaceId: 'main', id: 'eml', name: 'EML UI/UX', goal: null }], tasks, inbox: [], snoozed: [], events: [], counts: { needsYou: 0, inbox: 0 },
+  projects: [{ spaceId: 'main', id: 'eml', name: 'EML UI/UX', goal: null }], tasks, inbox: [], snoozed: [], events: [], counts: { inbox: 0 },
 } as unknown as Board);
 
 let posts: Array<{ url: string; body: Record<string, unknown> }>;

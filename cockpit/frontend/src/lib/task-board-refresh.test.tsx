@@ -15,7 +15,7 @@ function heldFetch() {
   const fetchMock = vi.fn((url: string, init?: RequestInit) => {
     if (init?.signal) signals.push(init.signal);
     return new Promise<Response>((resolve) => {
-      const body = url.startsWith('/api/v1/tasks/closed') ? { tasks: [], more: false } : { tasks: [], inbox: [], snoozed: [], events: [], counts: { needsYou: 0, inbox: 0 } };
+      const body = url.startsWith('/api/v1/tasks/closed') ? { tasks: [], more: false } : { tasks: [], inbox: [], snoozed: [], events: [], counts: { inbox: 0 } };
       waiting.push(() => resolve(new Response(JSON.stringify(body), { status: 200 })));
     });
   });

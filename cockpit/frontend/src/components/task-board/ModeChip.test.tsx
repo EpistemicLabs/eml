@@ -21,7 +21,7 @@ const task = (patch: Partial<BoardTask> = {}): BoardTask => ({
 });
 const boardOf = (t: BoardTask, space: Partial<Board['spaces'][number]> = {}): Board => ({
   at: new Date().toISOString(), viewer: 'lara', spaces: [{ id: 'main', name: 'Main', agents: ['atlas'], ...space }], projects: [],
-  tasks: [t], inbox: [], snoozed: [], events: [], counts: { needsYou: 0, inbox: 0 },
+  tasks: [t], inbox: [], snoozed: [], events: [], counts: { inbox: 0 },
 });
 const own = { sessionId: 's1', continues: true };
 

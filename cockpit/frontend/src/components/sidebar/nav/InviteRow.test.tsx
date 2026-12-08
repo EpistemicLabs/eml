@@ -25,7 +25,7 @@ vi.mock('@/lib/referral', async (importOriginal) => ({
 import { InviteRow, NavRail } from './SidebarNav';
 
 const board = () => ({
-  at: '', viewer: 'lara', spaces: [], projects: [], inbox: [], snoozed: [], events: [], counts: { needsYou: 0, inbox: 0 }, lineage: [],
+  at: '', viewer: 'lara', spaces: [], projects: [], inbox: [], snoozed: [], events: [], counts: { inbox: 0 }, lineage: [],
   tasks: [{ id: 'open', spaceId: 'own', status: 'active' }],
   closed: Array.from({ length: fx.resolved }, (_, i) => ({ id: `t${i}`, spaceId: 'own', status: 'resolved', closedAt: '2026-12-01T00:00:00Z' })),
 });

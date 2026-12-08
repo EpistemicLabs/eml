@@ -59,7 +59,7 @@ const board = (): Board => ({
     task('task-board-mock', { parentId: 'session-review-ui', rel: 'sub', turn: 'agent_working', sessionIds: ['s-a', 's-b'] }),
   ],
   lineage: [],
-  inbox: [], snoozed: [], events: [], counts: { needsYou: 0, inbox: 0 },
+  inbox: [], snoozed: [], events: [], counts: { inbox: 0 },
 });
 
 function renderCard() {
@@ -136,9 +136,9 @@ describe('the tasks card', () => {
     });
     renderCard();
     await screen.findByRole('tree', { name: 'EML UI/UX' });
-    const r = await waitFor(() => { const found = row(/^Session review ui, Needs you, Your move, Atlas checks back /); expect(found).toBeTruthy(); return found; });
+    const r = await waitFor(() => { const found = row(/^Session review ui, Your move, Atlas checks back /); expect(found).toBeTruthy(); return found; });
     expect(r.textContent).not.toContain('Your move');
-    expect(r.querySelector('[title]')!.getAttribute('title')).toContain('Needs you · Your move · Atlas checks back');
+    expect(r.querySelector('[title]')!.getAttribute('title')).toContain('Your move · Atlas checks back');
   });
 
   it('says on which step a task waits in the row\'s name, without a line under it', async () => {
@@ -155,13 +155,13 @@ describe('the tasks card', () => {
 
   it('shows the desk\'s project with its task tree, the active pane\'s row marked', async () => {
     await renderAll();
-    expect(row(/^Session review ui, Needs you/).getAttribute('aria-selected')).toBe('true');
+    expect(row(/^Session review ui, Your move/).getAttribute('aria-selected')).toBe('true');
     expect(row(/^Media viewer, Parked/).className).toContain('before:border-dashed');
     expect(row(/^Task board mock, Agent working/).getAttribute('aria-expanded')).toBe('true');
     expect(row(/^Board v3, session$/)).toBeTruthy();
-    expect(row(/^Session review ui, Needs you/).querySelector('[data-tree-row]')!.textContent).toBe('Session review ui1');
+    expect(row(/^Session review ui, Your move/).querySelector('[data-tree-row]')!.textContent).toBe('Session review ui1');
     expect(row(/^Media viewer, Parked/).querySelector('[data-tree-row]')!.textContent).toBe('Media viewer');
-    expect(row(/^Session review ui, Needs you, session open on this desk/)).toBeTruthy();
+    expect(row(/^Session review ui, Your move, session open on this desk/)).toBeTruthy();
   });
 
   it('opens a session on click; a task without one opens its panel and starts nothing', async () => {

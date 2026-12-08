@@ -35,7 +35,7 @@ let where = '';
 const Where = () => { const at = useLocation(); where = `${at.pathname}${at.search}`; return null; };
 let update: (patch: Partial<BoardTask>) => void;
 const serve = (t: BoardTask, inbox: InboxItem[], snoozed: InboxItem[] = [], more: BoardTask[] = [], closed: Board['closed'] = []) => {
-  const b: Board = { at: new Date(NOW).toISOString(), viewer: 'lara', spaces: [{ id: 'main', name: 'Main', agents: ['atlas'] }], projects: [], tasks: [t, ...more], closed, inbox, snoozed, events: [], counts: { needsYou: 0, inbox: inbox.length } };
+  const b: Board = { at: new Date(NOW).toISOString(), viewer: 'lara', spaces: [{ id: 'main', name: 'Main', agents: ['atlas'] }], projects: [], tasks: [t, ...more], closed, inbox, snoozed, events: [], counts: { inbox: inbox.length } };
   gone = () => { b.tasks = more; b.inbox = []; window.dispatchEvent(new Event('cockpit:tasks')); };
   update = (patch) => { b.tasks = [{ ...t, ...patch }, ...more]; window.dispatchEvent(new Event('cockpit:tasks')); };
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
