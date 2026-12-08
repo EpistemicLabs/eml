@@ -196,10 +196,10 @@ describe('the sidebar', () => {
     fireEvent.click(within(panel()).getByRole('button', { name: /^New task/ }));
     const dialog = screen.getByRole('dialog');
     expect(within(dialog).getByRole('heading', { name: 'New task' })).toBeTruthy();
-    expect((within(dialog).getByRole('textbox', { name: 'What should happen?' }) as HTMLTextAreaElement).value).toBe('');
+    expect((within(dialog).getByRole('textbox', { name: 'Task' }) as HTMLTextAreaElement).value).toBe('');
     expect(within(dialog).getByRole('radio', { name: 'With you' }).getAttribute('aria-checked')).toBe('true');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
-    expect(screen.queryByRole('textbox', { name: 'What should happen?' })).toBeNull();
+    expect(screen.queryByRole('textbox', { name: 'Task' })).toBeNull();
   });
 });
 

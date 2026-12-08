@@ -65,7 +65,7 @@ describe('the task panel', () => {
     );
     const folds = [...document.querySelectorAll('details')];
     expect(folds.map((d) => d.querySelector('summary')!.textContent)).toEqual([
-      'Goal & descriptionShipped', 'Detailsstage planning · approval: act, then ask for review', 'ContextCame up in a call.', expect.stringMatching(/^Journal2newest /),
+      'Goal & descriptionShipped', 'Detailsstage planning · autonomy level 2 · act, then ask for review', 'ContextCame up in a call.', expect.stringMatching(/^Journal2newest /),
     ]);
     expect(folds.every((d) => !d.open)).toBe(true);
     const details = within(folds[1]);

@@ -400,6 +400,8 @@ html.dark {
   /* A task journal row: the timeline rail and its entry dot, then the entry. */
   --grid-journal: 14px 1fr;
   --size-journal-dot: 7px;
+  /* A form row in the New task window: the field's label, then the field. */
+  --grid-form-row: 7rem minmax(0, 1fr);
   /* The review screen's drafts strip takes at most this much of the screen's height. */
   --size-drafts: 45%;
   /* A worktree's opened details line up under its name (chevron + branch icon); a session row bleeds into the card's padding. */

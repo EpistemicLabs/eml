@@ -1,7 +1,7 @@
 // The task board (Inbox · Now · Plan): the host's read model (cockpit/host/src/application/task-board.ts),
 // the commands it takes, and the pure helpers the views share. Whose turn a task is comes from the
 // host; the page never works it out again, so every count agrees.
-import { approvalLabel } from '@/lib/approval';
+import { autonomyLabel } from '@/lib/autonomy';
 import { useEffect } from 'react';
 import { keepPreviousData, type QueryClient, type QueryKey, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { runLabel, type RunOutcome, type RunTone } from '@/lib/job-run-label';
@@ -537,7 +537,7 @@ export const withYou = (task: Pick<BoardTask, 'id' | 'spaceId'>, opId = newOpId(
 /** What the page says once a switch went through. */
 export const withYouDone = (agent: string | undefined): string => `With you: ${agentName(agent)} finishes the turn it is in, then the session is yours.`;
 export const autonomousDone = (agent: string | undefined, checkpoint: string): string =>
-  `Autonomous: ${agentName(agent)} works on it on its own (Approval: ${approvalLabel(checkpoint).toLowerCase()}). You stay the owner.`;
+  `Autonomous: ${agentName(agent)} works on it on its own (autonomy ${autonomyLabel(checkpoint).toLowerCase()}). You stay the owner.`;
 export const autonomousLaterDone = (agent: string | undefined, at: string): string => `Autonomous from ${at}: ${agentName(agent)} starts then.`;
 /** Close as done (the ⋯ menu): closes the task as done, after the undo window. On a scheduled task it approves that run only and the task stays open. */
 export const reviewDone = (task: Pick<BoardTask, 'id' | 'spaceId'>, keep?: Keep, opId = newOpId()) =>

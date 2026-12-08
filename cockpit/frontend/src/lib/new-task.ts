@@ -2,7 +2,7 @@
 // place that makes or starts one (note new-task-window-change-list, mockups row "New task v3.1"). This file holds
 // what it opens with, which fields each mode shows, and the request it sends; the window holds the rest.
 import type { SplitDraft } from '@/lib/split';
-import { APPROVAL_LABELS } from '@/lib/approval';
+import { autonomyLabel } from '@/lib/autonomy';
 import type { BoardTask, ModeInput } from '@/lib/task-board';
 
 /**
@@ -13,7 +13,8 @@ export type NewTaskMode = 'with_me' | 'alone' | 'only';
 export const MODES: ReadonlyArray<[NewTaskMode, string]> = [['with_me', 'With you'], ['alone', 'Autonomous'], ['only', 'Only create']];
 
 export type Checkpoint = NonNullable<ModeInput['checkpoint']>;
-export const CHECKPOINTS: ReadonlyArray<[Checkpoint, string]> = (['after', 'before', 'none'] as const).map((c) => [c, APPROVAL_LABELS[c]]);
+/** The autonomy levels in their order, 1 to 3. */
+export const CHECKPOINTS: ReadonlyArray<[Checkpoint, string]> = (['before', 'after', 'none'] as const).map((c) => [c, autonomyLabel(c)]);
 
 /** When an autonomous agent starts: now, at one time, or on a rhythm. "Until the goal is reached" is the same as Now (section 0). */
 export type When = 'now' | 'tomorrow' | 'monday' | 'pick' | 'weekdays' | 'mondays';
@@ -100,8 +101,6 @@ export interface Fields {
   checkpoint: boolean;
   /** Only once When repeats. */
   eachRun: boolean;
-  priority: boolean;
-  due: boolean;
   /** Done when must be filled in before Start (Autonomous: the host refuses without a goal). */
   goalRequired: boolean;
 }
@@ -114,8 +113,6 @@ export function fieldsFor(mode: NewTaskMode, when: When): Fields {
     when: mode === 'alone',
     checkpoint: mode === 'alone',
     eachRun: mode === 'alone' && repeating(when),
-    priority: mode === 'only',
-    due: mode === 'only',
     goalRequired: mode === 'alone',
   };
 }
@@ -125,6 +122,32 @@ export function modeLine(mode: NewTaskMode, agent: string): string {
   if (mode === 'with_me') return `Opens the chat now; ${agent} works on it with you.`;
   if (mode === 'alone') return `Autonomous: ${agent} works on it on its own; you see it under Agents and hear back in the Inbox.`;
   return 'Nothing starts. The task waits on the board until you or an agent take it.';
+}
+
+/** What an autonomous agent does at the end, by its autonomy level (lib/autonomy.ts names the same three). */
+const AUTONOMY_TAIL: Record<Checkpoint, string> = {
+  after: 'asks you for a review when it is done',
+  before: 'plans first, then asks you before it acts',
+  none: 'runs on its own',
+};
+
+/**
+ * The line above the buttons: what pressing the primary button does, in the window's current choices. The window leaves
+ * it out where the line under the mode switch already says it all (Advance task autonomous, a split onto an open task,
+ * taking over a session).
+ */
+export function summaryLine(o: {
+  mode: NewTaskMode; agent: string; when: When; whenText: string; checkpoint: Checkpoint;
+  /** With you: the desk's name, null for a new desk. */
+  desk: string | null;
+  mission: string | null;
+}): string {
+  if (o.mode === 'only') return o.mission ? `Creates the task in ${o.mission}. Nothing starts.` : 'Creates the task. Nothing starts.';
+  if (o.mode === 'with_me') return `A chat with ${o.agent} opens now ${o.desk ? `on desk ${o.desk}` : 'on a new desk'}.`;
+  const tail = AUTONOMY_TAIL[o.checkpoint];
+  if (o.when === 'now') return `${o.agent} starts now and ${tail}.`;
+  if (repeating(o.when)) return `Runs ${o.whenText.toLowerCase()}: each time ${o.agent} ${tail}.`;
+  return `First run ${o.whenText}. ${o.agent} then ${tail}.`;
 }
 
 /** The primary button. */
@@ -196,10 +219,8 @@ export function createBody(draft: Draft, opId: string): Record<string, unknown> 
   if (draft.partOf) body.partOf = draft.partOf;
   if (draft.derivedFrom) body.derivedFrom = draft.derivedFrom;
   if (draft.dependsOn.length) body.dependsOn = draft.dependsOn;
-  if (draft.mode === 'only') {
-    if (draft.priority !== 'normal') body.priority = draft.priority;
-    if (draft.due) body.dueDate = draft.due;
-  }
+  if (draft.priority !== 'normal') body.priority = draft.priority;
+  if (draft.due) body.dueDate = draft.due;
   if (draft.mode === 'alone') {
     body.agentMode = {
       mode: 'autonomous',

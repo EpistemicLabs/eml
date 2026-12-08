@@ -65,8 +65,18 @@ export const modeOf = (task: { properties?: { mode?: string } | null }): TaskMod
 /** The task's agent works on it on its own. */
 export const isAutonomous = (task: { properties?: { mode?: string } | null }): boolean => modeOf(task) === 'autonomous'
 
-/** Where an autonomous agent stops for its owner: the brain's checkpoint field, called Approval in every text. */
+/**
+ * Where an autonomous agent stops for its owner: the brain's checkpoint field, called its autonomy level in every text
+ * (decision task-checkpoint-named-autonomy-level): the higher the level, the more the agent does on its own.
+ */
 export type Approval = 'before' | 'after' | 'none'
+export const AUTONOMY_LEVEL: Readonly<Record<Approval, number>> = { before: 1, after: 2, none: 3 }
+
+/** "autonomy level 2 (checkpoint after)": how a text names a checkpoint; an unknown value as it is. */
+export const autonomyName = (checkpoint: string): string => {
+  const level = AUTONOMY_LEVEL[checkpoint as Approval]
+  return level ? `autonomy level ${level} (checkpoint ${checkpoint})` : `checkpoint ${checkpoint}`
+}
 
 /**
  * How a session works on the task when its owner is not at hand (the runner, a run of its schedule, an answer from a
