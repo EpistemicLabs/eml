@@ -61,6 +61,16 @@ export function waitsOf(props: { waits?: unknown; waiting_on?: unknown } | undef
   return [{ ...w, id: w.session_id || 'waiting_on' }]
 }
 
+/**
+ * The whole task is parked now (decision task-parking-is-a-snoozed-wait): its most urgent wait is, which is only so
+ * when every wait is (mostUrgent ranks an unparked one first). Nothing runs on it meanwhile: the runner does not start
+ * it (domain/runner-gate.ts), its repeating times hold and its wake-up waits for its return (application/job-runner.ts).
+ */
+export function taskParked(props: { waits?: unknown; waiting_on?: unknown } | null | undefined, now: number): boolean {
+  const w = mostUrgent(waitsOf(props ?? undefined))
+  return w !== undefined && isParked(w, now)
+}
+
 /** The most urgent of the waits, or undefined for none. */
 export function mostUrgent<T extends WaitingOn>(waits: readonly T[]): T | undefined {
   let best: T | undefined

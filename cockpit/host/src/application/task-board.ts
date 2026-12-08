@@ -824,7 +824,7 @@ export function createTaskBoard(deps: TaskBoardDeps) {
           ...(turn?.group ? { group: turn.group } : {}),
           ...(turn?.reason ? { reason: turn.reason } : {}),
           // A wait on someone or a job's next run already put it in its turn; the card needs the other reasons.
-          ...(facts.runner && !['not_runner_work', 'waiting', 'scheduled'].includes(facts.runner.kind) ? { runner: facts.runner } : {}),
+          ...(facts.runner && !['not_runner_work', 'parked', 'waiting', 'scheduled'].includes(facts.runner.kind) ? { runner: facts.runner } : {}),
           coverage: coverageOf(facts, live, deps.viewer, now),
           urgency: urgencyOf(facts, live, deps.viewer, now),
           important: isImportant(facts, live, deps.viewer, now),
@@ -869,6 +869,7 @@ export function createTaskBoard(deps: TaskBoardDeps) {
             ...(schedule?.crons?.length ? { repeating: true } : {}),
             ...(steps ? { holdReviews: true } : {}),
             ...(kids.has(row.id) ? { newsSince: (since: string) => newsSince(below(row.id), since), askedAt: deps.askedAt } : {}),
+            ...(live.stale ? { silent: { since: live.staleSince ?? '', ...(facts.owner ? { owner: facts.owner } : {}) } } : {}),
           })
           if (steps?.stalls.length) slice.stallTasks.push({ id: row.id, space: space.id, ...(facts.owner ? { owner: facts.owner } : {}), stalls: steps.stalls })
         }

@@ -155,7 +155,7 @@ describe('the New task window', () => {
     live.board = board([task({ goal: 'Shipped' })]);
     open({ existing: { taskId: 't1', spaceId: 'main', mode: 'alone', advance: { prompt: 'Use the task-run skill for task t1.', projectId: 'bp-eml', title: 'phone-menu', promptByUser: false, opId: 'run-1' } } });
     expect(screen.queryByRole('button', { name: /^When/ })).toBeNull();
-    expect(screen.queryByRole('button', { name: /^Check with me/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Approval/ })).toBeNull();
     fireEvent.click(button('Switch to autonomous'));
     await waitFor(() => expect(posts[0]).toEqual({ url: '/api/tasks/run', body: { opId: 'run-1', projectId: 'bp-eml', prompt: 'Use the task-run skill for task t1.', promptByUser: false, title: 'phone-menu', taskId: 't1' } }));
   });

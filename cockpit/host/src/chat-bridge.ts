@@ -321,8 +321,11 @@ export interface ChatContext {
    * whether the task has a next run now.
    */
   turnWake?: (sessionId: string, wake: { edit: WakeEdit; call: EndTurn; turn: SessionTurn }) => Promise<WakeSettled>
-  /** Someone wrote to the session while it waited: the wait it set on its task is over (task router). */
-  answered?: (sessionId: string) => void
+  /**
+   * Someone wrote to the session while it waited: the wait it set on its task is over (task router). `answer`: what the
+   * user wrote, when it was the user: an answer to a go goes into the task's journal.
+   */
+  answered?: (sessionId: string, answer?: string) => void
   /** The user wrote to the session from a client: a closed task it works on reopens first (task-commands.ts). */
   userWrote?: (sessionId: string) => void
   /**
@@ -1648,7 +1651,7 @@ export class ChatBridge {
     if (reminder) entry.reminded = true
     const asked = this.ctx.ledger.get(entry.sessionId)
     if (!opts.keepAsk) {
-      if (asked?.attention || asked?.taskId) this.ctx.answered?.(entry.sessionId)
+      if (asked?.attention || asked?.taskId) this.ctx.answered?.(entry.sessionId, by === 'user' ? message : undefined)
       this.ctx.ledger.setAttention(entry.sessionId, null)
     }
     this.ctx.ledger.setResult(entry.sessionId, false)

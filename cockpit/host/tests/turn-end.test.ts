@@ -61,7 +61,7 @@ describe('reading an end_turn call', () => {
   it('refuses a call it cannot record and says why', () => {
     expect(error({ result: ' ' })).toContain('result is missing')
     expect(error(null)).toContain('result is missing')
-    expect(error({ result: 'x', ask: { what: 'review' } })).toBe('Not recorded: ask.who is missing (the handle of the user, or of another member or agent; outside:<name> for someone outside the space). Call end_turn again.')
+    expect(error({ result: 'x', ask: { what: 'review' } })).toBe('Not recorded: ask.who is missing (the handle of the user (or of the task\'s owner, when that is someone else), or of another member or agent; outside:<name> for someone outside the space). Call end_turn again.')
     expect(error({ result: 'x', ask: { kind: 'do' } })).toContain('ask.who is missing')
     expect(error({ result: 'x', ask: { due: '2026-11-28' } })).toContain('ask.who is missing')
     expect(error({ result: 'x', ask: { who: 'outside: ', what: 'answers' } })).toContain('without a name')
@@ -166,6 +166,19 @@ describe('what a call means (the first match wins)', () => {
     expect(deriveTurn({ ...base, ask: { who: 'kim', what: 'Sign the form.', kind: 'do' } }, ctx))
       .toEqual({ status: 'review', wait: { who: 'kim', kind: 'do', why: 'Sign the form.' }, wake: keep })
     expect(deriveTurn({ ...base, ask: { who: 'user', what: '', kind: 'do', due: '2026-11-28' } }, ctx).wait).toEqual({ who: 'kim', kind: 'do', why: 'The export is fixed.', due: '2026-11-28' })
+  })
+
+  it('3b: with the task\'s owner another member than the user in the chat, questions go to the user and a review to the owner', () => {
+    const two = { ...ctx, owner: 'sam', user: 'kim' }
+    expect(deriveTurn({ ...base, questions: ['Which price?'] }, two).wait).toMatchObject({ who: 'kim', kind: 'question' })
+    expect(deriveTurn({ ...base, failed: 'No access.' }, two).wait).toMatchObject({ who: 'kim', kind: 'stopped' })
+    // The owner's review reaches the owner as a review, not as a wait on someone outside.
+    expect(deriveTurn({ ...base, ask: { who: 'sam', what: 'Read the draft.' } }, two).wait).toEqual({ who: 'sam', kind: 'review', why: 'Read the draft.' })
+    expect(deriveTurn({ ...base, ask: { who: 'owner', what: 'Read the draft.' } }, two).wait).toMatchObject({ who: 'sam', kind: 'review' })
+    expect(deriveTurn({ ...base, ask: { who: 'user', what: 'Sign it.', kind: 'do' } }, two).wait).toMatchObject({ who: 'kim', kind: 'do' })
+    expect(handoffBlock({ ...base, questions: ['Which price?'] }, two)).toContain('- [kim] Which price?')
+    expect(turnEndRules({ owner: 'sam', user: 'kim', agent: 'nova', tool: true })).toContain('Handles for who: the user is kim, the task\'s owner is sam (a review, and their own steps, go to them), you are nova.')
+    expect(turnEndRules({ owner: 'kim', user: 'kim', agent: 'nova', tool: true })).toContain('Handles for who: the user is kim, you are nova.')
   })
 
   it('4: an ask for the owner without a kind, or of kind review, is a review', () => {
@@ -548,9 +561,9 @@ describe('the texts', () => {
     expect(END_TURN_DESCRIPTION).toContain('Call it first, then write your reply once as visible text, as the last thing in the turn: the user reads only that, never the call or your thinking.')
     expect(END_TURN_DESCRIPTION).toContain("check: when you look again. when: the time you look again, as YYYY-MM-DDTHH:MM in the user's time zone. why: what you will check then; you read it when the cockpit wakes you.")
     expect(END_TURN_DESCRIPTION).toContain('It replaces the task\'s wake-up. Leave check out to keep the wake-up the task has; "none" removes it. An ask never removes it: the user\'s move and your check-back stand side by side.')
-    expect(END_TURN_DESCRIPTION).toContain('kind: for the user: do (a step they take themselves, outside this chat: sign, call, send; their Inbox shows it as their move) or review (a finished result, with nothing left for them to decide and nothing left for you to do after their yes: approving it can close the task; the default).')
+    expect(END_TURN_DESCRIPTION).toContain('kind: for the user or the task\'s owner: do (a step they take themselves, outside this chat: sign, call, send; their Inbox shows it as their move) or review (a finished result, with nothing left for them to decide and nothing left for you to do after their yes: approving it can close the task; the default).')
     expect(END_TURN_DESCRIPTION).toContain('due: when the step is due, as YYYY-MM-DD or YYYY-MM-DDTHH:MM.')
-    expect(END_TURN_DESCRIPTION).toContain('questions: what only the user can decide, before you go on or before the task can close. Every open decision goes here, never into a review\'s what. One entry per question. Ask them in your reply as a numbered list and copy that list here. For an either/or or a choice between a few concrete paths, give the entry as { text, options }: 2 to 4 short labels the user picks from, also named in your reply. A yes/no question needs none.')
+    expect(END_TURN_DESCRIPTION).toContain('questions: what only the user can decide, before you go on or before the task can close. Every open decision goes here, never into a review\'s what. On an autonomous task with Approval before, the go you ask for is a question here. One entry per question. Ask them in your reply as a numbered list and copy that list here. For an either/or or a choice between a few concrete paths, give the entry as { text, options }: 2 to 4 short labels the user picks from, also named in your reply. A yes/no question needs none.')
     expect(END_TURN_DESCRIPTION.split('\n').at(-1)).toBe('The answer says what the task holds after the call: its asks, its check, its repeating times and its next run. Check it against what you meant.')
     // An agent that waits for nothing has no reason to stop: said with what an open task needs, once.
     expect(END_TURN_DESCRIPTION.split('\n')[5]).toBe('While the task is open, a call needs an ask, questions, failed or a check, unless the task has a next run from its schedule or waits on open steps that are each covered (an agent works on it, it has a wake-up or schedule, the runner starts it, or it waits on someone): then say in result which step it waits on. While the task has open steps, ask no review: the cockpit holds it back and asks the user itself once the last step closes. If the next step is yours and you wait for nothing, do not end the turn: keep working.')
@@ -558,7 +571,7 @@ describe('the texts', () => {
     // The older next is no field of the tool any more.
     expect(END_TURN_DESCRIPTION).not.toMatch(/^next:|next\.(?:who|when)/m)
     expect(untilDoneRules('after')).toContain('- Not reached: set a check with the time you look again (check.when); a task that keeps a wake-up, or has a next run from its schedule, needs none. The cockpit wakes you then: a simple check needs no schedule tool call.')
-    expect(untilDoneRules('after')).toContain(`- Reached: ${FOR_REVIEW}. Do not close it yourself.`)
+    expect(untilDoneRules('after')).toContain(`- Reached: ${FOR_REVIEW}; a task with repeating times ends them first (see Closing). Do not close it yourself.`)
     expect(untilDoneRules('after')).toContain('ask them for it (kind do) and keep your check')
     expect(FOR_REVIEW).toBe('hand the result over for review (an ask for the owner, kind review)')
     expect(END_SCHEDULE_FIRST).toBe(`end its repeating times first with the schedule tool (action finish), then ${FOR_REVIEW}; a wake-up needs no step of yours: it ends when the task closes`)

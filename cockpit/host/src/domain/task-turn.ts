@@ -82,6 +82,8 @@ export interface LiveFacts {
   nextRunAt: string | null
   /** A run on it says running but nothing happened in it for an hour (domain/runs.ts STALE_MS): its host may be gone. */
   stale?: boolean
+  /** With stale: when the silent run last showed a sign of life (empty when it never said). */
+  staleSince?: string
   /** The task's schedule, which nextRunAt comes from: with a repeating time it is a routine, with a wake-up a session set for itself a mission. */
   schedule?: { at?: string; crons?: string[]; by_session?: string } | null
 }

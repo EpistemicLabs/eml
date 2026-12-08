@@ -577,6 +577,19 @@ describe('task router', () => {
     expect(brain.posts.at(-1)!.body).toEqual({ waits: null })
   })
 
+  it('keeps the user\'s answer to a go in the task\'s journal, and writes nothing more for an answer to a question', async () => {
+    const go = { id: 'g1', who: 'kim', kind: 'go', why: 'Send the offer to Acme?', since: '2026-12-01T10:00:00.000Z', session_id: 's40' }
+    const { ledger, brain, r } = setup({ id: 't40', status: 'active', properties: { waits: [go] } })
+    ledger.recordSpawn('s40', null, 'bp-eml', 'claude', false, 't40')
+    await r.answered('s40', '  yes,\n send it today ')
+    expect(brain.posts.at(-1)!.body).toMatchObject({ waits: null, text: 'Go answered by kim (asked: Send the offer to Acme?): "yes, send it today"' })
+    const question = { ...go, kind: 'question', why: 'Which price?' }
+    const other = setup({ id: 't41', status: 'active', properties: { waits: [question] } })
+    other.ledger.recordSpawn('s40', null, 'bp-eml', 'claude', false, 't41')
+    await other.r.answered('s40', 'the lower one')
+    expect(other.brain.posts.at(-1)!.body).toEqual({ waits: null })
+  })
+
   it('every session\'s question is on the task; when one is answered the next is waiting_on (B4)', async () => {
     const SECOND = HANDOFF.replace('Ship the shorter headline?', 'Use the blue variant?')
     const { ledger, brain, r, logs } = setup({ id: 't30', status: 'active', properties: {} })

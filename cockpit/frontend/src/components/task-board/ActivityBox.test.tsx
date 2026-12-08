@@ -141,7 +141,7 @@ describe('the activity box', () => {
     expect(within(region).getByText('Nobody on it')).toBeTruthy();
     expect(within(region).getByText('Nobody owns it: claim it or drop it.')).toBeTruthy();
     expect(within(region).queryAllByRole('button')).toEqual([]);
-    expect(within(region).getByText('Nobody is on it. Write in its chat or hand it over to go on.')).toBeTruthy();
+    expect(within(region).getByText('Nobody is on it. Write in its chat or switch it to autonomous to go on.')).toBeTruthy();
   });
 
   it('is green while a channel waits for the OK; Approve stays in the schedule section', () => {

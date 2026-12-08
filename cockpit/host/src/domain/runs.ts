@@ -94,11 +94,13 @@ export function liveFactsOf(
   const known = new Set(local.map((s) => s.sessionId))
   const remote = runs.filter((r) => !known.has(sessionOfRun(r.id)) && r.state !== 'ended')
   const working = local.some((s) => s.working) || remote.some((r) => isWorking(r, now))
+  const stale = working ? [] : remote.filter((r) => isStale(r, now))
+  const since = stale.map((r) => r.last_activity_at ?? r.started_at ?? '').sort().at(-1) ?? ''
   return {
     working,
     sessions: local.length + remote.length,
     nextRunAt,
-    ...(!working && remote.some((r) => isStale(r, now)) ? { stale: true } : {}),
+    ...(stale.length > 0 ? { stale: true, staleSince: since } : {}),
   }
 }
 

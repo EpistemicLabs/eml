@@ -8,7 +8,7 @@ export type KindTone = 'you' | 'neutral' | 'stopped';
 
 const KIND: Record<InboxItem['kind'], { glyph: string; tone: KindTone; need: string | null }> = {
   question: { glyph: '?', tone: 'you', need: null },
-  do: { glyph: '→', tone: 'neutral', need: 'Start it or hand it to an agent' },
+  do: { glyph: '→', tone: 'neutral', need: 'Your step: do it, then mark it done' },
   review: { glyph: '✓', tone: 'neutral', need: 'Check the result and close it' },
   stopped: { glyph: '!', tone: 'stopped', need: 'Look at why the agent stopped' },
   stalled: { glyph: '!', tone: 'stopped', need: 'Restart, switch to autonomous or close the step' },

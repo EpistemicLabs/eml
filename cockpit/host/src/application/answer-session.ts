@@ -7,6 +7,7 @@ import type { ToolProfile } from '../domain/tool-profile.js'
 import type { RunnerTask } from './job-runner.js'
 import type { AnswerChannel } from './wake-for-answer.js'
 import { stepPrompt } from './task-runner.js'
+import { approvalOf } from '../domain/task-mode.js'
 
 /** A session of the task as far as it decides who may get an answer. */
 export interface AnswerSession { sessionId: string; linked: boolean }
@@ -22,7 +23,7 @@ export function answerSessions(sessions: readonly AnswerSession[], record: Pick<
 /**
  * The session that takes an answer when none of the task's does. It may use no more than the one that wrote in the
  * thread or chat and no more than the task's record allows, and it prepares without acting unless the task is autonomous
- * with another checkpoint: an answer from a colleague is no order to act.
+ * with another Approval (domain/task-mode.ts approvalOf): an answer from a colleague is no order to act.
  */
 export function answerSession(input: {
   id: string
@@ -42,7 +43,7 @@ export function answerSession(input: {
   const toolProfile = narrowedProfile(record?.toolProfile ?? null, sender?.toolProfile ?? null, undefined)
   if (toolProfile === 'invalid') throw new Error('the tool limits of the session an answer starts cannot be read')
   const startedBy = input.channel === 'whatsapp' ? 'Someone wrote in a WhatsApp chat of this task: the cockpit' : 'Someone answered in a Slack thread of this task: the cockpit'
-  const prompt = stepPrompt({ id: task.id, title: name, content: task.content ?? '', startedBy }, task.properties?.checkpoint ?? 'before')
+  const prompt = stepPrompt({ id: task.id, title: name, content: task.content ?? '', startedBy }, approvalOf(task))
   return {
     id: input.id, createdAt: input.at, projectId: input.projectId, prompt: `${prompt}\n\n${input.text}`, title: name.slice(0, 60),
     promptBy: input.channel, fromSessionId: null, origin: 'job', taskId: task.id,

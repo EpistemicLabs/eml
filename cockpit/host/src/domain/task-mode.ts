@@ -65,6 +65,24 @@ export const modeOf = (task: { properties?: { mode?: string } | null }): TaskMod
 /** The task's agent works on it on its own. */
 export const isAutonomous = (task: { properties?: { mode?: string } | null }): boolean => modeOf(task) === 'autonomous'
 
+/** Where an autonomous agent stops for its owner: the brain's checkpoint field, called Approval in every text. */
+export type Approval = 'before' | 'after' | 'none'
+
+/**
+ * How a session works on the task when its owner is not at hand (the runner, a run of its schedule, an answer from a
+ * channel, a continued session): the one place this is decided. Autonomous: by the task's checkpoint (after when it
+ * names none). With you: the owner works on it with the agent, so the agent plans first and asks before acting.
+ */
+export function approvalOf(task: { properties?: { mode?: string; checkpoint?: string } | null }): Approval {
+  if (!isAutonomous(task)) return 'before'
+  const checkpoint = task.properties?.checkpoint
+  return checkpoint === 'before' || checkpoint === 'none' ? checkpoint : 'after'
+}
+
+/** The checkpoint that counts for the task's turns: the task's own while it is autonomous, none while it is with you. */
+export const checkpointWhileAutonomous = (task: { properties?: { mode?: string; checkpoint?: string } | null }): string | undefined =>
+  (isAutonomous(task) ? task.properties?.checkpoint : undefined)
+
 /** The agent of the task (either mode), or undefined when it names none. */
 export const taskAgentOf = (task: { properties?: { agent?: string } | null }): string | undefined =>
   (typeof task.properties?.agent === 'string' && task.properties.agent ? task.properties.agent : undefined)

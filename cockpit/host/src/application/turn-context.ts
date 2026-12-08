@@ -3,14 +3,17 @@ import type { BrainSpace, BrainSpaces } from '../brain-space.js'
 import type { AgentProvider } from '../domain/agent-provider.js'
 import type { EndTurnAccess, TurnContext } from '../domain/turn-end.js'
 import { parentOf, type TaskRelations } from '../domain/task-relations.js'
+import { checkpointWhileAutonomous } from '../domain/task-mode.js'
+import { ownerOf, type OwnedTask } from '../domain/task-owner.js'
 import type { SessionLedger } from '../session-ledger.js'
 
 /**
  * Whom an end_turn call is read against (domain/turn-end.ts TurnContext): the
- * owner is this cockpit's member, the agent is the one the session's space
+ * user is this cockpit's member, the owner is the task's (domain/task-owner.ts
+ * ownerOf; without a task, the user), the agent is the one the session's space
  * binds, and the handles are the space's users and agents as its brain lists
  * them. With it, the session's task: its name, whether it is open, its
- * checkpoint.
+ * checkpoint while it is autonomous.
  *
  * The handles are read once per space and kept for HANDLES_MS: a member who
  * joined since reads as someone outside until then.
@@ -47,8 +50,11 @@ export function endTurnAccess(session: { runtime: string } | undefined, provider
  * the router writes and the check all read a call against what this returns.
  * `agent`: the space's; none bound goes by NO_AGENT.
  */
-export function turnContextOf(who: { owner: string; agent?: string | null; members?: readonly string[]; checkpoint?: string | null }): TurnContext {
-  return { owner: who.owner, agent: who.agent || NO_AGENT, members: who.members ?? [], ...(who.checkpoint ? { checkpoint: who.checkpoint } : {}) }
+export function turnContextOf(who: { owner: string; user?: string | null; agent?: string | null; members?: readonly string[]; checkpoint?: string | null }): TurnContext {
+  return {
+    owner: who.owner, ...(who.user && who.user !== who.owner ? { user: who.user } : {}),
+    agent: who.agent || NO_AGENT, members: who.members ?? [], ...(who.checkpoint ? { checkpoint: who.checkpoint } : {}),
+  }
 }
 
 export interface SessionTurn {
@@ -76,11 +82,11 @@ export interface TurnContexts {
   of(sessionId: string): Promise<SessionTurn>
 }
 
-interface Task extends TaskRelations {
+interface Task extends TaskRelations, OwnedTask {
   id: string
   status: string
   title?: string
-  properties?: { display_title?: string; checkpoint?: string }
+  properties?: { display_title?: string; checkpoint?: string; mode?: string; assignee_ids?: string[] }
 }
 
 export function createTurnContexts(deps: TurnContextDeps): TurnContexts {
@@ -103,6 +109,9 @@ export function createTurnContexts(deps: TurnContextDeps): TurnContexts {
     }
   }
 
+  // In a local space every task is this member's (domain/task-owner.ts runsHere); in a shared one, its owner's.
+  const ownerIn = (space: BrainSpace, task: OwnedTask) => (space.shared === false ? deps.owner : ownerOf(task) ?? deps.owner)
+
   return {
     handles,
     async of(sessionId) {
@@ -117,7 +126,7 @@ export function createTurnContexts(deps: TurnContextDeps): TurnContexts {
       if (!task?.id) return { ctx: { ...turnContextOf(who), ...onTask }, task: null, ...(gone ? {} : { unread: true }) }
       const steps = deps.stepsOf?.(task.id) ?? null
       return {
-        ctx: { ...turnContextOf({ ...who, checkpoint: task.properties?.checkpoint }), ...onTask, ...(steps ? { steps } : {}), ...(parentOf(task) ? { step: true as const } : {}) },
+        ctx: { ...turnContextOf({ ...who, owner: ownerIn(space, task), user: deps.owner, checkpoint: checkpointWhileAutonomous(task) }), ...onTask, ...(steps ? { steps } : {}), ...(parentOf(task) ? { step: true as const } : {}) },
         task: { id: task.id, name: task.properties?.display_title ?? task.title ?? task.id, open: task.status === 'planned' || task.status === 'active' },
       }
     },

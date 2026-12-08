@@ -358,6 +358,8 @@ export const CLOSED_BEFORE_START = 'its task was closed before it started'
 export const LEFT_OUT = 'left out'
 /** The note of a repeating time whose task became another member's before its run started. */
 export const MOVED_BEFORE_START = 'its task became another member\'s before it started'
+/** The note of a repeating time whose task was parked before its run started. */
+export const PARKED_BEFORE_START = 'its task was parked before it started'
 /** The note of a repeating time that was taken off the schedule before its run started. */
 export const REMOVED_BEFORE_START = 'its time was taken off the schedule before it started'
 /** The note of a run by hand, or a wake-up, met by a session of the task in a turn (the four-line order, line a). */

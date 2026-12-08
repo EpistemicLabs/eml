@@ -20,7 +20,7 @@ import { sessionDisplayName } from '@/components/sidebar/utils';
 import { useEngramPanel } from '@/lib/engram-panel';
 import { projectNameOf } from '@/lib/open-task';
 import { useEngram } from '@/lib/queries';
-import { agentName, askKey, ownAgent, type Board, type BoardTask, earlierRunLine, messageHint, ownItem, panelBar, SESSION_ORDER, sessionState, CLOSED_STATUSES, closedAsTask, type ContinueHow, continueMode, type ModeStart, hasOpenSteps, modeWords, type InboxItem, type Telling, repeats, type ScheduleAction, readable, snoozeLabel, snoozeTimes, taskName, useBound, when, parkedUntil } from '@/lib/task-board';
+import { agentName, approvalLabel, askKey, ownAgent, type Board, type BoardTask, earlierRunLine, messageHint, ownItem, panelBar, SESSION_ORDER, sessionState, CLOSED_STATUSES, closedAsTask, type ContinueHow, continueMode, type ModeStart, hasOpenSteps, modeWords, type InboxItem, type Telling, repeats, type ScheduleAction, readable, snoozeLabel, snoozeTimes, taskName, useBound, when, parkedUntil } from '@/lib/task-board';
 import { cn } from '@/lib/utils';
 import { commandsNote } from '@/lib/working-now';
 import { answerLine, answerTime } from '@/lib/unread-answers';
@@ -261,7 +261,7 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
         </form>
       )}
       {!blocked && mine && (
-        <span className="text-caption text-muted-foreground">It comes back as active with its owner{task.agent ? `, agent ${agentName(task.agent)}` : ''}{task.checkpoint ? ` and checkpoint ${task.checkpoint}` : ''}. No agent starts; you can undo for 8 s.</span>
+        <span className="text-caption text-muted-foreground">It comes back as active with its owner{task.agent ? `, agent ${agentName(task.agent)}` : ''}{task.checkpoint ? ` and Approval "${approvalLabel(task.checkpoint)}"` : ''}. No agent starts; you can undo for 8 s.</span>
       )}
     </div>
   );

@@ -439,7 +439,7 @@ export function TaskBoard() {
       onEndSchedule={(t) => void oneAtATime(t.id, () => endTaskSchedule(t))}
       onSchedule={scheduleAct}
       onDrop={(t) => void oneAtATime(t.id, () => drop(t))}
-      onReopen={async (t, reason) => answered(await reopenTask(t, reason), 'Reopened: active again, nothing started. Hand it over when an agent should go on.')}
+      onReopen={async (t, reason) => answered(await reopenTask(t, reason), 'Reopened: active again, nothing started. Start it, or switch it to autonomous, when its agent should go on.')}
       onContinue={continueFrom}
       onClose={closePanel}
       phone={compact && view === 'inbox'}

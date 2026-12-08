@@ -1053,7 +1053,7 @@ async function main() {
     turnContext: (sessionId) => turnContexts.of(sessionId),
     callTime,
     turnWake: settleTurnWake,
-    answered: (sessionId) => { void taskRouter.answered(sessionId) },
+    answered: (sessionId, answer) => { void taskRouter.answered(sessionId, answer) },
     userWrote: (sessionId) => userWrote(sessionId),
     presence: (sessionId, client, seen) => handBacks.presence(sessionId, client, seen),
     handBacks,

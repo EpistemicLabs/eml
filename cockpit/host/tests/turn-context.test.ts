@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Capability, ProviderCapabilities } from '../src/domain/agent-provider.js'
 import { createTurnContexts, endTurnAccess, hasEndTurnTool, turnContextOf } from '../src/application/turn-context.js'
 
-function setup(opts: { noBrain?: boolean; agent?: string | null; task?: Record<string, unknown> | null; fail?: () => boolean; steps?: { open: number; covered: boolean } | null } = {}) {
+function setup(opts: { noBrain?: boolean; agent?: string | null; shared?: boolean; task?: Record<string, unknown> | null; fail?: () => boolean; steps?: { open: number; covered: boolean } | null } = {}) {
   const gets: string[] = []
   let now = 0
   const brain = {
@@ -15,7 +15,7 @@ function setup(opts: { noBrain?: boolean; agent?: string | null; task?: Record<s
       throw new Error('not found')
     },
   }
-  const space = { id: 'team', agent: opts.agent === undefined ? 'nova' : opts.agent }
+  const space = { id: 'team', agent: opts.agent === undefined ? 'nova' : opts.agent, ...(opts.shared !== undefined ? { shared: opts.shared } : {}) }
   const contexts = createTurnContexts({
     ledger: { get: (id: string) => (id === 's1' ? { spaceId: 'team', taskId: 't1' } : id === 's2' ? { spaceId: 'team', taskId: null } : undefined) as never },
     spaces: { resolve: () => space as never }, brain: () => (opts.noBrain ? null : brain) as never, owner: 'kim', now: () => now,
@@ -25,12 +25,24 @@ function setup(opts: { noBrain?: boolean; agent?: string | null; task?: Record<s
 }
 
 describe('turn context', () => {
-  it('is this member, the space\'s agent, its users and agents, and the task\'s checkpoint', async () => {
-    const { contexts } = setup({ task: { id: 't1', status: 'active', title: 'refund', properties: { display_title: 'Refund from Acme', checkpoint: 'before' } } })
+  it('is this member, the space\'s agent, its users and agents, and the checkpoint of an autonomous task', async () => {
+    const { contexts } = setup({ task: { id: 't1', status: 'active', title: 'refund', properties: { display_title: 'Refund from Acme', checkpoint: 'before', mode: 'autonomous' } } })
     expect(await contexts.of('s1')).toEqual({
       ctx: { owner: 'kim', agent: 'nova', members: ['kim', 'sam', 'nova', 'echo'], checkpoint: 'before', taskId: 't1' },
       task: { id: 't1', name: 'Refund from Acme', open: true },
     })
+  })
+
+  it('reads no checkpoint while the task is with its owner: a question there is a question, not a go', async () => {
+    const { contexts } = setup({ task: { id: 't1', status: 'active', title: 'refund', properties: { checkpoint: 'before', mode: 'with_you' } } })
+    expect((await contexts.of('s1')).ctx).not.toHaveProperty('checkpoint')
+  })
+
+  it('names the task\'s owner apart from the member in the chat in a shared space; in a local one every task is the member\'s', async () => {
+    const task = { id: 't1', status: 'active', title: 'refund', properties: { assignee_ids: ['sam'] } }
+    expect((await setup({ task, shared: true }).contexts.of('s1')).ctx).toMatchObject({ owner: 'sam', user: 'kim' })
+    expect((await setup({ task, shared: false }).contexts.of('s1')).ctx).toMatchObject({ owner: 'kim' })
+    expect((await setup({ task, shared: false }).contexts.of('s1')).ctx).not.toHaveProperty('user')
   })
 
   it('carries the task\'s open steps from the board, and none when it has none', async () => {
