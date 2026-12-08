@@ -44,7 +44,7 @@ import {
 } from './project-registry.js'
 import { brainProjectOf, moveProject, planProjectMove } from './project-move.js'
 import { BrainRenameError, type BrainProject } from './brain-projects.js'
-import { HOOK_SESSION_HEADER, HOOK_TOKEN_HEADER, sessionMessaging, type AgentProvider, type LoginTarget } from './domain/agent-provider.js'
+import { HOOK_SESSION_HEADER, HOOK_TOKEN_HEADER, sessionMessaging, type AgentProvider, type LoginTarget, type ProviderId } from './domain/agent-provider.js'
 import { HOME_LOGIN_ID, offeredOn, type SessionLogin } from './domain/login.js'
 import { folderFor } from './domain/folder-set.js'
 import { LoginError, type Logins } from './application/logins.js'
@@ -171,6 +171,8 @@ export interface HostDeps {
   /** The agent runtime migration (runtime-migration-api.ts) and how the running cockpit follows a change of it. */
   runtimeMigration?: RuntimeMigrationApiDeps['migration'] & Pick<RuntimeMigration, 'rollbackState'>
   afterRuntimeMigration?: RuntimeMigrationApiDeps['afterChange']
+  /** A sign-in from the page took the user's code and ended signed in (index.ts: the connector carry waiting for a signed-in folder tries again). */
+  signedIn?: (provider: ProviderId) => void
   /** The brain MCP endpoint and the hook routes (brain-mcp.ts), and their URLs, which a new space's session files name. */
   brainMcp: { handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void>; handleHooks(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> }
   mcpUrl: string
@@ -331,7 +333,7 @@ function loginFailure(res: http.ServerResponse, err: unknown, loginInPath = fals
  * hands the pasted code to the CLI, DELETE <attempt> ends it. The code only
  * passes through; no answer carries it back.
  */
-async function handleSignIn(req: http.IncomingMessage, res: http.ServerResponse, provider: AgentProvider, target: LoginTarget, attemptId: string | null, step: string | null, method: string): Promise<void> {
+async function handleSignIn(req: http.IncomingMessage, res: http.ServerResponse, provider: AgentProvider, target: LoginTarget, attemptId: string | null, step: string | null, method: string, signedIn?: () => void): Promise<void> {
   const signIn = provider.signIn
   if (!signIn) { json(res, 404, { error: { code: 'NO_SIGN_IN', message: `${provider.label} does not sign in here` } }); return }
   const refuse = (err: unknown) => json(res, 400, { error: { code: 'SIGN_IN_FAILED', message: (err as Error).message } })
@@ -345,7 +347,9 @@ async function handleSignIn(req: http.IncomingMessage, res: http.ServerResponse,
     const body = await readJson(req)
     if (!signIn.read(attemptId, target)) { gone(); return }
     try {
-      json(res, 200, await signIn.submitCode(attemptId, typeof body.code === 'string' ? body.code : '', target))
+      const attempt = await signIn.submitCode(attemptId, typeof body.code === 'string' ? body.code : '', target)
+      if (attempt.state === 'done') signedIn?.()
+      json(res, 200, attempt)
     } catch (err) { refuse(err) }
     return
   }
@@ -1391,7 +1395,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
       if (!target) { json(res, 400, NO_SUCH_LOGIN); return true }
       if (target === 'NO_SUCH_AGENT') { json(res, 400, { error: { code: 'NO_SUCH_AGENT', message: 'No agent with a runtime of its own by that id' } }); return true }
       if (provider && section === 'sign-in') {
-        await handleSignIn(req, res, provider, target, action ?? null, parts[5] ?? null, method)
+        await handleSignIn(req, res, provider, target, action ?? null, parts[5] ?? null, method, () => deps.signedIn?.(provider.id))
         return true
       }
       let handled = false

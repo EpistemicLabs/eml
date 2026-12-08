@@ -45,6 +45,8 @@ describe('the logins API', () => {
   const ownerOf = (target: LoginTarget) => target.runtime?.id ?? target.login.id
   /** What reached an attempt: a code or a cancel, and for whose target. */
   const touched: string[] = []
+  /** The providers a sign-in from the page ended signed in for (HostDeps.signedIn). */
+  const signedInAfter: string[] = []
   /** Whether the agent of the next new space runs in a runtime of its own. */
   let ownRuntimeNext = false
   let spaces: InstanceType<typeof import('../src/brain-space.js')['BrainSpaces']>
@@ -67,7 +69,7 @@ describe('the logins API', () => {
     signIn: {
       start: async (target: LoginTarget) => { signInTargets.push(target); return { id: 'attempt-1', state: 'waiting' } },
       read: (attemptId: string, target: LoginTarget) => (attemptOwners.get(attemptId) === ownerOf(target) ? { id: attemptId, state: 'waiting' } : null),
-      submitCode: async (attemptId: string, _code: string, target: LoginTarget) => { touched.push(`code ${attemptId} for ${ownerOf(target)}`); return { id: attemptId, state: 'checking' } },
+      submitCode: async (attemptId: string, code: string, target: LoginTarget) => { touched.push(`code ${attemptId} for ${ownerOf(target)}`); return { id: attemptId, state: code === 'good-code' ? 'done' : 'checking' } },
       cancel: async (attemptId: string, target: LoginTarget) => {
         if (attemptOwners.get(attemptId) !== ownerOf(target)) return null
         touched.push(`cancel ${attemptId} for ${ownerOf(target)}`)
@@ -105,6 +107,7 @@ describe('the logins API', () => {
       spawnToken: 'spawn-token',
       hookToken: 'hook-token',
       turnHookConfig: '',
+      signedIn: (provider: string) => { signedInAfter.push(provider) },
     }
     server = createHostServer(Object.assign(deps, { accountGate: openAccountGate }) as never, [ORIGIN])
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
@@ -228,6 +231,14 @@ describe('the logins API', () => {
     const gone = await call('POST', '/api/providers/claude/sign-in/attempt-gone/code', { code: 'fake-code' })
     expect(gone).toEqual({ status: 404, body: { error: { code: 'NOT_FOUND', message: 'This sign-in is no longer open.' } } })
     expect((await call('POST', '/api/providers/claude/sign-in/attempt-1/code', { code: 'fake-code' })).status).toBe(200)
+  })
+
+  it('tells the host when a code ends a sign-in signed in, and only then', async () => {
+    signedInAfter.length = 0
+    expect((await call('POST', '/api/providers/claude/sign-in/attempt-1/code', { code: 'fake-code' })).body).toEqual({ id: 'attempt-1', state: 'checking' })
+    expect(signedInAfter).toEqual([])
+    expect((await call('POST', '/api/providers/claude/sign-in/attempt-1/code', { code: 'good-code' })).body).toEqual({ id: 'attempt-1', state: 'done' })
+    expect(signedInAfter).toEqual(['claude'])
   })
 
   it('starts a sign-in into the folders of the agent ?agent= names, on the login its record names', async () => {
