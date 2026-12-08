@@ -134,9 +134,9 @@ function Settings({ isOpen, onClose, initialTab }: SettingsProps) {
               <div key={activeTab} className={cn('flex max-w-measure animate-fade-in flex-col gap-7 px-7 pt-3 pb-8 has-[[data-wide]]:max-w-none max-md:px-4 max-md:pb-6', PHONE_TARGETS)}>
                 {activeTab === 'account' && <AccountTab />}
 
-                {activeTab === 'agents' && <AgentTab onOpenSubscriptions={() => setActiveTab('subscriptions')} />}
+                {activeTab === 'agents' && <AgentTab />}
 
-                {activeTab === 'subscriptions' && <SubscriptionsTab onOpenAgents={() => setActiveTab('agents')} />}
+                {activeTab === 'subscriptions' && <SubscriptionsTab />}
 
                 {activeTab === 'spaces' && <SpacesTab />}
 

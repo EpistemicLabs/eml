@@ -9,12 +9,11 @@
 import { useState } from 'react';
 import { Boxes, KeyRound } from 'lucide-react';
 
-import { showAgentInSettings } from '@/components/settings/hooks/useAgents';
 import { usePaletteOps } from '@/contexts/PaletteOpsContext';
-import { cliLabel, namesInWords, useMigrationDecision, useRuntimeMigration, type HeldSpace, type RuntimeMigration } from '@/lib/runtime-migration';
+import { cliLabel, namesInWords, useRuntimeMigration, type HeldSpace, type RuntimeMigration } from '@/lib/runtime-migration';
 import { cn } from '@/lib/utils';
 import { HUE } from '@/shared/view/ui';
-import { Banner, BannerButton, BannerLink } from './Banner';
+import { Banner, BannerLink } from './Banner';
 
 export default function RuntimeMigrationBanner() {
   const { data } = useRuntimeMigration();
@@ -26,7 +25,7 @@ export default function RuntimeMigrationBanner() {
   if (data.state === 'undone') {
     return (
       <Banner tone="success" icon={Boxes} dismissKey={`runtime-migration:undone:${data.at ?? ''}`}>
-        The move to own environments was undone. It won't run again by itself.
+        The subscription migration was undone.
       </Banner>
     );
   }
@@ -43,7 +42,7 @@ function Problems({ problems }: { problems: string[] }) {
 }
 
 const KIND_WORDS: Record<'A' | 'B' | 'C', string> = {
-  A: 'its folders moved',
+  A: 'its folders stay in place',
   B: 'new folders of its own',
   C: 'its settings brought up to date',
 };
@@ -57,9 +56,8 @@ function Applied({ migration }: { migration: RuntimeMigration }) {
     moved.length > 0 ? `${namesInWords(moved)} moved` : null,
     migration.memoryNotes > 0 ? `${migration.memoryNotes} memory ${migration.memoryNotes === 1 ? 'note' : 'notes'} imported into the brain` : null,
   ].filter(Boolean).join('; ');
-  const signIn = (id: string) => {
-    showAgentInSettings(id);
-    openSettings('agents');
+  const signIn = () => {
+    openSettings('spaces');
   };
 
   return (
@@ -80,7 +78,7 @@ function Applied({ migration }: { migration: RuntimeMigration }) {
                     <KeyRound aria-hidden className={cn('mr-1.5 inline size-3.5 align-text-bottom', HUE.warn.ink)} />
                     {agent.name} needs a sign-in to {namesInWords(agent.signInNeeded.map(cliLabel))} in its new folders.
                   </span>
-                  <BannerLink onClick={() => signIn(agent.id)}>Sign in {agent.name}</BannerLink>
+                  <BannerLink onClick={signIn}>Sign in {agent.name}</BannerLink>
                 </li>
               ))}
             </ul>
@@ -107,33 +105,9 @@ function Applied({ migration }: { migration: RuntimeMigration }) {
 }
 
 function Held({ held }: { held: HeldSpace[] }) {
-  const decide = useMigrationDecision();
   return (
-    <Banner
-      tone="info"
-      icon={Boxes}
-      busy={decide.isPending}
-      detail={decide.isError ? decide.error.message : undefined}
-      below={(
-        <ul className="mt-2 space-y-3 pl-6.5">
-          {held.map((space) => {
-            const others = namesInWords(space.logins.slice(1));
-            return (
-              <li key={space.space} className="text-ui leading-4.5">
-                <p className="font-medium text-foreground">“{space.spaceName}” ran on two subscriptions, {namesInWords(space.logins)}. An agent now runs on one.</p>
-                <p className="mt-0.5 text-muted-foreground">Merge: the chats on {others} continue on the agent's subscription ({space.logins[0]}).</p>
-                <p className="text-muted-foreground">Split: a second agent keeps them, on {others}.</p>
-                <div className="mt-1.5 flex flex-wrap items-center gap-3">
-                  <BannerButton ariaLabel={`Merge ${space.spaceName}`} disabled={decide.isPending} onClick={() => decide.mutate({ space: space.space, choice: 'merge' })}>Merge</BannerButton>
-                  <BannerLink ariaLabel={`Split ${space.spaceName}`} disabled={decide.isPending} onClick={() => decide.mutate({ space: space.space, choice: 'split' })}>Split</BannerLink>
-                </div>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-    >
-      The move to own environments waits for your choice.
+    <Banner tone="info" icon={Boxes}>
+      The cockpit will recheck the existing sign-ins for {namesInWords(held.map((space) => space.spaceName))} on restart.
     </Banner>
   );
 }

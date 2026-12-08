@@ -2,7 +2,7 @@ import * as path from 'node:path'
 import { PROVIDER_IDS, type ProviderId } from './agent-provider.js'
 import type { FolderSet } from './folder-set.js'
 import { isLoginId } from './login.js'
-import { OWN, isUseValue, type AgentUse } from './subscription.js'
+import { SUBSCRIPTION_ID, OWN, isUseValue, type AgentUse } from './subscription.js'
 
 /**
  * An agent's own runtime: its config folder per agent CLI, the login it signs
@@ -89,6 +89,7 @@ export interface AgentRecordV1 extends AgentRecordBase {
  */
 export interface AgentRecordV2 extends AgentRecordBase {
   version: 2
+  accounts?: Partial<Record<ProviderId, Record<string, { configDir: string }>>>
   /** The login profile (domain/login.ts) it was made on. Internal: kept for the migration and its undo, never shown. */
   login: string
   /** 'all': keep every skill the agent's folder has and refresh the managed ones; a list: these next to the managed ones. */
@@ -99,7 +100,13 @@ export type AgentRecord = AgentRecordV1 | AgentRecordV2
 
 /** The folder sets an agent's sessions run in, from its record: the folder per CLI it runs with. */
 export function foldersOf(record: AgentRecord): FolderSet[] {
-  return [{ configDirs: Object.fromEntries(Object.entries(record.harnesses).map(([id, harness]) => [id, harness.configDir])) }]
+  const main = { configDirs: Object.fromEntries(Object.entries(record.harnesses).map(([id, harness]) => [id, harness.configDir])) }
+  if (record.version !== 2) return [main]
+  return [main, ...PROVIDER_IDS.flatMap((id) => {
+    const folders = new Set(Object.values(record.accounts?.[id] ?? {}).map(({ configDir }) => configDir))
+    folders.delete(record.harnesses[id]?.configDir ?? '')
+    return [...folders].map((configDir) => ({ configDirs: { [id]: configDir } }))
+  })]
 }
 
 /** Also the agent's name in the brain (scope agent.<id>). */
@@ -186,9 +193,26 @@ export function parseAgentRecord(raw: unknown, agentId: string, file: string): {
     chrome: parsed.chrome === true,
     ...choices,
   }
+  const accounts = readAccounts(parsed.accounts)
   return v2
-    ? { record: { version: 2, ...base, login: parsed.login as string, skills: parsed.skills as AgentRecordV2['skills'] } }
+    ? { record: { version: 2, ...base, ...(accounts ? { accounts } : {}), login: parsed.login as string, skills: parsed.skills as AgentRecordV2['skills'] } }
     : { record: { version: 1, ...base, login: null, mcpServers: parsed.mcpServers as string[], skills: parsed.skills as string[] } }
+}
+
+function readAccounts(raw: unknown): AgentRecordV2['accounts'] {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const accounts: NonNullable<AgentRecordV2['accounts']> = {}
+  for (const provider of PROVIDER_IDS) {
+    const entries = (raw as Record<string, unknown>)[provider]
+    if (!entries || typeof entries !== 'object' || Array.isArray(entries)) continue
+    accounts[provider] = Object.fromEntries(Object.entries(entries).flatMap(([id, entry]) => {
+      const dir: unknown = entry?.configDir
+      return SUBSCRIPTION_ID.test(id) && typeof dir === 'string' && path.isAbsolute(dir)
+        ? [[id, { configDir: dir }]]
+        : []
+    }))
+  }
+  return accounts
 }
 
 /** agent.json as it is written: a v2 record as it is, a v1 record in the shape it had before versions. */
@@ -196,7 +220,7 @@ export function agentRecordFile(record: AgentRecord): Record<string, unknown> {
   if (record.version === 2) {
     return {
       version: 2, agentId: record.agentId, login: record.login, use: record.use, start: record.start, ask: record.ask, codex: record.codex,
-      skills: record.skills, chrome: record.chrome, tempDir: record.tempDir, harnesses: record.harnesses,
+      ...(record.accounts ? { accounts: record.accounts } : {}), skills: record.skills, chrome: record.chrome, tempDir: record.tempDir, harnesses: record.harnesses,
     }
   }
   return { agentId: record.agentId, mcpServers: record.mcpServers, skills: record.skills, tempDir: record.tempDir, harnesses: record.harnesses, ...(record.chrome ? { chrome: true } : {}) }

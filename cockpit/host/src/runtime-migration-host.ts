@@ -1,22 +1,25 @@
+import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { createRuntimeMigration, type MemoryPorts, type MigrationEffects, type RuntimeMigration } from './application/runtime-migration.js'
 import { PROVIDER_IDS } from './domain/agent-provider.js'
 import type { AgentRecord } from './domain/agent-runtime.js'
 import { HOME_LOGIN_ID } from './domain/login.js'
-import type { HeldSpace, HomeSession, MigrationHome } from './domain/runtime-migration.js'
+import { planSpaceSubscriptions, type HeldSpace, type HomeSession, type MigrationAccount, type MigrationHome } from './domain/runtime-migration.js'
 import { ownRuntimeOf, type BrainSpace } from './brain-space.js'
 import { brainForLocalToken, readBrainInfo } from './brain-info.js'
 import { readCockpitConfig, updateCockpitConfig, type CockpitConfig } from './config.js'
 import { platform } from './infrastructure/platform/index.js'
 import { readAgentRuntime } from './infrastructure/agent-records.js'
-import { carryOverChoices } from './infrastructure/legacy-choices.js'
+import { carryOverChoices, settleAtBoot } from './infrastructure/legacy-choices.js'
 import { subscriptionStore } from './infrastructure/subscription-store.js'
 import { diskLoginFolders } from './infrastructure/login-folders.js'
+import { readClaudeAccount } from './infrastructure/providers/claude/login.js'
+import { readCodexAccount, spawnAccountServer } from './infrastructure/providers/codex/account.js'
 import { chromeByDefault } from './infrastructure/providers/claude/chrome-default.js'
 import { brainMemoryNotes } from './infrastructure/brain-memory-notes.js'
 import { diskMigrationFiles, diskMigrationRuns, folderEntries, memoryProjects, presentPaths, registryFolders, setLoginFoldersAside, signedInIn, snapshotFileList } from './infrastructure/runtime-migration-files.js'
 import { bookOf, configLoginRepository } from './login-book.js'
-import { AGENTS_DIR, BACKUPS_DIR, COCKPIT_HOME, CONFIG_DIR, CONFIG_FILE, LOGINS_DIR, PLUGINS_HOME, loginConfigDirs } from './paths.js'
+import { AGENTS_DIR, BACKUPS_DIR, COCKPIT_HOME, CONFIG_DIR, CONFIG_FILE, LOGINS_DIR, PLUGINS_HOME, SUBSCRIPTIONS_FILE, loginConfigDirs } from './paths.js'
 import { MAIN_REGISTRY_FILE } from './project-registry.js'
 import { bundledCore, forgetAgent, homeHuman, provisionAgent } from './provision.js'
 import type { SessionLedger } from './session-ledger.js'
@@ -43,12 +46,12 @@ export interface HostMigrationDeps {
 }
 
 /** The spaces of the config with their ids from control.db, main first. */
-function spacesOf(config: CockpitConfig | null): Array<{ id: string; name: string; main: boolean; agent: string | null; login: string | null; token: string }> {
+function spacesOf(config: CockpitConfig | null): Array<{ id: string; name: string; main: boolean; agent: string | null; login: string | null; token: string; use?: CockpitConfig['mainUse']; onboarding?: boolean }> {
   if (!config) return []
-  const main = { id: brainForLocalToken(config.token)?.id ?? 'main', name: config.mainName ?? 'Main', main: true, agent: config.agent ?? null, login: config.mainLogin ?? null, token: config.token }
+  const main = { id: brainForLocalToken(config.token)?.id ?? 'main', name: config.mainName ?? 'Main', main: true, agent: config.agent ?? null, login: config.mainLogin ?? null, token: config.token, use: config.mainUse, onboarding: config.onboarding === 'pending' }
   const extras = (config.spaces ?? []).flatMap((s) => {
     const row = brainForLocalToken(s.token)
-    return row ? [{ id: row.id, name: s.name ?? row.name, main: false, agent: s.agent ?? null, login: s.login ?? null, token: s.token }] : []
+    return row ? [{ id: row.id, name: s.name ?? row.name, main: false, agent: s.agent ?? null, login: s.login ?? null, token: s.token, use: s.use }] : []
   })
   return [main, ...extras]
 }
@@ -82,6 +85,7 @@ export async function readMigrationHome(ledger: HostMigrationDeps['ledger'], opt
   ])
   return {
     os: platform.os,
+    adoptInPlace: true,
     agentsDir: AGENTS_DIR,
     logins,
     defaultLogin: book.defaultId,
@@ -95,7 +99,7 @@ export async function readMigrationHome(ledger: HostMigrationDeps['ledger'], opt
     decisions: {},
     // What the agents run on after the move: carried over only while an agent still has to move, and once per login
     // (infrastructure/legacy-choices.ts); a look writes nothing.
-    ...(agents.some((a) => !a.runtime || a.record?.version !== 2)
+    ...(agents.some((a) => !a.runtime || a.record?.version !== 2) || spacesOf(config).some((space) => space.agent && !space.use)
       ? { choices: carryOverChoices(subscriptionStore, logins.map((l) => ({ id: l.id, label: l.label, configDirs: l.configDirs })), { write: options.carry }) }
       : {}),
   }
@@ -111,24 +115,60 @@ function memoryPorts(brainUrl: string | undefined): MemoryPorts {
   }
 }
 
+async function browserAccount(cli: 'claude' | 'codex', folder: string): Promise<MigrationAccount | null | undefined> {
+  if (!fs.existsSync(folder)) return null
+  if (cli === 'claude') {
+    // The files say only that there may be a sign-in there. Claude reads the macOS Keychain at this exact path.
+    if (!signedInIn({ claude: folder, codex: folder, qwen: folder }, platform.os).includes('claude')) return null
+    const account = await readClaudeAccount(folder)
+    if (!account) return undefined
+    return account.loggedIn ? { email: account.email, plan: account.subscriptionType } : null
+  }
+  try {
+    const account = await readCodexAccount(() => spawnAccountServer(folder), undefined, true)
+    return account.browserSignedIn ? { email: account.email, plan: account.plan } : null
+  } catch {
+    // No stored evidence on Linux is enough to proceed if the CLI was never installed. On macOS a Keychain
+    // sign-in may have no auth.json, so defer this folder when there are Codex settings or session history.
+    const possible = fs.existsSync(path.join(folder, 'auth.json')) ||
+      (platform.os === 'darwin' && ['config.toml', 'sessions'].some((file) => fs.existsSync(path.join(folder, file))))
+    return possible ? undefined : null
+  }
+}
+
 export function hostRuntimeMigration(deps: HostMigrationDeps): RuntimeMigration {
   const files = diskMigrationFiles()
   const runs = diskMigrationRuns({
     root: RUNTIME_MIGRATION_DIR,
     home: COCKPIT_HOME,
-    files: () => snapshotFileList({
+    files: () => [SUBSCRIPTIONS_FILE, ...snapshotFileList({
       configFile: CONFIG_FILE,
       ledgerFile: LEDGER_FILE,
       pluginsFile: SPACE_PLUGINS_FILE,
       agentsDir: AGENTS_DIR,
       loginClaudeDirs: [HOME_LOGIN_ID, ...folderEntries(LOGINS_DIR).map((dir) => path.basename(dir))].map((id) => loginConfigDirs(id).claude),
-    }),
+    })],
     configFile: CONFIG_FILE,
     ledgerFile: LEDGER_FILE,
     spaceIdOf: (token) => brainForLocalToken(token)?.id ?? null,
   })
   const effects: MigrationEffects = {
     ...files,
+    putSubscription: (subscription) => subscriptionStore.put(subscription),
+    async removeSubscription(id) {
+      const config = await readCockpitConfig()
+      if (!spacesOf(config).some((space) => Object.values(space.use ?? {}).includes(id))) subscriptionStore.remove(id)
+    },
+    async setSpaceUse(id, use) {
+      await updateCockpitConfig((config) => {
+        if (!config) throw new Error('Missing cockpit config')
+        const space = spacesOf(config).find((item) => item.id === id)
+        if (!space) throw new Error(`No space ${id}`)
+        return space.main
+          ? { ...config, mainUse: use }
+          : { ...config, spaces: config.spaces?.map((item) => item.token === space.token ? { ...item, use } : item) }
+      })
+    },
     async addLogin(id, label) {
       await configLoginRepository.update((book) => (book.added.some((l) => l.id === id) ? book : { ...book, added: [...book.added, { id, label }] }))
       diskLoginFolders.create(id)
@@ -174,6 +214,35 @@ export function hostRuntimeMigration(deps: HostMigrationDeps): RuntimeMigration 
     runs,
     effects,
     home: (options) => readMigrationHome(deps.ledger, options),
+    async spaceSubscriptions(held) {
+      const initial = await readMigrationHome(deps.ledger, { carry: true })
+      if (initial.choices) settleAtBoot(initial.agents.map((agent) => agent.id), () => initial.choices!, deps.log)
+      const home = { ...await readMigrationHome(deps.ledger), held }
+      const cache = new Map<string, MigrationAccount | null | undefined>()
+      const needed = new Map<string, { cli: 'claude' | 'codex'; folder: string }>()
+      const subscriptions = subscriptionStore.list()
+      const unmappedAgents = new Set(home.spaces.filter((space) => !space.use && !space.onboarding).map((space) => space.agent))
+      for (const { record } of home.agents) {
+        if (record?.version !== 2 || !unmappedAgents.has(record.agentId)) continue
+        for (const cli of ['claude', 'codex'] as const) {
+          for (const [id, { configDir }] of Object.entries(record.accounts?.[cli] ?? {})) {
+            const sub = subscriptions.find((entry) => entry.id === id && entry.kind === 'signin' && entry.cli === cli)
+            if (!sub || sub.who) continue
+            const account = await browserAccount(cli, configDir)
+            if (account?.email) sub.who = account.email
+          }
+        }
+      }
+      const stamp = new Date().toISOString()
+      const keyOf = (cli: 'claude' | 'codex', folder: string) => `${cli}:${folder}`
+      // The same planner discovers exactly which legacy folders still need an account probe.
+      planSpaceSubscriptions(home, subscriptions, (cli, folder) => {
+        needed.set(keyOf(cli, folder), { cli, folder })
+        return undefined
+      }, stamp)
+      for (const { cli, folder } of needed.values()) cache.set(keyOf(cli, folder), await browserAccount(cli, folder))
+      return planSpaceSubscriptions(home, subscriptions, (cli, folder) => cache.get(keyOf(cli, folder)), stamp)
+    },
     memory: memoryPorts(deps.brainUrl),
     appVersion: ownVersion(),
     now: () => new Date(),
@@ -186,5 +255,5 @@ export function hostRuntimeMigration(deps: HostMigrationDeps): RuntimeMigration 
 export function holdSpace(space: Pick<BrainSpace, 'id' | 'runtime'>, held: HeldSpace[]): void {
   const waits = held.find((h) => h.space === space.id)
   const own = ownRuntimeOf(space)
-  if (waits && own) own.setProblem(`space "${waits.spaceName}" runs on login "${waits.logins[1]}", its agent on "${waits.logins[0]}"; split it into an agent of its own or merge it into its agent in Settings › Agents first`)
+  if (waits && own) own.setProblem(`space "${waits.spaceName}" runs on login "${waits.logins[1]}", its agent on "${waits.logins[0]}"; the cockpit will check the account again on restart`)
 }

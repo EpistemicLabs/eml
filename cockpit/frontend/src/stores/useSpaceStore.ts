@@ -6,6 +6,7 @@
 // useSyncExternalStore pattern as the other stores.
 import { useSyncExternalStore } from 'react';
 import * as paneStore from './usePaneStore';
+import type { SpaceUse } from '@/lib/subscriptions';
 import { errorText, removeSpace as removeOnHost } from '@/lib/team';
 
 export interface SpaceInfo {
@@ -22,6 +23,7 @@ export interface SpaceInfo {
   agentName?: string | null;
   /** Its sessions use the bound agent's own login and tools, not the cockpit's. */
   ownRuntime?: boolean;
+  use?: SpaceUse;
   /** What tells it apart: a name from the palette (lib/space-color.ts). */
   color?: string;
   /** The login its sessions run on; null when its agent has a runtime of its own. Missing from an older host. */
@@ -65,6 +67,7 @@ export async function loadSpaces(): Promise<SpaceInfo[]> {
         shared: typeof s.shared === 'boolean' ? s.shared : null,
         agentName: typeof s.agentName === 'string' ? s.agentName : null,
         ownRuntime: s.ownRuntime === true,
+        ...(s.use ? { use: s.use } : {}),
         ...(typeof s.color === 'string' ? { color: s.color } : {}),
         ...(spaceLogin(s.login) !== undefined ? { login: spaceLogin(s.login) } : {}),
       }));

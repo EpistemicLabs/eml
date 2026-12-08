@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ChevronRight, FolderSearch, HardDriveDownload, Loader2, Pencil, Plus, Trash2 } from 'lucide-react';
 
+import { setSpaceSubscriptions, useBrowserSubscriptionSignIn, useSubscriptions, type SpaceUse, type SubscriptionCli } from '@/lib/subscriptions';
 import { spaceTone } from '@/lib/space-color';
 import { SPACE_HEADER } from '@/lib/space-header';
 import { stateTitle, type Team } from '@/lib/team';
@@ -227,6 +228,90 @@ function NewLocalSpace({ agents, spaces }: { agents: AgentInfo[]; spaces: SpaceI
 }
 
 /** The agent working in a space, and moving the space to another one: its chats move along, once its sessions stopped. */
+const SPACE_CLIS: Record<SubscriptionCli, string> = { claude: 'Claude Code', codex: 'Codex', qwen: 'Qwen Code' };
+const EMPTY_SPACE_USE: SpaceUse = { claude: null, codex: null, qwen: null };
+
+function SpaceBrowserStatus({ cli, agent, subscription }: { cli: SubscriptionCli; agent: string; subscription: string }) {
+  const status = useBrowserSubscriptionSignIn(cli, agent, subscription);
+  return (
+    <span role="status" className="text-ui text-muted-foreground">
+      {status.isPending ? 'Checking sign-in…' : status.isError ? 'Could not check sign-in' :
+        status.data.signedIn ? 'Signed in' : 'Sign in under Subscriptions & APIs'}
+    </span>
+  );
+}
+
+function SpaceSubscriptions({ space }: { space: SpaceInfo }) {
+  const subscriptions = useSubscriptions();
+  const [draft, setDraft] = useState<SpaceUse | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [kept, setKept] = useState(0);
+  const selected = draft ?? space.use ?? EMPTY_SPACE_USE;
+  const legacySignIn = Object.values(selected).includes('own');
+  const save = async () => {
+    setSaving(true);
+    setError(null);
+    try {
+      const result = await setSpaceSubscriptions(space.id, selected);
+      setKept(result.kept);
+      await loadSpaces();
+      setDraft(null);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <SettingsSection title="Runs on">
+      <SettingsCard divided>
+        {(Object.keys(SPACE_CLIS) as SubscriptionCli[]).map((cli) => {
+          const choices = subscriptions.data?.filter((sub) => sub.cli === cli && sub.kind !== 'own') ?? [];
+          const value = selected[cli];
+          const browserSignIn = choices.find((sub) => sub.id === value)?.kind === 'signin';
+          const missing = value && value !== 'own' && !choices.some((sub) => sub.id === value);
+          return (
+            <SettingsRow key={cli} label={SPACE_CLIS[cli]}>
+              <Select
+                aria-label={`${SPACE_CLIS[cli]} subscription`}
+                className={cn(SETTINGS_INPUT_CLASS, 'max-w-full')}
+                disabled={saving || !subscriptions.isSuccess}
+                value={value ?? ''}
+                onChange={(event) => setDraft({ ...selected, [cli]: event.target.value || null })}
+              >
+                <option value="">None</option>
+                {value === 'own' && <option value="own" disabled>Agent’s sign-in</option>}
+                {missing && <option value={value} disabled>Subscription unavailable</option>}
+                {choices.map((sub) => <option key={sub.id} value={sub.id}>{sub.name}</option>)}
+              </Select>
+              {browserSignIn && value && space.agent && cli !== 'qwen' && (
+                <SpaceBrowserStatus cli={cli} agent={space.agent} subscription={value} />
+              )}
+            </SettingsRow>
+          );
+        })}
+        {subscriptions.isPending && <p role="status" className="py-2 text-ui">Loading subscriptions…</p>}
+        {subscriptions.isError && <Problem>Subscriptions could not be loaded.</Problem>}
+        {kept > 0 && <p role="status" className="py-2 text-ui text-muted-foreground">Some chat files stayed in the previous account folder because the destination already contained them.</p>}
+        {error && <div role="alert"><Problem>{error}</Problem></div>}
+        {draft && legacySignIn && (
+          <p role="status" className="py-2 text-ui text-muted-foreground">Choose a subscription or None in place of each agent sign-in to save.</p>
+        )}
+        {draft && (
+          <div className="flex gap-2 py-2.5">
+            <Button size="sm" onClick={() => void save()} disabled={saving || legacySignIn}>
+              {saving ? 'Saving…' : 'Save'}
+            </Button>
+            <Button size="sm" variant="ghost" disabled={saving} onClick={() => { setDraft(null); setError(null); }}>Cancel</Button>
+          </div>
+        )}
+      </SettingsCard>
+    </SettingsSection>
+  );
+}
+
 function SpaceAgentRow({ space, agents }: { space: SpaceInfo; agents: AgentInfo[] }) {
   const [pending, setPending] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -405,6 +490,8 @@ function SpacePage({ space, spaces, agents, team, onBack }: { space: SpaceInfo; 
           <SpaceAgentRow space={space} agents={agents} />
         </SettingsCard>
       </SettingsSection>
+
+      {space.ownRuntime && <SpaceSubscriptions key={space.id} space={space} />}
 
       {!space.shared && (
         <SettingsSection title="Brain">

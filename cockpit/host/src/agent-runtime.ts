@@ -1,12 +1,15 @@
+import * as path from 'node:path'
 import type { AgentRecord, HomeSpaceRuntime } from './domain/agent-runtime.js'
+import { PROVIDER_IDS } from './domain/agent-provider.js'
 import type { AgentCredential, LoginTarget, ProviderId, SessionAgentRuntime } from './domain/agent-provider.js'
+import type { SpaceUse } from './domain/space-use.js'
 import { HOME_LOGIN_ID } from './domain/login.js'
-import { OWN, useProblem, type AgentUse, type Subscription, type SubscriptionSecret } from './domain/subscription.js'
-import { isPresent } from './infrastructure/agent-folders.js'
+import { OWN, SUBSCRIPTION_ID, useProblem, type AgentUse, type Subscription, type SubscriptionSecret } from './domain/subscription.js'
+import { agentDir, isPresent, makeTempDir } from './infrastructure/agent-folders.js'
 import { subscriptionStore } from './infrastructure/subscription-store.js'
 import type { SubscriptionStore } from './application/subscriptions.js'
 import { loginById } from './paths.js'
-import { agentMcpFile, readAgentRuntime } from './infrastructure/agent-records.js'
+import { agentMcpFile, readAgentRuntime, writeAgentRuntime } from './infrastructure/agent-records.js'
 
 const CLI_LABEL: Record<ProviderId, string> = { claude: 'Claude Code', codex: 'Codex', qwen: 'Qwen Code' }
 
@@ -24,12 +27,13 @@ export function credentialOf(use: AgentUse | null, provider: ProviderId, store: 
   let secret: SubscriptionSecret | null
   try {
     subscription = store.get(value)
+    if (subscription?.cli === provider && subscription.kind === 'signin') return { kind: 'own' }
     secret = store.secretOf(value)
   } catch {
     // The store can't be read: the problem (choiceProblem) says so.
     return null
   }
-  if (!subscription || !secret) return null
+  if (!subscription || subscription.cli !== provider || !secret) return null
   if (subscription.kind === 'token') return secret.token ? { kind: 'token', token: secret.token } : null
   return subscription.endpoint ? { kind: 'api', baseUrl: subscription.endpoint.baseUrl, model: subscription.endpoint.model, apiKey: secret.apiKey ?? null } : null
 }
@@ -38,7 +42,7 @@ export function credentialOf(use: AgentUse | null, provider: ProviderId, store: 
 function choiceProblem(use: AgentUse | null, provider: ProviderId, store: SubscriptionStore): string | null {
   if (!use) return null
   try {
-    return useProblem(provider, CLI_LABEL[provider], use, (id) => store.get(id) !== undefined)
+    return useProblem(provider, CLI_LABEL[provider], use, (id) => store.get(id)?.cli === provider)
   } catch (err) {
     return (err as Error).message
   }
@@ -88,6 +92,7 @@ export function openSpaceRuntime(
   generated: (provider: ProviderId, configDir: string) => string,
   store: SubscriptionStore = subscriptionStore,
   use?: () => AgentUse | null,
+  spaceUse?: SpaceUse,
 ): OwnSpaceRuntime {
   let record: AgentRecord | null = null
   let bootProblem: string | null = null
@@ -96,24 +101,51 @@ export function openSpaceRuntime(
   } catch (err) {
     bootProblem = (err as Error).message
   }
-  const useNow = use ?? (() => useOfRecord(record))
+  const useNow = use ?? (() => spaceUse ?? useOfRecord(record))
+  function configDirFor(provider: ProviderId): string | undefined {
+    const id = spaceUse?.[provider]
+    if (id && record?.version === 2) {
+      let subscription: Subscription | undefined
+      try {
+        subscription = store.get(id)
+      } catch {
+        return undefined
+      }
+      if (subscription?.cli === provider && subscription.kind === 'signin') {
+        return record.accounts?.[provider]?.[id]?.configDir
+      }
+    }
+    return record?.harnesses[provider]?.configDir
+  }
   const runtime: OwnSpaceRuntime = {
     kind: 'own',
     id: agentId,
     record,
-    configDirs: record ? Object.fromEntries(Object.entries(record.harnesses).map(([id, h]) => [id, h.configDir])) : {},
+    get configDirs() {
+      return Object.fromEntries(PROVIDER_IDS.flatMap((provider) => {
+        const dir = configDirFor(provider)
+        return dir ? [[provider, dir]] : []
+      }))
+    },
     tempDir: record?.tempDir ?? '',
     chrome: record?.chrome ?? false,
     ...(record?.version === 2 ? { ask: record.ask, start: record.start, codex: record.codex } : {}),
-    credential: (provider) => credentialOf(useNow(), provider, store),
+    credential: (provider) => !spaceUse || configDirFor(provider) ? credentialOf(useNow(), provider, store) : null,
     setProblem(why) { bootProblem = why },
     problem(provider) {
       if (bootProblem) return stop(agentId, bootProblem)
       // What is named per CLI: none, or a subscription that is gone, starts nothing.
-      const choice = choiceProblem(useNow(), provider, store)
+      const selected = useNow()
+      const choice = spaceUse
+        ? (selected?.[provider] === null
+            ? `it has no ${CLI_LABEL[provider]} subscription in this space; pick one in Settings › Spaces`
+            : choiceProblem(selected, provider, store)?.replace('Settings › Agents', 'Settings › Spaces'))
+        : choiceProblem(selected, provider, store)
       if (choice) return stop(agentId, choice)
-      const configDir = record?.harnesses[provider]?.configDir
-      if (!configDir) return stop(agentId, `it has no config folder for ${provider}`)
+      const configDir = configDirFor(provider)
+      if (!configDir) return stop(agentId, spaceUse
+        ? `sign in to the selected ${CLI_LABEL[provider]} subscription in Settings › Spaces`
+        : `it has no config folder for ${provider}`)
       if (!isPresent(configDir)) return stop(agentId, `its config folder ${configDir} is missing`)
       // Only a v1 record keeps MCP definitions of its own; a v2 record's tools are the space's plugins.
       if (record?.version === 1 && !isPresent(agentMcpFile(agentId))) return stop(agentId, `its MCP file ${agentMcpFile(agentId)} is missing`)
@@ -130,7 +162,7 @@ export function openSpaceRuntime(
  * folders, on the login its record names (the subscription; Qwen Code's endpoint is kept per login). Unlike a space's
  * runtime it needs no generated MCP file, only its record and the CLI's folder.
  */
-export function agentSignInTarget(agentId: string): LoginTarget {
+export function agentSignInTarget(agentId: string, account?: { provider: ProviderId; id: string; create: boolean }): LoginTarget {
   let record: AgentRecord | null = null
   let problem: string | null = null
   try {
@@ -138,14 +170,33 @@ export function agentSignInTarget(agentId: string): LoginTarget {
   } catch (err) {
     problem = (err as Error).message
   }
-  const configDirs = record ? Object.fromEntries(Object.entries(record.harnesses).map(([id, h]) => [id, h.configDir])) : {}
+  if (account && !SUBSCRIPTION_ID.test(account.id)) throw new Error('Invalid browser subscription id.')
+  if (account && record?.version === 2 && !record.accounts?.[account.provider]?.[account.id] && account.create) {
+    // A legacy main folder can still hold its agent-level sign-in. Allocate a new path for each new account.
+    const configDir = path.join(agentDir(agentId), 'accounts', account.id, `${account.provider}-config`)
+    makeTempDir(configDir)
+    record = {
+      ...record,
+      accounts: {
+        ...record.accounts,
+        [account.provider]: { ...record.accounts?.[account.provider], [account.id]: { configDir } },
+      },
+    }
+    writeAgentRuntime(record)
+  }
+  const accountFolder = account && record?.version === 2 ? record.accounts?.[account.provider]?.[account.id]?.configDir : undefined
+  const configDirs = account
+    ? (accountFolder ? { [account.provider]: accountFolder } : {})
+    : record ? Object.fromEntries(Object.entries(record.harnesses).map(([id, h]) => [id, h.configDir])) : {}
   const runtime: SessionAgentRuntime = {
     id: agentId,
     configDirs,
     tempDir: record?.tempDir ?? '',
     chrome: record?.chrome ?? false,
     ...(record?.version === 2 ? { ask: record.ask, start: record.start, codex: record.codex } : {}),
-    credential: (provider) => credentialOf(useOfRecord(record), provider),
+    credential: (provider) => account
+      ? (provider === account.provider && accountFolder ? { kind: 'own' } : null)
+      : credentialOf(useOfRecord(record), provider),
     setProblem(why) { problem = why },
     problem(provider) {
       if (problem) return stop(agentId, problem)

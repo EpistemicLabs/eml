@@ -3,7 +3,6 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { takeAgentForSettings } from '@/components/settings/hooks/useAgents';
 import RuntimeMigrationBanner from './RuntimeMigrationBanner';
 
 // The move of the agents into their own environments (host GET /api/runtime-migration): what moved once it is
@@ -75,8 +74,7 @@ describe('RuntimeMigrationBanner', () => {
     expect(screen.getByText('Codex could not be checked for Nova.')).toBeTruthy();
     expect(screen.getByText(/Nova needs a sign-in to Claude Code/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Sign in Nova' }));
-    expect(openSettings).toHaveBeenCalledWith('agents');
-    expect(takeAgentForSettings()).toBe('nova');
+    expect(openSettings).toHaveBeenCalledWith('spaces');
   });
 
   it('opens the report with the folders and what could not be matched', async () => {
@@ -98,54 +96,17 @@ describe('RuntimeMigrationBanner', () => {
     expect(screen.queryByText('Your agents now run in their own environments.')).toBeNull();
   });
 
-  it('asks split or merge for a held space, explained, and sends the choice', async () => {
+  it('explains when pending sign-ins will be checked again', async () => {
     answer = { ...NONE, state: 'held', held: [{ space: 'client-id', spaceName: 'Client', logins: ['Home', 'Work'] }] };
     await show();
-    expect(await screen.findByText(/“Client” ran on two subscriptions, Home and Work/)).toBeTruthy();
-    expect(screen.getByText(/Merge: the chats on Work continue on the agent's subscription/)).toBeTruthy();
-    expect(screen.getByText(/Split: a second agent keeps them/)).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Dismiss' })).toBeNull();
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Merge Client' })); });
-    expect(calls.find((c) => c.url === '/api/runtime-migration/decision')).toEqual({ url: '/api/runtime-migration/decision', method: 'POST', body: { space: 'client-id', choice: 'merge' } });
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Split Client' })); });
-    expect(calls.filter((c) => c.url === '/api/runtime-migration/decision')[1].body).toEqual({ space: 'client-id', choice: 'split' });
-  });
-
-  it('takes one choice at a time: both are off while one is sent', async () => {
-    answer = { ...NONE, state: 'held', held: [{ space: 'client-id', spaceName: 'Client', logins: ['Home', 'Work'] }] };
-    decisionPending = true;
-    await show();
-    await act(async () => { fireEvent.click(await screen.findByRole('button', { name: 'Split Client' })); });
-    await waitFor(() => expect((screen.getByRole('button', { name: 'Split Client' }) as HTMLButtonElement).disabled).toBe(true));
-    expect((screen.getByRole('button', { name: 'Merge Client' }) as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: 'Split Client' }));
-    expect(calls.filter((c) => c.url === '/api/runtime-migration/decision')).toHaveLength(1);
-  });
-
-  it('reads the spaces and the migration again after a choice, also a refused one', async () => {
-    answer = { ...NONE, state: 'held', held: [{ space: 'client-id', spaceName: 'Client', logins: ['Home', 'Work'] }] };
-    decisionRefusal = { error: { code: 'MIGRATION_FAILED', message: 'control.db locked' } };
-    await show();
-    const reads = () => calls.filter((c) => c.url === '/api/runtime-migration').length;
-    const before = reads();
-    await act(async () => { fireEvent.click(await screen.findByRole('button', { name: 'Split Client' })); });
-    await waitFor(() => expect(reads()).toBeGreaterThan(before));
-    await waitFor(() => expect(calls.some((c) => c.url === '/api/spaces')).toBe(true));
-  });
-
-  it('shows the host\'s message when it refuses a choice', async () => {
-    answer = { ...NONE, state: 'held', held: [{ space: 'client-id', spaceName: 'Client', logins: ['Home', 'Work'] }] };
-    decisionRefusal = { error: { code: 'SESSIONS_RUNNING', message: 'Sessions are running in Client. Stop them first.' } };
-    await show();
-    await act(async () => { fireEvent.click(await screen.findByRole('button', { name: 'Merge Client' })); });
-    expect(await screen.findByText('Sessions are running in Client. Stop them first.')).toBeTruthy();
+    expect(await screen.findByText(/recheck the existing sign-ins for Client on restart/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Merge|Split/ })).toBeNull();
   });
 
   it('after an undo says the move was undone and does not run again by itself', async () => {
     answer = { ...NONE, state: 'undone', at: '2026-12-06T11:00:00.000Z' };
     await show();
-    expect(await screen.findByText(/The move to own environments was undone/)).toBeTruthy();
-    expect(screen.getByText(/It won't run again by itself/)).toBeTruthy();
+    expect(await screen.findByText(/The subscription migration was undone/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
     expect(screen.queryByText(/was undone/)).toBeNull();
   });

@@ -109,43 +109,19 @@ describe('agents API', () => {
     fetch(`${base}${path}`, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
   const errorOf = async (res: Response) => [res.status, ((await res.json()) as { error: { code: string } }).error.code]
 
-  it('creates an agent with its name and login (201), and says why it cannot', async () => {
-    expect(await errorOf(await send('POST', '/api/agents', { name: '', login: 'home' }))).toEqual([400, 'INVALID_NAME'])
-    expect(await errorOf(await send('POST', '/api/agents', { name: 'Juno', login: 'home' }))).toEqual([409, 'AGENT_EXISTS'])
-    expect(await errorOf(await send('POST', '/api/agents', { name: 'Kira', login: 'gone' }))).toEqual([400, 'NO_SUCH_LOGIN'])
-    const made = await send('POST', '/api/agents', { name: 'Kira', login: 'work' })
-    expect(made.status).toBe(201)
-    expect(await made.json()).toEqual({ agent: {
-      id: 'kira', name: 'Kira', brainId: 'brain-kira', spaces: [],
-      ownRuntime: true, login: 'work', chrome: true, skills: 'all', signedIn: { claude: false }, problem: null,
-    } })
-    expect(calls.filter((c) => c[0] === 'create').at(-1)).toEqual(['create', { name: 'Kira', login: 'work' }])
+  it('refuses legacy login and subscription assignments', async () => {
+    expect(await errorOf(await send('POST', '/api/agents', { name: 'Kira', login: 'work' }))).toEqual([400, 'INVALID_INPUT'])
+    expect(await errorOf(await send('PATCH', '/api/agents/juno', { login: 'work' }))).toEqual([400, 'INVALID_INPUT'])
+    expect(await errorOf(await send('PATCH', '/api/agents/juno', { use: { claude: 'sub-abcdef' } }))).toEqual([400, 'INVALID_INPUT'])
   })
 
-  it('changes an agent\'s login and switches, and says why it cannot', async () => {
-    const res = await send('PATCH', '/api/agents/juno', { login: 'work', chrome: false, skills: ['mine'] })
-    expect(res.status).toBe(200)
-    expect(await res.json()).toMatchObject({ agent: { id: 'juno', login: 'home' } })
-    expect(calls.slice(-2)).toEqual([['login', 'juno', 'work'], ['switches', 'juno', { chrome: false, skills: ['mine'] }]])
+  it('updates the session defaults and switches that belong to an agent', async () => {
+    const changed = await send('PATCH', '/api/agents/juno', { start: 'codex', ask: false, chrome: false, skills: ['mine'] })
+    expect(changed.status).toBe(200)
+    expect(calls.slice(-2)).toEqual([['choices', 'juno', { start: 'codex', ask: false }], ['switches', 'juno', { chrome: false, skills: ['mine'] }]])
     expect(await errorOf(await send('PATCH', '/api/agents/ghost', { chrome: true }))).toEqual([404, 'NO_SUCH_AGENT'])
     expect(await errorOf(await send('PATCH', '/api/agents/juno', {}))).toEqual([400, 'INVALID_INPUT'])
-    expect(await errorOf(await send('PATCH', '/api/agents/juno', { login: 42 }))).toEqual([400, 'INVALID_INPUT'])
-    expect(await errorOf(await send('PATCH', '/api/agents/juno', { login: 'gone' }))).toEqual([400, 'NO_SUCH_LOGIN'])
-    expect(await errorOf(await send('PATCH', '/api/agents/juno', { chrome: 'yes' }))).toEqual([400, 'INVALID_INPUT'])
-    agents.add({ id: 'old', brainId: 'brain-old', url: 'http://127.0.0.1:1', token: 't-old' })
-    expect(await errorOf(await send('PATCH', '/api/agents/old', { login: 'work' }))).toEqual([409, 'NO_OWN_RUNTIME'])
-  })
-
-  it('changes what an agent runs on, the CLI it starts with and whether it asks', async () => {
-    const res = await send('PATCH', '/api/agents/juno', { use: { claude: 'sub-abcdef' }, start: 'codex', ask: false })
-    expect(res.status).toBe(200)
-    expect(calls.at(-1)).toEqual(['choices', 'juno', { use: { claude: 'sub-abcdef' }, start: 'codex', ask: false }])
-    await send('PATCH', '/api/agents/juno', { ask: true })
-    expect(calls.at(-1)).toEqual(['choices', 'juno', { ask: true }])
-    await send('PATCH', '/api/agents/juno', { codex: { sandboxNetwork: true } })
-    expect(calls.at(-1)).toEqual(['choices', 'juno', { codex: { sandboxNetwork: true } }])
     expect(await errorOf(await send('PATCH', '/api/agents/juno', { start: 'gemini' }))).toEqual([400, 'INVALID_INPUT'])
-    expect(await errorOf(await send('PATCH', '/api/agents/juno', { use: { claude: 'sub-gone00' } }))).toEqual([400, 'NO_SUCH_SUBSCRIPTION'])
   })
 
   it('creates an agent with a name only: the page names no login', async () => {

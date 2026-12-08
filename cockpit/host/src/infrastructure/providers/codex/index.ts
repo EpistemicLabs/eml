@@ -15,7 +15,7 @@ import type { Capability, ProviderCapabilities } from '../../../domain/agent-pro
 import type { ModelOption, SessionRuntimeFactory, SessionRuntimeKind } from '../../../domain/session-runtime.js'
 import { MEMORIES_OFF, createCodexChatRuntimes } from './chat-runtime.js'
 import { CodexSignIn, readCodexAccount, spawnAccountServer, type CodexAccount } from './account.js'
-import { CodexModels } from './models.js'
+import { CodexModels, listCodexModels } from './models.js'
 import { platform } from '../../platform/index.js'
 import { readRolloutSummary } from './session-summary.js'
 import { asAgentRuntime } from '../managed-runtime.js'
@@ -232,22 +232,30 @@ class CodexProvider implements AgentProvider {
       if (login) this.forget(login.configDirs.codex)
       else {
         this.accountCache.clear()
-        this.models.invalidate()
+        this.models.clear()
       }
     },
   }
 
   private forget(codexHome: string): void {
     this.accountCache.delete(codexHome)
-    // The picker's list is the home login's (models.ts); another account there may offer other models.
-    if (codexHome === CODEX_CONFIG_DIR) this.models.invalidate()
+    this.models.delete(codexHome)
   }
 
-  /** The models `model/list` offers, from an app-server of its own and kept a while (models.ts). */
-  private models = new CodexModels({ version: () => codexRuntime.currentVersion() })
+  private models = new Map<string, CodexModels>()
 
-  chatModels(): Promise<ModelOption[]> {
-    return this.models.get()
+  chatModels(space?: SessionSpace): Promise<ModelOption[]> {
+    const folder = space ? folderFor(space, 'codex') : CODEX_CONFIG_DIR
+    if (!folder) return Promise.resolve([])
+    let models = this.models.get(folder)
+    if (!models) {
+      models = new CodexModels({
+        version: () => codexRuntime.currentVersion(),
+        list: () => listCodexModels(() => spawnAccountServer(folder)),
+      })
+      this.models.set(folder, models)
+    }
+    return models.get()
   }
 
   /** The device-code sign-in through app-server, from Settings › Agents (account.ts). */

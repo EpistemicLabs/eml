@@ -31,7 +31,7 @@ describe('migrate-runtimes', () => {
       'state: held (2026-12-06T10:00:00.000Z)',
       '  A  Ada (ada): login "My login" → /h/agents/ada',
       '  B  Juno (juno): login "My login" → /h/agents/juno; sign in once: claude',
-      '  held: Work (w), logins home / work: answer split or merge in Settings',
+      '  held: Work (w), logins home / work: the cockpit will recheck sign-ins on restart',
       'memory notes: 2',
       '  no space for: /h/x.md',
       '  One chat whose space is gone stays where it is, with the main agent: c1.',
@@ -55,6 +55,6 @@ describe('a space held for an answer', () => {
     holdSpace(space('w', 'own'), held)
     holdSpace(space('m', 'own'), held)
     holdSpace(space('w', 'home'), held)
-    expect(problems).toEqual(['w: space "Work" runs on login "work", its agent on "home"; split it into an agent of its own or merge it into its agent in Settings › Agents first'])
+    expect(problems).toEqual(['w: space "Work" runs on login "work", its agent on "home"; the cockpit will check the account again on restart'])
   })
 })

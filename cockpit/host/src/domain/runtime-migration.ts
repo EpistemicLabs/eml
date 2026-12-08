@@ -1,8 +1,10 @@
+import type { SpaceUse } from './space-use.js'
+import { createHash } from 'node:crypto'
 import * as path from 'node:path'
 import { PROVIDER_IDS, type ProviderId } from './agent-provider.js'
 import { AGENT_ID, DEFAULT_CODEX, newAgentRecord, type AgentRecord, type AgentRecordV2, type CodexChoices } from './agent-runtime.js'
 import { loginIdFor, startedOn } from './login.js'
-import { OWN, type AgentUse } from './subscription.js'
+import { OWN, nameOf, planLabel, type AgentUse, type Subscription } from './subscription.js'
 
 /**
  * The agent runtime migration: a home from before the runtime model (domain/agent-runtime.ts) gets every agent onto
@@ -61,6 +63,8 @@ export interface HomeSpace {
   agent: string | null
   /** The login it names; null: the default. */
   login: string | null
+  use?: SpaceUse
+  onboarding?: boolean
 }
 
 export interface HomeSession {
@@ -83,6 +87,7 @@ export interface HeldSpace {
 
 export interface MigrationHome {
   os: string
+  adoptInPlace?: boolean
   /** <home>/agents */
   agentsDir: string
   logins: HomeLogin[]
@@ -145,6 +150,8 @@ export type MigrationOp =
   | { op: 'provision'; agent: string; name: string }
   | { op: 'bind'; space: string; agent: string }
   | { op: 'runtime'; agent: string }
+  | { op: 'subscription'; subscription: Subscription }
+  | { op: 'space-use'; space: string; use: SpaceUse; before?: Partial<Record<ProviderId, string>>; after?: Partial<Record<ProviderId, string>> }
   | { op: 'ledger'; sessionId: string; loginId: string | null }
 
 export interface PlannedAgent {
@@ -217,7 +224,8 @@ export function planRuntimeMigration(home: MigrationHome): MigrationPlan {
     if (!s.agent || !agentOf.has(s.agent)) waits.push(`Space "${s.name}" has no agent yet; the migration waits until the agent upgrade has bound it.`)
     else if (!agentOf.get(s.agent)!.runtime && !loginOf.has(spaceLogin(s))) waits.push(`Space "${s.name}" names the login "${spaceLogin(s)}", which is gone; pick one in Settings › Spaces first.`)
   }
-  if (waits.length > 0) return empty()
+  if (waits.length > 0 && !home.adoptInPlace) return empty()
+  if (home.adoptInPlace) notes.push(...waits.splice(0))
 
   /** What stands in the way of the agent's new CLI folders: one of them there already, or anything in its folder but its temp folder. */
   const inTheWay = (agentId: string, dirs: string[]): string[] => {
@@ -235,7 +243,7 @@ export function planRuntimeMigration(home: MigrationHome): MigrationPlan {
   const stillHeld: HeldSpace[] = []
   const splits: Array<{ held: HeldSpace; id: string; name: string }> = []
   const takenIds = new Set([...home.taken, ...home.agents.map((a) => a.id)])
-  for (const held of home.held) {
+  for (const held of home.adoptInPlace ? [] : home.held) {
     const s = spaceById.get(held.space)
     if (!s) continue
     const choice = home.decisions[held.space]
@@ -258,12 +266,12 @@ export function planRuntimeMigration(home: MigrationHome): MigrationPlan {
   }
 
   // The agents that run on a login's folders today, each with its spaces (a split space under its new agent).
-  const heldIds = new Set(home.held.map((h) => h.space))
+  const heldIds = new Set(home.adoptInPlace ? [] : home.held.map((h) => h.space))
   type Candidate = { id: string; name: string; spaces: HomeSpace[]; split: boolean }
   const candidates: Candidate[] = home.agents
     .filter((a) => !a.runtime)
     .map((a) => ({ id: a.id, name: a.name, split: false, spaces: spaces.filter((s) => s.agent === a.id && !heldIds.has(s.id)) }))
-    .filter((c) => c.spaces.length > 0)
+    .filter((c) => c.spaces.length > 0 && loginOf.has(spaceLogin(c.spaces[0])))
   for (const split of splits) candidates.push({ id: split.id, name: split.name, split: true, spaces: [spaceById.get(split.held.space)!] })
   const order = (c: Candidate) => spaces.indexOf(c.spaces[0])
   candidates.sort((a, b) => order(a) - order(b))
@@ -275,7 +283,7 @@ export function planRuntimeMigration(home: MigrationHome): MigrationPlan {
     const login = spaceLogin(c.spaces[0])
     loginOfCandidate.set(c.id, login)
     for (const s of c.spaces.slice(1)) {
-      if (spaceLogin(s) !== login) newlyHeld.push({ space: s.id, spaceName: s.name, agent: c.id, logins: [login, spaceLogin(s)] })
+      if (!home.adoptInPlace && spaceLogin(s) !== login) newlyHeld.push({ space: s.id, spaceName: s.name, agent: c.id, logins: [login, spaceLogin(s)] })
     }
   }
   const blocked = new Set([...stillHeld, ...newlyHeld].map((h) => h.logins[1]))
@@ -286,7 +294,7 @@ export function planRuntimeMigration(home: MigrationHome): MigrationPlan {
     const waitsFor = [...stillHeld, ...newlyHeld].find((h) => h.logins[1] === loginOfCandidate.get(c.id))
     notes.push(`Agent "${c.name}" stays on login "${labelOf(loginOfCandidate.get(c.id)!)}" until space "${waitsFor?.spaceName}" is split or merged.`)
   }
-  const held = [...stillHeld, ...newlyHeld.filter((h) => !deferred.has(h.agent))]
+  const held = home.adoptInPlace ? home.held : [...stillHeld, ...newlyHeld.filter((h) => !deferred.has(h.agent))]
   const heldNow = new Set(held.map((h) => h.space))
 
   const users = new Map<string, Candidate[]>()
@@ -305,21 +313,25 @@ export function planRuntimeMigration(home: MigrationHome): MigrationPlan {
       const dirs = Object.fromEntries(PROVIDER_IDS.map((p) => [p, path.join(folder, `${p}-config`)])) as Record<ProviderId, string>
       const refused = inTheWay(c.id, PROVIDER_IDS.map((p) => dirs[p]))
       if (refused.length > 0) { problems.push(...refused); continue }
-      const renames = c === renamer
+      const adopts = home.adoptInPlace === true && c === renamer &&
+        !home.agents.some((a) => a.record && PROVIDER_IDS.some((p) => a.record?.harnesses[p]?.configDir === login.configDirs[p]))
+      const renames = !home.adoptInPlace && c === renamer
+      if (adopts) Object.assign(dirs, login.configDirs)
       for (const p of PROVIDER_IDS) {
+        if (adopts && existing.has(dirs[p])) continue
         if (renames && existing.has(login.configDirs[p])) {
           add({ op: 'rename', agent: c.id, login: loginId, from: login.configDirs[p], to: dirs[p] })
           add({ op: 'fresh-folder', login: loginId, dir: login.configDirs[p] })
         } else {
           // Where an undo gives its chats back: the login's folder for this CLI (made then, when the login had none).
           add({ op: 'mkdir', agent: c.id, provider: p, dir: dirs[p], giveBackTo: login.configDirs[p], login: loginId })
-          if (!renames && existing.has(login.configDirs[p])) add({ op: 'copy-config', provider: p, from: login.configDirs[p], to: dirs[p] })
+          if (!renames && !adopts && existing.has(login.configDirs[p])) add({ op: 'copy-config', provider: p, from: login.configDirs[p], to: dirs[p] })
         }
       }
-      for (const s of c.spaces.filter((x) => !heldNow.has(x.id))) {
+      for (const s of c.spaces.filter((x) => !heldNow.has(x.id) && (!home.adoptInPlace || spaceLogin(x) === loginId))) {
         for (const session of sessionsOf(s.id)) {
           const started = startedOn(session.loginId)
-          if (!(renames && started === loginId)) {
+          if (!((renames || adopts) && started === loginId)) {
             const source = loginOf.get(started)
             if (!source || blocked.has(started)) { notes.push(`The chat ${session.sessionId} stays in the folders of login "${labelOf(started)}".`); continue }
             add({ op: 'move-session', sessionId: session.sessionId, provider: session.provider, providerSessionId: session.providerSessionId, from: source.configDirs[session.provider], to: dirs[session.provider] })
@@ -327,7 +339,11 @@ export function planRuntimeMigration(home: MigrationHome): MigrationPlan {
           if (session.loginId !== null) add({ op: 'ledger', sessionId: session.sessionId, loginId: null })
         }
       }
-      add({ op: 'record', record: newAgentRecord({ agentId: c.id, login: loginId, folder, skills: 'all', chrome: home.chrome, ...migratedChoices(home.choices, loginId) }) })
+      const record = newAgentRecord({ agentId: c.id, login: loginId, folder, skills: 'all', chrome: home.chrome, ...migratedChoices(home.choices, loginId) })
+      if (adopts) {
+        for (const p of PROVIDER_IDS) record.harnesses[p] = { configDir: dirs[p] }
+      }
+      add({ op: 'record', record })
       if (c.split) {
         add({ op: 'provision', agent: c.id, name: c.name })
         add({ op: 'bind', space: c.spaces[0].id, agent: c.id })
@@ -343,9 +359,9 @@ export function planRuntimeMigration(home: MigrationHome): MigrationPlan {
         from: `login "${login.label}"`,
         to: folder,
         // A copy never carries a sign-in; macOS keeps Claude Code's in the keychain by the folder's path.
-        signInNeeded: renames ? keychain : [...login.signedIn],
+        signInNeeded: adopts ? [] : renames ? keychain : [...login.signedIn],
         spaces: c.spaces.map((s) => s.id),
-        claude: { before: renames && existing.has(login.configDirs.claude) ? login.configDirs.claude : null, after: renames ? dirs.claude : null },
+        claude: { before: (renames || adopts) && existing.has(login.configDirs.claude) ? login.configDirs.claude : null, after: renames || adopts ? dirs.claude : null },
         connectors: true,
       })
     }
@@ -371,8 +387,8 @@ export function planRuntimeMigration(home: MigrationHome): MigrationPlan {
       if (!existing.has(dir)) add({ op: 'mkdir', agent: a.id, provider: p, dir })
       harnesses[p] = { configDir: dir }
     }
-    add({ op: 'login', id, label })
-    add({ op: 'record', record: { version: 2, agentId: a.id, login: id, ...migratedChoices(home.choices, null), skills: record.skills, chrome: record.chrome, tempDir: record.tempDir, harnesses } })
+    if (!home.adoptInPlace) add({ op: 'login', id, label })
+    add({ op: 'record', record: { version: 2, agentId: a.id, login: home.adoptInPlace ? 'home' : id, ...migratedChoices(home.choices, null), skills: record.skills, chrome: record.chrome, tempDir: record.tempDir, harnesses } })
     const claude = record.harnesses.claude?.configDir ?? null
     agents.push({
       id: a.id, name: a.name, kind: 'C', login: id, from: 'agent.json v1', to: folder, signInNeeded: [],
@@ -388,6 +404,111 @@ export function planRuntimeMigration(home: MigrationHome): MigrationPlan {
   const at = (dir: string) => renamed.get(dir) ?? dir
   const ops = BUCKETS.flatMap((b) => buckets.get(b)!).map((op) => (op.op === 'move-session' || op.op === 'copy-config' ? { ...op, from: at(op.from) } : op))
   return { agents, held, ops, orphans, problems, waits, notes }
+}
+
+type BrowserProvider = 'claude' | 'codex'
+export type MigrationAccount = { email: string | null; plan: string | null }
+
+/** Build the subscription step from folders already in place. An unknown account check is retried at the next boot. */
+export function planSpaceSubscriptions(
+  home: MigrationHome,
+  subscriptions: Subscription[],
+  probe: (cli: BrowserProvider, folder: string) => MigrationAccount | null | undefined,
+  since: string,
+): MigrationPlan {
+  const ops: MigrationOp[] = []
+  const held = new Map(home.held.map((space) => [space.space, space]))
+  const waits: HeldSpace[] = []
+  const agents = new Map(home.agents.flatMap(({ record }) => record?.version === 2 ? [[record.agentId, record]] : []))
+  const known = new Map(subscriptions.map((sub) => [sub.id, sub]))
+  const owners = new Map<string, string>()
+  const mainSpace = home.spaces.find((space) => space.main)?.id
+  for (const record of agents.values()) {
+    for (const cli of PROVIDER_IDS) {
+      for (const { configDir } of [...Object.values(record.accounts?.[cli] ?? {}), ...(record.harnesses[cli] ? [record.harnesses[cli]] : [])]) {
+        owners.set(configDir, record.agentId)
+      }
+    }
+  }
+
+  for (const space of home.spaces) {
+    if (space.use || !space.agent || space.onboarding) continue
+    const record = agents.get(space.agent)
+    if (!record) continue
+    const heldSpace = held.get(space.id)
+    const loginId = heldSpace?.logins[1] ?? space.login ?? home.defaultLogin
+    const original = home.logins.find((login) => login.id === record.login)
+    const adopted = original && PROVIDER_IDS.some((cli) => original.configDirs[cli] === record.harnesses[cli]?.configDir)
+    const alternate = heldSpace || (adopted && loginId !== record.login)
+      ? home.logins.find((login) => login.id === loginId)
+      : undefined
+    const legacy = alternate ? migratedChoices(home.choices, loginId).use : record.use
+    const use: SpaceUse = { claude: null, codex: null, qwen: null }
+    const accounts = { ...record.accounts }
+    const planned: MigrationOp[] = []
+    const before: Partial<Record<ProviderId, string>> = {}
+    const after: Partial<Record<ProviderId, string>> = {}
+    let pending = false
+    for (const cli of PROVIDER_IDS) {
+      const mainFolder = record.harnesses[cli]?.configDir
+      const folder = alternate?.configDirs[cli] ?? mainFolder
+      const selected = legacy[cli]
+      if (selected && selected !== OWN && known.get(selected)?.cli === cli) {
+        use[cli] = selected
+      } else if ((cli === 'claude' || cli === 'codex') && selected === OWN && folder) {
+        const account = probe(cli, folder)
+        if (account === undefined) { pending = true; continue }
+        if (account) {
+          const email = account.email?.toLowerCase() ?? null
+          const id = 'sub-' + createHash('sha256').update(`${cli}:${email ?? folder}`).digest('hex').slice(0, 12)
+          const previous = [...known.values(), ...planned.flatMap((op) => op.op === 'subscription' ? [op.subscription] : [])]
+            .find((sub) => sub.cli === cli && sub.kind === 'signin' && (sub.id === id || (email !== null && sub.who?.toLowerCase() === email)))
+          const label = planLabel(cli, account.plan)
+          const subscription: Subscription = previous ?? {
+            id, cli, kind: 'signin', label, who: account.email,
+            name: nameOf(label, account.email) ?? `${cli === 'claude' ? 'Claude Code' : 'Codex'} · ${alternate?.label ?? space.name}`,
+            since,
+          }
+          if (!previous) planned.push({ op: 'subscription', subscription })
+          use[cli] = subscription.id
+          if (!accounts[cli]?.[subscription.id] && (!owners.has(folder) || owners.get(folder) === record.agentId)) {
+            accounts[cli] = { ...accounts[cli], [subscription.id]: { configDir: folder } }
+          }
+        }
+      }
+      const target = use[cli] ? accounts[cli]?.[use[cli]]?.configDir ?? mainFolder : mainFolder
+      before[cli] = mainFolder
+      after[cli] = target
+      if (!folder || !target || (!alternate && folder === target)) continue
+      for (const session of home.sessions.filter((item) => (item.spaceId ?? mainSpace) === space.id && item.provider === cli)) {
+        const source = alternate ? home.logins.find((login) => login.id === (session.loginId ?? loginId))?.configDirs[cli] ?? folder : folder
+        if (source !== target) planned.push({ op: 'move-session', ...session, from: source, to: target })
+        if (session.loginId !== null) planned.push({ op: 'ledger', sessionId: session.sessionId, loginId: null })
+      }
+    }
+    if (pending) {
+      if (heldSpace) waits.push(heldSpace)
+      else if (alternate) waits.push({ space: space.id, agent: record.agentId, spaceName: space.name, logins: [record.login, loginId] })
+      continue
+    }
+    for (const op of planned) if (op.op === 'subscription') known.set(op.subscription.id, op.subscription)
+    const next = { ...record, accounts }
+    if (JSON.stringify(accounts) !== JSON.stringify(record.accounts ?? {})) {
+      ops.push({ op: 'record', record: next })
+      agents.set(record.agentId, next)
+      for (const cli of PROVIDER_IDS) {
+        for (const { configDir } of Object.values(accounts[cli] ?? {})) owners.set(configDir, record.agentId)
+      }
+    }
+    ops.push(...planned, { op: 'space-use', space: space.id, use, before, after })
+  }
+
+  const recorded = new Map<string, AgentRecordV2>()
+  for (const op of ops) if (op.op === 'record') recorded.set(op.record.agentId, op.record)
+  return {
+    ops: [...[...recorded.values()].map((record): MigrationOp => ({ op: 'record', record })), ...ops.filter((op) => op.op !== 'record')],
+    agents: [], held: waits, orphans: [], problems: [], waits: [], notes: [],
+  }
 }
 
 /**

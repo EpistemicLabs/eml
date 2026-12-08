@@ -93,6 +93,7 @@ export interface AgentSpaces {
   get(spaceId: string): AgentSpace | undefined
   /** Whether a session of the space runs now. */
   running(spaceId: string): boolean
+  accountHomes?(spaceId: string, agentId: string): { from: SessionHome; to: SessionHome } | null
   /** Binds the space to the agent in the config and opens it on the agent's runtime: its session files follow. */
   bind(spaceId: string, agentId: string): Promise<void>
 }
@@ -473,8 +474,9 @@ export function createAgents(deps: AgentsDeps): Agents {
       if (!agentOf(agentId)) throw new AgentError('NO_SUCH_AGENT', 'No such agent')
       if (space.agent === agentId) return
       if (deps.spaces.running(spaceId)) throw new AgentError('SESSIONS_RUNNING', 'Sessions are running in this space. Stop them first.')
-      const from = keptBy(space.agent)
-      const to = keepsFor(agentId, space)
+      const homes = deps.spaces.accountHomes?.(spaceId, agentId)
+      const from = homes ? () => homes.from : keptBy(space.agent)
+      const to = homes?.to ?? keepsFor(agentId, space)
       // Where each session was, for the way back: the move rewrites the login the ledger names.
       const before = new Map(deps.sessions.sessions(space.ledgerKey).map((s) => [s.sessionId, from(s)]))
       const was = (session: SpaceSession) => before.get(session.sessionId) ?? from(session)

@@ -2,6 +2,7 @@ import { promises as fs } from 'node:fs'
 import * as path from 'node:path'
 import { COCKPIT_HOME, CONFIG_FILE } from './paths.js'
 import { isSpaceColor, type SpaceColor } from './domain/space-color.js'
+import { parseSpaceUse, type SpaceUse } from './domain/space-use.js'
 import { HOME_LOGIN_ID, LOGIN_ID } from './domain/login.js'
 
 /**
@@ -30,6 +31,8 @@ export interface CockpitConfig {
   mainName?: string
   /** Colour of the main space (Settings › Spaces); absent = grey. */
   mainColor?: SpaceColor
+  /** The subscriptions selected for the main space. */
+  mainUse?: SpaceUse
   /**
    * The home's human: the handle every brain token is issued under, so
    * ingested_by names them in every brain. Set by the first-run setup or the
@@ -51,7 +54,7 @@ export interface CockpitConfig {
    * each; which brain a token belongs to comes from control.db at boot.
    * Absent = main only.
    */
-  spaces?: Array<{ token: string; name?: string; agent?: string; color?: SpaceColor; login?: string }>
+  spaces?: Array<{ token: string; name?: string; agent?: string; color?: SpaceColor; login?: string; use?: SpaceUse }>
   /**
    * The logins the user added (domain/login.ts), each with its folders under
    * logins/<id>/. The home login is not listed: it is always there, with the
@@ -113,6 +116,11 @@ const loginOf = <K extends string>(key: K, value: unknown): { [P in K]?: string 
 const agentOf = (value: unknown): { agent: string } | Record<string, never> =>
   typeof value === 'string' && AGENT_ID.test(value) ? { agent: value } : {}
 
+function readSpaceUse<K extends string>(key: K, raw: unknown): Partial<Record<K, SpaceUse>> {
+  const use = parseSpaceUse(raw)
+  return use === undefined ? {} : { [key]: use } as Record<K, SpaceUse>
+}
+
 export async function readCockpitConfig(): Promise<CockpitConfig | null> {
   try {
     const raw = await fs.readFile(CONFIG_FILE, 'utf8')
@@ -120,13 +128,14 @@ export async function readCockpitConfig(): Promise<CockpitConfig | null> {
     if (!parsed.token) return null
     const spaces = Array.isArray(parsed.spaces)
       ? parsed.spaces
-          .filter((s): s is { token: string; name?: string; agent?: string; color?: SpaceColor; login?: string } => !!s && typeof s.token === 'string' && !!s.token)
+          .filter((s): s is { token: string; name?: string; agent?: string; color?: SpaceColor; login?: string; use?: SpaceUse } => !!s && typeof s.token === 'string' && !!s.token)
           .map((s) => ({
             token: s.token,
             ...(typeof s.name === 'string' && s.name.trim() ? { name: s.name.trim() } : {}),
             ...agentOf(s.agent),
             ...(isSpaceColor(s.color) ? { color: s.color } : {}),
             ...loginOf('login', s.login),
+            ...readSpaceUse('use', s.use),
           }))
       : []
     const spaceOrder = Array.isArray(parsed.spaceOrder) ? parsed.spaceOrder.filter((id): id is string => typeof id === 'string' && !!id) : []
@@ -143,6 +152,7 @@ export async function readCockpitConfig(): Promise<CockpitConfig | null> {
       ...(typeof parsed.name === 'string' && parsed.name.trim() ? { name: parsed.name.trim() } : {}),
       ...agentOf(parsed.agent),
       ...(isSpaceColor(parsed.mainColor) ? { mainColor: parsed.mainColor } : {}),
+      ...readSpaceUse('mainUse', parsed.mainUse),
       ...(spaces.length ? { spaces } : {}),
       ...(spaceOrder.length ? { spaceOrder } : {}),
       ...(agents.length ? { agents } : {}),
@@ -213,10 +223,21 @@ export function writeCockpitConfig(config: CockpitConfig): Promise<void> {
  * and returns the new one, or null to leave the file as it is. Serialised with
  * every other write; resolves to what was written.
  */
-export function updateCockpitConfig(change: (config: CockpitConfig | null) => CockpitConfig | null): Promise<CockpitConfig | null> {
+export function updateCockpitConfig(
+  change: (config: CockpitConfig | null) => CockpitConfig | null,
+  beforeWrite?: () => () => void,
+): Promise<CockpitConfig | null> {
   return serialised(async () => {
     const next = change(await readCockpitConfig())
-    if (next) await writeConfigFile(next)
+    if (next) {
+      const undo = beforeWrite?.()
+      try {
+        await writeConfigFile(next)
+      } catch (err) {
+        undo?.()
+        throw err
+      }
+    }
     return next
   })
 }

@@ -226,6 +226,10 @@ main() {
     (cd "$staging" && npm install --no-fund --no-audit --no-update-notifier --omit=dev --loglevel=error \
       "./tarballs/engramprotocol-mcp-server-$v.tgz" "./tarballs/eml-cockpit-$v.tgz") || fail "npm install failed (see the messages above)."
 
+    if [[ ! -e "$staging/node_modules/eml-cockpit/dist/domain/space-use.js" ]] &&
+      node -e 'try { process.exit(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).spaceSubscriptions === true ? 0 : 1) } catch { process.exit(1) }' "$home_dir/backups/agent-runtime/state.json"; then
+      fail "v$v predates subscriptions per space. Use the newer cockpit to roll back or restore a pre-migration backup. Nothing was installed."
+    fi
     if [[ ! -e "$staging/node_modules/eml-cockpit/dist/domain/runtime-migration.js" ]] && runtime_migration_applied "$home_dir"; then
       fail "v$v does not know the agents' own runtimes, and this home was moved onto them. Start the newer cockpit and undo that in Settings › Agents (or run: eml-cockpit migrate-runtimes --undo), then install v$v. Nothing was installed."
     fi

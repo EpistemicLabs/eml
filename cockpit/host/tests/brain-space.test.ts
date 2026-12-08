@@ -215,4 +215,42 @@ describe('brain spaces', () => {
     for (const file of Object.values(kept.files)) expect(existsSync(file)).toBe(true)
     await expect(spaces.remove(main)).rejects.toThrow('the main space is not removed')
   })
+
+  it('moves chat files into the selected account and preserves the selection on disk', async () => {
+    const { newAgentRecord } = await import('../src/domain/agent-runtime.js')
+    const { writeAgentRuntime } = await import('../src/infrastructure/agent-records.js')
+    const { subscriptionStore } = await import('../src/infrastructure/subscription-store.js')
+    const { diskTranscripts } = await import('../src/infrastructure/session-transcripts.js')
+    const browser = subscriptionStore.add({ cli: 'claude', kind: 'signin', name: 'Work', who: null, label: null }, {})
+    const record = newAgentRecord({ agentId: 'atlas', login: 'home', folder: join(home, 'agents', 'atlas'), skills: 'all' })
+    const accountFolder = join(home, 'work-claude-config')
+    writeAgentRuntime({ ...record, accounts: { claude: { [browser.id]: { configDir: accountFolder } } } })
+    const oldFolder = record.harnesses.claude!.configDir
+    const chat = join('projects', 'example', 'chat.jsonl')
+    mkdirSync(join(oldFolder, 'projects', 'example'), { recursive: true })
+    mkdirSync(accountFolder, { recursive: true })
+    writeFileSync(join(oldFolder, chat), '{}')
+    await mods.writeCockpitConfig({ token: TOKEN, agent: 'atlas' })
+    const hook = mods.writeIsolationFiles(HOOK_URL, HOOK_TOKEN)
+    const space = mods.openBrainSpace({
+      id: SPACE_ID, name: 'Main', agent: 'atlas', ownRuntime: true, main: true,
+      url: 'http://127.0.0.1:60000', token: TOKEN,
+      turnHookConfig: hook.turnHookConfig, mcpUrl: MCP_URL, hooksUrl: HOOKS_URL,
+    })
+    const spaces = new mods.BrainSpaces(space)
+    const use = { claude: browser.id, codex: null, qwen: null }
+
+    const kept = await spaces.setUse(space, use, { mcpServers: {}, outsideOn: [], problems: [] }, {
+      sessions: () => [{ sessionId: 'chat', provider: 'claude', providerSessionId: null, loginId: null }],
+      setLogin: () => {},
+      transcripts: diskTranscripts,
+    })
+
+    expect(kept).toBe(0)
+    expect(existsSync(join(oldFolder, chat))).toBe(false)
+    expect(readFileSync(join(accountFolder, chat), 'utf8')).toBe('{}')
+    expect((await mods.readCockpitConfig())?.mainUse).toEqual(use)
+    expect(space.runtime.configDirs.claude).toBe(accountFolder)
+  })
+
 })

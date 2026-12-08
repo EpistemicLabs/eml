@@ -458,6 +458,7 @@ export interface MigrationRollbackGuard {
   /** clean: nothing of it is in force; applied: it is; unfinished: a run or an undo was cut off. */
   state(): 'clean' | 'applied' | 'unfinished'
   undo(): Promise<unknown>
+  hasSpaceSubscriptions?(): boolean
 }
 
 /** Whether installed v<version> knows the agents' own runtimes: it ships the runtime migration. */
@@ -471,6 +472,15 @@ export function knowsAgentRuntimes(version: string): boolean {
  * back: the next start of a version that knows the model applies it again), one cut off mid-run refuses.
  */
 export async function beforeRollback(previous: string, guard: MigrationRollbackGuard | undefined): Promise<void> {
+  if (guard?.hasSpaceSubscriptions?.()) {
+    const domain = path.join(VERSIONS_DIR, previous, 'node_modules', 'eml-cockpit', 'dist', 'domain')
+    if (fs.existsSync(path.join(domain, 'space-use.js'))) return
+    if (!knowsAgentRuntimes(previous)) throw new Error(`v${previous} predates space subscriptions and agent runtimes. Restore a backup from before the migration to use that version.`)
+    if (guard.state() === 'unfinished') throw new Error('The subscription migration is still in progress. Restart the cockpit before rolling back.')
+    await guard.undo()
+    if (guard.hasSpaceSubscriptions()) throw new Error('The subscription migration could not be undone completely.')
+    return
+  }
   if (knowsAgentRuntimes(previous)) return
   const refusal = `v${previous} does not know the agents' own runtimes`
   if (!guard) throw new Error(`${refusal}; undo the runtime migration first.`)

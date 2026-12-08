@@ -17,7 +17,6 @@ import { ProviderRegistry, defaultProviders } from './infrastructure/providers/r
 import { createSubscriptions } from './application/subscriptions.js'
 import { subscriptionStore } from './infrastructure/subscription-store.js'
 import { SetupTokenSignIn } from './infrastructure/providers/claude/setup-token.js'
-import { carryOverChoices, settleAtBoot } from './infrastructure/legacy-choices.js'
 import { claudeTokenProfile, readClaudeAccount } from './infrastructure/providers/claude/login.js'
 import { SessionLedger } from './session-ledger.js'
 import { readDefaultProvider } from './provider-settings.js'
@@ -378,7 +377,7 @@ async function main() {
   // .claude.json; for Codex: config.toml and hooks.json). A space's own files
   // follow below.
   for (const provider of providers.all()) {
-    provider.prepare({ hookUrl, hookToken, mcpUrl, cockpitMcpUrl, writableDirs: [SPAWN_INBOX_DIR, TASKS_DIR] }, loginCatalog.logins)
+    provider.prepare({ hookUrl, hookToken, mcpUrl, cockpitMcpUrl, writableDirs: [SPAWN_INBOX_DIR, TASKS_DIR] }, [])
   }
   log('isolation files written (CLAUDE_CONFIG_DIR, CODEX_HOME, QWEN_HOME)')
 
@@ -388,11 +387,6 @@ async function main() {
   // session files. A space without a bound agent (a home from before agent
   // brains, until the agent upgrade) gets no brain in its sessions.
   const agents = loadAgentBrains(config, server.baseUrl, log)
-  // Records made before `use`, `start` and `ask` get them before any space opens on them (infrastructure/legacy-choices.ts).
-  const loginsNow = (await logins.catalog()).logins
-  for (const agentId of settleAtBoot(agents.list().map((a) => a.id), () => carryOverChoices(subscriptionStore, loginsNow), log)) {
-    log(`agent ${agentId}: what it runs on is now in its record (subscriptions, start, ask)`)
-  }
   // The agents' use cases on this cockpit (host-agents.ts): a new agent opens live, a space moves with its chats.
   const hostAgentDeps: HostAgentsDeps = {
     agents,
@@ -409,7 +403,12 @@ async function main() {
   agentPorts = hostAgentPorts(hostAgentDeps)
   const agentAdmin = hostAgents(hostAgentDeps, agentPorts, logins)
   // Settings › Subscriptions & APIs: the subscriptions agents run on, and a Claude Code one signed in once.
-  const subscriptions = createSubscriptions({ store: subscriptionStore, agents: agentPorts.subscriptionAgents, profile: (token) => claudeTokenProfile(token) })
+  const subscriptions = createSubscriptions({
+    store: subscriptionStore,
+    agents: agentPorts.subscriptionAgents,
+    profile: (token) => claudeTokenProfile(token),
+    spacesUsing: (id) => openSpaces?.list().filter((space) => Object.values(space.use ?? {}).includes(id)).map((space) => space.name) ?? [],
+  })
   const setupToken = new SetupTokenSignIn({ nameFor: (token) => subscriptions.nameFor(token) })
   const row = brainForLocalToken(config?.token ?? brain.token)
   // The plugins per space (application/space-plugins.ts): once per home the cockpit-wide switches
@@ -459,6 +458,7 @@ async function main() {
     return files
   }
   const main = openBrainSpace({
+    use: config?.mainUse,
     login: spaceLoginOf(config?.mainLogin, loginCatalog.logins, loginCatalog.defaultId),
     id: row?.id ?? 'main',
     name: config?.mainName ?? 'Main',
@@ -481,6 +481,7 @@ async function main() {
     const extraRow = brainForLocalToken(extra.token)
     if (!extraRow) { log('space: a configured token matches no brain — skipped'); continue }
     spaces.add(openBrainSpace({
+      use: extra.use,
       login: spaceLoginOf(extra.login, loginCatalog.logins, loginCatalog.defaultId),
       id: extraRow.id, name: extra.name ?? extraRow.name, agent: extra.agent ?? null, upgrade: upgradeStateOf(extraRow.id, extra.agent), main: false, color: extra.color,
       url: server.baseUrl, token: extra.token, turnHookConfig: CLAUDE_TURN_HOOK_CONFIG, mcpUrl, hooksUrl, ownRuntime: agents.expectsRuntime(extra.agent),
@@ -514,6 +515,7 @@ async function main() {
     const snapshot = await spacePlugins.snapshot()
     for (const space of spaces.list()) {
       const bound = space.main ? now?.agent : now?.spaces?.find((s) => s.token === space.token)?.agent
+      space.use = space.main ? now?.mainUse : now?.spaces?.find((item) => item.token === space.token)?.use
       if (bound) spaces.rebindSpace(space, bound, agents.expectsRuntime(bound), snapshot.filesFor(space.id))
     }
     await writeCodexServers().catch((err: Error) => log(`plugins: Codex and Qwen config — ${err.message}`))
@@ -592,7 +594,12 @@ async function main() {
     const renamed = fromLoginOf(space) ? renamedClaudeOf(fromLoginOf(space)!) : null
     return renamed ? { ...space.login, configDirs: { ...space.login.configDirs, claude: renamed } } : space.login
   }
-  const carryFolder = (space: BrainSpace) => outsideOfFolder({ login: carryLogin(space) })
+  const carryFolder = (space: BrainSpace) => {
+    const chosen = space.use && ownRuntimeOf(space)?.configDirs.claude
+    return outsideOfFolder({ login: chosen
+      ? { ...space.login, configDirs: { ...space.login.configDirs, claude: chosen } }
+      : carryLogin(space) })
+  }
   const carried = (space: BrainSpace) => space.runtime.kind !== 'own' || fromLoginOf(space) !== undefined
   // On a token (its record's subscription, or the home login's setup token, which `claude auth status` is run with)
   // or on none, the folder is read as it is; on the folder's own sign-in only once it is signed in.
@@ -602,7 +609,8 @@ async function main() {
     const own = ownRuntimeOf(space)
     const credential = own?.credential ? own.credential('claude') : { kind: 'own' as const }
     if (credential?.kind !== 'own') return { kind: 'other' }
-    return { kind: 'folder', signedIn: (await readClaudeAccount(carryLogin(space).configDirs.claude))?.loggedIn === true }
+    const folder = (space.use && own?.configDirs.claude) || carryLogin(space).configDirs.claude
+    return { kind: 'folder', signedIn: (await readClaudeAccount(folder))?.loggedIn === true }
   }
   const outsideKnown = whenSignedIn(async (known) => {
     const space = spaces.get(known.id)

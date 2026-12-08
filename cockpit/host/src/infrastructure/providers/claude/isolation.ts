@@ -393,6 +393,15 @@ export function writeRuntimeFiles(
   try {
     // An own runtime's sessions load only what its space switched on: the allowlist holds while the space waits for its carry.
     const { pendingOff: _pending, ...servers } = plugins ?? { mcpServers: record.version === 1 ? allowedMcpServers(record.mcpServers, readAgentMcpDefinitions(runtime.id)) : {}, outsideOn: [] }
+    const mainDir = record.harnesses.claude?.configDir
+    if (mainDir && mainDir !== configDir) {
+      const mainSkills = path.join(mainDir, 'skills')
+      if (fs.existsSync(mainSkills)) {
+        const skills = fs.readdirSync(mainSkills).filter((skill) =>
+          fs.existsSync(path.join(mainSkills, skill, 'SKILL.md')) && !fs.existsSync(path.join(configDir, 'skills', skill)))
+        copyAgentSkills(skills, mainSkills, configDir)
+      }
+    }
     const missing = syncAgentSkills(record.skills, configDir)
     if (missing.length > 0) throw new Error(`the listed skills ${missing.join(', ')} are not in its folder (run eml-cockpit agent sync-skills)`)
     seedClaudeJson(configDir)

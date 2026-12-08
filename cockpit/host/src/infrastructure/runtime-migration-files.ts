@@ -1,3 +1,4 @@
+import { parseSpaceUse } from '../domain/space-use.js'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import type { JournalLine, MigrationEffects, MigrationRun, MigrationRuns, MigrationSnapshot, MigrationSummary, RunFile } from '../application/runtime-migration.js'
@@ -289,7 +290,7 @@ export function diskMigrationRuns(options: DiskRunsOptions): MigrationRuns {
     snapshot(run): MigrationSnapshot {
       const kept = new Set((readJson(path.join(run.dir, 'snapshot', 'files.json')) as string[] | null) ?? [])
       const at = (file: string) => snapshotPath(run.dir, options.home, file)
-      const config = (readJson(at(options.configFile)) ?? {}) as { agent?: string; spaces?: Array<{ token?: string; agent?: string }>; agents?: Array<{ id?: string; runtime?: boolean }> }
+      const config = (readJson(at(options.configFile)) ?? {}) as { agent?: string; mainUse?: unknown; spaces?: Array<{ token?: string; agent?: string; use?: unknown }>; agents?: Array<{ id?: string; runtime?: boolean }> }
       const ledger = (readJson(at(options.ledgerFile)) ?? {}) as { sessions?: Record<string, { loginId?: unknown }> }
       return {
         record(agentId) {
@@ -302,6 +303,10 @@ export function diskMigrationRuns(options: DiskRunsOptions): MigrationRuns {
           return typeof entry.loginId === 'string' ? entry.loginId : null
         },
         runtime: (agentId) => config.agents?.some((a) => a.id === agentId && a.runtime === true) === true,
+        spaceUse(spaceId) {
+          return parseSpaceUse(run.file.mainSpace === spaceId ? config.mainUse
+            : config.spaces?.find((space) => space.token && options.spaceIdOf(space.token) === spaceId)?.use)
+        },
         spaceAgent(spaceId) {
           if (run.file.mainSpace === spaceId) return config.agent ?? null
           return config.spaces?.find((s) => typeof s.token === 'string' && options.spaceIdOf(s.token) === spaceId)?.agent ?? null

@@ -39,6 +39,15 @@ describe('the rollback guard of the runtime migration', () => {
       .rejects.toThrow(/v0\.26\.0 does not know the agents' own runtimes/)
   })
 
+  it('undoes only space subscriptions for an older runtime-aware version', async () => {
+    let applied = true
+    const guard = { state: () => 'applied' as const, hasSpaceSubscriptions: () => applied, undo: async () => { applied = false } }
+    await expect(mods.beforeRollback('0.26.0', guard)).rejects.toThrow(/Restore a backup/)
+    expect(applied).toBe(true)
+    await mods.beforeRollback('0.27.1', guard)
+    expect(applied).toBe(false)
+  })
+
   it('refuses while a run is unfinished', async () => {
     const undo = async () => { throw new Error('must not run') }
     await expect(mods.beforeRollback('0.26.0', { state: () => 'unfinished', undo })).rejects.toThrow(/in the middle of a run/)

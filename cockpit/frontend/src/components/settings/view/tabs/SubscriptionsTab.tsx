@@ -1,21 +1,15 @@
-// Settings › Subscriptions & APIs: what the agents' sessions run on (host /api/subscriptions), one group per CLI, each
-// subscription by its name with the agents on it. Claude Code: subscriptions signed in once (a token from `claude
-// setup-token`, which the host gets by driving that sign-in, then named here) and an agent's own sign-in, which "Use for
-// more agents" turns into a shared one by signing in once more. Codex: an overview only, since a ChatGPT sign-in can't
-// be shared between agents; each agent signs in on its own page in Agents. Qwen Code: APIs (endpoint, model, key).
-// A kept one is renamed in place; one no agent uses can be removed, after a confirm. Picking one per agent is Settings
-// › Agents.
+// Settings › Subscriptions & APIs manages credentials. Settings › Spaces selects which ones a space uses.
 import { useId, useState } from 'react';
 import { Plus } from 'lucide-react';
 
 import AgentSignIn, { type SignInAttempt } from '@/components/sign-in/AgentSignIn';
 import { cn } from '@/lib/utils';
 import {
-  endpointHost, planLine, useAddSubscription, useRemoveSubscription, useRenameSubscription, useSubscriptions,
+  endpointHost, planLine, useAddSubscription, useBrowserSubscriptionSignIn, useRemoveSubscription, useRenameSubscription, useSubscriptions,
   type Subscription, type SubscriptionCli,
 } from '@/lib/subscriptions';
-import { AgentTile, Button, Input, LINK } from '@/shared/view/ui';
-import { takeAddForSettings } from '../../hooks/useAgents';
+import { AgentTile, Button, Input, LINK, Select } from '@/shared/view/ui';
+import { takeAddForSettings, useAgents } from '../../hooks/useAgents';
 import SettingsCard, { SettingsLoading } from '../SettingsCard';
 import SettingsRow from '../SettingsRow';
 import SettingsSection from '../SettingsSection';
@@ -82,26 +76,57 @@ function RenameForm({ sub, onClose }: { sub: Subscription; onClose: () => void }
   );
 }
 
-/**
- * One subscription: its name, the agents on it, Rename for a kept one, Remove when no agent uses it (confirmed
- * first), "Use for more agents" for an own one.
- */
-function SubscriptionRow({ sub, onUseForMore }: { sub: Subscription; onUseForMore?: () => void }) {
+function SubscriptionSignIn({ sub, cli }: { sub: Subscription; cli: 'claude' | 'codex' }) {
+  const { agents, loaded, failed } = useAgents();
+  const choices = agents.filter((agent) => agent.ownRuntime);
+  const [picked, setPicked] = useState('');
+  const agent = choices.find((item) => item.id === picked) ?? choices[0];
+  const status = useBrowserSubscriptionSignIn(cli, agent?.id ?? null, sub.id);
+  return (
+    <div className="flex flex-wrap items-center gap-2 pb-2.5">
+      {agent ? (
+        <>
+          {choices.length > 1 && (
+            <Select aria-label={`Agent for ${sub.name}`} value={agent.id} onChange={(event) => setPicked(event.target.value)}>
+              {choices.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+            </Select>
+          )}
+          {status.isPending ? <span role="status" className="text-ui text-muted-foreground">Checking sign-in…</span>
+            : status.data?.signedIn ? <span role="status" className="text-ui text-muted-foreground">Signed in for {agent.name}</span>
+              : <AgentSignIn
+                  key={agent.id}
+                  provider={cli}
+                  agent={agent.id}
+                  subscription={sub.id}
+                  ariaLabel={`Sign in to ${sub.name} for ${agent.name}`}
+                  quiet
+                  onDone={() => void status.refetch()}
+                />}
+        </>
+      ) : (
+        <span role="status" className="text-ui text-muted-foreground">
+          {failed ? 'Could not load agents' : loaded ? 'Create an agent to sign in.' : 'Loading agents…'}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function SubscriptionRow({ sub }: { sub: Subscription }) {
   const remove = useRemoveSubscription();
   const [asking, setAsking] = useState(false);
   const [renaming, setRenaming] = useState(false);
-  const kept = sub.kind !== 'own';
   return (
     <div>
       <SettingsRow label={sub.name} description={<AgentChips agents={sub.agents} />} inline>
-        {kept && !renaming && !asking && (
+        {!renaming && !asking && (
           <button type="button" className={LINK} aria-label={`Rename ${sub.name}`} onClick={() => setRenaming(true)}>Rename</button>
         )}
         {sub.removable && !asking && !renaming && (
           <Button variant="ghost" size="sm" aria-label={`Remove ${sub.name}`} onClick={() => { remove.reset(); setAsking(true); }}>Remove</Button>
         )}
-        {onUseForMore && <Button variant="ghost" size="sm" onClick={onUseForMore}>Use for more agents</Button>}
       </SettingsRow>
+      {!renaming && !asking && sub.kind === 'signin' && sub.cli !== 'qwen' && <SubscriptionSignIn sub={sub} cli={sub.cli} />}
       {renaming && <RenameForm sub={sub} onClose={() => setRenaming(false)} />}
       {asking && (
         <div className="space-y-3 pb-2.5">
@@ -123,17 +148,14 @@ const SIGN_IN_PATH = '/api/subscriptions/claude/sign-in';
  * Adding a Claude Code subscription: one sign-in in the browser (then its name, pre-filled with the plan and email
  * Claude Code reports, else the own sign-in it is made from), or a token pasted from `claude setup-token` with a name.
  */
-function AddClaude({ from, onClose }: { from: Subscription | null; onClose: () => void }) {
+function AddClaude({ onClose }: { onClose: () => void }) {
   const add = useAddSubscription();
   const [pasting, setPasting] = useState(false);
   const [token, setToken] = useState('');
-  const fromName = from ? planLine(from.label, from.who) : '';
-  const [name, setName] = useState(fromName);
+  const [name, setName] = useState('');
   const [signingIn, setSigningIn] = useState(false);
   const [signedIn, setSignedIn] = useState<SignInAttempt | null>(null);
-  const lead = from
-    ? `To share it, sign in once more with ${from.who ?? 'the same email'} in your browser. Every agent you put on it then uses it, without signing in again.`
-    : 'You sign in once in your browser. Every agent you put on this subscription then uses it, without signing in again.';
+  const lead = 'Spaces that select this setup-token subscription share its sign-in.';
 
   const done = (attempt: SignInAttempt) => {
     setSignedIn(attempt);
@@ -151,7 +173,7 @@ function AddClaude({ from, onClose }: { from: Subscription | null; onClose: () =
   return (
     <div className="space-y-3 py-2.5">
       <div>
-        <div className="text-body font-medium text-foreground">{from ? `Share ${from.name}` : 'Add a Claude Code subscription'}</div>
+        <div className="text-body font-medium text-foreground">Add a Claude Code setup-token subscription</div>
         {!signedIn && <p className="mt-px text-ui leading-4.5 text-(--color-v2-faint)">{lead}</p>}
       </div>
       {signedIn ? (
@@ -231,26 +253,49 @@ function AddQwen({ onClose }: { onClose: () => void }) {
   );
 }
 
-type Adding = { cli: 'claude' | 'qwen'; from: Subscription | null } | null;
+function AddBrowserSubscription({ cli }: { cli: 'claude' | 'codex' }) {
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState('');
+  const add = useAddSubscription();
+  if (!open) {
+    return (
+      <div className="py-2.5">
+        <Button variant="outline" size="sm" onClick={() => setOpen(true)}><Plus aria-hidden />Add browser subscription</Button>
+      </div>
+    );
+  }
+  return (
+    <form className="space-y-2 py-2.5" onSubmit={(event) => {
+      event.preventDefault();
+      add.mutate({ cli, kind: 'signin', name }, { onSuccess: () => { setOpen(false); setName(''); } });
+    }}>
+      <p className="text-ui text-muted-foreground">After adding it, sign in here for the agent that will use it.</p>
+      <div className="flex flex-wrap items-center gap-2">
+        <Input required aria-label="Subscription name" placeholder="Subscription name" value={name} onChange={(event) => setName(event.target.value)} />
+        <Button type="submit" size="sm" disabled={!name.trim() || add.isPending}>{add.isPending ? 'Adding…' : 'Add'}</Button>
+        <Button type="button" size="sm" variant="ghost" disabled={add.isPending} onClick={() => { add.reset(); setOpen(false); }}>Cancel</Button>
+      </div>
+      {add.error && <div role="alert"><Problem>{add.error.message}</Problem></div>}
+    </form>
+  );
+}
 
-/** `onOpenAgents`: opens Settings › Agents, where each agent signs in to Codex on its own. */
-export default function SubscriptionsTab({ onOpenAgents }: { onOpenAgents?: () => void }) {
+type Adding = 'claude' | 'qwen' | null;
+
+export default function SubscriptionsTab() {
   const { data: subs, isError } = useSubscriptions();
-  const [adding, setAdding] = useState<Adding>(() => {
-    const cli = takeAddForSettings();
-    return cli ? { cli, from: null } : null;
-  });
+  const [adding, setAdding] = useState<Adding>(takeAddForSettings);
 
   if (!subs) {
     return isError
       ? <Problem>The cockpit host is not reachable. Check that the cockpit is running, then reopen Settings.</Problem>
       : <SettingsLoading rows={3} label="Reading the subscriptions…" />;
   }
-  const of = (cli: SubscriptionCli) => subs.filter((s) => s.cli === cli);
+  const of = (cli: SubscriptionCli) => subs.filter((s) => s.cli === cli && s.kind !== 'own');
   const close = () => setAdding(null);
   const addButton = (cli: 'claude' | 'qwen', label: string) => (
     <div className="py-2.5">
-      <Button variant="outline" size="sm" onClick={() => setAdding({ cli, from: null })}><Plus aria-hidden />{label}</Button>
+      <Button variant="outline" size="sm" onClick={() => setAdding(cli)}><Plus aria-hidden />{label}</Button>
     </div>
   );
 
@@ -262,35 +307,26 @@ export default function SubscriptionsTab({ onOpenAgents }: { onOpenAgents?: () =
     <>
       <SettingsSection
         title="Claude Code subscriptions"
-        description={
-          <>
-            A subscription signed in once runs without the connectors of claude.ai (Slack, Google Drive and others). An agent
-            that needs them signs in on its own in{' '}
-            {onOpenAgents ? <button type="button" className={cn(LINK, 'min-h-0')} onClick={onOpenAgents}>Agents</button> : 'Agents'}.
-          </>
-        }
+        description="Sign in here to use Claude.ai connectors. Choose the subscription under Settings › Spaces."
       >
         <SettingsCard divided>
           {claude.length === 0 && <div className={QUIET}>No Claude Code subscription yet.</div>}
           {claude.map((sub) => (
-            <SubscriptionRow key={sub.id} sub={sub} onUseForMore={sub.kind === 'own' ? () => setAdding({ cli: 'claude', from: sub }) : undefined} />
+            <SubscriptionRow key={sub.id} sub={sub} />
           ))}
-          {adding?.cli === 'claude' ? <AddClaude key={adding.from?.id ?? 'new'} from={adding.from} onClose={close} /> : addButton('claude', 'Add a Claude Code subscription')}
+          {adding === 'claude' ? <AddClaude onClose={close} /> : addButton('claude', 'Add a setup-token subscription')}
+          <AddBrowserSubscription cli="claude" />
         </SettingsCard>
       </SettingsSection>
 
       <SettingsSection
         title="Codex subscriptions"
-        description={
-          <>
-            ChatGPT sign-ins can't be shared between agents, so each agent signs in to Codex on its own page in{' '}
-            {onOpenAgents ? <button type="button" className={cn(LINK, 'min-h-0')} onClick={onOpenAgents}>Agents</button> : 'Agents'}.
-          </>
-        }
+        description="Sign in here for your agent. Choose the subscription under Settings › Spaces."
       >
         <SettingsCard divided>
-          {codex.length === 0 && <div className={QUIET}>No agent is signed in to Codex yet.</div>}
+          {codex.length === 0 && <div className={QUIET}>No Codex subscription yet.</div>}
           {codex.map((sub) => <SubscriptionRow key={sub.id} sub={sub} />)}
+          <AddBrowserSubscription cli="codex" />
         </SettingsCard>
       </SettingsSection>
 
@@ -298,7 +334,7 @@ export default function SubscriptionsTab({ onOpenAgents }: { onOpenAgents?: () =
         <SettingsCard divided>
           {qwen.length === 0 && <div className={QUIET}>No Qwen Code API yet.</div>}
           {qwen.map((sub) => <SubscriptionRow key={sub.id} sub={sub} />)}
-          {adding?.cli === 'qwen' ? <AddQwen onClose={close} /> : addButton('qwen', 'Add a Qwen Code API')}
+          {adding === 'qwen' ? <AddQwen onClose={close} /> : addButton('qwen', 'Add a Qwen Code API')}
         </SettingsCard>
       </SettingsSection>
     </>

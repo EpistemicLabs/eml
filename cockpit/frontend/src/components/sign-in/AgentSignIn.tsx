@@ -49,9 +49,10 @@ const isGone = (error: unknown): boolean => error instanceof SignInRequestError 
  * The query that says whose sign-in it is: the agent's (its own folders), the sign-ins a space without an agent of its
  * own runs on (`login`), else the open space's (the first run's).
  */
-const signInPath = (path: string, agent?: string, login?: string): string => {
-  const query = agent ? `agent=${encodeURIComponent(agent)}` : login ? `login=${encodeURIComponent(login)}` : '';
-  return query ? `${path}${path.includes('?') ? '&' : '?'}${query}` : path;
+const signInPath = (path: string, agent?: string, subscription?: string): string => {
+  const query = agent ? `agent=${encodeURIComponent(agent)}` : '';
+  const account = subscription ? `&subscription=${encodeURIComponent(subscription)}` : '';
+  return query ? `${path}${path.includes('?') ? '&' : '?'}${query}${account}` : path;
 };
 
 const post = (body?: unknown): RequestInit => ({
@@ -70,7 +71,7 @@ export default function AgentSignIn({
   quiet = false,
   path,
   onOpenChange,
-  login,
+  subscription,
   ariaLabel,
 }: {
   provider: 'claude' | 'codex';
@@ -88,13 +89,12 @@ export default function AgentSignIn({
   path?: string;
   /** Whether a sign-in is open (its own Cancel shows), so the view around it can leave out one of its own. */
   onOpenChange?: (open: boolean) => void;
-  /** The sign-ins of a space whose agent has no runtime of its own (Settings › Agents); internal, never shown. */
-  login?: string;
+  subscription?: string;
   /** The start button's name for screen readers, where its label alone does not say what it signs in. */
   ariaLabel?: string;
 }) {
   const base = path ?? `/api/providers/${provider}/sign-in`;
-  const target = (path: string) => signInPath(path, agent, login);
+  const target = (path: string) => signInPath(path, agent, subscription);
   const [attempt, setAttempt] = useState<SignInAttempt | null>(null);
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
@@ -115,13 +115,13 @@ export default function AgentSignIn({
   useEffect(() => {
     if (!attempt || attempt.state !== 'waiting') return;
     const timer = window.setInterval(() => {
-      call(signInPath(`${base}/${attempt.id}`, agent, login))
+      call(signInPath(`${base}/${attempt.id}`, agent, subscription))
         .then((next) => { if (next.state !== 'waiting') setAttempt((now) => (now?.id === next.id && now.state === 'waiting' ? next : now)); })
         // The host is away for a moment: the next read tells.
         .catch((e: unknown) => { if (isGone(e)) ended(attempt.id); });
     }, POLL_MS);
     return () => window.clearInterval(timer);
-  }, [attempt, base, agent, login]);
+  }, [attempt, base, agent, subscription]);
 
   useEffect(() => {
     if (attempt?.state !== 'done') return;

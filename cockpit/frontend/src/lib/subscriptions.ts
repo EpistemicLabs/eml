@@ -14,7 +14,7 @@ export interface Subscription {
   id: string;
   cli: SubscriptionCli;
   /** token: signed in once, shared; api: an endpoint with its key; own: an agent's own sign-in in its folder. */
-  kind: 'token' | 'api' | 'own';
+  kind: 'token' | 'api' | 'own' | 'signin';
   /** What the user calls it (renamable); for an agent's own sign-in its plan and email. What the pickers show. */
   name: string;
   /** The plan as shown ("Claude Max", "ChatGPT Go"); for an API its model. */
@@ -59,6 +59,7 @@ export function useSubscriptions() {
  * holds it for its attempt), or a Qwen Code API.
  */
 export type NewSubscription =
+  | { cli: 'claude' | 'codex'; kind: 'signin'; name: string }
   | { cli: 'claude'; token: string; name: string }
   | { cli: 'claude'; attempt: string; name: string }
   | { cli: 'qwen'; baseUrl: string; model: string; apiKey?: string; name: string };
@@ -113,4 +114,22 @@ export function planName(cli: SubscriptionCli, plan: string | null | undefined):
   if (cli === 'claude') return ['Claude', ...words.filter((w) => w.toLowerCase() !== 'claude').map(capital)].join(' ');
   if (cli === 'codex') return ['ChatGPT', ...words.filter((w) => w.toLowerCase() !== 'chatgpt').map(capital)].join(' ');
   return words.map(capital).join(' ');
+}
+
+export type SpaceUse = Record<SubscriptionCli, string | null>;
+
+export function setSpaceSubscriptions(id: string, use: SpaceUse) {
+  return request<{ kept: number }>(`/api/spaces/${encodeURIComponent(id)}`, send('PATCH', { use }));
+}
+
+export function useBrowserSubscriptionSignIn(cli: SubscriptionCli, agent: string | null, subscription: string | null) {
+  return useQuery({
+    queryKey: ['browser-subscription-sign-in', cli, agent, subscription],
+    enabled: !!agent && !!subscription,
+    queryFn: () => request<{ signedIn: boolean }>(
+      `/api/providers/${cli}/sign-in?agent=${encodeURIComponent(agent ?? '')}&subscription=${encodeURIComponent(subscription ?? '')}`,
+    ),
+    staleTime: 0,
+    retry: false,
+  });
 }

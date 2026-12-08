@@ -7,7 +7,7 @@ import { createAgents, recordLogins, recordSubscriptionAgents, type AgentBrainSt
 import type { LoginAgents, Logins } from './application/logins.js'
 import type { SubscriptionAgents } from './application/subscriptions.js'
 import type { SpacePluginFiles } from './application/space-plugins.js'
-import type { AgentProvider } from './domain/agent-provider.js'
+import { PROVIDER_IDS, type AgentProvider } from './domain/agent-provider.js'
 import { foldersOf, type AgentRecord } from './domain/agent-runtime.js'
 import { readBrainInfo } from './brain-info.js'
 import { readCockpitConfig } from './config.js'
@@ -135,6 +135,24 @@ export function hostAgents(deps: HostAgentsDeps, ports: HostAgentPorts, logins: 
     running(spaceId) {
       const space = deps.spaces().get(spaceId)
       return !!space && deps.ledger.list(undefined, space.ledgerKey).some((s) => deps.isRunning(s.sessionId))
+    },
+    accountHomes(spaceId, agentId) {
+      const space = deps.spaces().get(spaceId)
+      const current = space && ownRuntimeOf(space)
+      if (!space?.use || !current) return null
+      const use = space.use
+      const runtime = agentSignInTarget(agentId).runtime
+      if (!deps.agents.expectsRuntime(agentId) || !runtime) throw new Error('The destination agent needs its own runtime.')
+      const configDirs = { ...runtime.configDirs }
+      for (const provider of PROVIDER_IDS) {
+        const id = use[provider]
+        if (!id || subscriptionStore.get(id)?.kind !== 'signin') continue
+        const target = agentSignInTarget(agentId, { provider, id, create: true }).runtime
+        const folder = target?.configDirs[provider]
+        if (!folder) throw new Error(`The destination agent has no account folder for ${provider}.`)
+        configDirs[provider] = folder
+      }
+      return { from: { configDirs: current.configDirs, loginId: null }, to: { configDirs, loginId: null } }
     },
     async bind(spaceId, agentId) {
       const space = deps.spaces().get(spaceId)

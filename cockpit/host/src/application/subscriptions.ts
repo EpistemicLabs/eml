@@ -85,6 +85,7 @@ export interface Subscriptions {
   nameFor(token: string): Promise<string | null>
   /** A Qwen Code API, named `name`; without one, by its model and host. */
   addApi(raw: { baseUrl?: unknown; model?: unknown; apiKey?: unknown; name?: unknown }): Promise<SubscriptionView>
+  addBrowserSignIn(cli: unknown, name: unknown): Promise<SubscriptionView>
   rename(id: string, name: unknown): Promise<SubscriptionView>
   remove(id: string): Promise<void>
 }
@@ -93,15 +94,22 @@ export interface SubscriptionsDeps {
   store: SubscriptionStore
   agents: SubscriptionAgents
   profile: TokenProfile
+  spacesUsing?: (id: string) => string[]
 }
 
 /** Whether a name was given at all (a blank one is given, and refused). */
 const isGiven = (name: unknown): boolean => name !== undefined && name !== null
 
 export function createSubscriptions(deps: SubscriptionsDeps): Subscriptions {
+  const removalProblem = (id: string, agents: SubscriptionAgentView[]): string | null => {
+    const spaces = deps.spacesUsing?.(id) ?? []
+    return spaces.length
+      ? `Still selected in Settings › Spaces (${spaces.join(', ')}). Choose another subscription there first.`
+      : subscriptionRemovalProblem(agentsUsing(id, agents).map((agent) => agent.name))
+  }
   const view = (s: Subscription, agents: SubscriptionAgentView[]): SubscriptionView => {
     const on = agentsUsing(s.id, agents)
-    const problem = subscriptionRemovalProblem(on.map((a) => a.name))
+    const problem = removalProblem(s.id, agents)
     return {
       id: s.id, cli: s.cli, kind: s.kind, name: s.name, label: s.label, who: s.who,
       agents: on.map((a) => ({ id: a.id, name: a.name })),
@@ -194,6 +202,13 @@ export function createSubscriptions(deps: SubscriptionsDeps): Subscriptions {
       return viewOf(made)
     },
 
+    async addBrowserSignIn(cli, name) {
+      if (cli !== 'claude' && cli !== 'codex') throw new SubscriptionError('INVALID_INPUT', 'Browser sign-in is available for Claude Code and Codex.')
+      const named = validSubscriptionName(name)
+      if ('error' in named) throw new SubscriptionError('INVALID_INPUT', named.error)
+      return viewOf(deps.store.add({ cli, kind: 'signin', name: named.name, label: null, who: null }, {}))
+    },
+
     async rename(id, name) {
       if (!deps.store.get(id)) throw new SubscriptionError('NO_SUCH_SUBSCRIPTION', 'There is no such subscription.')
       const named = validSubscriptionName(name)
@@ -207,7 +222,7 @@ export function createSubscriptions(deps: SubscriptionsDeps): Subscriptions {
     async remove(id) {
       const s = deps.store.get(id)
       if (!s) throw new SubscriptionError('NO_SUCH_SUBSCRIPTION', 'There is no such subscription.')
-      const problem = subscriptionRemovalProblem(agentsUsing(id, await deps.agents.list()).map((a) => a.name))
+      const problem = removalProblem(id, await deps.agents.list())
       if (problem) throw new SubscriptionError('IN_USE', problem)
       deps.store.remove(id)
     },

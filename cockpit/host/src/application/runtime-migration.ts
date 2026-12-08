@@ -1,3 +1,5 @@
+import type { SpaceUse } from '../domain/space-use.js'
+import type { Subscription } from '../domain/subscription.js'
 import * as path from 'node:path'
 import type { ProviderId } from '../domain/agent-provider.js'
 import type { AgentRecordV2 } from '../domain/agent-runtime.js'
@@ -67,7 +69,7 @@ export interface RunFile {
   plan: MigrationPlan
   decisions: Record<string, HeldChoice>
   /** migration: planned on a home with nothing in force; answer: a held space's; extension: found at a later start. */
-  kind: 'migration' | 'answer' | 'extension'
+  kind: 'migration' | 'answer' | 'extension' | 'space-subscriptions'
 }
 
 /** Where a run stands. */
@@ -90,6 +92,7 @@ export interface MigrationSummary {
   state: MigrationStateName
   inProgress: boolean
   userUndone: boolean
+  spaceSubscriptions?: boolean
 }
 
 export interface MigrationRun {
@@ -108,6 +111,7 @@ export interface MigrationSnapshot {
   runtime(agentId: string): boolean
   /** The agent the space was bound to. */
   spaceAgent(spaceId: string): string | null
+  spaceUse?(spaceId: string): SpaceUse | undefined
 }
 
 /** The run folders (backups/agent-runtime/<stamp>/). */
@@ -141,6 +145,9 @@ export interface MigrationEffects {
   /** Removes `dir` and the folders above it while they are empty, up to `stop` (kept): what a move made and took back. */
   removeEmpty(dir: string, stop: string): void
   transcripts: SessionTranscripts
+  setSpaceUse?(space: string, use: SpaceUse | undefined): Promise<void>
+  putSubscription?(subscription: Subscription): void
+  removeSubscription?(id: string): Promise<void>
   writeRecord(record: AgentRecordV2): void
   /** agent.json back as the snapshot had it; null: removed. */
   restoreRecord(agentId: string, raw: string | null): void
@@ -179,6 +186,7 @@ export interface RuntimeMigrationDeps {
    * into what the agents run on, writing the subscriptions they become; only when a run is applied, never for a look.
    */
   home: (options?: { carry: boolean }) => Promise<MigrationHome>
+  spaceSubscriptions?: (held: HeldSpace[]) => Promise<MigrationPlan>
   memory: MemoryPorts | null
   appVersion: string
   now: () => Date
@@ -199,6 +207,7 @@ export interface RuntimeMigration {
   undo(options?: { forRollback?: boolean }): Promise<MigrationReport>
   /** For the way back to an older version (app-update.ts beforeRollback). */
   rollbackState(): 'clean' | 'applied' | 'unfinished'
+  hasSpaceSubscriptions?(): boolean
   /** After the start, in the background: the Claude memory files of the migrated agents become notes. */
   importMemory(): Promise<void>
   /** The spaces that wait for an answer. */
@@ -268,6 +277,8 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
       case 'provision': await effects.provision({ id: op.agent, name: op.name }); return
       case 'bind': await effects.bind(op.space, op.agent); return
       case 'runtime': await effects.setRuntime(op.agent, true); return
+      case 'subscription': effects.putSubscription!(op.subscription); return
+      case 'space-use': await effects.setSpaceUse!(op.space, op.use); return
       case 'ledger': effects.ledger.setLogin(op.sessionId, op.loginId); return
     }
   }
@@ -308,6 +319,8 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
         return []
       }
       case 'runtime': await effects.setRuntime(op.agent, snapshot.runtime(op.agent)); return []
+      case 'subscription': await effects.removeSubscription!(op.subscription.id); return []
+      case 'space-use': await effects.setSpaceUse!(op.space, snapshot.spaceUse?.(op.space)); return []
       case 'ledger': effects.ledger.setLogin(op.sessionId, snapshot.sessionLogin(op.sessionId) ?? null); return []
     }
   }
@@ -388,7 +401,9 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
     const all = runs.list()
     const progress = all.some(inProgress)
     const now = current()
-    if (now) return { state: now.file.plan.held.length > 0 ? 'held' : 'applied', inProgress: progress, userUndone: false }
+    const subscriptions = all.some((run) => run.file.kind === 'space-subscriptions' && !['failed', 'undone'].includes(stageOf(run)))
+    if (now) return { state: now.file.plan.held.length > 0 ? 'held' : 'applied', inProgress: progress, userUndone: false, ...(subscriptions ? { spaceSubscriptions: true } : {}) }
+    if (subscriptions) return { state: 'planned', inProgress: progress, userUndone: false, spaceSubscriptions: true }
     const lastIndex = (match: (run: MigrationRun) => boolean) => all.reduce((at, run, i) => (match(run) ? i : at), -1)
     const undone = lastIndex((run) => stageOf(run) === 'undone' || stageOf(run) === 'undoing')
     const failed = lastIndex((run) => stageOf(run) === 'failed' && run.file.kind === 'migration')
@@ -428,10 +443,29 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
 
   /** Take back every run in force, newest first, each marked undoing before the first is touched. */
   async function undoChain(kind: 'user' | 'rollback'): Promise<string[]> {
-    const runsToUndo = chain()
+    const inForce = chain()
+    const subscriptions = inForce.filter((run) => run.file.kind === 'space-subscriptions')
+    const runsToUndo = subscriptions.length ? subscriptions : inForce
     if (runsToUndo.length === 0) return []
     for (const run of runsToUndo) if (stageOf(run) !== 'undoing') mark(run, { mark: 'undoing', for: kind })
     const kept = rehome(runsToUndo.flatMap((run) => doneOps(run).map((i) => run.file.plan.ops[i])), runs.snapshot(runsToUndo[0]))
+    for (const run of [...subscriptions].reverse()) {
+      const snapshot = runs.snapshot(run)
+      const pending = doneOps(run)
+      const sessions = effects.ledger.sessions().filter((session) => snapshot.sessionLogin(session.sessionId) === undefined)
+      for (const i of pending) {
+        const op = run.file.plan.ops[i]
+        if (op.op !== 'space-use') continue
+        for (const session of sessions.filter((item) => (item.spaceId ?? run.file.mainSpace) === op.space)) {
+          const from = op.after?.[session.provider]
+          const to = op.before?.[session.provider]
+          if (!from || !to || from === to) continue
+          const files = effects.transcripts.find(spaceSessionOf(session), from)
+          for (const file of files) effects.transcripts.move(file, from, to)
+          if (files.length) kept.push(session.sessionId)
+        }
+      }
+    }
     for (const run of [...runsToUndo].reverse()) {
       kept.push(...await takeBack(run))
       mark(run, { mark: 'undone', for: kind })
@@ -557,6 +591,19 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
     return report()
   }
 
+  async function migrateSubscriptions(again: boolean): Promise<void> {
+    if (!deps.spaceSubscriptions) return
+    const last = runs.list().filter((run) => run.file.kind === 'space-subscriptions').at(-1)
+    if (!again && last && stageOf(last) === 'undone' && markLine(last)?.for === 'user') return
+    const previousHeld = current()?.file.plan.held ?? []
+    const plan = await deps.spaceSubscriptions(previousHeld)
+    if (plan.ops.length === 0 && sameHeld(previousHeld, plan.held)) return
+    if (plan.ops.length > 0 && deps.running()) return
+    const refused = effects.preflight(plan.ops)
+    if (refused.length) { deps.log(`runtime migration: ${refused.join(' ')}`); return }
+    await runPlan(plan, {}, 'space-subscriptions')
+  }
+
   async function start(again: boolean): Promise<MigrationReport> {
     try {
       // A run this version can't read goes on no further: the user takes it back by hand.
@@ -566,12 +613,16 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
       if (now) {
         unwritten = null
         await extend(now).catch((err: Error) => deps.log(`runtime migration: ${err.message}`))
+        await migrateSubscriptions(again)
         return report()
       }
       // Undone by the user, it stays so (until migrate-runtimes applies it again); undone only for going back to an
       // older version, or never applied, this version applies it.
       if (!again && summarize().userUndone) return report()
-      return await fresh()
+      const base = await fresh()
+      if (base.state === 'failed' || base.state === 'planned') return base
+      await migrateSubscriptions(again)
+      return current() ? report() : base
     } finally {
       if (runs.list().length > 0) save()
     }
@@ -638,6 +689,8 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
 
     importMemory: () => importMemory(),
 
+    hasSpaceSubscriptions: () => chain().some((run) => run.file.kind === 'space-subscriptions'),
+
     rollbackState() {
       const summary = runs.readSummary()
       // Runs without a summary are from before it, or cut off before the first: not clean until a start has written it.
@@ -664,6 +717,8 @@ function describe(op: MigrationOp): string {
     case 'provision': return `making agent ${op.agent}`
     case 'bind': return `binding space ${op.space}`
     case 'runtime': return `marking ${op.agent}`
+    case 'subscription': return `registering subscription ${op.subscription.id}`
+    case 'space-use': return `setting subscriptions of space ${op.space}`
     case 'ledger': return `the login of chat ${op.sessionId}`
   }
 }

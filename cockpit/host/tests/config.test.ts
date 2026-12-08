@@ -57,6 +57,18 @@ describe('cockpit config writes', () => {
     expect(written).not.toContain('askSystem')
   })
 
+  it('keeps independent subscription choices for the main and additional spaces through config updates', async () => {
+    const mainUse = { claude: 'sub-aaaaaa', codex: null, qwen: null }
+    const use = { claude: 'sub-bbbbbb', codex: null, qwen: null }
+    await config.writeCockpitConfig({ token: 't', mainUse, spaces: [{ token: 'u', use }] })
+
+    await config.updateCockpitConfig((c) => c && { ...c, mainName: 'Work' })
+
+    expect(await config.readCockpitConfig()).toEqual({
+      token: 't', mainName: 'Work', mainUse, spaces: [{ token: 'u', use }],
+    })
+  })
+
   it('leaves the file as it is when the change returns null', async () => {
     const before = readFileSync(join(home, 'config'), 'utf8')
     expect(await config.updateCockpitConfig(() => null)).toBeNull()

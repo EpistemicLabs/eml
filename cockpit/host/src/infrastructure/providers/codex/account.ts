@@ -33,6 +33,7 @@ interface AccountLoginCompletedNotification { loginId: string | null; success: b
 export interface CodexAccount {
   /** Sessions can reach their model: an account, or a model provider that needs none. */
   signedIn: boolean
+  browserSignedIn?: boolean
   email: string | null
   plan: string | null
 }
@@ -73,18 +74,30 @@ export async function openAccountServer(spawnServer: SpawnAccountServer): Promis
 }
 
 /** What Codex says of its sign-in, from a process of its own. */
-export async function readCodexAccount(spawnServer: SpawnAccountServer, timeoutMs = READ_TIMEOUT_MS): Promise<CodexAccount> {
-  const client = await openAccountServer(spawnServer)
+export async function readCodexAccount(spawnServer: SpawnAccountServer, timeoutMs = READ_TIMEOUT_MS, browser = false): Promise<CodexAccount> {
   let timer: NodeJS.Timeout | undefined
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error('Codex did not say whether it is signed in.')), timeoutMs)
+  })
+  const opening = openAccountServer(spawnServer)
+  let client: Awaited<typeof opening>
+  try {
+    client = await Promise.race([opening, timeout])
+  } catch (err) {
+    clearTimeout(timer)
+    void opening.then((late) => late.close(), () => {})
+    throw err
+  }
   try {
     const answer = await Promise.race([
       client.request('account/read', { refreshToken: false }) as Promise<GetAccountResponse>,
-      new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error('Codex did not say whether it is signed in.')), timeoutMs) }),
+      timeout,
     ])
     const account = answer?.account ?? null
     const chatgpt = account?.type === 'chatgpt' ? account as Extract<Account, { type: 'chatgpt' }> : null
     return {
       signedIn: account !== null || answer?.requiresOpenaiAuth === false,
+      ...(browser ? { browserSignedIn: chatgpt !== null } : {}),
       email: chatgpt?.email ?? null,
       plan: chatgpt?.planType ?? null,
     }

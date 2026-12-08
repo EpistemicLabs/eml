@@ -1,3 +1,4 @@
+import { moveSpaceSessions, type SpaceSessionsDeps } from './application/agents.js'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
@@ -5,6 +6,7 @@ import { BrainProjectsClient } from './brain-projects.js'
 import { NotesWatcher } from './notes-api.js'
 import { ProjectRegistry, MAIN_REGISTRY_FILE } from './project-registry.js'
 import { removeSpaceFiles, runtimeMcpConfigPath, writeRuntimeFiles, writeSpaceFiles, type SpaceFiles } from './infrastructure/providers/claude/isolation.js'
+import type { SpaceUse } from './domain/space-use.js'
 import { homeSpaceRuntime, openSpaceRuntime, type OwnSpaceRuntime, type SpaceRuntime } from './agent-runtime.js'
 import { agentTempDir } from './infrastructure/agent-folders.js'
 import { codexConfigFile } from './infrastructure/providers/codex/index.js'
@@ -51,6 +53,7 @@ export interface BrainSpace {
   /** What tells it apart in this cockpit. */
   color: SpaceColor
   /** The runtime its sessions run in (agent-runtime.ts): the bound agent's own ('own'), else its login's ('home'). */
+  use?: SpaceUse
   runtime: SpaceRuntime
   /** The login its sessions run on (domain/login.ts); a runtime of its own wins over it. */
   login: SessionLogin
@@ -175,7 +178,8 @@ export async function signedInFor(space: Pick<BrainSpace, 'login' | 'runtime'>, 
 
 /** Why a session of this provider can't start in the space now: its runtime's problem (an own one's, else its login's); null when it can. */
 export function launchProblem(space: BrainSpace, provider: ProviderId): string | null {
-  return space.runtime.problem(provider)
+  return space.runtime.kind === 'own' ? space.runtime.problem(provider)
+    : space.upgrade?.reason ?? 'Bind an agent with its own runtime in Settings › Spaces.'
 }
 
 /** Why a session the ledger knows may not resume in the space now (it started on another login); null when it may. */
@@ -203,6 +207,7 @@ export interface SpaceView {
   /** The login its sessions run on; null when its agent's own runtime keeps its sign-ins. */
   login: { id: string; label: string } | null
   color: SpaceColor
+  use?: SpaceUse
 }
 
 /**
@@ -213,7 +218,7 @@ export function sessionAgentName(space: BrainSpace): string | null {
   return space.agent ? space.agent.charAt(0).toUpperCase() + space.agent.slice(1) : null
 }
 
-export const spaceView = (space: BrainSpace): SpaceView => ({ id: space.id, name: space.name, main: space.main, agent: space.agent, agentName: sessionAgentName(space), ownRuntime: space.runtime.kind === 'own', login: space.runtime.kind === 'own' ? null : { id: space.login.id, label: space.login.label }, upgrade: space.upgrade, shared: space.shared, color: space.color })
+export const spaceView = (space: BrainSpace): SpaceView => ({ id: space.id, name: space.name, main: space.main, agent: space.agent, agentName: sessionAgentName(space), ownRuntime: space.runtime.kind === 'own', login: space.runtime.kind === 'own' ? null : { id: space.login.id, label: space.login.label }, upgrade: space.upgrade, shared: space.shared, color: space.color, use: space.use ?? (space.runtime.kind === 'own' && space.runtime.record?.version === 2 ? space.runtime.record.use : undefined) })
 
 export interface OpenSpaceOptions {
   id: string
@@ -235,6 +240,7 @@ export interface OpenSpaceOptions {
   hooksUrl: string
   /** The bound agent runs in a runtime of its own (agents.ts expectsRuntime); absent = the home's. */
   ownRuntime?: boolean
+  use?: SpaceUse
   /** What its session files get from the plugins on in it (application/space-plugins.ts); absent = none of them. */
   plugins?: SpacePluginFiles
   /** The login it runs on (spaceLoginOf); absent: the home login. */
@@ -248,8 +254,9 @@ const spaceStateDir = (spaceId: string) => path.join(COCKPIT_HOME, 'spaces', spa
 export function openBrainSpace(opts: OpenSpaceOptions): BrainSpace {
   const mcpToken = randomBytes(32).toString('hex')
   const host = { mcpUrl: opts.mcpUrl, hooksUrl: opts.hooksUrl, mcpToken }
+  let use = opts.use
   const openOwn = (agent: string | null, ownRuntime: boolean | undefined) => (agent && ownRuntime
-    ? openSpaceRuntime(agent, generatedFile(opts.id))
+    ? openSpaceRuntime(agent, generatedFile(opts.id), undefined, undefined, use)
     : null)
   // Bound anew when the space moves to another agent (rebind).
   let own = openOwn(opts.agent, opts.ownRuntime)
@@ -272,6 +279,8 @@ export function openBrainSpace(opts: OpenSpaceOptions): BrainSpace {
   const homeRuntime = (): SpaceRuntime => homeSpaceRuntime({ get login() { return space.login }, get loginProblem() { return space.loginProblem } })
   const space: BrainSpace = {
     id: opts.id,
+    get use() { return use },
+    set use(next) { use = next },
     name: opts.name,
     agent: opts.agent,
     upgrade: opts.upgrade ?? null,
@@ -423,6 +432,48 @@ export class BrainSpaces {
         : { ...config, spaces: (config.spaces ?? []).map((s) => (s.token === space.token ? { ...s, color } : s)) }
     })
     space.color = color
+  }
+
+  /** Move the space’s chats, persist its subscriptions and prepare its session files. */
+  async setUse(space: BrainSpace, use: SpaceUse, plugins: SpacePluginFiles, sessions: SpaceSessionsDeps): Promise<number> {
+    let kept = 0
+    await updateCockpitConfig((config) => {
+      if (!config) throw new Error('no cockpit config')
+      return space.main
+        ? { ...config, mainUse: use }
+        : { ...config, spaces: (config.spaces ?? []).map((s) => s.token === space.token ? { ...s, use } : s) }
+    }, () => {
+      const agent = space.agent
+      const before = ownRuntimeOf(space)
+      if (!agent || !before?.record) throw new Error('Bind an agent with its own runtime in Settings › Spaces first.')
+      const after = openSpaceRuntime(agent, generatedFile(space.id), undefined, undefined, use)
+      const moved: Array<{ file: string; from: string; to: string }> = []
+      const undo = () => {
+        for (const { file, from, to } of moved.reverse()) {
+          sessions.transcripts.move(path.join(to, path.relative(from, file)), to, from)
+        }
+      }
+      try {
+        kept = moveSpaceSessions({
+          ...sessions,
+          transcripts: {
+            find: sessions.transcripts.find,
+            move(file, from, to) {
+              if (!sessions.transcripts.move(file, from, to)) return false
+              moved.push({ file, from, to })
+              return true
+            },
+          },
+        }, space, () => ({ configDirs: before.configDirs, loginId: null }), () => ({ configDirs: after.configDirs, loginId: null })).kept.length
+      } catch (err) {
+        undo()
+        throw err
+      }
+      return undo
+    })
+    space.use = use
+    if (space.agent) this.rebindSpace(space, space.agent, true, plugins)
+    return kept
   }
 
   /**

@@ -63,13 +63,6 @@ export async function handleRuntimeMigrationApi(
     json(res, 200, deps.migration.status())
     return true
   }
-  if (pathname === '/api/runtime-migration/decision' && method === 'POST') {
-    await change('decision', async () => {
-      const body = await readJson(req)
-      return deps.migration.decide(body.space, body.choice)
-    })
-    return true
-  }
   if (pathname === '/api/runtime-migration/undo' && method === 'POST') {
     await change('undone', () => deps.migration.undo())
     return true

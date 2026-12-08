@@ -94,8 +94,12 @@ export async function handleAgentsApi(
 
   if (pathname === '/api/agents' && method === 'POST') {
     const body = await readJson(req)
+    if (body.login !== undefined) {
+      json(res, 400, { error: { code: 'INVALID_INPUT', message: 'Choose subscriptions in Settings › Spaces.' } })
+      return true
+    }
     try {
-      const made = await deps.admin.createAgent({ name: body.name, ...(body.login !== undefined ? { login: body.login } : {}) })
+      const made = await deps.admin.createAgent({ name: body.name })
       const agent = deps.agents.get(made.id)
       if (!agent) throw new Error(`agent ${made.id} was made but is not open`)
       json(res, 201, { agent: await view(agent, made.name) })
@@ -113,18 +117,17 @@ export async function handleAgentsApi(
     if (!agent) { json(res, 404, { error: { code: 'NO_SUCH_AGENT', message: 'No such agent' } }); return true }
     const body = await readJson(req)
     const { login, chrome, skills, use, start, ask, codex } = body
-    if (login === undefined && chrome === undefined && skills === undefined && use === undefined && start === undefined && ask === undefined && codex === undefined) {
-      json(res, 400, { error: { code: 'INVALID_INPUT', message: 'Give use, start, ask, codex, chrome or skills.' } })
+    if (use !== undefined || login !== undefined) {
+      json(res, 400, { error: { code: 'INVALID_INPUT', message: 'Choose subscriptions in Settings › Spaces.' } })
       return true
     }
-    if (login !== undefined && typeof login !== 'string') {
-      json(res, 400, { error: { code: 'INVALID_INPUT', message: 'login must be a login\'s id.' } })
+    if (chrome === undefined && skills === undefined && start === undefined && ask === undefined && codex === undefined) {
+      json(res, 400, { error: { code: 'INVALID_INPUT', message: 'Give start, ask, codex, chrome or skills.' } })
       return true
     }
     try {
-      if (login !== undefined) await deps.admin.setAgentLogin(agent.id, login)
-      if (use !== undefined || start !== undefined || ask !== undefined || codex !== undefined) {
-        await deps.admin.setAgentChoices(agent.id, { ...(use !== undefined ? { use } : {}), ...(start !== undefined ? { start } : {}), ...(ask !== undefined ? { ask } : {}), ...(codex !== undefined ? { codex } : {}) })
+      if (start !== undefined || ask !== undefined || codex !== undefined) {
+        await deps.admin.setAgentChoices(agent.id, { ...(start !== undefined ? { start } : {}), ...(ask !== undefined ? { ask } : {}), ...(codex !== undefined ? { codex } : {}) })
       }
       if (chrome !== undefined || skills !== undefined) {
         await deps.admin.setAgentSwitches(agent.id, { ...(chrome !== undefined ? { chrome } : {}), ...(skills !== undefined ? { skills } : {}) })

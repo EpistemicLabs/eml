@@ -86,10 +86,6 @@ function useMigrationMutation<V, T>(run: (vars: V) => Promise<T>) {
   });
 }
 
-export const useMigrationDecision = () =>
-  useMigrationMutation(({ space, choice }: { space: string; choice: 'split' | 'merge' }) =>
-    request('/api/runtime-migration/decision', post({ space, choice })));
-
 export const useUndoMigration = () => useMigrationMutation(() => request<RuntimeMigration>('/api/runtime-migration/undo', post()));
 
 /** The agent CLIs by the names people know them by. */

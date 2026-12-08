@@ -38,7 +38,7 @@ describe('agent create', () => {
   })
 
   it('makes a new agent with its own runtime, its brain and the space, with no cockpit running', async () => {
-    const text = await said(() => run(['agent', 'create', 'Kira', '--login', 'home', '--space', 'Life'], core))()
+    const text = await said(() => run(['agent', 'create', 'Kira', '--space', 'Life'], core))()
     expect(text).toContain('agent kira: created with its own folders for claude, codex, qwen on login home')
     expect(text).toContain('space Life: was bound to juno, now runs as kira')
     const config = await read()
@@ -75,7 +75,7 @@ describe('agent create', () => {
     const before = JSON.stringify(await read())
     await expect(run(['agent', 'create', 'Juno'], core)).rejects.toThrow(/already an agent or a person named "juno"/)
     await expect(run(['agent', 'create', 'Zed', '--mcp', 'alpha', '--mcp-from', join(home, 'servers.json')], core)).rejects.toThrow(/--mcp needs --space/)
-    await expect(run(['agent', 'create', 'Zed', '--login', 'gone'], core)).rejects.toThrow(/no such login/)
+    await expect(run(['agent', 'create', 'Zed', '--login', 'gone'], core)).rejects.toThrow(/Choose subscriptions in Settings › Spaces/)
     expect(JSON.stringify(await read())).toBe(before)
     expect(existsSync(join(home, 'agents', 'zed'))).toBe(false)
   })
@@ -84,7 +84,7 @@ describe('agent create', () => {
     const orla = join(home, 'agents', 'orla')
     mkdirSync(join(orla, 'tmp'), { recursive: true, mode: 0o755 })
     writeFileSync(join(orla, 'tmp', 'scratch.txt'), 'a session\'s temp file')
-    const text = await said(() => run(['agent', 'create', 'Orla', '--login', 'home'], core))()
+    const text = await said(() => run(['agent', 'create', 'Orla'], core))()
     expect(text).toContain('agent orla: created with its own folders')
     expect(readFileSync(join(orla, 'tmp', 'scratch.txt'), 'utf8')).toBe('a session\'s temp file')
     if (process.platform !== 'win32') expect(statSync(join(orla, 'tmp')).mode & 0o777).toBe(0o700)
@@ -94,7 +94,7 @@ describe('agent create', () => {
     const pia = join(home, 'agents', 'pia')
     mkdirSync(join(pia, 'tmp'), { recursive: true })
     writeFileSync(join(pia, 'notes.txt'), 'something of the user\'s')
-    await expect(run(['agent', 'create', 'Pia', '--login', 'home'], core)).rejects.toThrow(/already an agent or a person named "pia"/)
+    await expect(run(['agent', 'create', 'Pia'], core)).rejects.toThrow(/already an agent or a person named "pia"/)
     expect(readFileSync(join(pia, 'notes.txt'), 'utf8')).toBe('something of the user\'s')
   })
 
@@ -117,7 +117,7 @@ describe('agent create', () => {
     const before = process.env.COCKPIT_PORT
     process.env.COCKPIT_PORT = String(port)
     try {
-      const text = await said(() => run(['agent', 'create', 'Luna', '--login', 'work', '--space', 'Life'], core))()
+      const text = await said(() => run(['agent', 'create', 'Luna', '--space', 'Life'], core))()
       expect(text).toContain('agent luna: created in the running cockpit')
       expect(text).toContain('space Life: now runs as luna')
     } finally {
@@ -126,7 +126,7 @@ describe('agent create', () => {
     }
     expect(seen.map((r) => [r.method, r.url, r.body])).toEqual([
       ['GET', '/api/spaces', null],
-      ['POST', '/api/agents', { name: 'Luna', login: 'work' }],
+      ['POST', '/api/agents', { name: 'Luna' }],
       ['PATCH', '/api/spaces/brain-life', { agent: 'luna' }],
     ])
     expect(seen.every((r) => r.origin === `http://127.0.0.1:${port}`)).toBe(true)

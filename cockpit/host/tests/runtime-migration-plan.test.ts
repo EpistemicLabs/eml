@@ -3,6 +3,7 @@ import {
   matchMemoryFiles,
   migrationReport,
   planRuntimeMigration,
+  planSpaceSubscriptions,
   type HomeAgent,
   type HomeLogin,
   type HomeSession,
@@ -334,4 +335,68 @@ describe('the migration report', () => {
       problems: [],
     })
   })
+})
+
+describe('subscriptions per space migration', () => {
+  it('adopts signed-in folders in place and maps two logins to two spaces of the same agent', () => {
+    const work = added('work')
+    const prior = home({
+      adoptInPlace: true, os: 'darwin', logins: [homeLogin, work], agents: [agent('ada')],
+      spaces: [space('m', 'ada', { main: true }), space('work', 'ada', { login: 'work' }), space('unbound', null)],
+      sessions: [session('work-chat', 'work', { loginId: 'work' })],
+    })
+    const base = planRuntimeMigration(prior)
+    const record = base.ops.find((op) => op.op === 'record')?.record
+    expect(record?.harnesses.claude?.configDir).toBe(homeLogin.configDirs.claude)
+    expect(base.held).toEqual([])
+    expect(base.ops.some((op) => op.op === 'rename')).toBe(false)
+
+    const step = planSpaceSubscriptions(home({ ...prior, agents: [agent('ada', { runtime: true, record })] }), [], (cli, dir) => {
+      if (cli !== 'claude') return null
+      return { email: dir === work.configDirs.claude ? 'work@example.com' : 'private@example.com', plan: null }
+    }, '2026-01-01T00:00:00Z')
+    const selections = step.ops.filter((op) => op.op === 'space-use')
+    expect(selections).toHaveLength(2)
+    const [mainSelection, workSelection] = selections
+    expect(mainSelection.use.claude).not.toBe(workSelection.use.claude)
+    const migrated = step.ops.find((op) => op.op === 'record')?.record
+    expect(migrated?.accounts?.claude?.[workSelection.use.claude!]?.configDir).toBe(work.configDirs.claude)
+    expect(step.ops.some((op) => op.op === 'move-session')).toBe(false)
+    expect(step.ops).toContainEqual({ op: 'ledger', sessionId: 'work-chat', loginId: null })
+  })
+
+  it('keeps a held space pending when its Codex account cannot be read', () => {
+    const work = added('work')
+    const base = planRuntimeMigration(home({ adoptInPlace: true, agents: [agent('ada')], spaces: [space('m', 'ada', { main: true })] }))
+    const record = base.ops.find((op) => op.op === 'record')?.record
+    const held = [{ space: 'work', spaceName: 'Work', agent: 'ada', logins: ['home', 'work'] }]
+    const state = home({
+      logins: [homeLogin, work], held,
+      agents: [agent('ada', { runtime: true, record })],
+      spaces: [space('work', 'ada', { login: 'work' })],
+    })
+    const step = planSpaceSubscriptions(state, [], (cli) => cli === 'codex' ? undefined : null, '2026-01-01T00:00:00Z')
+    expect(step.ops).toEqual([])
+    expect(step.held).toEqual(held)
+  })
+
+  it('adopts a named browser subscription for the same account and moves only its transcripts', () => {
+    const base = planRuntimeMigration(home({ adoptInPlace: true, agents: [agent('ada')], spaces: [space('m', 'ada', { main: true })] }))
+    const record = base.ops.find((op) => op.op === 'record')!.record
+    const id = 'sub-browser'
+    const folder = '/h/agents/ada/accounts/sub-browser/claude-config'
+    const existing = { ...record, accounts: { claude: { [id]: { configDir: folder } } } }
+    const state = home({
+      agents: [agent('ada', { runtime: true, record: existing })],
+      spaces: [space('m', 'ada', { main: true })],
+      sessions: [session('chat', null)],
+    })
+    const plan = planSpaceSubscriptions(state, [{
+      id, cli: 'claude', kind: 'signin', name: 'Browser', who: 'user@example.com', label: null, since: '2026-01-01',
+    }], (cli) => cli === 'claude' ? { email: 'user@example.com', plan: null } : null, '2026-01-01')
+    expect(plan.ops.find((op) => op.op === 'space-use')?.use.claude).toBe(id)
+    expect(plan.ops.find((op) => op.op === 'move-session')).toMatchObject({ from: homeLogin.configDirs.claude, to: folder })
+    expect(plan.ops.some((op) => op.op === 'subscription' || op.op === 'rename')).toBe(false)
+  })
+
 })

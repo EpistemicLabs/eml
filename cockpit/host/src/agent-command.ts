@@ -22,7 +22,7 @@ import { SessionLedger } from './session-ledger.js'
  * set up an agent's own runtime (domain/agent-runtime.ts) and replace a brain token. No
  * command prints a credential or the value of an MCP definition.
  *
- * agent create <name> [--login <login id>] [--space <name|brain id>]
+ * agent create <name> [--space <name|brain id>]
  *              [--mcp <a,b> --mcp-from <json file>] [--skills <x,y>] [--skills-from <folder>]
  *   A new agent with its own runtime (application/agents.ts createAgent): its
  *   folders (one per agent CLI and a temp folder), its v2 record on the login
@@ -78,13 +78,14 @@ function findSpace(config: CockpitConfig, control: ControlDb, core: Core, wanted
 
 function parseCreate(argv: string[]) {
   const name = argv[0]
-  if (!name || name.startsWith('--')) throw new Error('agent create <name> [--login <login id>] [--space <name|brain id>] [--mcp <a,b> --mcp-from <json file>] [--skills <x,y>]')
+  if (!name || name.startsWith('--')) throw new Error('agent create <name> [--space <name|brain id>] [--mcp <a,b> --mcp-from <json file>] [--skills <x,y>]')
+  if (argv.some((arg) => arg === '--login' || arg.startsWith('--login='))) throw new Error('Choose subscriptions in Settings › Spaces.')
   const mcp = names(flag(argv, 'mcp'))
   const space = flag(argv, 'space')
   if (mcp.length > 0 && !space) throw new Error('agent create: --mcp needs --space: the servers become plugins of that space')
   return {
     name,
-    login: flag(argv, 'login') ?? HOME_LOGIN_ID,
+    login: HOME_LOGIN_ID,
     space,
     mcp,
     mcpFrom: flag(argv, 'mcp-from'),
@@ -148,7 +149,7 @@ async function createThroughHost(port: number, opts: CreateOptions, definitions:
     space = listed.find((s) => s.id === opts.space || s.name === opts.space)
     if (!space) throw new Error(`agent create: no space "${opts.space}"`)
   }
-  const agent = (await call('POST', '/api/agents', { name: opts.name, login: opts.login })).agent as { id: string }
+  const agent = (await call('POST', '/api/agents', { name: opts.name })).agent as { id: string }
   say(`agent ${agent.id}: created in the running cockpit, with its own folders for claude, codex, qwen on login ${opts.login}`)
   if (opts.skills.length > 0) {
     copySkills(agent.id, opts)

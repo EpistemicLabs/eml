@@ -16,7 +16,7 @@ import type { ProviderId } from './agent-provider.js'
  * Domain layer: types and rules, no I/O.
  */
 
-export type SubscriptionKind = 'token' | 'api' | 'own'
+export type SubscriptionKind = 'token' | 'api' | 'signin' | 'own'
 
 /** The kinds each agent CLI runs on: the shareable ones, and 'own' where it can run on its agent's own folder sign-in. */
 export const KINDS: Record<ProviderId, ReadonlyArray<SubscriptionKind>> = {
@@ -107,7 +107,7 @@ export function nameOf(label: string | null, who: string | null): string | null 
 }
 
 /** The name of a subscription kept before names, when nothing says more: what it is. */
-export const KIND_NAMES: Record<Exclude<SubscriptionKind, 'own'>, string> = { token: 'Claude Code subscription', api: 'Qwen Code API' }
+export const KIND_NAMES: Record<Exclude<SubscriptionKind, 'own'>, string> = { token: 'Claude Code subscription', api: 'Qwen Code API', signin: 'Browser sign-in' }
 
 /** A pasted Claude Code token, cleaned; an error in the user's words when it can't be one. */
 export function validClaudeToken(raw: unknown): { token: string } | { error: string } {
@@ -177,10 +177,10 @@ export interface SubscriptionUser {
  * first added subscription on a tie, the own sign-in after them), else none; it starts with the CLI most users start
  * with (Claude Code on a tie).
  */
-export function usualChoices(subscriptions: Pick<Subscription, 'id' | 'cli' | 'since'>[], users: SubscriptionUser[]): { use: AgentUse; start: ProviderId } {
+export function usualChoices(subscriptions: Pick<Subscription, 'id' | 'cli' | 'since'>[], users: SubscriptionUser[], includeOwn = true): { use: AgentUse; start: ProviderId } {
   const pick = (cli: ProviderId): string | null => {
     // The own sign-in counts like a subscription, after them on a tie (a subscription runs without signing in).
-    const ids = [...subscriptions.filter((s) => s.cli === cli).map((s) => s.id), ...(KINDS[cli].includes('own') ? [OWN] : [])]
+    const ids = [...subscriptions.filter((s) => s.cli === cli).map((s) => s.id), ...(includeOwn && KINDS[cli].includes('own') ? [OWN] : [])]
     const counted = ids
       .map((id, order) => ({ id, order, n: users.filter((u) => u.use?.[cli] === id).length }))
       .sort((a, b) => b.n - a.n || a.order - b.order)
