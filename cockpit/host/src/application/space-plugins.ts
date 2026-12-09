@@ -254,7 +254,9 @@ export class SpacePluginService {
         this.written.set(spaceId, found)
         const project = projectServersFor(spaceId, state, found)
         const projectOn = project.on.filter((server) => !server.selfAllowed).map((server) => ({ name: server.name, ...(server.url ? { url: server.url } : {}) }))
-        const projectOff = [...new Set(project.off.map((server) => server.name))]
+        // The switch is by name per space (Claude Code's lists are): disabled beats enabled, so a name that another project still has on stays out of it.
+        const onNames = new Set(project.on.map((server) => server.name))
+        const projectOff = [...new Set(project.off.map((server) => server.name).filter((name) => !onNames.has(name)))]
         return { mcpServers: servers, outsideOn, ...(pendingOff ? { pendingOff } : {}), projectOn, projectOff, problems: [...problems, ...outsideAllowlist(outsideOn).problems] }
       },
     }

@@ -57,6 +57,17 @@ describe('the session files of a space', () => {
     expect(files.projectOff).toEqual(['own'])
   })
 
+  it('keep a name on when another project of the space still has it on: the switch is by name, and disabled would beat enabled', async () => {
+    const otherDocs: FoundProjectServer = { ...docs, project: 'p2', projectName: 'Blog', file: '/work/blog/.mcp.json', url: 'https://docs.example.org/mcp' }
+    found = { a: [docs, otherDocs] }
+    await service.setProjectServer('a', { project: 'p1', name: 'docs' }, false)
+    const files = await filesOf('a')
+    expect(files.projectOn).toEqual([{ name: 'docs', url: 'https://docs.example.org/mcp' }])
+    expect(files.projectOff).toEqual([])
+    await service.setProjectServer('a', { project: 'p2', name: 'docs' }, false)
+    expect((await filesOf('a')).projectOff).toEqual(['docs'])
+  })
+
   it('switch a project server in one space only', async () => {
     found = { a: [docs], b: [docs] }
     await service.setProjectServer('a', { project: 'p1', name: 'docs' }, false)
