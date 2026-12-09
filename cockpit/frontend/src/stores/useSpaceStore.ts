@@ -21,22 +21,15 @@ export interface SpaceInfo {
   shared: boolean | null;
   /** The name its sessions go by: its agent's, null while none is bound. Never the space's own name. */
   agentName?: string | null;
-  /** Its sessions use the bound agent's own login and tools, not the cockpit's. */
-  ownRuntime?: boolean;
   use?: SpaceUse;
   /** What tells it apart: a name from the palette (lib/space-color.ts). */
   color?: string;
-  /** Why it starts no session at all (no agent with a runtime of its own); null when it can. */
+  /** Why it starts no session at all (no agent with a runtime of its own); absent or null when it can. */
   problem?: string | null;
-  /** The login its sessions run on; null when its agent has a runtime of its own. Missing from an older host. */
-  login?: { id: string; label: string } | null;
 }
 
-const spaceLogin = (value: unknown): SpaceInfo['login'] => {
-  if (value === null) return null;
-  const login = value as { id?: unknown; label?: unknown } | undefined;
-  return typeof login?.id === 'string' && typeof login.label === 'string' ? { id: login.id, label: login.label } : undefined;
-};
+/** Whether a space's sessions can start at all: its agent has a runtime of its own (no problem). */
+export const spaceRuns = (space: Pick<SpaceInfo, 'problem'>): boolean => !space.problem;
 
 let spaces: SpaceInfo[] = [];
 const listeners = new Set<() => void>();
@@ -68,11 +61,9 @@ export async function loadSpaces(): Promise<SpaceInfo[]> {
         upgrade: s.upgrade && typeof s.upgrade === 'object' ? s.upgrade : null,
         shared: typeof s.shared === 'boolean' ? s.shared : null,
         agentName: typeof s.agentName === 'string' ? s.agentName : null,
-        ownRuntime: s.ownRuntime === true,
         ...(s.use ? { use: s.use } : {}),
         ...(typeof s.color === 'string' ? { color: s.color } : {}),
         ...(typeof s.problem === 'string' ? { problem: s.problem } : {}),
-        ...(spaceLogin(s.login) !== undefined ? { login: spaceLogin(s.login) } : {}),
       }));
     // A persisted active space the host no longer knows → back to main.
     const active = paneStore.getActiveSpaceId();

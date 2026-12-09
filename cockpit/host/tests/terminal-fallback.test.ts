@@ -89,10 +89,9 @@ describe('the PTY bridge with the fallback off', () => {
 })
 
 describe('the PTY bridge and the space\'s runtime', () => {
-  const homeLogin = { id: 'home', label: 'My login', configDirs: { claude: '/h/claude', codex: '/h/codex', qwen: '/h/qwen' } }
   const UNBOUND = 'Bind an agent with its own runtime in Settings › Spaces.'
-  /** `own`: the space's agent runs in its own runtime, with that problem; absent: the space has none (the home login's). */
-  const harness = (opts: { loginId?: string; loginProblem?: string | null; own?: { problem: string | null } }) => {
+  /** `own`: the space's agent runs in its own runtime, with that problem; absent: the space has none (unbound). `loginId`: what an old ledger entry still names. */
+  const harness = (opts: { loginId?: string; own?: { problem: string | null } }) => {
     const launches: string[] = []
     const provider = {
       id: 'claude', label: 'Claude Code',
@@ -104,7 +103,7 @@ describe('the PTY bridge and the space\'s runtime', () => {
     }
     const own = opts.own ? { id: 'nova', configDirs: { claude: '/a/claude' }, tempDir: '/a/tmp', chrome: false, record: null, problem: () => opts.own?.problem ?? null } : null
     const space = withRuntime({
-      id: 'main', ledgerKey: null, agent: own ? 'nova' : null, login: homeLogin, loginProblem: opts.loginProblem ?? null,
+      id: 'main', ledgerKey: null, agent: own ? 'nova' : null,
       files: { mcpConfig: '/m.json', settings: '/s.json', emlConfig: '/e' },
       registry: { get: () => ({ projectId: 'p1', path: home }) },
       projects: { cached: () => [] },
@@ -113,7 +112,7 @@ describe('the PTY bridge and the space\'s runtime', () => {
     const ledger = {
       has: (id: string) => id === 'session-1' && entry !== undefined,
       get: (id: string) => (id === 'session-1' ? entry : undefined),
-      ref: (sessionId: string) => ({ sessionId, providerSessionId: null, projectPath: null, greeted: null, login: homeLogin }),
+      ref: (sessionId: string, _projectPath: string | null, runtime: object | null = null) => ({ sessionId, providerSessionId: null, projectPath: null, greeted: null, runtime }),
       touch: () => {},
       recordSpawn: () => {},
       expectsOwn: () => false,
@@ -131,10 +130,9 @@ describe('the PTY bridge and the space\'s runtime', () => {
   }
 
   // Decided (subscription per space, question 10): a space without an agent of its own no longer starts sessions.
-  it.each<[string, { loginId?: string; loginProblem?: string | null }]>([
+  it.each<[string, { loginId?: string }]>([
     ['a new session', {}],
     ['a session that started on another login', { loginId: 'work' }],
-    ['a space whose login is gone', { loginProblem: 'This space\'s login "gone" is gone; pick one in Settings › Spaces.' }],
   ])('starts nothing in a space without an agent of its own (%s), and says what to do', (_name, opts) => {
     const { said, launches } = harness(opts)
     expect(said()).toContain(UNBOUND)

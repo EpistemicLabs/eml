@@ -30,8 +30,8 @@ function setup(opts: { running?: string[]; signedIn?: boolean; failWrite?: boole
     return join(dir, 'projects/p', `${id}.jsonl`)
   }
   const sessions: SpaceSession[] = [
-    { sessionId: 's1', provider: 'claude', providerSessionId: 'c1', loginId: null },
-    { sessionId: 's2', provider: 'claude', providerSessionId: 'c2', loginId: null },
+    { sessionId: 's1', provider: 'claude', providerSessionId: 'c1' },
+    { sessionId: 's2', provider: 'claude', providerSessionId: 'c2' },
   ]
   let use: SpaceUse | undefined
   const folders = (u: SpaceUse | undefined): FolderMap => ({ claude: u?.claude === SUB_A ? account : main })

@@ -3,7 +3,6 @@ import * as path from 'node:path'
 import { COCKPIT_HOME, CONFIG_FILE } from './paths.js'
 import { isSpaceColor, type SpaceColor } from './domain/space-color.js'
 import { parseSpaceUse, type SpaceUse } from './domain/space-use.js'
-import { HOME_LOGIN_ID, LOGIN_ID } from './domain/login.js'
 
 /**
  * Cockpit-local config: the loopback brain tokens (on-disk, chmod 600, never
@@ -54,23 +53,7 @@ export interface CockpitConfig {
    * each; which brain a token belongs to comes from control.db at boot.
    * Absent = main only.
    */
-  spaces?: Array<{ token: string; name?: string; agent?: string; color?: SpaceColor; login?: string; use?: SpaceUse }>
-  /**
-   * The logins the user added (domain/login.ts), each with its folders under
-   * logins/<id>/. The home login is not listed: it is always there, with the
-   * home's original folders. Absent = the home login alone.
-   */
-  logins?: Array<{ id: string; label: string }>
-  /** The home login's name in Settings; absent = "My login". */
-  homeLoginLabel?: string
-  /** The login a space that names none runs on; absent = the home login. */
-  defaultLogin?: string
-  /**
-   * The login the main space runs on (`login` on each entry of `spaces` for
-   * the others); absent = the default. A name no login has is kept: the
-   * space's sessions then stop with the reason instead of falling back.
-   */
-  mainLogin?: string
+  spaces?: Array<{ token: string; name?: string; agent?: string; color?: SpaceColor; use?: SpaceUse }>
   /**
    * The order the user gave the spaces in the header (brain-space.ts
    * ordered): space ids, main included. A space it does not name follows in
@@ -107,12 +90,6 @@ export const AGENT_ID = /^[a-z0-9][a-z0-9-]{0,62}$/
 /** A human handle: the token name and ingested_by, as the op log binds it (core HANDLE). */
 export const HANDLE = /^[a-z0-9_-]{1,63}$/
 
-/** What the home login is called until the user renames it. */
-export const HOME_LOGIN_LABEL = 'My login'
-
-const loginOf = <K extends string>(key: K, value: unknown): { [P in K]?: string } =>
-  (typeof value === 'string' && LOGIN_ID.test(value) ? { [key]: value } : {}) as { [P in K]?: string }
-
 const agentOf = (value: unknown): { agent: string } | Record<string, never> =>
   typeof value === 'string' && AGENT_ID.test(value) ? { agent: value } : {}
 
@@ -128,13 +105,12 @@ export async function readCockpitConfig(): Promise<CockpitConfig | null> {
     if (!parsed.token) return null
     const spaces = Array.isArray(parsed.spaces)
       ? parsed.spaces
-          .filter((s): s is { token: string; name?: string; agent?: string; color?: SpaceColor; login?: string; use?: SpaceUse } => !!s && typeof s.token === 'string' && !!s.token)
+          .filter((s): s is { token: string; name?: string; agent?: string; color?: SpaceColor; use?: SpaceUse } => !!s && typeof s.token === 'string' && !!s.token)
           .map((s) => ({
             token: s.token,
             ...(typeof s.name === 'string' && s.name.trim() ? { name: s.name.trim() } : {}),
             ...agentOf(s.agent),
             ...(isSpaceColor(s.color) ? { color: s.color } : {}),
-            ...loginOf('login', s.login),
             ...readSpaceUse('use', s.use),
           }))
       : []
@@ -158,28 +134,11 @@ export async function readCockpitConfig(): Promise<CockpitConfig | null> {
       ...(agents.length ? { agents } : {}),
       ...(readHygiene(parsed.hygiene) ?? {}),
       ...(readPlugins(parsed.plugins) ?? {}),
-      ...(readLogins(parsed.logins) ?? {}),
-      ...(typeof parsed.homeLoginLabel === 'string' && parsed.homeLoginLabel.trim() ? { homeLoginLabel: parsed.homeLoginLabel.trim() } : {}),
-      ...loginOf('defaultLogin', parsed.defaultLogin),
-      ...loginOf('mainLogin', parsed.mainLogin),
     }
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
     throw err
   }
-}
-
-function readLogins(raw: unknown): { logins: Array<{ id: string; label: string }> } | null {
-  if (!Array.isArray(raw)) return null
-  const logins: Array<{ id: string; label: string }> = []
-  for (const entry of raw as unknown[]) {
-    if (!entry || typeof entry !== 'object') continue
-    const { id, label } = entry as Record<string, unknown>
-    if (typeof id !== 'string' || !LOGIN_ID.test(id) || id === HOME_LOGIN_ID || logins.some((l) => l.id === id)) continue
-    if (typeof label !== 'string' || !label.trim()) continue
-    logins.push({ id, label: label.trim() })
-  }
-  return logins.length ? { logins } : null
 }
 
 function readPlugins(raw: unknown): { plugins: Record<string, boolean> } | null {
@@ -272,10 +231,9 @@ type SpaceEntry = NonNullable<CockpitConfig['spaces']>[number]
 /** Every key the config's type knows, top level and per space entry: a write that leaves one out removes it. */
 const CONFIG_KEYS: Record<keyof CockpitConfig, true> = {
   token: true, onboarding: true, mainName: true, mainColor: true, mainUse: true, handle: true, name: true, agent: true, spaces: true,
-  logins: true, homeLoginLabel: true, defaultLogin: true, mainLogin: true,
   spaceOrder: true, agents: true, hygiene: true, plugins: true,
 }
-const SPACE_KEYS: Record<keyof SpaceEntry, true> = { token: true, name: true, agent: true, color: true, login: true, use: true }
+const SPACE_KEYS: Record<keyof SpaceEntry, true> = { token: true, name: true, agent: true, color: true, use: true }
 /** Keys of earlier versions that are gone for good: a write drops them (the task system switch). */
 const RETIRED_KEYS = new Set(['mainTaskSystem'])
 const RETIRED_SPACE_KEYS = new Set(['taskSystem'])
@@ -298,7 +256,8 @@ function unknownKeys(raw: unknown): { top: Record<string, unknown>; spaces: Map<
 
 /**
  * The config as it is written: what the type knows from `config`, and every key it does not know from the file as it
- * is (a newer version's, or the login keys of 0.26/0.27 the migration and a rollback to them read).
+ * is: a newer version's, or the login keys of 0.26/0.27 (`logins`, `homeLoginLabel`, the default login, each space's
+ * login), which the migration reads (infrastructure/runtime-migration-legacy.ts) and a rollback to 0.26/0.27 runs on.
  */
 async function withUnknownKeys(config: CockpitConfig): Promise<Record<string, unknown>> {
   let raw: unknown = null

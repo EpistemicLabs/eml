@@ -67,8 +67,8 @@ beforeEach(async () => {
     calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : null });
     if (url.startsWith('/api/spaces')) {
       return Response.json({ spaces: [
-        { id: 'main-id', name: 'Main', main: true, shared: false, agent: 'juno', ownRuntime: true, login: null, use: { claude: 'sub-max', codex: null, qwen: null } },
-        { id: 'old-id', name: 'Old work', main: false, shared: false, agent: 'old', ownRuntime: false, login: { id: 'work', label: 'Work' } },
+        { id: 'main-id', name: 'Main', main: true, shared: false, agent: 'juno', problem: null, use: { claude: 'sub-max', codex: null, qwen: null } },
+        { id: 'old-id', name: 'Old work', main: false, shared: false, agent: 'old', problem: 'Bind an agent with its own runtime in Settings › Spaces.' },
       ] });
     }
     if (url.startsWith('/api/providers') && url.includes('login=work') && (method === 'GET' || method === 'PATCH')) {

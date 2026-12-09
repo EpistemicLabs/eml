@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import * as path from 'node:path'
-import type { AgentSignIn, LoginTarget, SignInAttempt } from '../../../domain/agent-provider.js'
+import type { AgentSignIn, SignInTarget, SignInAttempt } from '../../../domain/agent-provider.js'
 import { folderFor } from '../../../domain/folder-set.js'
 import { defaultSignInLog, expiredText, signInLine, signInTargetName, type SignInLog, type SignInOutcome } from '../sign-in-log.js'
 import { AppServerClient, type AppServerProcess } from './app-server-client.js'
@@ -14,8 +14,8 @@ import { codexRuntime } from './runtime.js'
  * verification URL and a one-time code the user enters on that page; it signs
  * in by itself once the user has, and says so with `account/login/completed`.
  *
- * Each runs its own app-server process in the Codex home of one login (its
- * codex folder, domain/login.ts), with an environment of its own: no session,
+ * Each runs its own app-server process in the Codex home of one agent's
+ * folder (an account folder, or its main one), with an environment of its own: no session,
  * so none of a session's variables. As in codex-cli 0.172.0 (the stable
  * protocol surface).
  */
@@ -137,8 +137,8 @@ export class CodexSignIn implements AgentSignIn {
     this.log = deps.log ?? defaultSignInLog
   }
 
-  /** Into the Codex home the target's sessions use; one sign-in open per home, so two logins can sign in at once. */
-  async start(target: LoginTarget): Promise<SignInAttempt> {
+  /** Into the Codex home the target's sessions use; one sign-in open per home, so two accounts can sign in at once. */
+  async start(target: SignInTarget): Promise<SignInAttempt> {
     const codexHome = folderFor(target, 'codex')
     if (!codexHome) throw new Error('This agent has no Codex folder of its own, so Codex cannot sign in for it.')
     const before = this.open.get(codexHome)
@@ -186,7 +186,7 @@ export class CodexSignIn implements AgentSignIn {
     return { ...attempt }
   }
 
-  read(id: string, target: LoginTarget): SignInAttempt | null {
+  read(id: string, target: SignInTarget): SignInAttempt | null {
     const running = this.openAttempt(id, target)
     if (running) return { ...running.attempt }
     const codexHome = folderFor(target, 'codex')
@@ -195,21 +195,21 @@ export class CodexSignIn implements AgentSignIn {
   }
 
   /** The device-code flow takes no code here: the user enters it on OpenAI's page. */
-  async submitCode(id: string, _code: string, target: LoginTarget): Promise<SignInAttempt> {
+  async submitCode(id: string, _code: string, target: SignInTarget): Promise<SignInAttempt> {
     const attempt = this.read(id, target)
     if (!attempt) throw new Error('This sign-in is no longer open. Start it again.')
     if (attempt.state === 'waiting') throw new Error('Enter the code on the sign-in page; Codex signs in by itself once you have.')
     return attempt
   }
 
-  async cancel(id: string, target: LoginTarget): Promise<SignInAttempt | null> {
+  async cancel(id: string, target: SignInTarget): Promise<SignInAttempt | null> {
     const running = this.openAttempt(id, target)
     if (!running) return this.read(id, target)
     return this.stop(running, 'cancelled')
   }
 
   /** The attempt open in the target's Codex home, when it is this one. */
-  private openAttempt(id: string, target: LoginTarget): Running | null {
+  private openAttempt(id: string, target: SignInTarget): Running | null {
     const codexHome = folderFor(target, 'codex')
     const running = codexHome ? this.open.get(codexHome) : undefined
     return running?.attempt.id === id ? running : null

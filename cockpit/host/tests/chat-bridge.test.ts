@@ -150,7 +150,6 @@ function setup(opts: { announce?: boolean; rewindPoint?: (messageId: string) => 
   const own = { id: agentId, configDirs: { claude: '/c', codex: '/x', qwen: '/q' }, tempDir: '/t', chrome: false, record: null, problem: () => ownProblem.now }
   const space = withRuntime({
     id: 'main', url: 'u', token: 't', ledgerKey: null, agent: opts.ownRuntime === false ? null : agentId,
-    login: { id: 'home', label: 'My login', configDirs: { claude: '/c', codex: '/x', qwen: '/q' } }, loginProblem: null as string | null,
     files: { mcpConfig: '/m.json', settings: '/s.json', emlConfig: '/e' },
     registry: { get: () => ({ projectId: 'p1', path: '/work' }) },
     projects: { cached: () => [] },
@@ -167,7 +166,7 @@ function setup(opts: { announce?: boolean; rewindPoint?: (messageId: string) => 
     ledger: {
       has: (id: string) => ledgerEntries.has(id),
       get: (id: string) => ledgerEntries.get(id),
-      ref: (id: string) => ({ sessionId: 's1', providerSessionId: ledgerEntries.get(id)?.conversation ?? null, projectPath: null, greeted: null, login: space.login }),
+      ref: (id: string, _projectPath: string | null, runtime: object | null = null) => ({ sessionId: 's1', providerSessionId: ledgerEntries.get(id)?.conversation ?? null, projectPath: null, greeted: null, runtime }),
       setChatSettings: (id: string, patch: { mode?: string; model?: string; effort?: string }) => {
         const entry = ledgerEntries.get(id)
         if (!entry) return

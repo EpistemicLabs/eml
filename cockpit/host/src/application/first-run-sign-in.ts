@@ -1,4 +1,4 @@
-import type { LoginAccount } from '../domain/login.js'
+import type { SignedInAccount } from '../domain/subscription.js'
 import type { SpaceUse } from '../domain/space-use.js'
 import { accountName } from '../domain/subscription.js'
 import type { SubscriptionStore, Subscriptions } from './subscriptions.js'
@@ -31,7 +31,7 @@ export interface FirstRunAccounts {
   /** Make the agent's account folder for this subscription and name it in its record. */
   open(agentId: string, subscriptionId: string): void
   /** The sign-in in that folder: null when there is none (or no folder); the account null when Claude Code says nothing. */
-  signedIn(agentId: string, subscriptionId: string): Promise<{ account: LoginAccount | null } | null>
+  signedIn(agentId: string, subscriptionId: string): Promise<{ account: SignedInAccount | null } | null>
 }
 
 /** The main space as the first run sees it. */

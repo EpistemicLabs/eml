@@ -31,15 +31,15 @@ import { platform } from '../../platform/index.js'
  * switched on load: settings.json names them in allowedMcpServers. A project's own
  * .claude/settings.json may add its .mcp.json servers to that list.
  *
- * Every login (domain/login.ts) has a folder of its own like this one; the
- * home login's is CONFIG_DIR.
+ * Every Claude Code folder of an agent (its main folder, each account folder)
+ * is one like this.
  *
  * Files written here, shared by every brain space (writeIsolationFiles):
  *   - turn-hook.json (chmod 600): URL and per-boot token for the turn-state
  *     hook (turn-hook.ts), so the token stays out of the hook command line.
- *     One copy in CONFIG_DIR for every login: a space's settings.json names
- *     it by its path, whichever folder the session runs in.
- * In each login's folder (writeLoginFiles):
+ *     One copy in CONFIG_DIR: a space's settings.json names it by its path,
+ *     whichever folder the session runs in.
+ * In each folder (writeLoginFiles):
  *   - skills/<name>/SKILL.md: the EML skills (consolidate, checkpoint, getting-started) from the
  *     bundled mcp-server plus the cockpit's own (schedule, task-run), refreshed each
  *     boot; a skill of the same name without the managed marker is left alone.
@@ -51,7 +51,7 @@ import { platform } from '../../platform/index.js'
  *     is seeded as `auto` — Claude Code then matches the pane's background,
  *     so it follows the cockpit's light/dark theme (see seededClaudeTheme).
  *
- * Per brain space, under spaces/<id>/ of its login's folder or its agent's own
+ * Per brain space, under spaces/<id>/ of its agent's own folder
  * (writeSpaceFiles, called by brain-space.ts), the same for every kind of space:
  *   - mcp.json (chmod 600): the space's plugin servers and the brain MCP server
  *     (eml_brain), the host's MCP endpoint over HTTP with the space's per-boot MCP

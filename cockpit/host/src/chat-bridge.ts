@@ -9,7 +9,7 @@ import type { FeedbackDraft, FeedbackOutcome, TaskHoldRequest } from './domain/s
 import type { SessionHandoff } from './application/session-handoff.js'
 import type { SessionTemp } from './application/session-temp.js'
 import type { ProviderRegistry } from './infrastructure/providers/registry.js'
-import { launchProblem, ownRuntimeOf, resumeRefusal, sessionSpaceOf, type BrainSpace, type BrainSpaces } from './brain-space.js'
+import { launchProblem, ownRuntimeOf, sessionSpaceOf, type BrainSpace, type BrainSpaces } from './brain-space.js'
 import type { ProjectEntry } from './project-registry.js'
 import type { SessionLedger } from './session-ledger.js'
 import { brainIdFromProjectId } from './project-registry.js'
@@ -910,8 +910,6 @@ export class ChatBridge {
     opts.onSwitch()
     const fromTerminal = this.ctx.ledger.get(sessionId)?.runtime === 'terminal'
     const resume = this.ctx.ledger.has(sessionId) && provider.canResume(this.ctx.ledger.ref(sessionId, null, ownRuntimeOf(space)))
-    // Started on another login than its space runs on now: its conversation shows, it does not go on.
-    const refused = resumeRefusal(space, this.ctx.ledger.get(sessionId))
     const entry: ChatEntry = {
       sessionId, provider: provider.id, spaceId: space.id, projectId, projectPath, runtime: null, clients: new Set([ws]), active: false,
       openRequests: new Set(), turnEnded: null, backgroundTasks: new Set(), runningAgents: new Set(), runningWorkflows: new Map(), runningCommands: new Map(), held: false, parked: false, lastActivity: Date.now(), closing: false, closed: null, declared: false, status: null, call: null, callCtx: null, asks: false, replyText: '', reminded: false, alone: null, turnText: '', worked: false, stopAfterTurn: false, aboutStop: false, keepAsk: false, prompts: [], unread: [], ceiling: null, ceilingNote: null, pid: null,
@@ -930,8 +928,7 @@ export class ChatBridge {
       }
       this.startEntry(entry, provider, space, paneId, false, first === opts.greeting)
       this.sendMessage(entry, first, { origin: !opts.firstPrompt ? 'notice' : opts.promptByCockpit ? 'brief' : 'user' })
-    } else if (opts.readOnly || refused) {
-      if (refused) this.emit(entry, { kind: 'error', message: refused })
+    } else if (opts.readOnly) {
       if (!entry.runtime) this.emit(entry, { kind: 'process', state: 'stopped' })
     } else this.startEntry(entry, provider, space, paneId, resume)
     send(ws, { type: 'limits', ...this.limitsOf(entry.sessionId) })
@@ -1024,8 +1021,6 @@ export class ChatBridge {
     const known = this.ctx.ledger.has(sessionId)
     const provider = known ? this.ctx.providers.forSession(sessionId) : this.ctx.providers.get(entry.provider)
     if (!provider) throw new Error('This session\'s agent is gone')
-    const refused = resumeRefusal(space, this.ctx.ledger.get(sessionId))
-    if (refused) throw new Error(refused)
     this.startEntry(entry, provider, space, this.ctx.ledger.get(sessionId)?.paneId ?? null, known && provider.canResume(this.ctx.ledger.ref(sessionId, null, ownRuntimeOf(space))))
   }
 
@@ -1092,9 +1087,6 @@ export class ChatBridge {
     const running = this.entries.get(sessionId)
     if (running) {
       if (running.closing || running.rewinding) return 'busy'
-      // Open in a view without a process: it would have to resume, on the login it started on only.
-      const space = this.ctx.spaces.get(running.spaceId)
-      if (!running.runtime && space && resumeRefusal(space, this.ctx.ledger.get(sessionId))) return 'refused'
       this.sendMessage(running, text, opts)
       return 'delivered'
     }
@@ -1104,7 +1096,7 @@ export class ChatBridge {
     const space = this.ctx.spaces.resolve(stored.spaceId)
     const path = this.projectFor(space, projectId)?.path
     const provider = this.ctx.providers.forSession(sessionId)
-    if (!path || provider.runtime.problem() || launchProblem(space, provider.id) || resumeRefusal(space, stored)) return 'refused'
+    if (!path || provider.runtime.problem() || launchProblem(space, provider.id)) return 'refused'
     await this.handoff().enter('sdk', sessionId, async () => {
       const entry: ChatEntry = {
         sessionId, provider: provider.id, spaceId: space.id, projectId, projectPath: path, runtime: null, clients: new Set(), active: false,

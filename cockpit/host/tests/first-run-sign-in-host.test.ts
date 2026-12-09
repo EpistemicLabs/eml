@@ -7,7 +7,7 @@ import { join } from 'node:path'
 const home = mkdtempSync(join(tmpdir(), 'cockpit-first-run-host-'))
 process.env.EML_COCKPIT_HOME = home
 
-const { AGENTS_DIR, SUBSCRIPTIONS_FILE, loginById } = await import('../src/paths.js')
+const { AGENTS_DIR, SUBSCRIPTIONS_FILE } = await import('../src/paths.js')
 const { hostFirstRunSignIn } = await import('../src/onboarding.js')
 const { createSubscriptions } = await import('../src/application/subscriptions.js')
 const { fileSubscriptionStore } = await import('../src/infrastructure/subscription-store.js')
@@ -16,7 +16,7 @@ const { newAgentRecord } = await import('../src/domain/agent-runtime.js')
 const { openSpaceRuntime } = await import('../src/agent-runtime.js')
 const { signedInFor } = await import('../src/brain-space.js')
 import type { AgentProvider } from '../src/domain/agent-provider.js'
-import type { SessionLogin } from '../src/domain/login.js'
+import type { FolderSet } from '../src/domain/folder-set.js'
 import type { SpaceUse } from '../src/domain/space-use.js'
 import type { SpaceRuntime } from '../src/agent-runtime.js'
 
@@ -29,8 +29,8 @@ const SIGNED_IN = 'signed-in.test'
 const claude = {
   id: 'claude',
   auth: {
-    signedIn: async (login?: SessionLogin) => !!login && existsSync(join(login.configDirs.claude, SIGNED_IN)),
-    account: async (login: SessionLogin) => (existsSync(join(login.configDirs.claude, SIGNED_IN)) ? { email: 'you@example.com', plan: 'max' } : null),
+    signedIn: async (folders: FolderSet) => !!folders.configDirs.claude && existsSync(join(folders.configDirs.claude, SIGNED_IN)),
+    account: async (folders: FolderSet) => (folders.configDirs.claude && existsSync(join(folders.configDirs.claude, SIGNED_IN)) ? { email: 'you@example.com', plan: 'max' } : null),
     invalidate: () => {},
   },
 } as unknown as AgentProvider
@@ -45,8 +45,8 @@ describe('the first run\'s sign-in on a fresh home', () => {
     const store = fileSubscriptionStore(SUBSCRIPTIONS_FILE)
     const subscriptions = createSubscriptions({ store, agents: { list: async () => [], accounts: async () => ({}) }, profile: async () => null })
     const generated = (_: string, configDir: string) => configDir
-    const main: { agent: string; use?: SpaceUse; login: SessionLogin; runtime: SpaceRuntime } = {
-      agent: AGENT, login: loginById('home'), runtime: openSpaceRuntime(AGENT, generated, store),
+    const main: { agent: string; use?: SpaceUse; runtime: SpaceRuntime } = {
+      agent: AGENT, runtime: openSpaceRuntime(AGENT, generated, store),
     }
     const uses: SpaceUse[] = []
     const firstRun = hostFirstRunSignIn({

@@ -39,7 +39,7 @@ describe('agent create', () => {
 
   it('makes a new agent with its own runtime, its brain and the space, with no cockpit running', async () => {
     const text = await said(() => run(['agent', 'create', 'Kira', '--space', 'Life'], core))()
-    expect(text).toContain('agent kira: created with its own folders for claude, codex, qwen on login home')
+    expect(text).toContain('agent kira: created with its own folders for claude, codex, qwen\n')
     expect(text).toContain('space Life: was bound to juno, now runs as kira')
     const config = await read()
     expect(config?.agents?.map((a) => [a.id, a.runtime])).toEqual([['juno', true], ['kira', true]])
@@ -140,12 +140,15 @@ describe('agent create', () => {
     expect(text).not.toContain('  brain:')
   })
 
-  it('status and sync-skills of a v2 record: its login, its tools from the plugins, skills "all" with no list to copy', async () => {
+  it('status and sync-skills of a v2 record: no login model, its tools from the plugins, skills "all" with no list to copy', async () => {
     const { newAgentRecord } = await import('../src/domain/agent-runtime.js')
     const { writeAgentRuntime } = await import('../src/infrastructure/agent-records.js')
+    // A record from 0.26/0.27 still names a login in its file; the status does not read it.
     writeAgentRuntime({ ...newAgentRecord({ agentId: 'nova', folder: join(home, 'agents', 'nova'), skills: 'all' }), login: 'work' })
     const text = await said(() => run(['agent', 'status', 'nova']))()
-    expect(text).toContain('  login: work\n')
+    expect(text).not.toContain('login: work')
+    // What it does say about Claude Code is the sign-in its own folder holds.
+    expect(text).toContain('  login: none, run /login in a session of this space\n')
     expect(text).toContain('  MCP: the plugins on in each of its spaces\n')
     expect(text).toContain('  skill list: all\n')
     expect(text).not.toContain('MCP file')

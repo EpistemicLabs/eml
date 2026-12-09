@@ -1,14 +1,13 @@
 import * as path from 'node:path'
-import type { AgentRecord, HomeSpaceRuntime } from './domain/agent-runtime.js'
+import type { AgentRecord } from './domain/agent-runtime.js'
 import { PROVIDER_IDS } from './domain/agent-provider.js'
-import type { AgentCredential, LoginTarget, ProviderId, SessionAgentRuntime } from './domain/agent-provider.js'
+import type { AgentCredential, ProviderId, SessionAgentRuntime, SignInTarget } from './domain/agent-provider.js'
+import type { FolderSet } from './domain/folder-set.js'
 import type { SpaceUse } from './domain/space-use.js'
-import { HOME_LOGIN_ID } from './domain/login.js'
 import { OWN, SUBSCRIPTION_ID, useProblem, type AgentUse, type Subscription, type SubscriptionSecret } from './domain/subscription.js'
 import { agentDir, isPresent, makeTempDir } from './infrastructure/agent-folders.js'
 import { subscriptionStore } from './infrastructure/subscription-store.js'
 import type { SubscriptionStore } from './application/subscriptions.js'
-import { loginById } from './paths.js'
 import { agentMcpFile, readAgentRuntime, writeAgentRuntime } from './infrastructure/agent-records.js'
 
 const CLI_LABEL: Record<ProviderId, string> = { claude: 'Claude Code', codex: 'Codex', qwen: 'Qwen Code' }
@@ -55,19 +54,25 @@ const useOfRecord = (record: AgentRecord | null): AgentUse | null => (record?.ve
 /**
  * The runtime every space's sessions run in. Its kind says which:
  *
- *   'own'   the bound agent's own runtime (domain/agent-runtime.ts): its record, read at boot, and the files it
- *           names, looked at before every launch. Its sessions run in its folders, whatever login the space names; a
- *           v2 record's own login must be there.
- *   'home'  an agent without a record of its own: the space's login folders, with the login's problem. It is never
- *           handed to a provider as a runtime (brain-space.ts sessionSpaceOf), so its sessions run in the login's
- *           folders; only its temp folder is the agent's (infrastructure/agent-folders.ts agentTempDir).
+ *   'own'      the bound agent's own runtime (domain/agent-runtime.ts): its record, read at boot, and the files it
+ *              names, looked at before every launch. Its sessions run in its folders.
+ *   'unbound'  a space without an agent of its own runtime: no folders, and every session refused with the reason
+ *              (the agent upgrade's, or that none is bound). There is no fallback to any other folder.
  *
  * The record and its files on disk are infrastructure/agent-records.ts and infrastructure/agent-folders.ts.
  */
-export type SpaceRuntime = OwnSpaceRuntime | HomeSpaceRuntime
+export type SpaceRuntime = OwnSpaceRuntime | UnboundSpaceRuntime
 
-// The home runtime is pure (no files of its own), so it lives with the record's rules.
-export { homeSpaceRuntime, type HomeSpaceRuntime } from './domain/agent-runtime.js'
+/** A space without an agent of its own runtime: no folders; `problem` says why nothing starts. */
+export interface UnboundSpaceRuntime extends FolderSet {
+  kind: 'unbound'
+  problem(provider: ProviderId): string
+}
+
+/** The unbound runtime of a space; `reason` is read on every call, so a reason given later is the one shown. */
+export function unboundSpaceRuntime(reason: () => string): UnboundSpaceRuntime {
+  return { kind: 'unbound', configDirs: {}, problem: () => reason() }
+}
 
 /** The bound agent's own runtime. */
 export interface OwnSpaceRuntime extends SessionAgentRuntime {
@@ -159,11 +164,11 @@ export function openSpaceRuntime(
 }
 
 /**
- * An agent's runtime as the target of a sign-in from Settings › Agents, outside any of its spaces: its record's
- * folders, on the login its record names (the subscription; Qwen Code's endpoint is kept per login). Unlike a space's
- * runtime it needs no generated MCP file, only its record and the CLI's folder.
+ * An agent's runtime as the target of a sign-in outside any of its spaces: an account folder of its record (made when
+ * `create` asks for a new one), else its record's main folders. Unlike a space's runtime it needs no generated MCP
+ * file, only its record and the CLI's folder.
  */
-export function agentSignInTarget(agentId: string, account?: { provider: ProviderId; id: string; create: boolean }): LoginTarget {
+export function agentSignInTarget(agentId: string, account?: { provider: ProviderId; id: string; create: boolean }): SignInTarget {
   let record: AgentRecord | null = null
   let problem: string | null = null
   try {
@@ -207,5 +212,5 @@ export function agentSignInTarget(agentId: string, account?: { provider: Provide
       return null
     },
   }
-  return { login: loginById(record?.version === 2 ? record.login : HOME_LOGIN_ID), runtime }
+  return { runtime }
 }

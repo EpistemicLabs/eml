@@ -144,7 +144,7 @@ describe('Settings › Plugins', () => {
 
   it('offers the connector switch in a space whose agent has its own environment', async () => {
     const other = SPACES[1];
-    SPACES[1] = { ...other, ownRuntime: true } as typeof other;
+    SPACES[1] = { ...other, problem: null } as typeof other;
     try {
       await loadSpaces();
       renderTab();

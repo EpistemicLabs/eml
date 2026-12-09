@@ -33,7 +33,7 @@ describe('prepareRuntime', () => {
       agents: new AgentBrains(),
       spaces: () => { throw new Error('no spaces') },
       providers: () => [provider],
-      ledger: { list: () => [], setLoginId: () => {} },
+      ledger: { list: () => [] },
       isRunning: () => false,
       plugins: async () => undefined,
       brainUrl: 'http://127.0.0.1:1',
@@ -56,35 +56,29 @@ describe('prepareRuntime', () => {
     prepared.length = 0
     spaces.rebindSpace(space, 'kira', true)
     expect(prepared).toEqual([{ id: 'kira', codex: join(home, 'agents', 'kira', 'codex-config') }])
-    // a space opened on a login's runtime has no own folders to prepare
+    // A space whose agent has no runtime of its own is unbound: it has no folders to prepare.
     prepared.length = 0
     spaces.rebindSpace(space, 'old', false)
     expect(prepared).toEqual([])
   })
 
-  it('reads the Qwen Code endpoint of the login an agent\'s record names, for Settings › Agents', async () => {
-    const { hostAgentPorts } = await import('../src/host-agents.js')
-    const { AgentBrains } = await import('../src/agents.js')
+  it('prepares every folder of the agent\'s record, its account folders too, once each, so a switch finds them ready', async () => {
+    const { BrainSpaces, openBrainSpace } = await import('../src/brain-space.js')
+    const { prepareSpaceRuntime } = await import('../src/host-agents.js')
     const { newAgentRecord } = await import('../src/domain/agent-runtime.js')
-    const { qwenSettings } = await import('../src/infrastructure/providers/qwen/settings.js')
-    const { loginById } = await import('../src/paths.js')
-    const ports = hostAgentPorts({
-      agents: new AgentBrains(),
-      spaces: () => { throw new Error('no spaces') },
-      providers: () => [provider],
-      ledger: { list: () => [], setLoginId: () => {} },
-      isRunning: () => false,
-      plugins: async () => undefined,
-      brainUrl: 'http://127.0.0.1:1',
+    const { diskAgentRecords } = await import('../src/infrastructure/agent-records.js')
+    const folder = join(home, 'agents', 'vela')
+    const account = join(folder, 'accounts', 'sub-codex1', 'codex-config')
+    diskAgentRecords.create({ ...newAgentRecord({ agentId: 'vela', folder, skills: 'all' }), accounts: { codex: { 'sub-codex1': { configDir: account } } } })
+    const open = (id: string, main: boolean) => openBrainSpace({
+      id, name: id, agent: 'old', main, url: 'http://127.0.0.1:1', token: `t-${id}`, turnHookConfig: join(home, 'turn-hook.json'), mcpUrl: 'http://127.0.0.1:1/mcp', hooksUrl: 'http://127.0.0.1:1/hooks',
     })
-    const onWork = { ...newAgentRecord({ agentId: 'vela', folder: join(home, 'agents', 'vela'), skills: 'all' }), login: 'work' }
-    expect(ports.live.qwenEndpoint(onWork)).toBeNull()
-    expect(qwenSettings.write({ baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen3.8:9b' }, loginById('work'))).toBeNull()
-    expect(ports.live.qwenEndpoint(onWork)).toEqual({ baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen3.8:9b' })
-    // The home login has none: an agent there has none either.
-    expect(ports.live.qwenEndpoint({ ...onWork, login: 'home' })).toBeNull()
-    // An agent without a Qwen Code folder has no endpoint to show.
-    const { qwen: _qwen, ...others } = onWork.harnesses
-    expect(ports.live.qwenEndpoint({ ...onWork, harnesses: others })).toBeNull()
+    const spaces = new BrainSpaces(open('main', true))
+    const space = open('work', false)
+    spaces.add(space)
+    spaces.onRebind((s) => prepareSpaceRuntime(s, [provider], () => {}))
+    prepared.length = 0
+    spaces.rebindSpace(space, 'vela', true)
+    expect(prepared).toEqual([{ id: 'vela', codex: join(folder, 'codex-config') }, { id: 'vela', codex: account }])
   })
 })

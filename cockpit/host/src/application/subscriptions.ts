@@ -1,5 +1,5 @@
 import type { ProviderId } from '../domain/agent-provider.js'
-import type { LoginAccount } from '../domain/login.js'
+import type { SignedInAccount } from '../domain/subscription.js'
 import {
   SERVICE_NAMES, OWN, accountName, agentsUsing, endpointHost, planLabel, nameOf, subscriptionRemovalProblem, validApi, validClaudeApi, validClaudeToken, validCodexApi, validSubscriptionName,
   type AgentUse, type Subscription, type SubscriptionEndpoint, type SubscriptionKind, type SubscriptionSecret,
@@ -39,7 +39,7 @@ export interface SubscriptionAgentView {
 export interface SubscriptionAgents {
   list(): Promise<SubscriptionAgentView[]>
   /** Per agent CLI, the sign-in in the agent's own folder; null where none is. */
-  accounts(agentId: string): Promise<Partial<Record<ProviderId, LoginAccount | null>>>
+  accounts(agentId: string): Promise<Partial<Record<ProviderId, SignedInAccount | null>>>
 }
 
 /** The tokens sign-ins hold until the page names them (infrastructure/providers/claude/setup-token.ts). */
@@ -49,7 +49,7 @@ export interface HeldTokens {
 }
 
 /** Who a Claude Code token belongs to, as Anthropic says (best effort); null when it can't say. */
-export type TokenProfile = (token: string) => Promise<LoginAccount | null>
+export type TokenProfile = (token: string) => Promise<SignedInAccount | null>
 
 export type SubscriptionErrorCode = 'INVALID_INPUT' | 'NO_SUCH_SUBSCRIPTION' | 'IN_USE'
 
@@ -100,7 +100,7 @@ export interface Subscriptions {
    * plan and email, else "<CLI> subscription". Only the first run's subscription is named so
    * (application/first-run-sign-in.ts); one added in Settings keeps the name the user gave.
    */
-  nameFromAccount(id: string, account: LoginAccount | null): Promise<SubscriptionView>
+  nameFromAccount(id: string, account: SignedInAccount | null): Promise<SubscriptionView>
   rename(id: string, name: unknown): Promise<SubscriptionView>
   remove(id: string): Promise<void>
 }
@@ -137,7 +137,7 @@ export function createSubscriptions(deps: SubscriptionsDeps): Subscriptions {
   /** The sign-ins in the agents' own folders: Claude Code's of each agent on it, Codex's by account. */
   const ownViews = async (agents: SubscriptionAgentView[]): Promise<SubscriptionView[]> => {
     const onOwn = agents.filter((a) => a.use !== null && (a.use.claude === OWN || a.use.codex === OWN))
-    const accounts = await Promise.all(onOwn.map(async (a) => ({ agent: a, accounts: await deps.agents.accounts(a.id).catch((): Partial<Record<ProviderId, LoginAccount | null>> => ({})) })))
+    const accounts = await Promise.all(onOwn.map(async (a) => ({ agent: a, accounts: await deps.agents.accounts(a.id).catch((): Partial<Record<ProviderId, SignedInAccount | null>> => ({})) })))
     const own = (cli: ProviderId, key: string, name: string, label: string | null, who: string | null, on: SubscriptionAgentView[]): SubscriptionView => ({
       id: `own:${cli}:${key}`, cli, kind: 'own', name, label, who,
       agents: on.map((a) => ({ id: a.id, name: a.name })),
@@ -151,7 +151,7 @@ export function createSubscriptions(deps: SubscriptionsDeps): Subscriptions {
       const name = [nameOf(label, account.email), `${agent.name}'s own sign-in`].filter(Boolean).join(' · ')
       return [own('claude', agent.id, name, label, account.email, [agent])]
     })
-    const byAccount = new Map<string, { account: LoginAccount; agents: SubscriptionAgentView[] }>()
+    const byAccount = new Map<string, { account: SignedInAccount; agents: SubscriptionAgentView[] }>()
     for (const { agent, accounts: a } of accounts) {
       const account = agent.use?.codex === OWN ? a.codex : null
       if (!account) continue

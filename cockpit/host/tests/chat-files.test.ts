@@ -233,7 +233,6 @@ describe('POST /api/sessions/<id>/files', () => {
     ledger.recordSpawn('known', null, 'p1', 'claude')
     const space = withRuntime({
       id: 'main-brain', name: 'Main', main: true, agent: null, ledgerKey: null,
-      login: { id: 'home', label: 'My login', configDirs: { claude: '/c', codex: '/x', qwen: '/q' } }, loginProblem: null,
       url: 'http://127.0.0.1:1', token: 'eml_testprefix_testsecret',
       registry: { get: (projectId: string) => ({ projectId, path: `/main/${projectId}` }) },
       notes: { subscribe: () => () => {} },

@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
-import { AGENTS_DIR, LOGINS_DIR } from '../src/paths.js'
+import { AGENTS_DIR } from '../src/paths.js'
 import { agentSignInTarget, openSpaceRuntime } from '../src/agent-runtime.js'
 import { agentRecordFile, allowedMcpServers, foldersOf, newAgentRecord, parseAgentRecord, type AgentRecordV1, type AgentRecordV2 } from '../src/domain/agent-runtime.js'
 import { readAgentMcpDefinitions, readAgentRuntime, writeAgentMcpDefinitions, writeAgentRuntime } from '../src/infrastructure/agent-records.js'
@@ -291,11 +291,11 @@ describe('a space\'s runtime', () => {
     expect(runtime.problem('claude')).toBe(stop('the listed skills mine are not in its folder'))
   })
 
-  it('stops a v2 record\'s sessions for a CLI it names nothing for, or a subscription that is gone; its login does not matter', () => {
-    rmSync(join(LOGINS_DIR, 'work'), { recursive: true, force: true })
+  it('stops a v2 record\'s sessions for a CLI it names nothing for, or a subscription that is gone; the login its file names is not read', () => {
     const store = fileSubscriptionStore(join(dir, '..', 'subscriptions.json'))
     const kept = store.add({ cli: 'claude', kind: 'token', name: 'Max', label: null, who: null }, { token: 'sk-ant-oat01-x' })
-    writeRecord({ ...v2(), use: { claude: kept.id, codex: 'own', qwen: null } })
+    // A login with no folder anywhere: the file keeps the field for 0.27, nothing reads it.
+    writeRecord({ ...v2(), login: 'work', use: { claude: kept.id, codex: 'own', qwen: null } })
     mkdirSync(join(configDir, 'spaces', 'space-1'), { recursive: true })
     writeFileSync(generated('claude', configDir), '{}')
     const runtime = openSpaceRuntime(AGENT, generated, store)
@@ -351,7 +351,6 @@ describe('a space\'s runtime', () => {
   })
 
   it('opens a v2 record with a folder per CLI it names; its tools are the space\'s plugins, so it needs no MCP file', () => {
-    mkdirSync(join(LOGINS_DIR, 'work'), { recursive: true })
     writeRecord(v2())
     mkdirSync(join(configDir, 'spaces', 'space-1'), { recursive: true })
     writeFileSync(generated('claude', configDir), '{}')

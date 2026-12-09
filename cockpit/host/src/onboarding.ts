@@ -95,7 +95,7 @@ async function markOnboardingDone(): Promise<void> {
 }
 
 export interface HostFirstRunDeps {
-  main: () => Pick<BrainSpace, 'agent' | 'use' | 'login' | 'runtime'>
+  main: () => Pick<BrainSpace, 'agent' | 'use' | 'runtime'>
   claude: () => AgentProvider | undefined
   store: SubscriptionStore
   subscriptions: Subscriptions
@@ -122,9 +122,9 @@ export function hostFirstRunSignIn(deps: HostFirstRunDeps): FirstRunSignIn {
         const target = account(agentId, id, false)
         const folder = target.runtime?.configDirs.claude
         if (!claude || !folder) return null
-        const login = { ...target.login, configDirs: { ...target.login.configDirs, claude: folder } }
-        if (!await claude.auth.signedIn(login).catch(() => false)) return null
-        return { account: await claude.auth.account(login).catch(() => null) }
+        const folders = { configDirs: { claude: folder } }
+        if (!await claude.auth.signedIn(folders).catch(() => false)) return null
+        return { account: await claude.auth.account(folders).catch(() => null) }
       },
     },
     main: {

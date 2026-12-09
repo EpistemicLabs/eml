@@ -40,29 +40,21 @@ beforeAll(async () => {
   const brainUrl = `http://127.0.0.1:${await listen(brain)}`
   agents = new AgentBrains([{ id: 'juno', brainId: 'brain-juno', url: brainUrl, token: 'brain-token-juno' }])
   const { AgentError } = await import('../src/application/agents.js')
-  const { LoginError } = await import('../src/application/logins.js')
   // The agents' use cases (application/agents.ts) as stand-ins: what each route asks them, and their refusals.
   admin = {
     details: async (id: string) => (id === 'juno'
-      ? { ownRuntime: true, login: 'home', chrome: true, skills: 'all', signedIn: { claude: true, codex: false, qwen: false }, problem: null }
-      : { ownRuntime: true, login: 'work', chrome: true, skills: 'all', signedIn: { claude: false }, problem: null }),
-    createAgent: async (input: { name: unknown; login: unknown }) => {
+      ? { ownRuntime: true, chrome: true, skills: 'all', signedIn: { claude: true, codex: false, qwen: false }, problem: null }
+      : { ownRuntime: true, chrome: true, skills: 'all', signedIn: { claude: false }, problem: null }),
+    createAgent: async (input: { name: unknown }) => {
       calls.push(['create', input])
       if (input.name === '') throw new AgentError('INVALID_NAME', 'An agent\'s name has 1–60 characters.')
       if (input.name === 'Juno') throw new AgentError('AGENT_EXISTS', 'There is already an agent or a person named "juno".')
-      if (input.login === 'gone') throw new AgentError('NO_SUCH_LOGIN', 'There is no such login.')
       agents.add({ id: 'kira', brainId: 'brain-kira', url: brainUrl, token: 'brain-token-kira', runtime: true })
       return { id: 'kira', name: 'Kira' }
-    },
-    setAgentLogin: async (id: string, login: string) => {
-      calls.push(['login', id, login])
-      if (login === 'gone') throw new LoginError('NO_SUCH_LOGIN', 'There is no such login.')
-      if (id === 'old') throw new LoginError('NO_OWN_RUNTIME', 'no runtime')
     },
     setAgentChoices: async (id: string, choices: Record<string, unknown>) => {
       calls.push(['choices', id, choices])
       if (choices.start === 'gemini') throw new AgentError('INVALID_INPUT', 'start must be one of claude, codex, qwen.')
-      if ((choices.use as Record<string, unknown> | undefined)?.claude === 'sub-gone00') throw new AgentError('NO_SUCH_SUBSCRIPTION', 'There is no such subscription.')
     },
     setAgentSwitches: async (id: string, switches: Record<string, unknown>) => {
       calls.push(['switches', id, switches])
@@ -101,7 +93,7 @@ describe('agents API', () => {
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({ handle: null, name: null, agents: [{
       id: 'juno', name: 'Juno', brainId: 'brain-juno', spaces: [{ id: 'brain-main', name: 'Main' }],
-      ownRuntime: true, login: 'home', chrome: true, skills: 'all', signedIn: { claude: true, codex: false, qwen: false }, problem: null,
+      ownRuntime: true, chrome: true, skills: 'all', signedIn: { claude: true, codex: false, qwen: false }, problem: null,
     }] })
   })
 

@@ -5,14 +5,13 @@ import { join } from 'node:path'
 import { DEFAULT_CHOICES, DEFAULT_CODEX } from '../src/domain/agent-runtime.js'
 
 // What the plugins write for a session to start with: a runtime agent's mcp.json (its space's plugin
-// servers in place of its agent.json list) and Codex's one config.toml (each space's servers off,
+// servers in place of its agent.json list) and an agent's Codex config.toml (its spaces' servers off,
 // a session switching on its own). paths.ts reads the home at import time — set it first.
 const home = mkdtempSync(join(tmpdir(), 'cockpit-plugin-config-files-'))
 process.env.EML_COCKPIT_HOME = home
 
 const { writeLimitedMcpConfig, writeLimitedSettings, writeRuntimeFiles, writeSpaceFiles } = await import('../src/infrastructure/providers/claude/isolation.js')
 const codex = await import('../src/infrastructure/providers/codex/index.js')
-const { CODEX_CONFIG_DIR } = await import('../src/paths.js')
 
 afterAll(() => rmSync(home, { recursive: true, force: true }))
 
@@ -134,20 +133,29 @@ describe('a runtime agent\'s session files', () => {
 })
 
 describe('Codex\'s plugin servers', () => {
+  // An agent's Codex home, prepared as the boot prepares every folder of an agent's record; space 'a' runs in it.
+  const codexHome = join(home, 'agents', 'vega', 'codex-config')
+  const runtimes = { a: { configDirs: { codex: codexHome } } }
+  const prepare = () => codex.createCodexProvider().prepare({
+    hookUrl: 'http://127.0.0.1:60000/api/hook', hookToken: 'hook-token', mcpUrl: host.mcpUrl, cockpitMcpUrl: 'http://127.0.0.1:60000/mcp/cockpit', writableDirs: [],
+  }, [{ configDirs: { codex: codexHome } }])
+
   it('writes nothing where Codex is not set up', () => {
-    codex.writeCodexPluginServers({ a: { lookup } })
-    expect(existsSync(join(CODEX_CONFIG_DIR, 'config.toml'))).toBe(false)
+    prepare()
+    rmSync(join(codexHome, 'config.toml'))
+    codex.writeCodexPluginServers({ a: { lookup } }, runtimes)
+    expect(existsSync(join(codexHome, 'config.toml'))).toBe(false)
   })
 
   it('replaces the plugin tables an earlier write left and leaves the rest of config.toml alone', () => {
-    mkdirSync(CODEX_CONFIG_DIR, { recursive: true })
-    writeFileSync(join(CODEX_CONFIG_DIR, 'config.toml'), 'check_for_update_on_startup = false\n\n[mcp_servers.eml_brain]\nurl = "http://127.0.0.1:1/mcp"\n')
-    codex.writeCodexPluginServers({ a: { lookup, other: { ...lookup, command: 'other-mcp' } } })
-    let config = readFileSync(join(CODEX_CONFIG_DIR, 'config.toml'), 'utf8')
+    prepare()
+    writeFileSync(join(codexHome, 'config.toml'), 'check_for_update_on_startup = false\n\n[mcp_servers.eml_brain]\nurl = "http://127.0.0.1:1/mcp"\n')
+    codex.writeCodexPluginServers({ a: { lookup, other: { ...lookup, command: 'other-mcp' } } }, runtimes)
+    let config = readFileSync(join(codexHome, 'config.toml'), 'utf8')
     expect(config).toContain('[mcp_servers.lookup]')
     expect(config).toContain('[mcp_servers.other]')
-    codex.writeCodexPluginServers({ a: { lookup } })
-    config = readFileSync(join(CODEX_CONFIG_DIR, 'config.toml'), 'utf8')
+    codex.writeCodexPluginServers({ a: { lookup } }, runtimes)
+    config = readFileSync(join(codexHome, 'config.toml'), 'utf8')
     expect(config).toContain('[mcp_servers.lookup]')
     expect(config).not.toContain('[mcp_servers.other]')
     expect(config).toContain('[mcp_servers.eml_brain]')

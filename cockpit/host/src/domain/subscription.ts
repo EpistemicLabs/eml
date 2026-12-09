@@ -140,6 +140,13 @@ const CLI_NAMES: Record<ProviderId, string> = { claude: 'Claude Code', codex: 'C
  * What a browser sign-in is called once its CLI reports the account in its folder: the plan and email ("Claude Max ·
  * you@example.com"), else "<CLI> subscription" when the CLI reports neither.
  */
+/** Who a browser sign-in in a folder belongs to, for the account line; each part null when the CLI does not say. */
+export interface SignedInAccount {
+  email: string | null
+  /** The plan or account kind as the CLI names it ("max", "team", "chatgpt plus"); for an endpoint, its host. */
+  plan: string | null
+}
+
 export function accountName(cli: ProviderId, account: { email: string | null; plan: string | null } | null): Pick<Subscription, 'name' | 'label' | 'who'> {
   const label = planLabel(cli, account?.plan)
   const who = account?.email ?? null

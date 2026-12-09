@@ -4,19 +4,19 @@ import type { FolderSet } from './folder-set.js'
 import { SUBSCRIPTION_ID, OWN, isUseValue, type AgentUse } from './subscription.js'
 
 /**
- * An agent's own runtime: its config folder per agent CLI, the login it signs
- * in with, its skills and its own temp folder. `agent` always means the agent
- * (identity, agent brain, agents.ts); this is where its sessions run. An agent
- * without one runs on its space's login as always (agent-runtime.ts, kind 'home').
+ * An agent's own runtime: its config folder per agent CLI, its account folders,
+ * its skills and its own temp folder. `agent` always means the agent
+ * (identity, agent brain, agents.ts); this is where its sessions run. A space
+ * whose agent has none starts nothing (agent-runtime.ts, kind 'unbound').
  *
  *   <home>/agents/<agent id>/agent.json        the record, free of any one agent CLI's format
  *   <home>/agents/<agent id>/mcp-servers.json  a v1 record's definitions of its allowed MCP servers (chmod 600)
  *   <folder the record names>                  generated files and the CLI's own state
  *
- * Two versions are read. A v1 record (no version) names its MCP allowlist and no
- * login: the CLIs keep its sign-in in its own folders. A v2 record names the
- * login profile it runs on; its tools are the allowlist of each space in the
- * plugin store, not part of the record. Only v2 is made new (newAgentRecord).
+ * Two versions are read. A v1 record (no version) names its MCP allowlist: the
+ * CLIs keep its sign-in in its own folders. A v2 record names what it runs on
+ * per CLI and its account folders; its tools are the allowlist of each space in
+ * the plugin store, not part of the record. Only v2 is made new (newAgentRecord).
  *
  * The config folder's path is stored in the record and never derived, so moving
  * it is a one-line change. That an agent has a runtime is the `runtime` of its
@@ -27,7 +27,7 @@ import { SUBSCRIPTION_ID, OWN, isUseValue, type AgentUse } from './subscription.
  * This is the runtime only: who the agent is lives in its brain (agents.ts).
  *
  * This separates context, not access: every agent runs as the same OS user, so
- * one agent's shell can read another agent's folder and login.
+ * one agent's shell can read another agent's folders.
  *
  * Domain layer: the record and its rules, no I/O. Reading and writing the files is
  * infrastructure/agent-records.ts; a space's runtime is agent-runtime.ts.
@@ -84,7 +84,7 @@ export interface AgentRecordV1 extends AgentRecordBase {
 /**
  * agent.json version 2: what it runs on per CLI (`use`), the CLI it starts with, whether it asks before risky actions,
  * and its skills. Its tools are the space's plugins, not listed here. A file from before `use` reads with the defaults
- * below; the boot settles it (infrastructure/legacy-choices.ts settleAgentChoices).
+ * below; the boot settles it (infrastructure/runtime-migration-legacy.ts settleAgentChoices).
  */
 export interface AgentRecordV2 extends AgentRecordBase {
   version: 2
@@ -278,23 +278,4 @@ export function allowedMcpServers(allowed: string[], definitions: Record<string,
     servers[name] = definitions[name]
   }
   return servers
-}
-
-/** A space whose agent has no runtime of its own: its login's folders (agent-runtime.ts SpaceRuntime, kind 'home'). */
-export interface HomeSpaceRuntime extends FolderSet {
-  kind: 'home'
-  /** Why a session can't start on the space's login now (the one it names is gone); null when it can. */
-  problem(provider: ProviderId): string | null
-}
-
-/**
- * The runtime of a space whose agent has none of its own: the folders and the problem of the login the space runs
- * on now, read from `space` on every call, so a login given to the space later is the one its sessions use.
- */
-export function homeSpaceRuntime(space: { login: FolderSet; loginProblem: string | null }): HomeSpaceRuntime {
-  return {
-    kind: 'home',
-    get configDirs() { return space.login.configDirs },
-    problem: () => space.loginProblem,
-  }
 }

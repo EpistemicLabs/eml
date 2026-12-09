@@ -2,8 +2,7 @@ import { execFile } from 'node:child_process'
 import * as fsSync from 'node:fs'
 import { promises as fs } from 'node:fs'
 import * as path from 'node:path'
-import type { SessionSpace } from '../../domain/agent-provider.js'
-import { folderFor } from '../../domain/folder-set.js'
+import { folderFor, type FolderSet } from '../../domain/folder-set.js'
 import type { OutsideOn } from '../../domain/space-plugins.js'
 import { COCKPIT_MCP_SERVER } from '../providers/shared.js'
 
@@ -173,13 +172,13 @@ export class OutsideServers {
 
 /**
  * The outside servers of a space: one reader per Claude config folder, so a space reads those of the folder its
- * sessions run in (domain/folder-set.ts folderFor: its agent's own runtime, else its login). An agent's own runtime
- * without a Claude Code folder runs no Claude session; it reads `withoutClaudeFolder` (the home login's folder).
+ * sessions run in (domain/folder-set.ts folderFor: its agent's own runtime). A space without one, or whose agent has
+ * no Claude Code folder, runs no Claude session; it reads `withoutClaudeFolder`.
  */
 export function outsideServersPerSpace(
   withoutClaudeFolder: string,
   open: (configDir: string) => OutsideServers,
-): (space: Pick<SessionSpace, 'login' | 'runtime'>) => OutsideServers {
+): (space: { runtime: FolderSet | null }) => OutsideServers {
   const readers = new Map<string, OutsideServers>()
   return (space) => {
     const configDir = folderFor(space, 'claude') ?? withoutClaudeFolder

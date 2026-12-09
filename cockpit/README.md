@@ -472,33 +472,20 @@ What each agent's sessions run on, per agent CLI (`domain/subscription.ts`, deci
 - **Routes:** `GET`/`POST /api/subscriptions`, `PATCH`/`DELETE /api/subscriptions/:id`,
   `/api/subscriptions/claude/sign-in…` (the setup-token attempt), and `PATCH /api/agents/:id {use, start, ask, codex}`.
 
-## Logins
+## Logins (gone)
 
-Internal since Subscriptions & APIs: the screens show no login; an agent's record keeps the one it was made on for
-the migration and its undo, and a space whose agent has no runtime of its own still runs on its login's folders.
+The login model of 0.26/0.27 is gone: a space runs on the subscription picked for it per agent CLI (Settings ›
+Spaces), in its agent's own folders, and a space without an agent of its own runtime starts nothing, with the reason.
+There is no fallback to the home's folders.
 
-A login is one config folder per agent CLI, each holding that CLI's own sign-in: one Claude Code
-subscription, one ChatGPT account for Codex, one Qwen Code endpoint (`domain/login.ts`).
-
-- **The home login** runs on the home's existing folders (`claude-config/`, `codex-config/`, `qwen-config/`,
-  `qwen-api-key`). It is the default until another login is made the default, and it can't be removed.
-- **Added logins** live under `<home>/logins/<id>/`, owner-only: one folder per CLI (`claude-config/`,
-  `codex-config/`, `qwen-config/`) plus the Qwen key (`qwen-api-key`). Removing one deletes its folders with
-  every sign-in and conversation in them; the home login, the default and a login a space uses stay (the login
-  view says why in `removalProblem`).
-- **One login per space**, chosen in Settings › Spaces (or with the new space); the logins themselves are
-  managed in Settings › Models › Logins. A space never falls back to another login: an agent not signed in on
-  the space's login is not offered or started there, and a space whose login is gone starts nothing until the
-  user picks one.
-- **A session resumes only on the login it started on** (the ledger keeps its `loginId`); after the space
-  switches logins its conversation stays readable, and a new chat continues on the new login.
-- **The setup-token** (Settings › Models › Advanced) is kept with the home login only.
-- **An agent's own runtime** keeps its own folders and sign-ins, whatever login its space names.
-- **Routes:** `GET`/`POST /api/logins`, `PATCH`/`DELETE /api/logins/:id` (label, `default: true`; an unknown id
-  is 404), a space's login with `PATCH /api/spaces/:id {login}` or `POST /api/spaces {login}`, and `?login=<id>`
-  on the Settings › Models routes (`/api/providers…`, `/api/agents/login`) to read or set up a login other than the
-  request's space's (Qwen Code's endpoint, the setup-token); `?agent=<id>` signs an agent in, into its own folders
-  (Settings › Agents, the only place the UI signs in).
+- **What stays on disk, unread by the cockpit:** the login keys in `config` (`logins`, `homeLoginLabel`, the default
+  and each space's login), the folders under `<home>/logins/<id>/`, `login` in each agent record (`'home'` for one
+  this version makes; 0.26/0.27 refuse a record without it) and `loginId` in old ledger entries. The config writer
+  keeps keys it does not know, so a rollback to 0.26/0.27 finds them.
+- **Only the runtime migration reads them**, through `host/src/infrastructure/runtime-migration-legacy.ts`; only
+  files named `runtime-migration*` import it (`tests/login-model-gone.test.ts`).
+- **Every home migrates at start**, also one whose base run 0.26/0.27 undid. The one undo is the step to
+  subscriptions per space (`migrate-runtimes --undo`, the app rollback to 0.26/0.27); there is no way back below 0.26.
 
 ## Projects and sessions
 

@@ -13,7 +13,7 @@ import { spaceTone } from '@/lib/space-color';
 import { SPACE_HEADER } from '@/lib/space-header';
 import { stateTitle, type Team } from '@/lib/team';
 import { cn } from '@/lib/utils';
-import { createSharedSpace, createSpace, joinSharedSpace, loadSpaces, moveSpaceToAgent, removeSpace, renameSpace, switchSpace, useActiveSpace, useSpaces, type SpaceInfo } from '@/stores/useSpaceStore';
+import { createSharedSpace, createSpace, joinSharedSpace, loadSpaces, moveSpaceToAgent, removeSpace, renameSpace, spaceRuns, switchSpace, useActiveSpace, useSpaces, type SpaceInfo } from '@/stores/useSpaceStore';
 import { Button, FOCUS, Select } from '@/shared/view/ui';
 import SettingsCard from '../SettingsCard';
 import { SpaceColorPicker } from '../SpaceColorPicker';
@@ -513,7 +513,7 @@ function SpacePage({ space, spaces, agents, team, onBack }: { space: SpaceInfo; 
         </SettingsCard>
       </SettingsSection>
 
-      {space.ownRuntime ? <SpaceSubscriptions key={space.id} space={space} /> : space.problem && (
+      {spaceRuns(space) ? <SpaceSubscriptions key={space.id} space={space} /> : space.problem && (
         <SettingsSection title="Runs on">
           <SettingsCard>
             <p role="status" className="py-2.5 text-ui leading-4.5 text-muted-foreground">{space.problem}</p>

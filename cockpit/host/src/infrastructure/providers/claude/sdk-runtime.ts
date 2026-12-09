@@ -1071,17 +1071,17 @@ export function createClaudeSdkRuntimes(watchJournal: JournalWatcher = watchWork
   return {
     workerMode: WORKER_MODE,
     start: (request) => new ClaudeSdkRuntime(request, watchJournal),
-    // The transcript in the runtime's folder, else in the folder of the login it started on, as for the history.
+    // The transcript in the runtime's folder, as for the history; none without a runtime.
     async rewindPoint(session, messageId) {
       const configDir = folderFor(session, 'claude')
       if (!configDir || !session.projectPath) return null
       return readRewindPoint(transcriptPathFor(session.projectPath, session.providerSessionId ?? session.sessionId, configDir), messageId)
     },
-    // The conversation is in the runtime's folder, else in the folder of the login it started on.
+    // The conversation is in the runtime's folder; none without a runtime.
     history(session) {
       const { sessionId, providerSessionId, projectPath, runtime } = session
       const configDir = folderFor(session, 'claude')
-      if (!configDir) return Promise.reject(new Error(`Agent "${runtime?.id}" has no config folder for Claude Code.`))
+      if (!configDir) return Promise.reject(new Error(runtime ? `Agent "${runtime.id}" has no config folder for Claude Code.` : 'This space has no agent with its own runtime; bind one in Settings › Spaces.'))
       const read = reads.then(async () => {
         const before = process.env.CLAUDE_CONFIG_DIR
         process.env.CLAUDE_CONFIG_DIR = configDir

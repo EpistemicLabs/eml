@@ -168,6 +168,31 @@ describe('brain spaces', () => {
     expect(spaces.resolve('no-such-space')).toBe(main)
   })
 
+  it('an unbound space starts nothing and says why: no folders, no login, no fallback', async () => {
+    const { sessionSpaceOf, spaceView } = await import('../src/brain-space.js')
+    const isolation = mods.writeIsolationFiles(HOOK_URL, HOOK_TOKEN)
+    const open = (upgrade: { reason: string; report: string | null } | null) => mods.openBrainSpace({
+      id: SPACE_ID, name: 'Main', agent: null, upgrade, main: true, url: 'http://127.0.0.1:60000', token: TOKEN,
+      turnHookConfig: isolation.turnHookConfig, mcpUrl: MCP_URL, hooksUrl: HOOKS_URL,
+    })
+    const unbound = open(null)
+    expect(unbound.runtime.kind).toBe('unbound')
+    expect(unbound.runtime.configDirs).toEqual({})
+    for (const cli of ['claude', 'codex', 'qwen'] as const) {
+      expect(mods.launchProblem(unbound, cli)).toBe('Bind an agent with its own runtime in Settings › Spaces.')
+    }
+    // A session gets no runtime, so no provider finds a folder for it.
+    expect(sessionSpaceOf(unbound).runtime).toBeNull()
+    expect(sessionSpaceOf(unbound)).not.toHaveProperty('login')
+    expect(spaceView(unbound)).toMatchObject({ problem: 'Bind an agent with its own runtime in Settings › Spaces.' })
+    expect(spaceView(unbound)).not.toHaveProperty('login')
+    expect(spaceView(unbound)).not.toHaveProperty('ownRuntime')
+    // The agent upgrade's reason, when it left the space unbound.
+    const upgraded = open({ reason: 'The agent upgrade could not bind this space: its brain is locked.', report: null })
+    expect(mods.launchProblem(upgraded, 'claude')).toBe('The agent upgrade could not bind this space: its brain is locked.')
+    expect(spaceView(upgraded).problem).toBe('The agent upgrade could not bind this space: its brain is locked.')
+  })
+
   it('lets a pane start a session only in the space the ledger keeps it in, and names where it moved', () => {
     const isolation = mods.writeIsolationFiles(HOOK_URL, HOOK_TOKEN)
     const open = (id: string, name: string, main: boolean) => mods.openBrainSpace({

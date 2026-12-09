@@ -8,16 +8,10 @@ import { parseSpaceUse } from './domain/space-use.js'
 import { COCKPIT_HOME } from './paths.js'
 import type { SpacePluginFiles } from './application/space-plugins.js'
 import { foldersOnUse, ownRuntimeOf, type BrainSpaces } from './brain-space.js'
-import type { AgentProvider, LoginTarget, ProviderId } from './domain/agent-provider.js'
-import type { SessionLogin } from './domain/login.js'
+import type { AgentProvider, ProviderId } from './domain/agent-provider.js'
 import type { SubscriptionStore } from './application/subscriptions.js'
 import { diskTranscripts } from './infrastructure/session-transcripts.js'
 import type { LedgerEntry } from './session-ledger.js'
-
-/** The folders a sign-in is read in: an agent's account folder in place of the login's. */
-export function signInViewLogin(target: LoginTarget): SessionLogin {
-  return target.runtime ? { ...target.login, configDirs: { ...target.login.configDirs, ...target.runtime.configDirs } } : target.login
-}
 
 export interface HostSpaceUseDeps {
   spaces: () => BrainSpaces
@@ -107,7 +101,7 @@ export function hostSpaceUse(deps: HostSpaceUseDeps): SpaceUseCase {
       const cli = deps.providers.get(provider)
       const account = agentSignInTarget(agentId, { provider, id: subscriptionId, create: false })
       if (!cli || !account.runtime?.configDirs[provider]) return false
-      return cli.auth.signedIn(signInViewLogin(account))
+      return cli.auth.signedIn(account.runtime)
     },
     selected: (id) => deps.spaces().get(id)?.use,
     sessions: { list: (ledgerKey) => sessionsOf(deps.ledger, ledgerKey), running: deps.running },

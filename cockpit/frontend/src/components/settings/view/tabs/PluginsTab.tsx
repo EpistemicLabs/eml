@@ -24,7 +24,7 @@ import {
 } from '@/lib/plugins-admin';
 import { cn } from '@/lib/utils';
 import { Button, FOCUS, HUE, Select, Switch } from '@/shared/view/ui';
-import { useSpaces, type SpaceInfo } from '@/stores/useSpaceStore';
+import { spaceRuns, useSpaces, type SpaceInfo } from '@/stores/useSpaceStore';
 
 import SettingsCard from '../SettingsCard';
 import SettingsRow from '../SettingsRow';
@@ -257,7 +257,7 @@ function SpacesTable({ plugins, spaces, connections, servers, serversPending, on
                   <span aria-hidden className="size-2 flex-shrink-0 rounded-full" style={{ backgroundColor: spaceTone(space) }} />
                   {space.name}
                 </span>
-                <span className="block font-normal">{space.agentName ?? space.agent ?? 'No agent'}{space.shared ? ' · shared' : ''}{space.ownRuntime ? ' · own environment' : ''}</span>
+                <span className="block font-normal">{space.agentName ?? space.agent ?? 'No agent'}{space.shared ? ' · shared' : ''}{spaceRuns(space) ? ' · own environment' : ''}</span>
               </th>
             ))}
           </tr>

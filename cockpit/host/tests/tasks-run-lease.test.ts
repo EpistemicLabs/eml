@@ -40,7 +40,6 @@ describe('a task run without a desk', () => {
     spawns = new SpawnQueue()
     const space = withRuntime({
       id: 'main', name: 'Main', main: true, agent: null, ledgerKey: null, url: 'http://127.0.0.1:1', token: 'x',
-      login: { id: 'home', label: 'My login', configDirs: { claude: '/c', codex: '/x', qwen: '/q' } }, loginProblem: null,
       registry: { get: (projectId: string) => ({ projectId, path: `/projects/${projectId}` }) }, notes: { subscribe: () => () => {} },
     })
     const deps = {

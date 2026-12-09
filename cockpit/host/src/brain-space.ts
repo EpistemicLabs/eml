@@ -7,18 +7,16 @@ import { ProjectRegistry, MAIN_REGISTRY_FILE } from './project-registry.js'
 import { removeSpaceFiles, runtimeMcpConfigPath, writeRuntimeFiles, writeSpaceFiles, type SpaceFiles } from './infrastructure/providers/claude/isolation.js'
 import type { SpaceUse } from './domain/space-use.js'
 import { SWITCHING_PROBLEM } from './application/space-use.js'
-import { homeSpaceRuntime, openSpaceRuntime, type OwnSpaceRuntime, type SpaceRuntime } from './agent-runtime.js'
+import { openSpaceRuntime, unboundSpaceRuntime, type OwnSpaceRuntime, type SpaceRuntime } from './agent-runtime.js'
 import { agentTempDir } from './infrastructure/agent-folders.js'
 import { codexConfigFile } from './infrastructure/providers/codex/index.js'
 import { qwenSettingsFile } from './infrastructure/providers/qwen/index.js'
 import type { SpacePluginFiles } from './application/space-plugins.js'
 import type { AgentProvider, ProviderId, SessionSpace } from './domain/agent-provider.js'
-import { HOME_LOGIN_ID, resolveSpaceLogin, resumeProblem, type SessionLogin } from './domain/login.js'
 import { DEFAULT_SPACE_COLOR, type SpaceColor } from './domain/space-color.js'
 import { chromeWorksOn } from './domain/subscription.js'
-import { COCKPIT_FOLDERS_DIR, COCKPIT_HOME, loginById, spaceConfigDir, spaceEmlDir } from './paths.js'
-import { readCockpitConfig, updateCockpitConfig, type CockpitConfig } from './config.js'
-import type { LoginSpaces } from './application/logins.js'
+import { COCKPIT_FOLDERS_DIR, COCKPIT_HOME, spaceConfigDir, spaceEmlDir } from './paths.js'
+import { updateCockpitConfig } from './config.js'
 
 /**
  * A brain space is one brain the cockpit works with (decision
@@ -53,15 +51,12 @@ export interface BrainSpace {
   shared: boolean | null
   /** What tells it apart in this cockpit. */
   color: SpaceColor
-  /** The runtime its sessions run in (agent-runtime.ts): the bound agent's own ('own'), else its login's ('home'). */
+  /** The subscription it runs on per agent CLI (Settings › Spaces); absent: what its agent's record names. */
   use?: SpaceUse
   /** It switches its subscriptions now (application/space-use.ts): nothing starts in it until that is done. */
   switching?: boolean
+  /** The runtime its sessions run in (agent-runtime.ts): the bound agent's own ('own'), else none ('unbound'). */
   runtime: SpaceRuntime
-  /** The login its sessions run on (domain/login.ts); a runtime of its own wins over it. */
-  login: SessionLogin
-  /** Why its sessions can't start on its login (the one it names is gone); null when they can. */
-  loginProblem: string | null
   /** How the session ledger keys this space: null for main (its pre-spaces entries carry no space), else the id. */
   ledgerKey: string | null
   /** Base URL of the brain server this space's brain lives on. */
@@ -84,7 +79,7 @@ export interface BrainSpace {
   /** Writes its session files again with what the plugins now give it, keeping this boot's MCP token. */
   rewriteFiles?: (plugins: SpacePluginFiles) => void
   /**
-   * Opens it on the runtime of `agent` (its own, or the space's login) and writes its session files there: the space
+   * Opens it on the runtime of `agent` (its own, else unbound) and writes its session files there: the space
    * moved to that agent, or the agent's record changed. Running sessions keep what they started with.
    */
   rebind?: (agent: string, ownRuntime: boolean, plugins?: SpacePluginFiles) => void
@@ -98,7 +93,7 @@ export interface UpgradeState {
   needs?: 'handle'
 }
 
-/** The bound agent's own runtime, or null when the space runs on its login's ('home'). */
+/** The bound agent's own runtime, or null when the space has none ('unbound'). */
 export function ownRuntimeOf(space: Pick<BrainSpace, 'runtime'>): OwnSpaceRuntime | null {
   return space.runtime.kind === 'own' ? space.runtime : null
 }
@@ -113,13 +108,13 @@ export function preferredStart(spaces: Pick<BrainSpaces, 'resolve'> | null, spac
 
 /**
  * The space as a session gets it. Both ways of running a session start from this, so a runtime cannot be left behind
- * on one. Only an agent's own runtime goes with it: a space on its login's runtime runs in the login's folders.
- * Its agent's temp folder goes with either: an own runtime's, else the one under the home's folder of the agent.
+ * on one. Only an agent's own runtime goes with it; an unbound space gets none, so no provider finds a folder for it.
+ * Its agent's temp folder goes with it: an own runtime's, else the one under the home's folder of the agent.
  */
 export function sessionSpaceOf(space: BrainSpace): SessionSpace {
   const own = ownRuntimeOf(space)
   const tempDir = own ? own.tempDir : space.agent ? agentTempDir(space.agent) : null
-  return { id: space.id, mcpToken: space.mcpToken, login: agentLoginOf(space), files: space.files, ...(own ? { runtime: own } : {}), ...(tempDir ? { tempDir } : {}) }
+  return { id: space.id, mcpToken: space.mcpToken, runtime: own, files: space.files, ...(tempDir ? { tempDir } : {}) }
 }
 
 /** The file the cockpit writes into a CLI's folder of an agent's own runtime with the MCP servers its sessions get. */
@@ -139,66 +134,25 @@ export function foldersOnUse(space: Pick<BrainSpace, 'id' | 'agent'>, use: Space
 }
 
 /**
- * The login a space's sessions run on (one subscription per agent): the one its agent's v2 record names, else the
- * space's own (an agent without a runtime of its own, or with a v1 record, which names none).
+ * Whether a session of this provider can talk to its model in the space now: on what its agent's runtime names (a
+ * subscription that is there, an API, or the sign-in in its folder). An unbound space: never.
  */
-export function agentLoginOf(space: Pick<BrainSpace, 'login' | 'runtime'>): SessionLogin {
-  const record = ownRuntimeOf(space)?.record
-  if (record?.version !== 2 || record.login === space.login.id) return space.login
-  return loginById(record.login)
-}
-
-/**
- * The login of a space that names `named` (undefined: the default). A login
- * that is gone leaves the space on its name with the reason, so its sessions
- * stop instead of running on another account.
- */
-export function spaceLoginOf(named: string | undefined, logins: SessionLogin[], defaultId: string): Pick<BrainSpace, 'login' | 'loginProblem'> {
-  const resolved = resolveSpaceLogin(named, logins, defaultId)
-  if ('login' in resolved) return { login: resolved.login, loginProblem: null }
-  return { login: loginById(named ?? defaultId), loginProblem: resolved.problem }
-}
-
-/**
- * The login a space's sign-ins are read in: its login, with its agent's own folders in place of the login's (an own
- * runtime keeps its sign-in there) and, for a v2 record, the login the record names (the subscription, and the
- * endpoint Qwen Code keeps per login). A CLI the runtime has no folder for reads the login's; it cannot start there
- * anyway (the runtime's problem says so).
- */
-export function signInLoginOf(space: Pick<BrainSpace, 'login' | 'runtime'>): SessionLogin {
+export async function signedInFor(space: Pick<BrainSpace, 'runtime'>, provider: AgentProvider): Promise<boolean> {
   const own = ownRuntimeOf(space)
-  if (!own) return space.login
-  const login = agentLoginOf(space)
-  return { ...login, configDirs: { ...login.configDirs, ...own.configDirs } }
-}
-
-/**
- * Whether a session of this provider can talk to its model in the space now: for an agent's own runtime, on what its
- * record names (a subscription that is there, an API, or its folder's own sign-in); else the sign-in in its login.
- */
-export async function signedInFor(space: Pick<BrainSpace, 'login' | 'runtime'>, provider: AgentProvider): Promise<boolean> {
-  const own = ownRuntimeOf(space)
-  const credential = own?.credential ? own.credential(provider.id) : { kind: 'own' as const }
+  if (!own) return false
+  const credential = own.credential ? own.credential(provider.id) : { kind: 'own' as const }
   if (credential === null) return false
   if (credential.kind !== 'own') return true
-  return provider.auth.signedIn(signInLoginOf(space)).catch(() => false)
+  return provider.auth.signedIn(own).catch(() => false)
 }
 
 /** Why a space without an agent of its own runtime starts nothing. */
 const UNBOUND_PROBLEM = 'Bind an agent with its own runtime in Settings › Spaces.'
 
-/** Why a session of this provider can't start in the space now: it switches its subscriptions, or its runtime's problem (an own one's, else its login's); null when it can. */
+/** Why a session of this provider can't start in the space now: it switches its subscriptions, or its runtime's problem (an unbound one's reason); null when it can. */
 export function launchProblem(space: BrainSpace, provider: ProviderId): string | null {
   if (space.switching) return SWITCHING_PROBLEM
-  return space.runtime.kind === 'own' ? space.runtime.problem(provider)
-    : space.upgrade?.reason ?? UNBOUND_PROBLEM
-}
-
-/** Why a session the ledger knows may not resume in the space now (it started on another login); null when it may. */
-export function resumeRefusal(space: BrainSpace, entry: { loginId?: string } | undefined): string | null {
-  // A runtime of its own keeps its folders whatever login the space names.
-  if (!entry || space.runtime.kind === 'own') return null
-  return resumeProblem(entry.loginId ?? null, space.login.id)
+  return space.runtime.problem(provider)
 }
 
 /** What the UI gets to see of a space (GET /api/spaces). */
@@ -214,10 +168,6 @@ export interface SpaceView {
   shared: boolean | null
   /** The name its sessions go by (sessionAgentName); null while no agent is bound. */
   agentName: string | null
-  /** Its sessions use the bound agent's own runtime, not the cockpit's. */
-  ownRuntime: boolean
-  /** The login its sessions run on; null when its agent's own runtime keeps its sign-ins. */
-  login: { id: string; label: string } | null
   color: SpaceColor
   use?: SpaceUse
   /** Why it starts no session at all (no agent with a runtime of its own), shown in place of its pickers; null when it can. */
@@ -242,7 +192,7 @@ export function sessionAgentName(space: BrainSpace): string | null {
   return space.agent ? space.agent.charAt(0).toUpperCase() + space.agent.slice(1) : null
 }
 
-export const spaceView = (space: BrainSpace): SpaceView => ({ id: space.id, name: space.name, main: space.main, agent: space.agent, agentName: sessionAgentName(space), ownRuntime: space.runtime.kind === 'own', login: space.runtime.kind === 'own' ? null : { id: space.login.id, label: space.login.label }, upgrade: space.upgrade, shared: space.shared, color: space.color, use: space.use ?? (space.runtime.kind === 'own' && space.runtime.record?.version === 2 ? space.runtime.record.use : undefined), problem: space.runtime.kind === 'own' ? null : space.upgrade?.reason ?? UNBOUND_PROBLEM, chrome: chromeOf(space) })
+export const spaceView = (space: BrainSpace): SpaceView => ({ id: space.id, name: space.name, main: space.main, agent: space.agent, agentName: sessionAgentName(space), upgrade: space.upgrade, shared: space.shared, color: space.color, use: space.use ?? (space.runtime.kind === 'own' && space.runtime.record?.version === 2 ? space.runtime.record.use : undefined), problem: space.runtime.kind === 'own' ? null : space.runtime.problem('claude'), chrome: chromeOf(space) })
 
 export interface OpenSpaceOptions {
   id: string
@@ -267,8 +217,6 @@ export interface OpenSpaceOptions {
   use?: SpaceUse
   /** What its session files get from the plugins on in it (application/space-plugins.ts); absent = none of them. */
   plugins?: SpacePluginFiles
-  /** The login it runs on (spaceLoginOf); absent: the home login. */
-  login?: Pick<BrainSpace, 'login' | 'loginProblem'>
 }
 
 /** Where a non-main space keeps its local state. */
@@ -300,7 +248,7 @@ export function openBrainSpace(opts: OpenSpaceOptions): BrainSpace {
   const registry = opts.main
     ? new ProjectRegistry(MAIN_REGISTRY_FILE, COCKPIT_FOLDERS_DIR)
     : new ProjectRegistry(path.join(spaceStateDir(opts.id), 'projects.json'), path.join(COCKPIT_FOLDERS_DIR, opts.id))
-  const homeRuntime = (): SpaceRuntime => homeSpaceRuntime({ get login() { return space.login }, get loginProblem() { return space.loginProblem } })
+  const unbound = (): SpaceRuntime => unboundSpaceRuntime(() => space.upgrade?.reason ?? UNBOUND_PROBLEM)
   const space: BrainSpace = {
     id: opts.id,
     get use() { return use },
@@ -311,10 +259,8 @@ export function openBrainSpace(opts: OpenSpaceOptions): BrainSpace {
     main: opts.main,
     shared: opts.shared ?? null,
     color: opts.color ?? DEFAULT_SPACE_COLOR,
-    // An agent without a runtime of its own runs on the space's login, read from the space as it is now.
-    runtime: own ?? homeRuntime(),
-    login: opts.login?.login ?? loginById(HOME_LOGIN_ID),
-    loginProblem: opts.login?.loginProblem ?? null,
+    // Without an agent of its own runtime nothing starts; the reason is read from the space as it is now.
+    runtime: own ?? unbound(),
     ledgerKey: opts.main ? null : opts.id,
     url: opts.url,
     token: opts.token,
@@ -331,7 +277,7 @@ export function openBrainSpace(opts: OpenSpaceOptions): BrainSpace {
       if (before) removeSpaceFiles(opts.id, before.configDirs.claude)
       else if (own) fs.rmSync(spaceConfigDir(opts.id), { recursive: true, force: true })
       space.agent = agent
-      space.runtime = own ?? homeRuntime()
+      space.runtime = own ?? unbound()
       space.files = write(plugins)
     },
   }
@@ -484,21 +430,6 @@ export class BrainSpaces {
   }
 
   /**
-   * Give a space the login it names and persist it in the cockpit config. Its
-   * next sessions start on it; running ones keep the login they started on.
-   */
-  async assignLogin(space: BrainSpace, login: SessionLogin): Promise<void> {
-    await updateCockpitConfig((config) => {
-      if (!config) throw new Error('no cockpit config')
-      return space.main
-        ? { ...config, mainLogin: login.id }
-        : { ...config, spaces: (config.spaces ?? []).map((s) => (s.token === space.token ? { ...s, login: login.id } : s)) }
-    })
-    space.login = login
-    space.loginProblem = null
-  }
-
-  /**
    * Bind a space to an agent in the cockpit config and open it on that agent's runtime, with its session files
    * written there (`plugins`: what its plugins give it now). Its chats are moved by the caller (application/agents.ts).
    */
@@ -549,30 +480,5 @@ export class BrainSpaces {
     const id = Array.isArray(header) ? header[0] : header
     if (!id) return this.main
     return this.byId.get(id) ?? null
-  }
-}
-
-/** The login each space names, as the cockpit config keeps it (`mainLogin`, `spaces[].login`). */
-export function namedLogin(config: CockpitConfig | null, space: { main: boolean; token: string }): string | null {
-  if (space.main) return config?.mainLogin ?? null
-  return config?.spaces?.find((s) => s.token === space.token)?.login ?? null
-}
-
-/** The brain spaces as the logins see them; `spaces` is asked on each call, so the logins can exist before the spaces open. */
-export function brainSpaceLogins(spacesNow: () => BrainSpaces): LoginSpaces {
-  return {
-    async list() {
-      const spaces = spacesNow()
-      const config = await readCockpitConfig()
-      return spaces.list().map((space) => ({ id: space.id, name: space.name, named: namedLogin(config, space), ownRuntime: space.runtime.kind === 'own' }))
-    },
-    async assign(spaceId, login) {
-      const space = spacesNow().get(spaceId)
-      if (!space) throw new Error('no such space')
-      await spacesNow().assignLogin(space, login)
-    },
-    relabel(login) {
-      for (const space of spacesNow().list()) if (space.login.id === login.id) space.login = login
-    },
   }
 }

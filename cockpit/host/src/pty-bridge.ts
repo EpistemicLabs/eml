@@ -16,7 +16,7 @@ import { confineEnv, type AgentProvider, type SessionRef, type TurnState } from 
 import { ledgerShowsWork, type SessionLedger } from './session-ledger.js'
 import { brainIdFromProjectId } from './project-registry.js'
 import { sessionAddress } from './session-address.js'
-import { launchProblem, ownRuntimeOf, resumeRefusal, sessionSpaceOf, type BrainSpace, type BrainSpaces } from './brain-space.js'
+import { launchProblem, ownRuntimeOf, sessionSpaceOf, type BrainSpace, type BrainSpaces } from './brain-space.js'
 import { greetingFor } from './session-greeting.js'
 import type { ProjectEntry } from './project-registry.js'
 import type { SpawnRequest } from './spawn-queue.js'
@@ -1199,9 +1199,8 @@ export class PtyBridge {
       this.log(`not starting session ${sessionId}: ${problem}`)
       return null
     }
-    // A space with its own agent never falls back to its login's folders, nor one whose login is gone to another login;
-    // a session resumes on the login it started on only.
-    const agentProblem = launchProblem(space, provider.id) ?? resumeRefusal(space, this.ledger.get(sessionId))
+    // A space without an agent of its own runtime starts nothing; there is no fallback to another folder.
+    const agentProblem = launchProblem(space, provider.id)
     if (agentProblem) {
       sendJson(ws, { type: 'output', data: `\r\n\x1b[31m${agentProblem}\x1b[0m\r\n` })
       this.log(`not starting session ${sessionId}: ${agentProblem}`)

@@ -30,10 +30,9 @@ import type { LineRoom, LineRow } from './domain/waiting-line.js'
 import { CONFIG_DIR, FRONTEND_DIST, HOST_ROOT, COCKPIT_FOLDERS_DIR } from './paths.js'
 import type { PtyBridge } from './pty-bridge.js'
 import { SAFE_MODEL, type ChatBridge } from './chat-bridge.js'
-import { spaceView, openBrainSpace, ownRuntimeOf, signedInFor, signInLoginOf, type BrainSpace, type BrainSpaces, sessionSpaceOf } from './brain-space.js'
+import { spaceView, openBrainSpace, ownRuntimeOf, signedInFor, type BrainSpace, type BrainSpaces, sessionSpaceOf } from './brain-space.js'
 import { agentSignInTarget } from './agent-runtime.js'
 import { SpaceUseError, type SpaceUseCase, type SpaceUseErrorCode } from './application/space-use.js'
-import { signInViewLogin } from './space-use-host.js'
 import { isSpaceColor } from './domain/space-color.js'
 import { homeHuman, provisionSpace, type AgentNames, type Human } from './provision.js'
 import { cancelInvite, confirmInvite, createInvite, createTeamSpace, joinTeamSpace, brainOfInviteLink, nameOfInviteLink, removeLocalSpace, removeTeamSpace, spacesBehindRelay, teamSnapshot } from './team-space.js'
@@ -49,10 +48,8 @@ import {
 } from './project-registry.js'
 import { brainProjectOf, moveProject, planProjectMove } from './project-move.js'
 import { BrainRenameError, type BrainProject } from './brain-projects.js'
-import { HOOK_SESSION_HEADER, HOOK_TOKEN_HEADER, PROVIDER_IDS, sessionMessaging, type AgentProvider, type LoginTarget, type ProviderId } from './domain/agent-provider.js'
-import type { SessionLogin } from './domain/login.js'
+import { HOOK_SESSION_HEADER, HOOK_TOKEN_HEADER, PROVIDER_IDS, sessionMessaging, type AgentProvider, type ProviderId, type SignInTarget } from './domain/agent-provider.js'
 import { folderFor } from './domain/folder-set.js'
-import type { Logins } from './application/logins.js'
 import type { ProviderRegistry } from './infrastructure/providers/registry.js'
 import type { ReportedModels } from './reported-models.js'
 import { chatModels } from './application/chat-models.js'
@@ -144,8 +141,6 @@ export interface HostDeps {
   agentTemp: AgentTempApiDeps
   /** The agent CLIs sessions run with. */
   providers: ProviderRegistry
-  /** The home's logins and which space runs on which (application/logins.ts). */
-  logins: Logins
   /** The models each agent's last chat offered (reported-models.ts); absent: none known. */
   reportedModels?: Pick<ReportedModels, 'read'>
   /** Per-boot secret the session hooks send (HOOK_TOKEN_HEADER) — POST /api/hook requires it. */
@@ -172,7 +167,7 @@ export interface HostDeps {
   /** Settings › Subscriptions & APIs (subscriptions-api.ts). */
   subscriptions: SubscriptionsApiDeps['subscriptions']
   setupToken: SubscriptionsApiDeps['setupToken']
-  agentAdmin: Pick<Agents, 'details' | 'createAgent' | 'setAgentLogin' | 'setAgentSwitches' | 'setAgentChoices' | 'moveSpaceToAgent'>
+  agentAdmin: Pick<Agents, 'details' | 'createAgent' | 'setAgentSwitches' | 'setAgentChoices' | 'moveSpaceToAgent'>
   /** The agent runtime migration (runtime-migration-api.ts) and how the running cockpit follows a change of it. */
   runtimeMigration?: RuntimeMigrationApiDeps['migration'] & Pick<RuntimeMigration, 'rollbackState' | 'hasSpaceSubscriptions'>
   afterRuntimeMigration?: RuntimeMigrationApiDeps['afterChange']
@@ -272,8 +267,9 @@ function fail(res: http.ServerResponse, err: unknown): void {
   json(res, 500, { error: { code: 'INTERNAL', message: (err as Error).message } })
 }
 
-/** Settings › Agents: every provider with its runtime, and its sign-in and settings in one login. */
-async function providerViews(deps: HostDeps, login: SessionLogin, spaceId: string, space: BrainSpace | null = null) {
+/** Settings › Agents: every provider with its runtime, its sign-in in the space and its settings. */
+async function providerViews(deps: HostDeps, space: BrainSpace) {
+  const spaceId = space.id
   // The space's agent's "Starts with".
   const preferred = deps.providers.default(spaceId).id
   return Promise.all(deps.providers.all().map(async (provider) => ({
@@ -283,18 +279,17 @@ async function providerViews(deps: HostDeps, login: SessionLogin, spaceId: strin
     problem: provider.runtime.problem(),
     problemHint: provider.runtime.problemHint,
     runtime: provider.runtime.state(),
-    // In a space: on what its agent's record names (a subscription, an API, its own sign-in).
-    signedIn: space ? await signedInFor(space, provider) : await provider.auth.signedIn(login).catch(() => false),
+    // On what the space runs on (a subscription, an API, its agent's sign-in); never in an unbound space.
+    signedIn: await signedInFor(space, provider),
     isDefault: provider.id === preferred,
-    settings: provider.settings?.read(login) ?? null,
+    settings: provider.settings?.read() ?? null,
     capabilities: provider.capabilities,
   })))
 }
 
 /**
- * Why an agent is not offered, and may not start, in a space; null when it is (domain/login.ts offeredOn): signed in
- * on the space's login, or, for an agent with a runtime of its own, a folder of its own for that CLI, without which
- * its runtime's problem says why.
+ * Why an agent CLI is not offered, and may not start, in a space; null when it is: the space's agent has a runtime of
+ * its own with a folder for that CLI (else its runtime's problem says why), and what the space runs on is signed in.
  */
 async function notOfferedIn(space: BrainSpace, provider: AgentProvider): Promise<{ code: string; message: string } | null> {
   const own = ownRuntimeOf(space)
@@ -313,7 +308,7 @@ async function notOfferedIn(space: BrainSpace, provider: AgentProvider): Promise
  * hands the pasted code to the CLI, DELETE <attempt> ends it. The code only
  * passes through; no answer carries it back.
  */
-async function handleSignIn(req: http.IncomingMessage, res: http.ServerResponse, provider: AgentProvider, target: LoginTarget, attemptId: string | null, step: string | null, method: string, signedIn?: () => void): Promise<void> {
+async function handleSignIn(req: http.IncomingMessage, res: http.ServerResponse, provider: AgentProvider, target: SignInTarget, attemptId: string | null, step: string | null, method: string, signedIn?: () => void): Promise<void> {
   const signIn = provider.signIn
   if (!signIn) { json(res, 404, { error: { code: 'NO_SIGN_IN', message: `${provider.label} does not sign in here` } }); return }
   const refuse = (err: unknown) => json(res, 400, { error: { code: 'SIGN_IN_FAILED', message: (err as Error).message } })
@@ -378,8 +373,8 @@ async function handleSessionActions(req: http.IncomingMessage, res: http.ServerR
     if (provider && !provider.capabilities.chat.supported) { json(res, 409, { error: { code: 'NOT_STARTED', message: provider.capabilities.chat.reason } }); return true }
     const space = deps.spaces.resolve(typeof body.spaceId === 'string' ? body.spaceId : null)
     const agent = provider ?? deps.providers.default(space.id)
-    // A space whose login is gone starts nothing until the user picks one; an agent's own runtime keeps its folders.
-    // Never on another login's sign-in, nor with a CLI its agent's own runtime has no folder for (notOfferedIn).
+    // A space without an agent of its own runtime starts nothing, nor one with a CLI its agent has no folder for, nor
+    // one not signed in (notOfferedIn).
     const notOffered = await notOfferedIn(space, agent)
     if (notOffered) {
       json(res, 409, { error: notOffered })
@@ -776,7 +771,7 @@ async function newSpaceBinding(deps: HostDeps, agentId?: string): Promise<{ agen
   }
 }
 
-/** A space made just now joins the registry with its session files, on the default login until it is given one. */
+/** A space made just now joins the registry with its session files. */
 async function openNewSpace(deps: HostDeps, opts: { id: string; name: string; agent: string; token: string; shared: boolean }): Promise<BrainSpace> {
   const subscriptions = subscriptionStore.list()
   const { use } = usualChoices(subscriptions, deps.spaces.list().map((space) => ({ use: space.use ?? null })), false)
@@ -1347,7 +1342,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
     // sessions start with, each one's cockpit-owned runtime (version, background
     // updates, check now, roll back) and its own settings.
     // The launchers' agent picker: the models each chat-capable agent offers a new chat (application/chat-models.ts).
-    // Only the agents offered in the space (domain/login.ts offeredOn).
+    // Only the agents offered in the space (notOfferedIn).
     if (resource === 'providers' && id === 'models' && !parts[3] && method === 'GET') {
       const refusals = await Promise.all(deps.providers.all().map((p) => notOfferedIn(space, p)))
       const offered = deps.providers.all().filter((_, i) => refusals[i] === null)
@@ -1359,9 +1354,9 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
       const provider = id ? deps.providers.get(id) : undefined
       if (id && !provider) { json(res, 404, { error: { code: 'NOT_FOUND', message: 'Unknown provider' } }); return true }
       const [, , , section, action] = parts
-      // `?login=` (or `?agent=`) names the login the sign-in, the settings and the views are for; absent: the request's
-      // space. A step of a sign-in already started names its target too, and finds only that target's attempt: one
-      // for a login or agent that is gone is no longer open.
+      // `?agent=&subscription=` names the account folder a sign-in is for; absent: the request's space. A step of a
+      // sign-in already started names its target too, and finds only that target's attempt: one for an account folder
+      // that is gone is no longer open. `?login=` is retired.
       const attempt = provider && section === 'sign-in' && action
       const subscriptionId = url.searchParams.get('subscription')
       if (subscriptionId !== null) {
@@ -1375,10 +1370,10 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
           }
           const target = agentSignInTarget(agentId, { provider: provider.id, id: subscriptionId, create: !action && method === 'POST' })
           if (!action && method === 'GET') {
-            const login = signInViewLogin(target)
-            const signedIn = Boolean(target.runtime?.configDirs[provider.id]) && await provider.auth.signedIn(login)
+            const folders = target.runtime
+            const signedIn = Boolean(folders?.configDirs[provider.id]) && !!folders && await provider.auth.signedIn(folders)
             // Who is signed in there, and who the subscription names: a sign-in to another account is shown, never blocked.
-            const account = signedIn ? (await provider.auth.account(login).catch(() => null))?.email ?? null : null
+            const account = signedIn && folders ? (await provider.auth.account(folders).catch(() => null))?.email ?? null : null
             json(res, 200, { signedIn, account, expected: subscription.who })
             return true
           }
@@ -1442,14 +1437,14 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
       }
       if (provider && section === 'settings' && !action && method === 'PATCH') {
         const error = provider.settings
-          ? provider.settings.write(await readJson(req), target.login)
+          ? provider.settings.write(await readJson(req))
           : `${provider.label} has no settings here`
         if (error) { json(res, 400, { error: { code: 'INVALID_INPUT', message: error } }); return true }
         handled = true
       }
       if (handled) {
         // The space's own view reads the sign-ins where its sessions keep them: its agent's folders, when it has its own.
-        json(res, 200, { providers: await providerViews(deps, signInLoginOf(space), space.id, space) })
+        json(res, 200, { providers: await providerViews(deps, space) })
         return true
       }
     }

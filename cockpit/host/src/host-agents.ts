@@ -1,10 +1,8 @@
-import { cockpitWideChoices } from './infrastructure/legacy-choices.js'
 import { createRequire } from 'node:module'
 import type { AgentBrains } from './agents.js'
 import { agentSignInTarget } from './agent-runtime.js'
 import { ownRuntimeOf, type BrainSpace, type BrainSpaces } from './brain-space.js'
-import { createAgents, recordLogins, recordSubscriptionAgents, type AgentBrainStore, type Agents, type AgentSpaces, type LiveAgents, type SpaceSessionsDeps } from './application/agents.js'
-import type { LoginAgents, Logins } from './application/logins.js'
+import { createAgents, recordSubscriptionAgents, type AgentBrainStore, type Agents, type AgentSpaces, type LiveAgents, type SpaceSessionsDeps } from './application/agents.js'
 import type { SubscriptionAgents } from './application/subscriptions.js'
 import type { SpacePluginFiles } from './application/space-plugins.js'
 import { PROVIDER_IDS, type AgentProvider } from './domain/agent-provider.js'
@@ -13,27 +11,25 @@ import { readBrainInfo } from './brain-info.js'
 import { readCockpitConfig } from './config.js'
 import { diskAgentRecords } from './infrastructure/agent-records.js'
 import { subscriptionStore } from './infrastructure/subscription-store.js'
-import { qwenEndpointSet, readQwenSettings } from './infrastructure/providers/qwen/settings.js'
 import { diskTranscripts } from './infrastructure/session-transcripts.js'
-import { CORE_INDEX, loginById } from './paths.js'
+import { CORE_INDEX } from './paths.js'
 import { bundledCore, forgetAgent, homeHuman, provisionAgent, type Core } from './provision.js'
 import type { SessionLedger } from './session-ledger.js'
 
 /**
  * The agents' use cases (application/agents.ts) on the running cockpit: the records and folders on disk, the brains
  * in control.db and the cockpit config, the agents and spaces open in this process, the session ledger and the
- * agent CLIs' transcript files. Made in two parts, since the logins need the agents' logins before the use cases
- * need the logins: hostAgentPorts first, then hostAgents with the logins.
+ * agent CLIs' transcript files. Made in two parts: hostAgentPorts first (the subscriptions need them), then hostAgents.
  */
 
 const require = createRequire(import.meta.url)
 
 export interface HostAgentsDeps {
   agents: AgentBrains
-  /** Asked on each call: the spaces open after the logins. */
+  /** Asked on each call: the spaces open after the agents' ports are made. */
   spaces: () => BrainSpaces
   providers: () => AgentProvider[]
-  ledger: Pick<SessionLedger, 'list' | 'setLoginId'>
+  ledger: Pick<SessionLedger, 'list'>
   /** Whether a session runs now (terminal or chat). */
   isRunning: (sessionId: string) => boolean
   /** What a space's session files get from its plugins now. */
@@ -46,7 +42,6 @@ export interface HostAgentsDeps {
 export interface HostAgentPorts {
   brains: AgentBrainStore
   live: LiveAgents
-  loginAgents: LoginAgents
   /** The agents as the subscriptions see them (application/subscriptions.ts). */
   subscriptionAgents: SubscriptionAgents
 }
@@ -79,8 +74,7 @@ export function hostAgentPorts(deps: HostAgentsDeps): HostAgentPorts {
   const live: LiveAgents = {
     open(agentId, brain) {
       deps.agents.add({ id: agentId, brainId: brain.brainId, url: deps.brainUrl, token: brain.token, runtime: true })
-      // Each CLI's files in the agent's own folders (Codex's config.toml and hooks, Qwen Code's settings.json), as at
-      // boot; never as a login's folder (prepareFolderSet), which would keep every login space's servers there.
+      // Each CLI's files in the agent's own folders (Codex's config.toml and hooks, Qwen Code's settings.json), as at boot.
       const { runtime } = agentSignInTarget(agentId)
       if (runtime) for (const provider of deps.providers()) provider.prepareRuntime?.(runtime)
     },
@@ -102,35 +96,22 @@ export function hostAgentPorts(deps: HostAgentsDeps): HostAgentPorts {
         }))
       return Object.fromEntries(answers)
     },
-    qwenEndpoint(record) {
-      if (!record.harnesses.qwen) return null
-      const { baseUrl, model } = readQwenSettings(loginOfRecord(record))
-      return qwenEndpointSet({ baseUrl, model }) ? { baseUrl, model } : null
-    },
   }
-  return { brains, live, loginAgents: recordLogins({ records: diskAgentRecords, brains, live }), subscriptionAgents: recordSubscriptionAgents({ records: diskAgentRecords, brains, live }) }
+  return { brains, live, subscriptionAgents: recordSubscriptionAgents({ records: diskAgentRecords, brains, live }) }
 }
 
-/** The login an agent's sessions run on: its v2 record's, else the home login. */
-const loginOfRecord = (record: AgentRecord) => loginById(record.version === 2 ? record.login : 'home')
-
-/**
- * Where an agent's sign-in is per CLI it runs with: the login it runs on, with the folder set of its record
- * (domain/agent-runtime.ts foldersOf) that has a folder for that CLI in place of the login's.
- */
-const signInsOf = (record: AgentRecord, providers: AgentProvider[]) => {
-  const login = loginOfRecord(record)
-  return providers.flatMap((provider) => {
-    const set = foldersOf(record).find((folders) => folders.configDirs[provider.id])
-    return set ? [{ provider, folders: { ...login, configDirs: { ...login.configDirs, ...set.configDirs } } }] : []
+/** Where an agent's sign-in is per CLI it runs with: the folder set of its record that has a folder for that CLI (foldersOf). */
+const signInsOf = (record: AgentRecord, providers: AgentProvider[]) =>
+  providers.flatMap((provider) => {
+    const folders = foldersOf(record).find((set) => set.configDirs[provider.id])
+    return folders ? [{ provider, folders }] : []
   })
-}
 
-export function hostAgents(deps: HostAgentsDeps, ports: HostAgentPorts, logins: Pick<Logins, 'catalog' | 'assignAgent'>): Agents {
+export function hostAgents(deps: HostAgentsDeps, ports: HostAgentPorts): Agents {
   const spaces: AgentSpaces = {
     get(spaceId) {
       const space = deps.spaces().get(spaceId)
-      return space && { id: space.id, name: space.name, agent: space.agent, ledgerKey: space.ledgerKey, loginId: space.login.id }
+      return space && { id: space.id, name: space.name, agent: space.agent, ledgerKey: space.ledgerKey }
     },
     running(spaceId) {
       const space = deps.spaces().get(spaceId)
@@ -152,7 +133,7 @@ export function hostAgents(deps: HostAgentsDeps, ports: HostAgentPorts, logins: 
         if (!folder) throw new Error(`The destination agent has no account folder for ${provider}.`)
         configDirs[provider] = folder
       }
-      return { from: { configDirs: current.configDirs, loginId: null }, to: { configDirs, loginId: null } }
+      return { from: { configDirs: current.configDirs }, to: { configDirs } }
     },
     async bind(spaceId, agentId) {
       const space = deps.spaces().get(spaceId)
@@ -161,8 +142,7 @@ export function hostAgents(deps: HostAgentsDeps, ports: HostAgentPorts, logins: 
     },
   }
   const sessions: SpaceSessionsDeps = {
-    sessions: (ledgerKey) => deps.ledger.list(undefined, ledgerKey).map((s) => ({ sessionId: s.sessionId, provider: s.provider, providerSessionId: s.providerSessionId, loginId: s.loginId ?? null })),
-    setLogin: (sessionId, loginId) => deps.ledger.setLoginId(sessionId, loginId),
+    sessions: (ledgerKey) => deps.ledger.list(undefined, ledgerKey).map((s) => ({ sessionId: s.sessionId, provider: s.provider, providerSessionId: s.providerSessionId })),
     transcripts: diskTranscripts,
   }
   return createAgents({
@@ -172,21 +152,27 @@ export function hostAgents(deps: HostAgentsDeps, ports: HostAgentPorts, logins: 
     live: ports.live,
     spaces,
     sessions,
-    logins,
-    loginFolders: (id) => loginById(id),
     slugify: (require(CORE_INDEX) as { slugifyIdentityName: (name: string) => string }).slugifyIdentityName,
-    cockpitWide: cockpitWideChoices,
   })
 }
 
 /**
- * Each agent CLI's files in the own runtime of a space (Codex's config.toml and hooks, Qwen Code's settings.json), as a
- * login's folder gets them at boot: for every space at boot, a space added, and a space opened on another runtime.
+ * Each agent CLI's files in every folder of the own runtime of a space's agent (Codex's config.toml and hooks, Qwen
+ * Code's settings.json): the folders the space runs on, and every other folder its agent's record names (its main
+ * folders and its account folders), so a switch finds them ready. For every space at boot, a space added, and a space
+ * opened on another runtime.
  */
 export function prepareSpaceRuntime(space: BrainSpace, providers: AgentProvider[], log: (line: string) => void): void {
   const own = ownRuntimeOf(space)
   if (!own) return
+  const sets = [own, ...(own.record ? foldersOf(own.record).map((folders) => ({ ...own, configDirs: folders.configDirs })) : [])]
   for (const provider of providers) {
-    try { provider.prepareRuntime?.(own) } catch (err) { log(`space ${space.name}: ${provider.label} files of ${own.id} not written — ${(err as Error).message}`) }
+    const prepared = new Set<string>()
+    for (const runtime of sets) {
+      const dir = runtime.configDirs[provider.id]
+      if (!dir || prepared.has(dir)) continue
+      prepared.add(dir)
+      try { provider.prepareRuntime?.(runtime) } catch (err) { log(`space ${space.name}: ${provider.label} files of ${own.id} not written — ${(err as Error).message}`) }
+    }
   }
 }

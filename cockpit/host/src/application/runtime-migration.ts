@@ -239,7 +239,7 @@ const markLine = (run: MigrationRun) => run.journal.filter((line): line is Extra
 const inProgress = (run: MigrationRun) => ['pending', 'unknown', 'applying', 'failing', 'undoing'].includes(stageOf(run))
 
 const sessionOf = (op: Extract<MigrationOp, { op: 'move-session' }>): SpaceSession =>
-  ({ sessionId: op.sessionId, provider: op.provider, providerSessionId: op.providerSessionId, loginId: null })
+  ({ sessionId: op.sessionId, provider: op.provider, providerSessionId: op.providerSessionId })
 
 /** What the report says of a run with lines but no marks. */
 const UNKNOWN_RUN = 'A migration run has a journal this version cannot read. Nothing more is changed until it is taken back: stop the cockpit and run `eml-cockpit migrate-runtimes --undo`, or restore the home from its backup.'
@@ -362,7 +362,7 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
     effects.restoreRecord(written.agentId, JSON.stringify({ ...rest, harnesses: was.harnesses, ...(Object.keys(accounts).length > 0 ? { accounts } : {}) }, null, 2) + '\n')
   }
 
-  const spaceSessionOf = (s: HomeSession): SpaceSession => ({ sessionId: s.sessionId, provider: s.provider, providerSessionId: s.providerSessionId, loginId: s.loginId })
+  const spaceSessionOf = (s: HomeSession): SpaceSession => ({ sessionId: s.sessionId, provider: s.provider, providerSessionId: s.providerSessionId })
   /** Whether a folder holds the transcript of any chat the ledger knows. */
   const holdsChats = (dir: string) => effects.ledger.sessions().some((s) => effects.transcripts.find(spaceSessionOf(s), dir).length > 0)
 

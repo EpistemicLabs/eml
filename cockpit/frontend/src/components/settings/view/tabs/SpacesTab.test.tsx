@@ -11,9 +11,9 @@ import SpacesTab from './SpacesTab';
 // The list opens a space's page; the cockpit stays in the space it is in.
 
 const SPACES = [
-  { id: 'main-id', name: 'Main', main: true, shared: false, agent: 'juno', agentName: 'Juno', color: 'coral', login: { id: 'home', label: 'Home' } },
-  { id: 'other-id', name: 'Other', main: false, shared: false, agent: 'juno', agentName: 'Juno', color: 'violet', login: { id: 'home', label: 'Home' } },
-  { id: 'nova-id', name: 'Nova home', main: false, shared: false, agent: 'nova', agentName: 'Nova', color: 'slate', login: { id: 'work', label: 'Work' } },
+  { id: 'main-id', name: 'Main', main: true, shared: false, agent: 'juno', agentName: 'Juno', color: 'coral', problem: 'Bind an agent with its own runtime in Settings › Spaces.' },
+  { id: 'other-id', name: 'Other', main: false, shared: false, agent: 'juno', agentName: 'Juno', color: 'violet', problem: 'Bind an agent with its own runtime in Settings › Spaces.' },
+  { id: 'nova-id', name: 'Nova home', main: false, shared: false, agent: 'nova', agentName: 'Nova', color: 'slate', problem: 'Bind an agent with its own runtime in Settings › Spaces.' },
 ];
 
 
@@ -118,8 +118,10 @@ describe('Settings › Spaces', () => {
     expect(fetchMock).toHaveBeenCalledWith('/api/spaces/other-id', expect.objectContaining({ method: 'PATCH', body: JSON.stringify({ name: 'Elsewhere' }) }));
   });
 
-  it('keeps what the host says about a space: its colour, its agent\'s name, its own runtime', async () => {
-    expect(getSpaces()[0]).toMatchObject({ color: 'coral', agentName: 'Juno', ownRuntime: false, login: { id: 'home', label: 'Home' } });
+  it('keeps what the host says about a space: its colour, its agent\'s name, why it starts nothing', async () => {
+    expect(getSpaces()[0]).toEqual(expect.objectContaining({ color: 'coral', agentName: 'Juno', problem: 'Bind an agent with its own runtime in Settings › Spaces.' }));
+    expect(getSpaces()[0]).not.toHaveProperty('login');
+    expect(getSpaces()[0]).not.toHaveProperty('ownRuntime');
   });
 
   it('backs up the opened space', async () => {
@@ -205,9 +207,9 @@ describe('Settings › Spaces › Runs on', () => {
   const TOKEN = { id: 'sub-token', cli: 'claude', kind: 'token', name: 'Team token', label: null, who: null, agents: [], removable: true, removalProblem: null };
   const NONE = { claude: null, codex: null, qwen: null };
   const RUNS = [
-    { id: 'main-id', name: 'Main', main: true, shared: false, agent: 'juno', agentName: 'Juno', ownRuntime: true, problem: null, use: { ...NONE, claude: 'sub-work' } },
-    { id: 'token-id', name: 'Tokens', main: false, shared: false, agent: 'juno', agentName: 'Juno', ownRuntime: true, problem: null, use: { ...NONE, claude: 'sub-token' } },
-    { id: 'lost-id', name: 'Lost', main: false, shared: false, agent: null, agentName: null, ownRuntime: false, problem: 'Bind an agent with its own runtime in Settings › Spaces.' },
+    { id: 'main-id', name: 'Main', main: true, shared: false, agent: 'juno', agentName: 'Juno', problem: null, use: { ...NONE, claude: 'sub-work' } },
+    { id: 'token-id', name: 'Tokens', main: false, shared: false, agent: 'juno', agentName: 'Juno', problem: null, use: { ...NONE, claude: 'sub-token' } },
+    { id: 'lost-id', name: 'Lost', main: false, shared: false, agent: null, agentName: null, problem: 'Bind an agent with its own runtime in Settings › Spaces.' },
   ];
   let signIn: { signedIn: boolean; account: string | null; expected: string | null };
 

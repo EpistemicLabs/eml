@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { AgentProvider, SessionSpace } from '../src/domain/agent-provider.js'
 import type { SpawnRequest } from '../src/domain/spawn-request.js'
-import { TEST_LOGIN } from './helpers/login.js'
+import { fakeOwnRuntime } from './helpers/space-runtime.js'
 
 // paths.ts reads the home at import time — set it before loading the host modules.
 const home = mkdtempSync(join(tmpdir(), 'cockpit-codex-workers-'))
@@ -15,7 +15,7 @@ process.env.EML_COCKPIT_HOME = home
  * never, since Codex cannot hold them.
  */
 
-const space: SessionSpace = { id: 'main', mcpToken: 't', login: TEST_LOGIN, files: { mcpConfig: '/m.json', settings: '/s.json', emlConfig: '/e' } }
+const space: SessionSpace = { id: 'main', mcpToken: 't', runtime: fakeOwnRuntime(), files: { mcpConfig: '/m.json', settings: '/s.json', emlConfig: '/e' } }
 const request: SpawnRequest = { id: 'w1', projectId: 'bp-eml', prompt: 'do it', title: null, fromSessionId: 'requester', createdAt: '', provider: 'codex' }
 const limited = { ...request, toolProfile: { deniedTools: ['Bash'], mcpServers: null } }
 

@@ -3,15 +3,12 @@ import * as path from 'node:path'
 import type {
   AgentProvider, IsolationContext, LaunchRequest, LaunchSpec, ProviderCapabilities, SessionAgentRuntime, SessionRef, SessionSpace, SessionSummary, TurnSignal,
 } from '../../../domain/agent-provider.js'
-import { HOME_LOGIN_ID, type SessionLogin } from '../../../domain/login.js'
 import { folderFor, type FolderSet } from '../../../domain/folder-set.js'
-import { loginById } from '../../../paths.js'
 import { makeTempDir } from '../../agent-folders.js'
-import { chromeByDefault } from './chrome-default.js'
 import { chromeWorksOn } from '../../../domain/subscription.js'
 import { targetFolder } from './folders.js'
-import { claudeApiEnv, invalidateAccountCache, loginAccountOf, permissionModeOf, readClaudeAccount, sessionToken } from './login.js'
-import { ensureApiKeyApproved, ensureProjectTrusted, writeIsolationFiles, writeLimitedMcpConfig, writeLimitedSettings, writeLoginFiles } from './isolation.js'
+import { claudeApiEnv, invalidateAccountCache, loginAccountOf, permissionModeOf, readClaudeAccount } from './login.js'
+import { ensureApiKeyApproved, ensureProjectTrusted, writeIsolationFiles, writeLimitedMcpConfig, writeLimitedSettings } from './isolation.js'
 import { CLAUDE_BIN, CLAUDE_BIN_DIR, claudeRuntime } from './runtime.js'
 import { asAgentRuntime } from '../managed-runtime.js'
 import { deleteTranscript, readSessionSummary } from './session-summary.js'
@@ -21,9 +18,9 @@ import { ClaudeSignIn } from './sign-in.js'
 /**
  * Claude Code as an agent provider: the cockpit's own `claude` (runtime.ts,
  * never the user's install) in a CLAUDE_CONFIG_DIR of the app's (isolation.ts):
- * the folder of the space's login, or of its agent's own runtime (folders.ts),
- * signed in there (sign-in.ts, or /login in a session) or, for the home login,
- * through a setup-token (login.ts).
+ * the folder of its space's agent's own runtime (folders.ts), signed in there
+ * (sign-in.ts, or /login in a session), or on the token or API of the
+ * subscription the space runs on.
  */
 
 // Notification types that mean "Claude stopped and needs the human".
@@ -82,11 +79,20 @@ class ClaudeProvider implements AgentProvider {
 
   readonly runtime = asAgentRuntime(claudeRuntime, 'Settings › About › Claude Code › "Check now" sets it up; then reopen this pane.')
 
-  /** What `claude auth status` reports in the login's folder (absent: the home login). */
+  /** What `claude auth status` reports in the set's Claude Code folder; not signed in without one. */
   readonly auth = {
-    signedIn: async (login: SessionLogin = loginById(HOME_LOGIN_ID)) => (await readClaudeAccount(login.configDirs.claude))?.loggedIn === true,
-    account: async (login: SessionLogin) => loginAccountOf(await readClaudeAccount(login.configDirs.claude)),
-    invalidate: (login?: SessionLogin) => invalidateAccountCache(login?.configDirs.claude),
+    signedIn: async (folders: FolderSet) => {
+      const dir = folders.configDirs.claude
+      return dir ? (await readClaudeAccount(dir))?.loggedIn === true : false
+    },
+    account: async (folders: FolderSet) => {
+      const dir = folders.configDirs.claude
+      return dir ? loginAccountOf(await readClaudeAccount(dir)) : null
+    },
+    invalidate: (folders?: FolderSet) => {
+      if (!folders) invalidateAccountCache()
+      else if (folders.configDirs.claude) invalidateAccountCache(folders.configDirs.claude)
+    },
   }
 
   /** `claude auth login` driven from the page (sign-in.ts), into the folder the target's sessions use. */
@@ -100,15 +106,10 @@ class ClaudeProvider implements AgentProvider {
     writeIsolationFiles(ctx.hookUrl, ctx.hookToken, folderSets.flatMap((set) => set.configDirs.claude ?? []))
   }
 
-  prepareFolderSet(folderSet: FolderSet): void {
-    const configDir = folderSet.configDirs.claude
-    if (configDir) writeLoginFiles(configDir)
-  }
-
   trustProject(projectPath: string, space?: SessionSpace): void {
     // A missing folder is reported at launch and must not be created here.
     if (space?.runtime?.problem('claude')) return
-    const configDir = folderFor(space ?? { login: loginById(HOME_LOGIN_ID) }, 'claude')
+    const configDir = space ? folderFor(space, 'claude') : null
     // The project's trust flag lives in the APP's .claude.json — never the user's.
     if (configDir) ensureProjectTrusted(projectPath, configDir)
   }
@@ -124,12 +125,11 @@ class ClaudeProvider implements AgentProvider {
       : null
     // The space's allowlist holds in a limited session too: servers it is given beside the space's are allowed in its own copy.
     const settings = extra ? writeLimitedSettings(req.space.files.settings, req.sessionId, extra) : req.space.files.settings
-    // Browser control: a limited session's only when lent; an agent's own runtime as its record says; an agent not moved
-    // yet as its login folder still holds it (read only, until the migration carries it into the record). Never on a
-    // setup-token or an API, lent or not: Chrome works on the folder's sign-in only.
+    // Browser control: a limited session's only when lent; else as its agent's record says. Never on a setup-token or an
+    // API, lent or not: Chrome works on the folder's sign-in only.
     const credential = runtime?.credential?.('claude') ?? null
     const signedInHere = !credential || chromeWorksOn(credential.kind)
-    const chrome = signedInHere && (req.chrome === true || (!limitedMcp && (runtime ? runtime.chrome : chromeByDefault(configDir))))
+    const chrome = signedInHere && (req.chrome === true || (!limitedMcp && runtime !== null && runtime.chrome))
     const args = [
       // Every kind of space alike: the space's mcp.json (its brain and plugin servers), and its settings.json, whose
       // allowedMcpServers names the only servers that load — those, and the claude.ai connectors and Claude Code
@@ -150,10 +150,9 @@ class ClaudeProvider implements AgentProvider {
       ...(req.resume ? ['--resume', req.providerSessionId ?? req.sessionId] : ['--session-id', req.sessionId]),
     ]
     if (req.initialPrompt) args.push(req.initialPrompt)
-    // An agent's own runtime: the token or the API of the subscription its record names (Settings › Subscriptions &
-    // APIs), or, on its own sign-in, none: Claude Code uses the sign-in stored in its folder. A space whose agent has
-    // no runtime of its own: the home login's setup-token in token mode, else the sign-in in the login's folder.
-    const oauthToken = runtime ? (credential?.kind === 'token' ? credential.token : null) : sessionToken(configDir)
+    // The token or the API of the subscription the space runs on (Settings › Subscriptions & APIs), or, on a browser
+    // sign-in, none: Claude Code uses the sign-in stored in its folder.
+    const oauthToken = credential?.kind === 'token' ? credential.token : null
     const api = credential?.kind === 'api' ? credential : null
     // An Anthropic API key in the environment opens with Claude Code's "use this API key?" question unless approved.
     if (api?.apiKey && api.service !== 'foundry') ensureApiKeyApproved(api.apiKey, configDir)
