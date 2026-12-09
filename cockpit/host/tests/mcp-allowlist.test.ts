@@ -62,4 +62,28 @@ describe('allowlistFor', () => {
     })
     expect(entries).toEqual([brain, { serverUrl: slack }])
   })
+  it('a server of a project\'s .mcp.json by its URL when it has one, by its name when it is stdio', () => {
+    const { entries } = allowlistFor({
+      brainUrl,
+      pluginServers: {},
+      outsideOn: [],
+      projectOn: [{ name: 'docs', url: 'https://docs.example.com/mcp' }, { name: 'local-tool' }],
+    })
+    expect(entries).toEqual([brain, { serverUrl: 'https://docs.example.com/mcp' }, { serverName: 'local-tool' }])
+  })
+
+  it('names a project server once, also when a plugin or an outside server has the same URL', () => {
+    const shared = 'https://mcp.example.com/mcp'
+    const { entries } = allowlistFor({
+      brainUrl,
+      pluginServers: { events: { type: 'http', url: shared, headers: {} } },
+      outsideOn: [{ name: 'claude.ai Events', kind: 'connector', url: shared }],
+      projectOn: [{ name: 'events', url: shared }, { name: 'tool' }, { name: 'tool' }],
+    })
+    expect(entries).toEqual([brain, { serverUrl: shared }, { serverName: 'tool' }])
+  })
+
+  it('needs no project servers: an absent list adds nothing', () => {
+    expect(allowlistFor({ brainUrl, pluginServers: {}, outsideOn: [] }).entries).toEqual([brain])
+  })
 })

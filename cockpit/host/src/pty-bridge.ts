@@ -329,6 +329,8 @@ export interface SpawnContext {
   sessionEnv: Record<string, string>
   /** A session's own temp folder, as its process starts (application/session-temp.ts); absent: the system temp. */
   sessionTemp?: SessionTemp
+  /** A session starts in a space: its projects' own .mcp.json servers are looked at again, so its files follow (application/space-plugins.ts rediscover). */
+  rediscoverProjectServers?: (spaceId: string) => void
   /** One writer per conversation: a session enters the terminal through this, once the chat side has let go. */
   handoff?: () => SessionHandoff
   /** Whether the chat view runs this session right now. */
@@ -519,6 +521,7 @@ export class PtyBridge {
     const pty = require('node-pty') as typeof import('node-pty')
     const sessionSpace = sessionSpaceOf(space)
     provider.trustProject(cwd, sessionSpace)
+    this.ctx.rediscoverProjectServers?.(space.id)
     // Workers — opened by another session, nobody watching — run unattended.
     // An externally queued command maps to the agent's initial prompt (the
     // cockpit spawns agents, not shells). The greeting is a first prompt too,

@@ -108,7 +108,7 @@ const REFUSAL_MS = 20
 /** Long enough for a rewind to have started its session again and taken it. */
 const rewound = () => new Promise((resolve) => setTimeout(resolve, REFUSAL_MS * 3))
 
-function setup(opts: { announce?: boolean; rewindPoint?: (messageId: string) => Promise<RewindPoint | null>; provider?: 'claude' | 'codex'; chatRuntime?: SessionRuntimeFactory; reportsTurns?: boolean; endTurnTool?: ChatContext['endTurnTool']; transcript?: boolean; history?: RuntimeEvent[]; runtimeOf?: string; terminalRunning?: boolean; busy?: () => 'working' | 'waiting' | null; handoffBeforeStop?: (id: string) => string | null; turnDone?: ChatContext['turnDone']; worksAlone?: ChatContext['worksAlone']; turnContext?: ChatContext['turnContext']; turnWake?: ChatContext['turnWake']; agent?: string | null; tracker?: TurnTracker; zone?: string; modelsOffered?: ChatContext['modelsOffered']; handBacks?: ChatContext['handBacks']; stepReads?: ChatContext['stepReads']; forgetsUnseen?: boolean; stepsRead?: ChatContext['stepsRead']; presence?: ChatContext['presence']; answered?: ChatContext['answered']; sessionTemp?: ChatContext['sessionTemp']; onSessionEvent?: ChatContext['onSessionEvent']; launchEnv?: Record<string, string>; envOnly?: readonly string[]; sessionEnv?: Record<string, string>; ownRuntime?: false } = {}) {
+function setup(opts: { announce?: boolean; rewindPoint?: (messageId: string) => Promise<RewindPoint | null>; provider?: 'claude' | 'codex'; chatRuntime?: SessionRuntimeFactory; reportsTurns?: boolean; endTurnTool?: ChatContext['endTurnTool']; transcript?: boolean; history?: RuntimeEvent[]; runtimeOf?: string; terminalRunning?: boolean; busy?: () => 'working' | 'waiting' | null; handoffBeforeStop?: (id: string) => string | null; turnDone?: ChatContext['turnDone']; worksAlone?: ChatContext['worksAlone']; turnContext?: ChatContext['turnContext']; turnWake?: ChatContext['turnWake']; agent?: string | null; tracker?: TurnTracker; zone?: string; modelsOffered?: ChatContext['modelsOffered']; handBacks?: ChatContext['handBacks']; stepReads?: ChatContext['stepReads']; forgetsUnseen?: boolean; stepsRead?: ChatContext['stepsRead']; presence?: ChatContext['presence']; answered?: ChatContext['answered']; sessionTemp?: ChatContext['sessionTemp']; rediscoverProjectServers?: ChatContext['rediscoverProjectServers']; onSessionEvent?: ChatContext['onSessionEvent']; launchEnv?: Record<string, string>; envOnly?: readonly string[]; sessionEnv?: Record<string, string>; ownRuntime?: false } = {}) {
   const runtimes: FakeRuntime[] = []
   const factory: SessionRuntimeFactory = {
     workerMode: 'auto',
@@ -215,6 +215,7 @@ function setup(opts: { announce?: boolean; rewindPoint?: (messageId: string) => 
     presence: opts.presence,
     answered: opts.answered,
     sessionTemp: opts.sessionTemp,
+    rediscoverProjectServers: opts.rediscoverProjectServers,
     onSessionEvent: opts.onSessionEvent,
     readThread: async (id: string) => ({ text: `Answers of ${id}.`, isError: false }),
     // A fixed moment, so the times in these calls stay ahead of it.
@@ -258,6 +259,34 @@ describe('the events of a running session', () => {
     await flush()
     runtimes[0].emit({ kind: 'tool_result', toolId: 't-1', status: 'completed', output: '{}' })
     expect(seen).toContainEqual(['s1', 'tool_result'])
+  })
+
+  it('looks at its space\'s projects\' servers again as it starts, so its files follow a changed .mcp.json', async () => {
+    const asked: string[] = []
+    const { bridge, runtimes } = setup({ runtimeOf: 'sdk', rediscoverProjectServers: (spaceId) => { asked.push(spaceId) } })
+    const ws = connect(bridge)
+    await flush()
+    ws.client({ type: 'send', id: 'u1', text: 'mine' })
+    expect(runtimes).toHaveLength(1)
+    expect(asked).toEqual(['main'])
+  })
+
+  it('looks at them again as a worker or a session from the sidebar starts', () => {
+    const asked: string[] = []
+    const { bridge, runtimes } = setup({ rediscoverProjectServers: (spaceId) => { asked.push(spaceId) } })
+    expect(bridge.startWorker({ id: 's1', projectId: 'p1', prompt: 'do it', title: null, fromSessionId: 'r', createdAt: '' })).toBeNull()
+    expect(runtimes).toHaveLength(1)
+    expect(asked).toEqual(['main'])
+  })
+
+  it('looks at them again as a delivered message resumes a stopped session', async () => {
+    const asked: string[] = []
+    const { bridge, runtimes, ledgerEntries } = setup({ transcript: true, runtimeOf: 'terminal', rediscoverProjectServers: (spaceId) => { asked.push(spaceId) } })
+    ;(ledgerEntries.get('s1') as { projectId?: string }).projectId = 'p1'
+    ;(bridge as unknown as { ctx: { providers: { forSession: () => unknown } } }).ctx.providers.forSession = (bridge as unknown as { ctx: { providers: { get: () => unknown } } }).ctx.providers.get
+    expect(await bridge.deliver('s1', 'first', { origin: 'session' })).toBe('resumed')
+    expect(runtimes).toHaveLength(1)
+    expect(asked).toEqual(['main'])
   })
 
   it('a message the cockpit wrote is marked for the view and the runtime, and noted before it goes out', async () => {
