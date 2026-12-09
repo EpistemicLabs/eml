@@ -210,6 +210,26 @@ describe('the layout run', () => {
   })
 })
 
+describe('a layout run that did not carry', () => {
+  it('failed once: the next start carries the sign-in into the folder the boot made meanwhile', async () => {
+    const failing = world({ failConfig: true })
+    await failing.service().atStart()
+    const sub = [...failing.subs.keys()][0] ?? null
+    expect(sub).toBeNull()
+    // The boot made every subscription's folder empty (index.ts); here: the folder of the subscription the next plan names.
+    const w = world()
+    await w.service().atStart()
+    const id = subOf(w)
+    const dir = `${H}/subscriptions/${id}/claude-config`
+    expect(w.paths.has(`${dir}/.credentials.json`)).toBe(true)
+    // Undone, the folder stays; applied again, it is carried into again.
+    await w.service().undo({ forRollback: true })
+    w.paths.delete(`${dir}/.credentials.json`)
+    await w.service().atStart()
+    expect(w.paths.has(`${dir}/.credentials.json`)).toBe(true)
+  })
+})
+
 describe('the undo of the layout run', () => {
   it('links the chats started since into the folder each space ran in before; the ones there already stay', async () => {
     const w = world()

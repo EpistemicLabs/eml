@@ -4,7 +4,7 @@ import { createRuntimeMigration, type MemoryPorts, type MigrationEffects, type R
 import { PROVIDER_IDS } from './domain/agent-provider.js'
 import type { AgentRecord } from './domain/agent-runtime.js'
 import { planSubscriptionFolders, type HomeSession, type MigrationAccount, type MigrationHome } from './domain/runtime-migration.js'
-import { SHARED_CHAT_DIRS, subscriptionFolderOf } from './domain/subscription-folders.js'
+import { SHARED_CHAT_DIRS } from './domain/subscription-folders.js'
 import { brainForLocalToken, readBrainInfo } from './brain-info.js'
 import { readCockpitConfig, readRawCockpitConfig, updateCockpitConfig, type CockpitConfig } from './config.js'
 import { platform } from './infrastructure/platform/index.js'
@@ -58,6 +58,8 @@ const nameOf = (token: string, id: string): string => {
   try { return readBrainInfo(token).agents.find((a) => a.id === id)?.name ?? id.charAt(0).toUpperCase() + id.slice(1) } catch { return id }
 }
 
+const isRealFolder = (file: string): boolean => { try { return fs.lstatSync(file).isDirectory() } catch { return false } }
+
 const sessionsOf = (ledger: HostMigrationDeps['ledger']): HomeSession[] =>
   ledger.list().map((s) => ({ sessionId: s.sessionId, spaceId: s.spaceId ?? null, provider: s.provider, providerSessionId: s.providerSessionId, loginId: s.loginId ?? null }))
 
@@ -87,11 +89,10 @@ export async function readMigrationHome(ledger: HostMigrationDeps['ledger'], opt
   const existing = presentPaths([
     ...folders.map(([, dir]) => dir),
     ...agents.flatMap((a) => folderEntries(path.join(AGENTS_DIR, a.id))),
-    // Which of them hold chats: the layout run shares only those.
-    ...folders.flatMap(([p, dir]) => SHARED_CHAT_DIRS[p].map((name) => path.join(dir, name))),
-    // The subscriptions' folders there already: the layout run makes none again.
-    ...subscriptionStore.list().map((sub) => subscriptionFolderOf(COCKPIT_HOME, sub.id, sub.cli)),
   ])
+  // Which of them hold chats of their own: the layout run shares only those (a chat folder that is a link to the
+  // shared one has nothing of its own).
+  existing.push(...folders.flatMap(([p, dir]) => SHARED_CHAT_DIRS[p].map((name) => path.join(dir, name))).filter(isRealFolder))
   return {
     os: platform.os,
     agentsDir: AGENTS_DIR,
@@ -223,8 +224,8 @@ export function hostRuntimeMigration(deps: HostMigrationDeps): RuntimeMigration 
       const initial = await readMigrationHome(deps.ledger, { carry: true })
       if (initial.choices) settleAtBoot(initial.agents.map((agent) => agent.id), () => initial.choices!, deps.log)
     },
-    async subscriptionFolders({ held, stepped, fromLogin, shared }) {
-      const home = { ...await readMigrationHome(deps.ledger), held, stepped, fromLogin, shared }
+    async subscriptionFolders({ held, stepped, fromLogin, shared, carried }) {
+      const home = { ...await readMigrationHome(deps.ledger), held, stepped, fromLogin, shared, carried }
       const cache = new Map<string, MigrationAccount | null | undefined>()
       const needed = new Map<string, { cli: 'claude' | 'codex'; folder: string }>()
       const subscriptions = subscriptionStore.list()

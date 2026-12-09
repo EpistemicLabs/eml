@@ -114,6 +114,11 @@ export interface MigrationHome {
   /** The old folders a layout run in force shared the chats of, as `<cli>:<folder>` (sharedKey). */
   shared?: string[]
   /**
+   * The folders a layout run in force carried a sign-in and config into. A folder there (the boot makes every
+   * subscription's, empty) is not one carried into: a run refused, failed or undone carried nothing.
+   */
+  carried?: string[]
+  /**
    * What the agents' records name beside their folders (domain/agent-runtime.ts use, start, ask): the cockpit-wide
    * choices of before (Settings › Models of before: the CLI new sessions started with, the permission mode) and the
    * subscriptions carried over from the logins (a setup-token, a Qwen Code endpoint), by login. Absent: the defaults.
@@ -427,6 +432,7 @@ export function planSubscriptionFolders(
   const stepped = new Set(home.stepped ?? [])
   const fromLogin = home.fromLogin ?? {}
   const shared = new Set(home.shared ?? [])
+  const carried = new Set(home.carried ?? [])
   /** The old folders of each subscription, in the order met. */
   const sources = new Map<string, string[]>()
   const addSource = (sub: string, folder: string | undefined) => {
@@ -519,8 +525,8 @@ export function planSubscriptionFolders(
     const sub = known.get(id)!
     const dir = subscriptionFolderOf(cockpitHome, id, sub.cli)
     const configFrom = sources.get(id) ?? []
-    // Nothing of before to carry into it: the boot makes its folder (index.ts), no run is needed for that.
-    if (existing.has(dir) || configFrom.length === 0) continue
+    // Carried into by a run in force already; or nothing of before to carry: the boot makes its folder (index.ts).
+    if (carried.has(dir) || configFrom.length === 0) continue
     const signInFrom = sub.kind === 'signin'
       ? freshestCredential(configFrom.flatMap((folder) => { const found = facts(sub.cli, folder); return found ? [{ folder, facts: found }] : [] }))
       : null

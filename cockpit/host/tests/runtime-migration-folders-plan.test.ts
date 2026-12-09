@@ -63,6 +63,7 @@ function after(state: MigrationHome, subscriptions: Subscription[], plan: Migrat
       ...state,
       spaces: state.spaces.map((s) => (uses.has(s.id) ? { ...s, use: uses.get(s.id) } : s)),
       existing: [...state.existing, ...opsOf(plan, 'subscription-folder').map((o) => o.dir)],
+      carried: [...(state.carried ?? []), ...opsOf(plan, 'subscription-folder').map((o) => o.dir)],
       shared: [...(state.shared ?? []), ...opsOf(plan, 'share-chats').map((o) => `${o.provider}:${o.from}`)],
     },
     subscriptions: [...subscriptions, ...opsOf(plan, 'subscription').map((o) => o.subscription)],
@@ -252,6 +253,21 @@ describe('the layout run: one folder per subscription', () => {
     const ada = record('ada')
     const state = home({ agents: [agent(ada)], spaces: [space('m', 'ada', { main: true, use: { claude: null, codex: null, qwen: null } })] })
     expect(planSubscriptionFolders(state, [token, fresh], probeOf({}), factsOf({}), SINCE).ops).toEqual([])
+  })
+
+  it('a subscription folder the boot made empty still gets its sign-in and config: only a run in force that carried into it counts', () => {
+    const ada = record('ada')
+    const main = ada.harnesses.claude!.configDir
+    const probe = probeOf({ [main]: 'ada@example.com' })
+    const facts = factsOf({ [main]: 1 })
+    const first = planSubscriptionFolders(home({ agents: [agent(ada)], spaces: [space('m', 'ada', { main: true })], existing: withChats(main) }), [], probe, facts, SINCE)
+    const sub = subscriptionOf(first, 'claude', 'ada@example.com')
+    // The first run was refused or undone; the boot made the folder empty since, and the space kept no choice.
+    const state = home({ agents: [agent(ada)], spaces: [space('m', 'ada', { main: true, use: { claude: sub.id, codex: null, qwen: null } })], existing: [...withChats(main), subDir(sub.id, 'claude')] })
+    expect(opsOf(planSubscriptionFolders(state, [sub], probe, facts, SINCE), 'subscription-folder')).toEqual([
+      { op: 'subscription-folder', subscription: sub.id, provider: 'claude', dir: subDir(sub.id, 'claude'), signInFrom: main, configFrom: [main] },
+    ])
+    expect(opsOf(planSubscriptionFolders({ ...state, carried: [subDir(sub.id, 'claude')] }, [sub], probe, facts, SINCE), 'subscription-folder')).toEqual([])
   })
 
   it('a folder without chats is not shared', () => {

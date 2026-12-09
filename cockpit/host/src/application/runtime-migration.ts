@@ -223,7 +223,7 @@ export interface RuntimeMigrationDeps {
    * alpha.1 step planned (MigrationHome.stepped), those a base run gave empty folders beside a login's (fromLogin), and
    * the old folders a layout run shared (shared).
    */
-  subscriptionFolders?: (input: { held: HeldSpace[]; stepped: string[]; fromLogin: Record<string, string>; shared: string[] }) => Promise<MigrationPlan>
+  subscriptionFolders?: (input: { held: HeldSpace[]; stepped: string[]; fromLogin: Record<string, string>; shared: string[]; carried: string[] }) => Promise<MigrationPlan>
   /** Settles what the agents' records name from before `use` (legacy choices); at every start, before anything returns early. */
   settleChoices?: () => Promise<void>
   memory: MemoryPorts | null
@@ -858,9 +858,11 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
     return out
   }
 
+  const layoutOps = () => inForce().filter((run) => run.file.kind === 'subscription-folders').flatMap((run) => run.file.plan.ops)
   /** The old folders a layout run in force shared the chats of (MigrationHome.shared). */
-  const sharedFolders = (): string[] => inForce().filter((run) => run.file.kind === 'subscription-folders')
-    .flatMap((run) => run.file.plan.ops.flatMap((op) => (op.op === 'share-chats' ? [sharedKey(op.provider, op.from)] : [])))
+  const sharedFolders = (): string[] => layoutOps().flatMap((op) => (op.op === 'share-chats' ? [sharedKey(op.provider, op.from)] : []))
+  /** The folders a layout run in force carried a sign-in and config into (MigrationHome.carried). */
+  const carriedFolders = (): string[] => layoutOps().flatMap((op) => (op.op === 'subscription-folder' ? [op.dir] : []))
 
   /**
    * The layout run (planSubscriptionFolders). At the boot no session runs (they end with the host, and the bridges
@@ -870,7 +872,7 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
     if (!deps.subscriptionFolders) return
     if (!again && stepUndoneByUser()) return
     const previousHeld = current()?.file.plan.held ?? []
-    const plan = await deps.subscriptionFolders({ held: previousHeld, stepped: await steppedAgents(), fromLogin: fromLogin(), shared: sharedFolders() })
+    const plan = await deps.subscriptionFolders({ held: previousHeld, stepped: await steppedAgents(), fromLogin: fromLogin(), shared: sharedFolders(), carried: carriedFolders() })
     if (plan.ops.length === 0 && sameHeld(previousHeld, plan.held)) return
     if (plan.ops.length > 0 && !atBoot && deps.running()) return
     const refused = effects.preflight(plan.ops)
