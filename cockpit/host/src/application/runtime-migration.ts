@@ -195,7 +195,8 @@ export interface RuntimeMigrationDeps {
    * into what the agents run on, writing the subscriptions they become; only when a run is applied, never for a look.
    */
   home: (options?: { carry: boolean }) => Promise<MigrationHome>
-  spaceSubscriptions?: (held: HeldSpace[]) => Promise<MigrationPlan>
+  /** The step's plan; `stepped`: the agents a step run in force planned (MigrationHome.stepped). */
+  spaceSubscriptions?: (held: HeldSpace[], stepped: string[]) => Promise<MigrationPlan>
   /** Settles what the agents' records name from before `use` (legacy choices); at every start, before anything returns early. */
   settleChoices?: () => Promise<void>
   memory: MemoryPorts | null
@@ -665,6 +666,23 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
   }
 
   /**
+   * The agents a step run in force planned: one it moved a folder of, wrote the record of, or gave a space a choice.
+   * The step never probes or moves their main folders again.
+   */
+  async function steppedAgents(): Promise<string[]> {
+    const ops = inForce().filter((run) => run.file.kind === 'space-subscriptions').flatMap((run) => run.file.plan.ops)
+    if (ops.length === 0) return []
+    const home = await deps.home()
+    const agentOf = new Map(home.spaces.map((space) => [space.id, space.agent]))
+    return [...new Set(ops.flatMap((op) => {
+      if (op.op === 'record') return [op.record.agentId]
+      if (op.op === 'account-folder' || op.op === 'main-folder' || op.op === 'mkdir') return [op.agent]
+      if (op.op === 'space-use') return agentOf.get(op.space) ? [agentOf.get(op.space)!] : []
+      return []
+    }))]
+  }
+
+  /**
    * The spaces' subscriptions (planSpaceSubscriptions). At the boot no session runs (they end with the host, and the
    * bridges that would say so are not up yet); asked from Settings, it waits while one runs.
    */
@@ -674,7 +692,7 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
     const last = runs.list().filter((run) => run.file.kind === 'space-subscriptions').at(-1)
     if (!again && last && stageOf(last) === 'undone' && markLine(last)?.for === 'user') return
     const previousHeld = current()?.file.plan.held ?? []
-    const plan = await deps.spaceSubscriptions(previousHeld)
+    const plan = await deps.spaceSubscriptions(previousHeld, await steppedAgents())
     if (plan.ops.length === 0 && sameHeld(previousHeld, plan.held)) return
     if (plan.ops.length > 0 && !atBoot && deps.running()) return
     const refused = effects.preflight(plan.ops)

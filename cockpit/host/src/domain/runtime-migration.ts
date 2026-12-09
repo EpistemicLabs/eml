@@ -106,6 +106,11 @@ export interface MigrationHome {
   held: HeldSpace[]
   decisions: Record<string, HeldChoice>
   /**
+   * The agents a step to subscriptions per space in force planned (application/runtime-migration.ts): their main
+   * folders are fresh, so the step never probes or moves them again.
+   */
+  stepped?: string[]
+  /**
    * What the agents' records name beside their folders (domain/agent-runtime.ts use, start, ask): the cockpit-wide
    * choices of before (Settings › Models of before: the CLI new sessions started with, the permission mode) and the
    * subscriptions carried over from the logins (a setup-token, a Qwen Code endpoint), by login. Absent: the defaults.
@@ -492,16 +497,18 @@ export function planSpaceSubscriptions(
     return subscription
   }
 
-  for (const homeAgent of home.agents) {
+  /** Folders renamed by this plan, of every agent: where their content is once the renames ran. */
+  const renamed = new Map<string, string>()
+  const where = (dir: string) => renamed.get(dir) ?? dir
+  const stepped = new Set(home.stepped ?? [])
+  // First every agent's account folders, so that a chat is read where any agent's rename put its folder.
+  const planned = home.agents.flatMap((homeAgent) => {
     const record = homeAgent.record
-    if (record?.version !== 2) continue
+    if (record?.version !== 2) return []
     const id = record.agentId
     const spaces = home.spaces.filter((space) => space.agent === id && !space.onboarding)
     const nextAccounts: NonNullable<AgentRecordV2['accounts']> = Object.fromEntries(Object.entries(record.accounts ?? {}).map(([cli, map]) => [cli, { ...map }]))
     const harnesses = { ...record.harnesses }
-    /** Folders renamed by this plan: where their content is once the renames ran. */
-    const renamed = new Map<string, string>()
-    const where = (dir: string) => renamed.get(dir) ?? dir
     /** The choice each space without one gets, and the folder its chats are in now per CLI. */
     const chosen = new Map<string, SpaceUse>()
     const sourceOf = (space: HomeSpace, cli: ProviderId, session?: HomeSession): string | undefined => {
@@ -510,6 +517,8 @@ export function planSpaceSubscriptions(
         const sub = space.use[cli]
         return (sub ? record.accounts?.[cli]?.[sub]?.configDir : undefined) ?? main
       }
+      // After the step a space without a choice runs on the agent's record: in its main folder.
+      if (stepped.has(id)) return main
       const heldSpace = held.get(space.id)
       const loginId = heldSpace?.logins[1] ?? space.login ?? home.defaultLogin
       const alternate = heldSpace || (loginId !== record.login && loginFolder(cli, main ?? '')) ? home.logins.find((login) => login.id === (session?.loginId ?? loginId)) : undefined
@@ -530,12 +539,14 @@ export function planSpaceSubscriptions(
         chosen.set(space.id, use)
         const heldSpace = held.get(space.id)
         const loginId = heldSpace?.logins[1] ?? space.login ?? home.defaultLogin
-        const alternate = heldSpace || (loginId !== record.login && loginFolder(cli, main))
+        const alternate = !stepped.has(id) && (heldSpace || (loginId !== record.login && loginFolder(cli, main)))
         const legacy = alternate ? migratedChoices(home.choices, loginId).use : record.use
         const selected = legacy[cli]
         const folder = sourceOf(space, cli)
         if (selected && selected !== OWN && known.get(selected)?.cli === cli) { use[cli] = selected; continue }
-        if (selected !== OWN || !folder) continue
+        // Once the step ran for the agent, its main folder is fresh: on macOS it would still answer through the
+        // keychain entry of the folder that left. The space runs on nothing until one is picked.
+        if (selected !== OWN || !folder || stepped.has(id)) continue
         const adopted = sources.get(folder)
         if (adopted) { use[cli] = adopted; continue }
         const account = probe(cli, folder)
@@ -572,8 +583,11 @@ export function planSpaceSubscriptions(
         }
       }
     }
+    return [{ record, spaces, chosen, nextAccounts, harnesses, sourceOf }]
+  })
 
-    // Every chat of the agent's spaces to the folder its space's choice names.
+  // Then every chat of each agent's spaces to the folder its space's choice names, read where the renames put it.
+  for (const { record, spaces, chosen, nextAccounts, harnesses, sourceOf } of planned) {
     for (const space of spaces) {
       const use = space.use ?? chosen.get(space.id) ?? { claude: null, codex: null, qwen: null }
       const from: Partial<Record<ProviderId, string>> = {}

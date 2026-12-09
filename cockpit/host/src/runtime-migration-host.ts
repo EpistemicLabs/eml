@@ -218,8 +218,8 @@ export function hostRuntimeMigration(deps: HostMigrationDeps): RuntimeMigration 
       const initial = await readMigrationHome(deps.ledger, { carry: true })
       if (initial.choices) settleAtBoot(initial.agents.map((agent) => agent.id), () => initial.choices!, deps.log)
     },
-    async spaceSubscriptions(held) {
-      const home = { ...await readMigrationHome(deps.ledger), held }
+    async spaceSubscriptions(held, stepped) {
+      const home = { ...await readMigrationHome(deps.ledger), held, stepped }
       const cache = new Map<string, MigrationAccount | null | undefined>()
       const needed = new Map<string, { cli: 'claude' | 'codex'; folder: string }>()
       const subscriptions = subscriptionStore.list()
