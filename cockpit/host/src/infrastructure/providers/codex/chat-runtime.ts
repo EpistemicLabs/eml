@@ -649,23 +649,33 @@ async function readTurns(spawnProcess: SpawnAppServer, codexHome: string, thread
   try {
     await client.request('initialize', { clientInfo: CLIENT })
     client.notify('initialized')
-    // A home reads a thread's turns from its own database, which knows a thread run in another home (the shared
-    // sessions folder, a space that switched subscription) only once it opened it. One another process writes to is
-    // read as it is.
+    const list = async (): Promise<Turn[]> => {
+      const turns: Turn[] = []
+      let cursor: string | null = null
+      do {
+        const page: ThreadTurnsListResponse = await client.request('thread/turns/list', { threadId, itemsView: 'full', sortDirection: 'asc', limit: HISTORY_PAGE, ...(cursor ? { cursor } : {}) })
+        turns.push(...(Array.isArray(page.data) ? page.data : []))
+        cursor = typeof page.nextCursor === 'string' && page.nextCursor ? page.nextCursor : null
+      } while (cursor)
+      return turns
+    }
+    // A home lists the turns its own database knows, without opening the thread: a session of this home is never
+    // kept from it. A thread it knows nothing of yet (run in another home, through the shared sessions folder) is
+    // opened (resume writes nothing to its rollout), read, and let go as this process ends; no session of this home
+    // runs it, as it would have been known then.
+    const known = await list().catch((error: unknown) => {
+      if (error instanceof AppServerError && notStored(error)) return [] as Turn[]
+      throw error
+    })
+    if (known.length > 0) return known
     try {
       await client.request('thread/resume', { threadId, excludeTurns: true })
     } catch (error) {
-      if (!(error instanceof AppServerError)) throw error
-      if (notStored(error)) return null
+      // Another process writes to it: what this home knows is all there is to show.
+      if (error instanceof AppServerError && ACTIVE_WRITER.test(error.message)) return known
+      throw error
     }
-    const turns: Turn[] = []
-    let cursor: string | null = null
-    do {
-      const page: ThreadTurnsListResponse = await client.request('thread/turns/list', { threadId, itemsView: 'full', sortDirection: 'asc', limit: HISTORY_PAGE, ...(cursor ? { cursor } : {}) })
-      turns.push(...(Array.isArray(page.data) ? page.data : []))
-      cursor = typeof page.nextCursor === 'string' && page.nextCursor ? page.nextCursor : null
-    } while (cursor)
-    return turns
+    return await list()
   } catch (error) {
     // Nothing was stored under this id; any other failure is one, not an empty conversation.
     if (error instanceof AppServerError && notStored(error)) return null
