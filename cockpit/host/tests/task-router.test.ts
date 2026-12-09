@@ -64,8 +64,10 @@ function fakeBrain(task: Record<string, unknown>) {
       if (w) { props.waiting_on = w; props.waits = [{ id: w.session_id ?? 'waiting_on', ...w }] } else { delete props.waiting_on; delete props.waits }
     }
     task.properties = props
-    // Its journal, as the brain returns it with the task: a text is a note.
-    if (typeof body.text === 'string') task.entries = [...((task.entries ?? []) as unknown[]), { kind: 'note', at: '2026-11-17T09:00:00.000Z', text: body.text }]
+    // Its journal, as the brain returns it with the task: a text is a note, and a waits write a change after it (core task-track).
+    const at = '2026-11-17T09:00:00.000Z'
+    if (typeof body.text === 'string') task.entries = [...((task.entries ?? []) as unknown[]), { kind: 'note', at, text: body.text }]
+    if ('waits' in body) task.entries = [...((task.entries ?? []) as unknown[]), { kind: 'change', at, text: `waits → ${((body.waits ?? []) as Array<Record<string, string>>).map((w) => `${w.who} · ${w.kind}`).join(', ') || 'none'}` }]
     task.rev = (task.rev as number) + 1
   }
   return Object.assign(brain, { write })
@@ -282,11 +284,13 @@ describe('task router', () => {
       expect(waitsOfTask(brain)).toHaveLength(1)
     })
 
-    it('reads whether the journal\'s last note is a text: change entries after it do not count, an older note does not', () => {
+    it('reads whether the journal ends with a note: the waits bookkeeping after it does not count, any other entry does', () => {
       const note = (text: string) => ({ kind: 'note', at: '2026-11-17T09:00:00.000Z', text })
-      expect(router.lastNoteIs({ entries: [note('a'), { kind: 'change', text: 'waits changed' }] }, 'a')).toBe(true)
-      expect(router.lastNoteIs({ entries: [note('a'), note('b')] }, 'a')).toBe(false)
-      expect(router.lastNoteIs({}, 'a')).toBe(false)
+      const change = (text: string) => ({ kind: 'change', at: '2026-11-17T09:00:00.000Z', text })
+      expect(router.journalEndsWith({ entries: [note('a'), change('waits → lara · question'), change('waits → none'), change('waiting on lara → nobody')] }, 'a')).toBe(true)
+      expect(router.journalEndsWith({ entries: [note('a'), change('reopened (active)')] }, 'a')).toBe(false)
+      expect(router.journalEndsWith({ entries: [note('a'), change('waits → none'), note('b')] }, 'a')).toBe(false)
+      expect(router.journalEndsWith({}, 'a')).toBe(false)
     })
 
     it('writes a block once: the same call after an answer writes its wait again, not its block; another block is written', async () => {
@@ -314,6 +318,27 @@ describe('task router', () => {
       await r.turnEnded('s-c', '', call)
       expect(notes()).toHaveLength(1)
       expect(waitsOfTask(brain)).toEqual([wait({ who: 'lara', kind: 'question', why: 'Send it today?' })])
+    })
+
+    it('writes the same block again after a reopen', async () => {
+      const { brain, r } = called()
+      const notes = () => ((brain.task.entries ?? []) as Array<{ kind: string }>).filter((e) => e.kind === 'note')
+      const call = { result: 'Draft ready', questions: ['Send it today?'] }
+      await r.turnEnded('s-c', '', call)
+      brain.task.entries = [...((brain.task.entries ?? []) as unknown[]), { kind: 'change', at: '2026-11-17T09:00:00.000Z', text: 'reopened (active)' }]
+      await r.answered('s-c')
+      await r.turnEnded('s-c', '', call)
+      expect(notes()).toHaveLength(2)
+    })
+
+    it('writes the same block of another session: it is that session\'s', async () => {
+      const { brain, ledger, r } = called()
+      ledger.recordSpawn('s-d', null, 'bp-eml', 'claude', true, 't-c')
+      const notes = () => ((brain.task.entries ?? []) as Array<{ kind: string }>).filter((e) => e.kind === 'note')
+      const call = { result: 'Draft ready', questions: ['Send it today?'] }
+      await r.turnEnded('s-c', '', call)
+      await r.turnEnded('s-d', '', call)
+      expect(notes()).toHaveLength(2)
     })
 
     it('finishes a session whose call closes a closed task, and keeps one that asks', async () => {
