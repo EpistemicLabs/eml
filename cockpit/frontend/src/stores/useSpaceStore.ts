@@ -30,7 +30,19 @@ export interface SpaceInfo {
   problem?: string | null;
   /** The login its sessions run on; null when its agent has a runtime of its own. Missing from an older host. */
   login?: { id: string; label: string } | null;
+  /**
+   * Per agent CLI whether Claude in Chrome and the claude.ai connectors can work on what it runs on now (host:
+   * chromeWorksOn): not on a setup-token or an API. Missing from an older host.
+   */
+  chrome?: Record<'claude' | 'codex' | 'qwen', boolean>;
 }
+
+const spaceChrome = (value: unknown): SpaceInfo['chrome'] => {
+  const chrome = value as Partial<Record<'claude' | 'codex' | 'qwen', unknown>> | null | undefined;
+  return chrome && typeof chrome === 'object' && typeof chrome.claude === 'boolean'
+    ? { claude: chrome.claude, codex: chrome.codex === true, qwen: chrome.qwen === true }
+    : undefined;
+};
 
 const spaceLogin = (value: unknown): SpaceInfo['login'] => {
   if (value === null) return null;
@@ -73,6 +85,7 @@ export async function loadSpaces(): Promise<SpaceInfo[]> {
         ...(typeof s.color === 'string' ? { color: s.color } : {}),
         ...(typeof s.problem === 'string' ? { problem: s.problem } : {}),
         ...(spaceLogin(s.login) !== undefined ? { login: spaceLogin(s.login) } : {}),
+        ...(spaceChrome(s.chrome) ? { chrome: spaceChrome(s.chrome) } : {}),
       }));
     // A persisted active space the host no longer knows → back to main.
     const active = paneStore.getActiveSpaceId();

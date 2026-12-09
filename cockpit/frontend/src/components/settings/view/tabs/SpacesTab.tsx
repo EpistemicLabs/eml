@@ -308,7 +308,7 @@ function SpaceSubscriptions({ space }: { space: SpaceInfo }) {
               {picked && browserSignIn && space.agent && cli !== 'qwen' && (
                 <SpaceBrowserStatus cli={cli} agent={space.agent} agentLabel={space.agentName ?? space.agent} subscription={picked} />
               )}
-              {picked && cli === 'claude' && (picked.kind === 'token' || picked.kind === 'api') && (
+              {cli === 'claude' && value === (space.use ?? EMPTY_SPACE_USE).claude && space.chrome?.claude === false && (
                 <span className="text-ui text-muted-foreground">Runs without Chrome and without your claude.ai connectors.</span>
               )}
             </SettingsRow>
