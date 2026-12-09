@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { SlackWebApi } from '../src/slack-web-api'
 import { Workspace } from '../src/tools'
 import { FakeSlackWeb, SENTINEL, type FakeCall } from './support/fake-slack-web'
+import { trackHandles } from './support/open-handles'
 import { sentMessage } from '../../../../cockpit/host/src/domain/sent-thread'
 
 // The tools of the Slack MCP part against a local fake of Slack's Web API. Every name, id and text
@@ -470,6 +471,27 @@ describe('slack_send_message with files', () => {
     const path = await fileAt('identity/a.txt', 'x')
     expect(await workspace.sendMessage({ channel_id: 'C1', message: 'hi', file_paths: [path] })).toContain('Settings')
     expect(fake.callsTo('files.getUploadURLExternal')).toHaveLength(0)
+  })
+
+  it('lets go of every file when the identity fails, when an upload fails, and when it works', async () => {
+    const probe = await fileAt('handles/probe.txt', 'p')
+    const first = await fileAt('handles/a.txt', 'a')
+    const second = await fileAt('handles/b.txt', 'b')
+    const handles = await trackHandles(probe)
+    try {
+      fake.on('auth.test', { ok: false, error: 'invalid_auth' })
+      await workspace.sendMessage({ channel_id: 'C1', message: 'hi', file_paths: [first, second] })
+      expect([handles.opened(), handles.open()]).toEqual([2, 0])
+      fake.on('auth.test', auth)
+      fake.on('upload', { body: 'OK' }, { status: 500, body: 'down' })
+      await workspace.sendMessage({ channel_id: 'C1', message: 'hi', file_paths: [first, second] })
+      expect([handles.opened(), handles.open()]).toEqual([4, 0])
+      fake.on('upload', { body: 'OK' })
+      await workspace.sendMessage({ channel_id: 'C1', message: 'hi', file_paths: [first, second] })
+      expect([handles.opened(), handles.open()]).toEqual([6, 0])
+    } finally {
+      handles.restore()
+    }
   })
 
   it('shows the token in no answer, whatever Slack sends back', async () => {

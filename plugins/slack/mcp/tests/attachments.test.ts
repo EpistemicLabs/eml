@@ -1,8 +1,9 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
-import { mkdir, mkdtemp, rm, symlink, truncate, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, mkdtemp, rm, symlink, truncate, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { readAttachments, type Attachments } from '../src/attachments'
+import { trackHandles } from './support/open-handles'
 
 // The path guard and file reading of an attachment, on a real temp folder. Nothing here touches the network.
 
@@ -38,8 +39,8 @@ describe('a file that may go', () => {
     const bytes = Buffer.from([0, 1, 2, 255, 254, 10])
     const path = await make('ok/report.bin', bytes)
     const result = await accepted([path])
-    expect(result.files.map((f) => [f.name, f.size])).toEqual([['report.bin', 6]])
-    expect(await result.files[0].read()).toEqual(bytes)
+    expect(result.files.map((f) => f.name)).toEqual(['report.bin'])
+    expect(await result.files[0].read()).toEqual({ ok: true, bytes })
     await result.close()
   })
 
@@ -50,9 +51,11 @@ describe('a file that may go', () => {
     await result.close()
   })
 
-  it('may sit under the cockpit home outside its data folders', async () => {
-    const path = await make('home/.eml-cockpit/workspaces/a/notes.txt')
-    await (await accepted([path])).close()
+  it.each(['workspaces/a/notes.txt', 'chat-files/c/photo.png', 'paste-images/p.png', 'tmp/t.txt'])('may sit under the cockpit home in %s', async (inside) => {
+    for (const home of ['.eml-cockpit', '.eml-cockpit-dev']) {
+      const path = await make(`home/${home}/${inside}`)
+      await (await accepted([path])).close()
+    }
   })
 
   it.skipIf(process.platform === 'win32')('may be a link to a harmless file, and keeps the name of the link', async () => {
@@ -61,7 +64,7 @@ describe('a file that may go', () => {
     await symlink(target, link)
     const result = await accepted([link])
     expect(result.files[0].name).toBe('shown.txt')
-    expect(await result.files[0].read()).toEqual(Buffer.from('x'))
+    expect(await result.files[0].read()).toEqual({ ok: true, bytes: Buffer.from('x') })
     await result.close()
   })
 })
@@ -93,9 +96,7 @@ describe('what is refused before anything is sent', () => {
     expect(text).toMatch(/100 MB/)
     expect(text).toMatch(/nothing was sent/)
     await truncate(big, 100 * 1024 * 1024)
-    const result = await accepted([big])
-    expect(result.files[0].size).toBe(100 * 1024 * 1024)
-    await result.close()
+    await (await accepted([big])).close()
   })
 
   it('refuses no paths and more than ten', async () => {
@@ -134,7 +135,11 @@ describe('files that look like keys or credentials', () => {
     '.ssh/config', '.gnupg/pubring.kbx', '.aws/credentials', '.azure/token', '.kube/config', '.docker/config.json', '.password-store/a.gpg',
     'claude-config/.credentials.json', 'claude-config/notes.txt', 'codex-config/x', 'qwen-config/x',
     '.config/gcloud/creds', '.config/gh/hosts.yml',
-    'home/.eml-cockpit/data/brain.db', 'home/.eml-cockpit/backups/b.db', 'home/.eml-cockpit/logins/x', 'home/.eml-cockpit-dev/data/brain.db',
+    '.pgpass', '.vault-token', '.my.cnf', '.boto', '.s3cfg', '.dockercfg', 'infra/terraform.tfstate', 'secrets.yml', 'secrets.json', '.config/rclone/rclone.conf',
+    ...['.eml-cockpit', '.eml-cockpit-dev'].flatMap((home) => [
+      'data/brain.db', 'backups/b.db', 'logins/x', 'plugins/connections.json', 'shared-mcp.key', 'message-token', 'job-tokens/t', 'account/a.json', 'remote.json', 'push.json',
+      'claude/x.json', 'codex/x.json', 'qwen/x.json', 'host.log', 'spaces/s.json', 'agents/atlas/notes.txt',
+    ].map((inside) => `home/${home}/${inside}`)),
   ]
 
   it.each(names)('refuses %s', async (name) => {
@@ -170,5 +175,53 @@ describe('files that look like keys or credentials', () => {
     const link = join(root, 'link2', 'id_ed25519')
     await symlink(target, link)
     expect(await refusedText([link])).toMatch(/nothing was sent/)
+  })
+})
+
+describe('reading', () => {
+  it('lets go of a file read twice without touching the others', async () => {
+    const handles = await trackHandles(await make('twice-read/probe.txt'))
+    try {
+      const result = await accepted([await make('twice-read/a.txt'), await make('twice-read/b.txt')])
+      await result.files[0].read()
+      await expect(result.files[0].read()).rejects.toThrow()
+      expect(handles.open()).toBe(1)
+      await result.close()
+      expect(handles.open()).toBe(0)
+    } finally {
+      handles.restore()
+    }
+  })
+
+  it('refuses a file that grew past 100 MB after it was checked', async () => {
+    const big = await make('grew.bin', '')
+    await truncate(big, 100 * 1024 * 1024)
+    const result = await accepted([big])
+    await appendFile(big, 'x')
+    const read = await result.files[0].read()
+    expect(read).toMatchObject({ ok: false })
+    expect(read.ok ? '' : read.text).toMatch(/100 MB.*nothing was sent/)
+    await result.close()
+  })
+
+  it('refuses a file that was emptied after it was checked', async () => {
+    const path = await make('shrunk.txt', 'data')
+    const result = await accepted([path])
+    await truncate(path, 0)
+    expect(await result.files[0].read()).toMatchObject({ ok: false })
+    await result.close()
+  })
+})
+
+describe('letting go of files', () => {
+  it('closes every file it opened when a later path is refused', async () => {
+    const handles = await trackHandles(await make('close/probe.txt'))
+    try {
+      await refusedText([await make('close/a.txt'), await make('close/b.txt'), await make('close/empty.txt', '')])
+      expect(handles.opened()).toBe(3)
+      expect(handles.open()).toBe(0)
+    } finally {
+      handles.restore()
+    }
   })
 })

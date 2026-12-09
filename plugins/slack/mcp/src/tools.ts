@@ -264,7 +264,9 @@ export class Workspace {
       if (!who.ok) return refusalText(who)
       const uploaded: Array<{ id: string; title: string }> = []
       for (const file of attachments.files) {
-        const bytes = await file.read()
+        const read = await file.read()
+        if (!read.ok) return read.text
+        const bytes = read.bytes
         const address = await this.call('files.getUploadURLExternal', { filename: file.name, length: bytes.length }, uploadUrlSchema)
         if (!address.ok) return `${refusalText(address)} Nothing was sent.`
         const stored = await this.api.upload(address.value.upload_url, bytes)
