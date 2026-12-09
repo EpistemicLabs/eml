@@ -363,6 +363,49 @@ function linksIntoAnotherAgent(skillsDir: string, entry: fs.Dirent, configDir: s
   return inside(agents) && !inside(own)
 }
 
+/** Where an account folder's own skills folder is set aside when its link is made: the first free name. */
+function asideName(dir: string): string {
+  const base = path.join(dir, 'skills.before-link')
+  for (let i = 1; ; i += 1) {
+    const name = i === 1 ? base : `${base}.${i}`
+    if (!fs.existsSync(name)) return name
+  }
+}
+
+/** Whether `link` is a link to the folder `target`. */
+function linksTo(link: string, target: string): boolean {
+  try {
+    return fs.lstatSync(link).isSymbolicLink() && fs.realpathSync(link) === fs.realpathSync(target)
+  } catch {
+    return false
+  }
+}
+
+/**
+ * An account folder of an agent (agents/<id>/accounts/<sub>/claude-config) sees the skills of the agent's main folder:
+ * its skills folder is a link to the main one (a junction on Windows), so a skill added in any folder of the agent
+ * shows in all of them. A real skills folder it has is merged first: each skill the main folder lacks is renamed into
+ * it, and what is left is set aside as skills.before-link, never deleted. Linked already: nothing changes.
+ */
+export function linkAgentSkills(mainDir: string, accountDir: string): void {
+  const mainSkills = path.join(mainDir, 'skills')
+  const skills = path.join(accountDir, 'skills')
+  fs.mkdirSync(mainSkills, { recursive: true, mode: 0o700 })
+  if (linksTo(skills, mainSkills)) return
+  let stat: fs.Stats | null = null
+  try { stat = fs.lstatSync(skills) } catch { stat = null }
+  if (stat?.isDirectory()) {
+    for (const entry of fs.readdirSync(skills)) {
+      if (!fs.existsSync(path.join(mainSkills, entry))) fs.renameSync(path.join(skills, entry), path.join(mainSkills, entry))
+    }
+    if (fs.readdirSync(skills).length === 0) fs.rmdirSync(skills)
+    else fs.renameSync(skills, asideName(accountDir))
+  } else if (stat) {
+    fs.renameSync(skills, asideName(accountDir))
+  }
+  fs.symlinkSync(mainSkills, skills, platform.os === 'win32' ? 'junction' : 'dir')
+}
+
 /**
  * Hold an agent's skills to its list plus the cockpit's managed ones: whatever
  * else is there goes, the managed ones are refreshed. Returns the listed skills
@@ -417,16 +460,11 @@ export function writeRuntimeFiles(
   try {
     // An own runtime's sessions load only what its space switched on: the allowlist holds while the space waits for its carry.
     const { pendingOff: _pending, ...servers } = plugins ?? { mcpServers: record.version === 1 ? allowedMcpServers(record.mcpServers, readAgentMcpDefinitions(runtime.id)) : {}, outsideOn: [] }
+    // An account folder links the main folder's skills; they are held to the agent's list there only.
     const mainDir = record.harnesses.claude?.configDir
-    if (mainDir && mainDir !== configDir) {
-      const mainSkills = path.join(mainDir, 'skills')
-      if (fs.existsSync(mainSkills)) {
-        const skills = fs.readdirSync(mainSkills).filter((skill) =>
-          fs.existsSync(path.join(mainSkills, skill, 'SKILL.md')) && !fs.existsSync(path.join(configDir, 'skills', skill)))
-        copyAgentSkills(skills, mainSkills, configDir)
-      }
-    }
-    const missing = syncAgentSkills(record.skills, configDir)
+    const skillsHome = mainDir && mainDir !== configDir && fs.existsSync(mainDir) ? mainDir : configDir
+    const missing = syncAgentSkills(record.skills, skillsHome)
+    if (skillsHome !== configDir) linkAgentSkills(skillsHome, configDir)
     if (missing.length > 0) throw new Error(`the listed skills ${missing.join(', ')} are not in its folder (run eml-cockpit agent sync-skills)`)
     seedClaudeJson(configDir)
     const hookConfig = path.join(configDir, 'turn-hook.json')
