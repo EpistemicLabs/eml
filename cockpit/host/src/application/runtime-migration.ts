@@ -339,7 +339,14 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
       case 'space-use': await effects.setSpaceUse!(op.space, snapshot.spaceUse?.(op.space)); return []
       case 'ledger': effects.ledger.setLogin(op.sessionId, snapshot.sessionLogin(op.sessionId) ?? null); return []
       case 'account-folder':
-        if (effects.exists(op.to) && !effects.exists(op.from)) effects.rename(op.to, op.from)
+        if (!effects.exists(op.to)) return []
+        // Something made the old folder again since (a version that writes its own files there): it is set aside into
+        // the run, never deleted, so the sign-in and the chats go back to where the record will name them.
+        if (effects.exists(op.from)) {
+          deps.log(`runtime migration: ${op.from} was there again; set aside before its account folder goes back`)
+          effects.moveAside(op.from, run)
+        }
+        effects.rename(op.to, op.from)
         return []
       case 'main-folder': effects.restoreMainFolder!(op.provider, op.dir, op.account, run); return []
     }

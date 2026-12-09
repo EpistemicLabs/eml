@@ -521,6 +521,17 @@ describe('the step to subscriptions per space and its undo', () => {
     expect(w.service().migrated().map((a) => a.id)).toEqual(['ada'])
   })
 
+  it('an undo after the boot made the old folder again sets that folder aside and renames the account back', async () => {
+    const { w, base } = await stepped()
+    // A version that wrote its own files into the home's folder made it again after the step.
+    w.paths.add(`${H}/claude-config`)
+    w.paths.add(`${H}/claude-config/turn-hook.json`)
+    await w.service().undo({ forRollback: true })
+    // The sign-in and the chats are back where the record names them; the stray folder is kept aside, never deleted.
+    expect(w.state()).toEqual(base)
+    expect([...w.paths].filter((p) => p.endsWith('/claude-config/turn-hook.json') && p.startsWith('/backup'))).toHaveLength(1)
+  })
+
   it('with no step in force, undo is NOTHING_TO_UNDO', async () => {
     const w = single()
     await expect(w.service().undo()).rejects.toMatchObject({ code: 'NOTHING_TO_UNDO' })
