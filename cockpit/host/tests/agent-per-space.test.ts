@@ -348,6 +348,8 @@ describe('a space whose agent has no record of its own (not migrated) starts no 
     expect(space.sessionSpaceOf(s)).not.toHaveProperty('runtime')
     expect(provider.launch(launchReq(space.sessionSpaceOf(s)))).toEqual(provider.launch(launchReq(before(s))))
     expect(space.spaceView(s)).toMatchObject({ ownRuntime: false, login: { id: 'home', label: s.login.label } })
+    // Its settings show why it starts nothing, in place of the pickers; no Chrome without an agent's runtime.
+    expect(space.spaceView(s)).toMatchObject({ problem: UNBOUND, chrome: { claude: false, codex: false, qwen: false } })
   })
 
   it('on an added login: that login\'s folders, refused all the same', () => {
@@ -413,7 +415,11 @@ describe('a space whose agent has no record of its own (not migrated) starts no 
     expect(launch.args).not.toContain('--strict-mcp-config')
     expect(launch.env.CLAUDE_CONFIG_DIR).toBe(configDir)
     expect(space.resumeRefusal(s, { loginId: 'home' })).toBeNull()
-    expect(space.spaceView(s)).toMatchObject({ ownRuntime: true, login: null })
+    expect(space.spaceView(s)).toMatchObject({ ownRuntime: true, login: null, problem: null })
+    // Chrome as its record says for Claude Code on its folder's sign-in; a token takes it away.
+    expect(space.spaceView(s).chrome).toEqual({ claude: own!.chrome, codex: false, qwen: false })
+    expect(space.spaceView({ ...s, runtime: { ...own!, chrome: true, credential: () => ({ kind: 'token', token: 'sk-ant-oat-x' }) } }).chrome.claude).toBe(false)
+    expect(space.spaceView({ ...s, runtime: { ...own!, chrome: true, credential: () => ({ kind: 'own' }) } }).chrome.claude).toBe(true)
   })
 })
 

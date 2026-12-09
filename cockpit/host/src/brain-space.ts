@@ -15,6 +15,7 @@ import type { SpacePluginFiles } from './application/space-plugins.js'
 import type { AgentProvider, ProviderId, SessionSpace } from './domain/agent-provider.js'
 import { HOME_LOGIN_ID, resolveSpaceLogin, resumeProblem, type SessionLogin } from './domain/login.js'
 import { DEFAULT_SPACE_COLOR, type SpaceColor } from './domain/space-color.js'
+import { chromeWorksOn } from './domain/subscription.js'
 import { COCKPIT_FOLDERS_DIR, COCKPIT_HOME, loginById, spaceConfigDir, spaceEmlDir } from './paths.js'
 import { readCockpitConfig, updateCockpitConfig, type CockpitConfig } from './config.js'
 import type { LoginSpaces } from './application/logins.js'
@@ -183,11 +184,14 @@ export async function signedInFor(space: Pick<BrainSpace, 'login' | 'runtime'>, 
   return provider.auth.signedIn(signInLoginOf(space)).catch(() => false)
 }
 
+/** Why a space without an agent of its own runtime starts nothing. */
+const UNBOUND_PROBLEM = 'Bind an agent with its own runtime in Settings › Spaces.'
+
 /** Why a session of this provider can't start in the space now: it switches its subscriptions, or its runtime's problem (an own one's, else its login's); null when it can. */
 export function launchProblem(space: BrainSpace, provider: ProviderId): string | null {
   if (space.switching) return SWITCHING_PROBLEM
   return space.runtime.kind === 'own' ? space.runtime.problem(provider)
-    : space.upgrade?.reason ?? 'Bind an agent with its own runtime in Settings › Spaces.'
+    : space.upgrade?.reason ?? UNBOUND_PROBLEM
 }
 
 /** Why a session the ledger knows may not resume in the space now (it started on another login); null when it may. */
@@ -216,6 +220,18 @@ export interface SpaceView {
   login: { id: string; label: string } | null
   color: SpaceColor
   use?: SpaceUse
+  /** Why it starts no session at all (no agent with a runtime of its own), shown in place of its pickers; null when it can. */
+  problem: string | null
+  /** Per CLI whether its sessions get Claude in Chrome: the agent's switch, on a browser sign-in only. */
+  chrome: Record<ProviderId, boolean>
+}
+
+/** Per CLI whether a space's sessions get Claude in Chrome: Claude Code only, as its agent's record says, on its folder's sign-in. */
+function chromeOf(space: Pick<BrainSpace, 'runtime'>): Record<ProviderId, boolean> {
+  const own = ownRuntimeOf(space)
+  const credential = own?.credential?.('claude') ?? null
+  const claude = Boolean(own?.chrome) && (!credential || chromeWorksOn(credential.kind))
+  return { claude, codex: false, qwen: false }
 }
 
 /**
@@ -226,7 +242,7 @@ export function sessionAgentName(space: BrainSpace): string | null {
   return space.agent ? space.agent.charAt(0).toUpperCase() + space.agent.slice(1) : null
 }
 
-export const spaceView = (space: BrainSpace): SpaceView => ({ id: space.id, name: space.name, main: space.main, agent: space.agent, agentName: sessionAgentName(space), ownRuntime: space.runtime.kind === 'own', login: space.runtime.kind === 'own' ? null : { id: space.login.id, label: space.login.label }, upgrade: space.upgrade, shared: space.shared, color: space.color, use: space.use ?? (space.runtime.kind === 'own' && space.runtime.record?.version === 2 ? space.runtime.record.use : undefined) })
+export const spaceView = (space: BrainSpace): SpaceView => ({ id: space.id, name: space.name, main: space.main, agent: space.agent, agentName: sessionAgentName(space), ownRuntime: space.runtime.kind === 'own', login: space.runtime.kind === 'own' ? null : { id: space.login.id, label: space.login.label }, upgrade: space.upgrade, shared: space.shared, color: space.color, use: space.use ?? (space.runtime.kind === 'own' && space.runtime.record?.version === 2 ? space.runtime.record.use : undefined), problem: space.runtime.kind === 'own' ? null : space.upgrade?.reason ?? UNBOUND_PROBLEM, chrome: chromeOf(space) })
 
 export interface OpenSpaceOptions {
   id: string

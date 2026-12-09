@@ -1375,9 +1375,11 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
           }
           const target = agentSignInTarget(agentId, { provider: provider.id, id: subscriptionId, create: !action && method === 'POST' })
           if (!action && method === 'GET') {
-            const signedIn = Boolean(target.runtime?.configDirs[provider.id]) &&
-              await provider.auth.signedIn(signInViewLogin(target))
-            json(res, 200, { signedIn })
+            const login = signInViewLogin(target)
+            const signedIn = Boolean(target.runtime?.configDirs[provider.id]) && await provider.auth.signedIn(login)
+            // Who is signed in there, and who the subscription names: a sign-in to another account is shown, never blocked.
+            const account = signedIn ? (await provider.auth.account(login).catch(() => null))?.email ?? null : null
+            json(res, 200, { signedIn, account, expected: subscription.who })
             return true
           }
           if (!target.runtime?.configDirs[provider.id]) {

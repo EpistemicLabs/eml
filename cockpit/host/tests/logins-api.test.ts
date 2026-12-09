@@ -58,7 +58,7 @@ describe('the logins API', () => {
     runtime: { version: () => '1.0.0', problem: () => null, problemHint: '', state: () => ({}) },
     auth: {
       signedIn: async (login?: SessionLogin) => signedIn.has(`${id}:${login?.id}`) || (id === 'codex' && login?.configDirs.codex === '/agent-codex'),
-      account: async (login: SessionLogin) => (signedIn.has(`${id}:${login.id}`) ? { email: null, plan: 'pro' } : null),
+      account: async (login: SessionLogin) => (signedIn.has(`${id}:${login.id}`) ? { email: login.configDirs.claude?.includes('kira') ? 'kira@example.com' : null, plan: 'pro' } : null),
       invalidate: () => {},
     },
     settings: {
@@ -155,15 +155,16 @@ describe('the logins API', () => {
     const { subscriptionStore } = await import('../src/infrastructure/subscription-store.js')
     diskAgentRecords.create(newAgentRecord({ agentId: 'kira', login: 'home', folder: join(home, 'agents', 'kira'), skills: 'all' }))
     const first = subscriptionStore.add({ cli: 'claude', kind: 'signin', name: 'First', who: null, label: null }, {})
-    const second = subscriptionStore.add({ cli: 'claude', kind: 'signin', name: 'Second', who: null, label: null }, {})
+    const second = subscriptionStore.add({ cli: 'claude', kind: 'signin', name: 'Second', who: 'work@example.com', label: null }, {})
     ownRuntimeNext = true
     try {
       signInTargets.length = 0
       for (const sub of [first, second]) {
         const path = `/api/providers/claude/sign-in?agent=kira&subscription=${sub.id}`
-        expect(await call('GET', path)).toEqual({ status: 200, body: { signedIn: false } })
+        // Who is signed in, and who the subscription says: a sign-in to another account is shown (Settings › Spaces).
+        expect(await call('GET', path)).toEqual({ status: 200, body: { signedIn: false, account: null, expected: sub.who } })
         expect((await call('POST', path)).status).toBe(200)
-        expect(await call('GET', path)).toEqual({ status: 200, body: { signedIn: true } })
+        expect(await call('GET', path)).toEqual({ status: 200, body: { signedIn: true, account: 'kira@example.com', expected: sub.who } })
       }
       expect(signInTargets.map((target) => target.runtime?.configDirs.claude))
         .toEqual([first, second].map((sub) => join(home, 'agents', 'kira', 'accounts', sub.id, 'claude-config')))
