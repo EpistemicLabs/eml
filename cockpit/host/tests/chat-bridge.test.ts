@@ -273,6 +273,24 @@ describe('the events of a running session', () => {
     expect(asked).toEqual(['main'])
   })
 
+  it('looks at them again as a worker or a session from the sidebar starts', () => {
+    const asked: string[] = []
+    const { bridge, runtimes } = setup({ rediscoverProjectServers: (spaceId) => { asked.push(spaceId) } })
+    expect(bridge.startWorker({ id: 's1', projectId: 'p1', prompt: 'do it', title: null, fromSessionId: 'r', createdAt: '' })).toBeNull()
+    expect(runtimes).toHaveLength(1)
+    expect(asked).toEqual(['main'])
+  })
+
+  it('looks at them again as a delivered message resumes a stopped session', async () => {
+    const asked: string[] = []
+    const { bridge, runtimes, ledgerEntries } = setup({ transcript: true, runtimeOf: 'terminal', rediscoverProjectServers: (spaceId) => { asked.push(spaceId) } })
+    ;(ledgerEntries.get('s1') as { projectId?: string }).projectId = 'p1'
+    ;(bridge as unknown as { ctx: { providers: { forSession: () => unknown } } }).ctx.providers.forSession = (bridge as unknown as { ctx: { providers: { get: () => unknown } } }).ctx.providers.get
+    expect(await bridge.deliver('s1', 'first', { origin: 'session' })).toBe('resumed')
+    expect(runtimes).toHaveLength(1)
+    expect(asked).toEqual(['main'])
+  })
+
   it('a message the cockpit wrote is marked for the view and the runtime, and noted before it goes out', async () => {
     const { bridge, runtimes, cockpitMessages } = setup({ runtimeOf: 'sdk' })
     const ws = connect(bridge)
