@@ -1320,13 +1320,14 @@ export class ChatBridge {
         entry.alone = await this.worksAlone(entry.sessionId)
         // Its subagents or workflow runs still run: they wake it again, and that turn says how it stands.
         if (stillRunning({ agents: helperCount(entry), status: entry.status })) return null
-        // Every session the same: one on a task is sent back for its call, watched or not, autonomous or with you.
+        // Every session the same: one on a task is sent back for its call, watched or not, autonomous or with you. Not a
+        // turn the cockpit started that answers nothing the user asked (keepAsk): without a call the task stays as it is.
         const stored = this.ctx.ledger.get(entry.sessionId)
         const tool = this.ctx.endTurnTool?.(entry.sessionId)
         const clients = entry.clients.size
         const ask = shouldAskForStatus({
           bound: Boolean(stored?.taskId) && !stored?.leadOf, alone: entry.alone, clients, declared: entry.declared,
-          asked: entry.reminded || entry.aboutStop, tool: tool !== false,
+          asked: entry.reminded || entry.aboutStop || entry.keepAsk, tool: tool !== false,
         })
         const missing: Missing[] = ask ? ['call'] : missingReply({ called: entry.status !== null, questions: entry.asks, reply: entry.replyText, clients })
         // One reminder per turn, naming everything it lacks: no call, unasked questions only while nobody has it open,

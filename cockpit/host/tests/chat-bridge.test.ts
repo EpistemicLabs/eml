@@ -1323,6 +1323,20 @@ describe('ChatBridge', () => {
         expect(await worker.onTurnEnding()).toBeNull()
       })
 
+      it('does not send back a turn the cockpit started that answers nothing the user asked: the open question stays', async () => {
+        const ends: unknown[] = []
+        const { worker, runtime, bridge, ledgerEntries } = await onTask({ turnDone: (_id, _text, turn) => ends.push(turn) })
+        runtime.emit({ kind: 'turn_end', reason: 'success' })
+        const question = { kind: 'question', reason: 'Send it today?' }
+        Object.assign(ledgerEntries.get('s1')!, { attention: question })
+        await bridge.deliver('s1', '3 new answers in Slack', { origin: 'slack', keepAsk: true })
+        runtime.emit({ kind: 'text', blockId: 'b1', text: 'Nothing for this task.' })
+        expect(await worker.onTurnEnding()).toBeNull()
+        runtime.emit({ kind: 'turn_end', reason: 'success' })
+        expect(ends.at(-1)).toEqual({ call: null, ctx: null, reminded: false, said: false, keepAsk: true })
+        expect((ledgerEntries.get('s1') as unknown as { attention: unknown }).attention).toEqual(question)
+      })
+
       it('does not send back the turn before an idle stop', async () => {
         const { worker, runtime, bridge } = await onTask({ watched: false, handoffBeforeStop: () => 'write your handoff' })
         runtime.emit({ kind: 'text', blockId: 'b1', text: 'worked on it' })
