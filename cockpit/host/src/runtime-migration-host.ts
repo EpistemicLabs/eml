@@ -3,23 +3,20 @@ import * as path from 'node:path'
 import { createRuntimeMigration, type MemoryPorts, type MigrationEffects, type RuntimeMigration } from './application/runtime-migration.js'
 import { PROVIDER_IDS } from './domain/agent-provider.js'
 import type { AgentRecord } from './domain/agent-runtime.js'
-import { HOME_LOGIN_ID } from './domain/login.js'
 import { planSpaceSubscriptions, type HeldSpace, type HomeSession, type MigrationAccount, type MigrationHome } from './domain/runtime-migration.js'
 import { ownRuntimeOf, type BrainSpace } from './brain-space.js'
 import { brainForLocalToken, readBrainInfo } from './brain-info.js'
-import { readCockpitConfig, updateCockpitConfig, type CockpitConfig } from './config.js'
+import { readCockpitConfig, readRawCockpitConfig, updateCockpitConfig, type CockpitConfig } from './config.js'
 import { platform } from './infrastructure/platform/index.js'
 import { readAgentRuntime } from './infrastructure/agent-records.js'
-import { carryOverChoices, settleAtBoot } from './infrastructure/legacy-choices.js'
 import { subscriptionStore } from './infrastructure/subscription-store.js'
-import { diskLoginFolders } from './infrastructure/login-folders.js'
 import { readClaudeAccount } from './infrastructure/providers/claude/login.js'
 import { readCodexAccount, spawnAccountServer } from './infrastructure/providers/codex/account.js'
 import { chromeByDefault } from './infrastructure/providers/claude/chrome-default.js'
 import { brainMemoryNotes } from './infrastructure/brain-memory-notes.js'
 import { diskMigrationFiles, diskMigrationRuns, folderEntries, memoryProjects, presentPaths, registryFolders, setLoginFoldersAside, signedInIn, snapshotFileList } from './infrastructure/runtime-migration-files.js'
-import { bookOf, configLoginRepository } from './login-book.js'
-import { AGENTS_DIR, BACKUPS_DIR, COCKPIT_HOME, CONFIG_DIR, CONFIG_FILE, LOGINS_DIR, PLUGINS_HOME, SUBSCRIPTIONS_FILE, loginConfigDirs } from './paths.js'
+import { AGENTS_DIR, BACKUPS_DIR, COCKPIT_HOME, CONFIG_DIR, CONFIG_FILE, PLUGINS_HOME, SUBSCRIPTIONS_FILE } from './paths.js'
+import { HOME_LOGIN_ID, LOGINS_DIR, addLogin, carryOverChoices, loginBookOf, loginConfigDirs, loginsOf, removeLoginFromBook, settleAtBoot, spaceLoginsOf, type SpaceLogins } from './infrastructure/runtime-migration-legacy.js'
 import { MAIN_REGISTRY_FILE } from './project-registry.js'
 import { bundledCore, forgetAgent, homeHuman, provisionAgent } from './provision.js'
 import type { SessionLedger } from './session-ledger.js'
@@ -45,13 +42,13 @@ export interface HostMigrationDeps {
   brainUrl?: string
 }
 
-/** The spaces of the config with their ids from control.db, main first. */
-function spacesOf(config: CockpitConfig | null): Array<{ id: string; name: string; main: boolean; agent: string | null; login: string | null; token: string; use?: CockpitConfig['mainUse']; onboarding?: boolean }> {
+/** The spaces of the config with their ids from control.db, main first; the login each named (0.26/0.27). */
+function spacesOf(config: CockpitConfig | null, logins: SpaceLogins = { main: null, byToken: new Map() }): Array<{ id: string; name: string; main: boolean; agent: string | null; login: string | null; token: string; use?: CockpitConfig['mainUse']; onboarding?: boolean }> {
   if (!config) return []
-  const main = { id: brainForLocalToken(config.token)?.id ?? 'main', name: config.mainName ?? 'Main', main: true, agent: config.agent ?? null, login: config.mainLogin ?? null, token: config.token, use: config.mainUse, onboarding: config.onboarding === 'pending' }
+  const main = { id: brainForLocalToken(config.token)?.id ?? 'main', name: config.mainName ?? 'Main', main: true, agent: config.agent ?? null, login: logins.main, token: config.token, use: config.mainUse, onboarding: config.onboarding === 'pending' }
   const extras = (config.spaces ?? []).flatMap((s) => {
     const row = brainForLocalToken(s.token)
-    return row ? [{ id: row.id, name: s.name ?? row.name, main: false, agent: s.agent ?? null, login: s.login ?? null, token: s.token, use: s.use }] : []
+    return row ? [{ id: row.id, name: s.name ?? row.name, main: false, agent: s.agent ?? null, login: logins.byToken.get(s.token) ?? null, token: s.token, use: s.use }] : []
   })
   return [main, ...extras]
 }
@@ -69,11 +66,9 @@ const sessionsOf = (ledger: HostMigrationDeps['ledger']): HomeSession[] =>
  */
 export async function readMigrationHome(ledger: HostMigrationDeps['ledger'], options: { carry: boolean } = { carry: false }): Promise<MigrationHome> {
   const config = await readCockpitConfig()
-  const book = bookOf(config)
-  const logins = [{ id: HOME_LOGIN_ID, label: book.homeLabel }, ...book.added].map((l) => {
-    const configDirs = loginConfigDirs(l.id)
-    return { ...l, configDirs, signedIn: signedInIn(configDirs, platform.os) }
-  })
+  const raw = await readRawCockpitConfig()
+  const book = loginBookOf(raw)
+  const logins = loginsOf(book).map((l) => ({ ...l, signedIn: signedInIn(l.configDirs, platform.os) }))
   const agents = (config?.agents ?? []).map((a) => {
     let record: AgentRecord | null = null
     try { record = readAgentRuntime(a.id) } catch { /* none, or one that can't be read */ }
@@ -90,7 +85,7 @@ export async function readMigrationHome(ledger: HostMigrationDeps['ledger'], opt
     logins,
     defaultLogin: book.defaultId,
     agents,
-    spaces: spacesOf(config).map(({ token: _token, ...space }) => space),
+    spaces: spacesOf(config, spaceLoginsOf(raw)).map(({ token: _token, ...space }) => space),
     sessions: sessionsOf(ledger),
     chrome: chromeByDefault(CONFIG_DIR),
     existing,
@@ -98,9 +93,9 @@ export async function readMigrationHome(ledger: HostMigrationDeps['ledger'], opt
     held: [],
     decisions: {},
     // What the agents run on after the move: carried over only while an agent still has to move, and once per login
-    // (infrastructure/legacy-choices.ts); a look writes nothing.
+    // (infrastructure/runtime-migration-legacy.ts); a look writes nothing.
     ...(agents.some((a) => !a.runtime || a.record?.version !== 2) || spacesOf(config).some((space) => space.agent && !space.use)
-      ? { choices: carryOverChoices(subscriptionStore, logins.map((l) => ({ id: l.id, label: l.label, configDirs: l.configDirs })), { write: options.carry }) }
+      ? { choices: carryOverChoices(subscriptionStore, logins, { write: options.carry }) }
       : {}),
   }
 }
@@ -169,12 +164,9 @@ export function hostRuntimeMigration(deps: HostMigrationDeps): RuntimeMigration 
           : { ...config, spaces: config.spaces?.map((item) => item.token === space.token ? { ...item, use } : item) }
       })
     },
-    async addLogin(id, label) {
-      await configLoginRepository.update((book) => (book.added.some((l) => l.id === id) ? book : { ...book, added: [...book.added, { id, label }] }))
-      diskLoginFolders.create(id)
-    },
+    addLogin,
     async removeLogin(id, run) {
-      await configLoginRepository.update((book) => ({ ...book, added: book.added.filter((l) => l.id !== id) }))
+      await removeLoginFromBook(id)
       setLoginFoldersAside(LOGINS_DIR, id, (dir) => files.moveAside(dir, run))
     },
     async setRuntime(agentId, on) {

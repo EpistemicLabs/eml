@@ -242,6 +242,31 @@ export function updateCockpitConfig(
   })
 }
 
+/**
+ * The config file as it is, keys the type does not know included: only for the migration's readers of the login
+ * model of 0.26/0.27 (infrastructure/runtime-migration-legacy.ts). Null when there is none or it can't be read.
+ */
+export async function readRawCockpitConfig(): Promise<Record<string, unknown> | null> {
+  try {
+    const raw = JSON.parse(await fs.readFile(CONFIG_FILE, 'utf8')) as unknown
+    return isObject(raw) ? raw : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Change the config file as it is, in the one write chain (updateCockpitConfig): only for the migration's take-back
+ * of a run of 0.26/0.27 that added a login (infrastructure/runtime-migration-legacy.ts). `change` returns null to
+ * leave the file as it is.
+ */
+export function updateRawCockpitConfig(change: (raw: Record<string, unknown> | null) => Record<string, unknown> | null): Promise<void> {
+  return serialised(async () => {
+    const next = change(await readRawCockpitConfig())
+    if (next) await writeRawConfigFile(next)
+  })
+}
+
 type SpaceEntry = NonNullable<CockpitConfig['spaces']>[number]
 
 /** Every key the config's type knows, top level and per space entry: a write that leaves one out removes it. */

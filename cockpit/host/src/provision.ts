@@ -1,13 +1,11 @@
 import { createRequire } from 'node:module'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { CORE_INDEX, DATA_DIR, loginById } from './paths.js'
+import { CORE_INDEX, DATA_DIR } from './paths.js'
 import { readCockpitConfig, updateCockpitConfig, writeCockpitConfig, type CockpitConfig } from './config.js'
 import { readBrainInfo } from './brain-info.js'
 import { newAgentRecord } from './domain/agent-runtime.js'
 import { migratedChoices } from './domain/runtime-migration.js'
-import { carryOverChoices } from './infrastructure/legacy-choices.js'
-import { subscriptionStore } from './infrastructure/subscription-store.js'
 import { HOME_LOGIN_ID } from './domain/login.js'
 import { diskAgentRecords } from './infrastructure/agent-records.js'
 
@@ -209,8 +207,8 @@ export async function provisionBrain(identity: BrainIdentity, core: Core = bundl
   const agent: AgentNames = { id: identity.agentId, name: identity.agentName }
   const agentBrain = await provisionAgent(agent, human, core)
   const main = provisionOne({ agent, human, name: 'Main', identity: false }, core)
-  // What it runs on: its own sign-ins, or what the home's settings of before carry over (a setup-token, a Qwen Code endpoint).
-  const choices = migratedChoices(carryOverChoices(subscriptionStore, [loginById(HOME_LOGIN_ID)]), HOME_LOGIN_ID)
+  // What it runs on: its own sign-ins; a new home has no settings of before to carry over.
+  const choices = migratedChoices(undefined, null)
   diskAgentRecords.create(newAgentRecord({ agentId: agent.id, login: HOME_LOGIN_ID, folder: diskAgentRecords.folderOf(agent.id), skills: 'all', ...choices }))
   await writeCockpitConfig({
     token: main.token,
