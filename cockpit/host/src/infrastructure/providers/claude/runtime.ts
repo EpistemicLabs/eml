@@ -1,6 +1,6 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { AGENTS_DIR, CLAUDE_RUNTIME_DIR } from '../../../paths.js'
+import { AGENTS_DIR, CLAUDE_RUNTIME_DIR, SUBSCRIPTIONS_DIR } from '../../../paths.js'
 import {
   ManagedRuntime, downloadTo, fetchText, fileDigest, isVersion, maxVersion,
   type RuntimeSource,
@@ -85,13 +85,19 @@ const source: RuntimeSource = {
 /** The Claude Code config folder the version check runs in (selfTestEnv), inside the runtime's folder. */
 const SELF_TEST_CONFIG = path.join(CLAUDE_RUNTIME_DIR, 'self-test-config')
 
-/** Every agent's Claude Code folders: agents/<id>/claude-config and agents/<id>/accounts/<sub>/claude-config. */
+/**
+ * Every Claude Code folder: agents/<id>/claude-config, alpha.1's agents/<id>/accounts/<sub>/claude-config and the
+ * subscriptions' subscriptions/<sub>/claude-config.
+ */
 function agentClaudeFolders(): string[] {
   const entries = (dir: string) => { try { return fs.readdirSync(dir) } catch { return [] } }
-  return entries(AGENTS_DIR).flatMap((agent) => [
-    path.join(AGENTS_DIR, agent, 'claude-config'),
-    ...entries(path.join(AGENTS_DIR, agent, 'accounts')).map((sub) => path.join(AGENTS_DIR, agent, 'accounts', sub, 'claude-config')),
-  ])
+  return [
+    ...entries(AGENTS_DIR).flatMap((agent) => [
+      path.join(AGENTS_DIR, agent, 'claude-config'),
+      ...entries(path.join(AGENTS_DIR, agent, 'accounts')).map((sub) => path.join(AGENTS_DIR, agent, 'accounts', sub, 'claude-config')),
+    ]),
+    ...entries(SUBSCRIPTIONS_DIR).map((sub) => path.join(SUBSCRIPTIONS_DIR, sub, 'claude-config')),
+  ]
 }
 
 export const claudeRuntime = new ManagedRuntime(CLAUDE_RUNTIME_DIR, 'claude', source, { installUnasked: true })

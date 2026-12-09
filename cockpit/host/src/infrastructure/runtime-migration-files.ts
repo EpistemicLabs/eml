@@ -189,7 +189,7 @@ export function diskMigrationFiles(options: DiskEffectsOptions = {}): Pick<Migra
       fs.mkdirSync(dir, { recursive: true, mode: OWNER_ONLY })
       fs.chmodSync(dir, OWNER_ONLY)
       if (provider !== 'claude') return
-      // The agent's skills live in its main folder; its account folders link to them (claude/isolation.ts linkAgentSkills).
+      // An alpha.1 run: it kept the agent's skills in its main folder, its account folders linking to them.
       const skills = path.join(account, 'skills')
       const home = path.join(dir, 'skills')
       if (!fs.existsSync(home) && isRealFolder(skills)) fs.renameSync(skills, home)

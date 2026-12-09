@@ -9,9 +9,9 @@ import { BRAIN_MCP_SERVER, allowedMcpServers, type AgentRecord } from './domain/
 import { agentMcpFile, agentRuntimeFile, diskAgentRecords, readAgentRuntime } from './infrastructure/agent-records.js'
 import { subscriptionStore } from './infrastructure/subscription-store.js'
 import { importAgentMcpServers } from './infrastructure/plugins/mcp-import.js'
-import { copyAgentSkills, agentLoginStatus } from './infrastructure/providers/claude/isolation.js'
+import { agentLoginStatus } from './infrastructure/providers/claude/isolation.js'
 import { diskTranscripts } from './infrastructure/session-transcripts.js'
-import { AGENTS_DIR, CONFIG_FILE, CORE_INDEX, DATA_DIR } from './paths.js'
+import { AGENTS_DIR, CORE_INDEX, DATA_DIR } from './paths.js'
 import { SessionLedger } from './session-ledger.js'
 
 /**
@@ -20,7 +20,7 @@ import { SessionLedger } from './session-ledger.js'
  * command prints a credential or the value of an MCP definition.
  *
  * agent create <name> [--space <name|brain id>]
- *              [--mcp <a,b> --mcp-from <json file>] [--skills <x,y>] [--skills-from <folder>]
+ *              [--mcp <a,b> --mcp-from <json file>] [--skills <x,y>]
  *   A new agent with its own runtime (application/agents.ts createAgent): its
  *   folders (one per agent CLI and a temp folder), its v2 record, its brain and
  *   its entry in the cockpit config. A name the home has is refused. --space moves that space to it with
@@ -85,7 +85,6 @@ function parseCreate(argv: string[]) {
     mcp,
     mcpFrom: flag(argv, 'mcp-from'),
     skills: names(flag(argv, 'skills')),
-    skillsFrom: flag(argv, 'skills-from') ?? null,
   }
 }
 
@@ -114,26 +113,11 @@ async function importMcp(agentId: string, opts: CreateOptions, definitions: Reco
   for (const skipped of result.skipped) say(`space ${space.name}: ${skipped.serverName} not imported — ${skipped.reason}`)
 }
 
-/** Copy the --skills list into the agent's Claude Code folder: real files, its record holds it to the list. */
 /**
- * Where --skills are copied from when no --skills-from names a folder: the skills of the main space's agent, in its
- * own Claude Code folder (the home's old folder is no agent's any more).
+ * Skills are shared per subscription: every agent on a subscription sees the skills in its folder. --skills is kept in
+ * the agent's record and copies nothing.
  */
-function defaultSkillsFrom(): string {
-  let agent: string | undefined
-  try {
-    agent = (JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8')) as { agent?: unknown }).agent as string | undefined
-  } catch { /* no config: no agent to copy from */ }
-  const configDir = typeof agent === 'string' ? readAgentRuntime(agent).harnesses.claude?.configDir : undefined
-  if (!configDir) throw new Error('no --skills-from given, and the main space has no agent with a Claude Code folder to copy from')
-  return path.join(configDir, 'skills')
-}
-
-function copySkills(agentId: string, opts: CreateOptions): void {
-  if (opts.skills.length === 0) return
-  const configDir = readAgentRuntime(agentId).harnesses.claude?.configDir
-  if (configDir) copyAgentSkills(opts.skills, opts.skillsFrom ?? defaultSkillsFrom(), configDir)
-}
+const SKILLS_SHARED = 'skills are shared by every agent on a subscription (the skills in its folder); the list is kept in the record and nothing is copied'
 
 /** A cockpit answers on this port: the agent is made there, opened live, and its spaces work without a restart. */
 async function createThroughHost(port: number, opts: CreateOptions, definitions: Record<string, unknown>): Promise<void> {
@@ -161,8 +145,8 @@ async function createThroughHost(port: number, opts: CreateOptions, definitions:
   const agent = (await call('POST', '/api/agents', { name: opts.name })).agent as { id: string }
   say(`agent ${agent.id}: created in the running cockpit, with its own folders for claude, codex, qwen`)
   if (opts.skills.length > 0) {
-    copySkills(agent.id, opts)
     await call('PATCH', `/api/agents/${encodeURIComponent(agent.id)}`, { skills: opts.skills })
+    say(`agent ${agent.id}: ${SKILLS_SHARED}`)
   }
   if (space) {
     await importMcp(agent.id, opts, definitions, space)
@@ -236,8 +220,8 @@ async function createHere(opts: CreateOptions, definitions: Record<string, unkno
   } catch (err) {
     throw new Error(`agent create: ${(err as Error).message}`)
   }
-  copySkills(made.id, opts)
   say(`agent ${made.id}: created with its own folders for claude, codex, qwen`)
+  if (opts.skills.length > 0) say(`agent ${made.id}: ${SKILLS_SHARED}`)
   if (space) {
     await importMcp(made.id, opts, definitions, space)
     const before = space.agent
@@ -251,10 +235,6 @@ async function createAgentCommand(argv: string[], core: Core & ProvisionCore & {
   const opts = parseCreate(argv)
   if (opts.mcp.includes(BRAIN_MCP_SERVER)) throw new Error(`agent create: the brain's server "${BRAIN_MCP_SERVER}" is always there and cannot be listed`)
   const definitions = chosenDefinitions(opts.mcp, opts.mcpFrom)
-  for (const skill of opts.skills) {
-    const from = opts.skillsFrom ?? defaultSkillsFrom()
-    if (!fs.existsSync(path.join(from, skill, 'SKILL.md'))) throw new Error(`agent create: no skill "${skill}" in ${from}`)
-  }
   const port = cockpitPort()
   if (await hostRunning(port)) await createThroughHost(port, opts, definitions)
   else await createHere(opts, definitions, core)
@@ -312,18 +292,9 @@ async function showStatus(wanted: string | undefined): Promise<void> {
 
 function syncSkills(argv: string[]): void {
   const agentId = argv[0]
-  if (!agentId) throw new Error('agent sync-skills <id> [--skills-from <folder>]')
-  const record = readAgentRuntime(agentId)
-  if (record.skills === 'all') throw new Error(`agent sync-skills: ${agentId} keeps the skills its folder has; it has no list to copy`)
-  const skills = record.skills
-  const configDir = record.harnesses.claude?.configDir
-  if (!configDir || !fs.existsSync(configDir)) throw new Error(`agent sync-skills: the config folder of ${agentId} is missing`)
-  const from = flag(argv, 'skills-from') ?? defaultSkillsFrom()
-  for (const skill of skills) {
-    if (!fs.existsSync(path.join(from, skill, 'SKILL.md'))) throw new Error(`agent sync-skills: no skill "${skill}" in ${from}`)
-  }
-  copyAgentSkills(skills, from, configDir)
-  say(`agent ${agentId}: ${skills.length} skills copied. The next cockpit start removes what is not on the list.`)
+  if (!agentId) throw new Error('agent sync-skills <id>')
+  readAgentRuntime(agentId)
+  say(`agent ${agentId}: ${SKILLS_SHARED}`)
 }
 
 /** Whether a host answers on this cockpit's port: its running brain clients hold the token in memory. */

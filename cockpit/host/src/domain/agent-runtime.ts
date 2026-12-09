@@ -4,10 +4,12 @@ import type { FolderSet } from './folder-set.js'
 import { SUBSCRIPTION_ID, OWN, isUseValue, type AgentUse } from './subscription.js'
 
 /**
- * An agent's own runtime: its config folder per agent CLI, its account folders,
- * its skills and its own temp folder. `agent` always means the agent
- * (identity, agent brain, agents.ts); this is where its sessions run. A space
- * whose agent has none starts nothing (agent-runtime.ts, kind 'unbound').
+ * An agent's own runtime: its config folder per agent CLI, its skill list and
+ * its own temp folder. `agent` always means the agent (identity, agent brain,
+ * agents.ts); this is where its sessions run when their space names no
+ * subscription for a CLI; a space that names one runs in that subscription's
+ * folder, the same for every agent on it (domain/subscription-folders.ts). A
+ * space whose agent has none starts nothing (agent-runtime.ts, kind 'unbound').
  *
  *   <home>/agents/<agent id>/agent.json        the record, free of any one agent CLI's format
  *   <home>/agents/<agent id>/mcp-servers.json  a v1 record's definitions of its allowed MCP servers (chmod 600)
@@ -16,7 +18,9 @@ import { SUBSCRIPTION_ID, OWN, isUseValue, type AgentUse } from './subscription.
  * Two versions are read. A v1 record (no version) names its MCP allowlist: the
  * CLIs keep its sign-in in its own folders. A v2 record names what it runs on
  * per CLI and its account folders; its tools are the allowlist of each space in
- * the plugin store, not part of the record. Only v2 is made new (newAgentRecord).
+ * the plugin store, not part of the record. Its account folders are alpha.1's
+ * (agents/<id>/accounts/<sub>/<cli>-config): read by the migration and its undo,
+ * never run in. Only v2 is made new (newAgentRecord).
  *
  * The config folder's path is stored in the record and never derived, so moving
  * it is a one-line change. That an agent has a runtime is the `runtime` of its
@@ -88,24 +92,19 @@ export interface AgentRecordV1 extends AgentRecordBase {
  */
 export interface AgentRecordV2 extends AgentRecordBase {
   version: 2
+  /** alpha.1's account folders per CLI and subscription: kept for the migration and its undo; no session runs there. */
   accounts?: Partial<Record<ProviderId, Record<string, { configDir: string }>>>
   /** The login of 0.26/0.27 it was made on (RECORD_LOGIN); 'home' for one made by this version. Internal: kept for the migration and for 0.26/0.27, never shown. */
   login: string
-  /** 'all': keep every skill the agent's folder has and refresh the managed ones; a list: these next to the managed ones. */
+  /** 'all' or a list of skills: stored, no longer enforced; skills are shared per subscription (the skills in its folder). */
   skills: 'all' | string[]
 }
 
 export type AgentRecord = AgentRecordV1 | AgentRecordV2
 
-/** The folder sets an agent's sessions run in, from its record: the folder per CLI it runs with. */
+/** The folder set an agent's record names: its folder per CLI, where a space that names no subscription for it runs. */
 export function foldersOf(record: AgentRecord): FolderSet[] {
-  const main = { configDirs: Object.fromEntries(Object.entries(record.harnesses).map(([id, harness]) => [id, harness.configDir])) }
-  if (record.version !== 2) return [main]
-  return [main, ...PROVIDER_IDS.flatMap((id) => {
-    const folders = new Set(Object.values(record.accounts?.[id] ?? {}).map(({ configDir }) => configDir))
-    folders.delete(record.harnesses[id]?.configDir ?? '')
-    return [...folders].map((configDir) => ({ configDirs: { [id]: configDir } }))
-  })]
+  return [{ configDirs: Object.fromEntries(Object.entries(record.harnesses).map(([id, harness]) => [id, harness.configDir])) }]
 }
 
 /**

@@ -7,7 +7,7 @@ import { join } from 'node:path'
 const home = mkdtempSync(join(tmpdir(), 'cockpit-first-run-host-'))
 process.env.EML_COCKPIT_HOME = home
 
-const { AGENTS_DIR, SUBSCRIPTIONS_FILE } = await import('../src/paths.js')
+const { AGENTS_DIR, SUBSCRIPTIONS_DIR, SUBSCRIPTIONS_FILE } = await import('../src/paths.js')
 const { hostFirstRunSignIn } = await import('../src/onboarding.js')
 const { createSubscriptions } = await import('../src/application/subscriptions.js')
 const { fileSubscriptionStore } = await import('../src/infrastructure/subscription-store.js')
@@ -20,8 +20,9 @@ import type { FolderSet } from '../src/domain/folder-set.js'
 import type { SpaceUse } from '../src/domain/space-use.js'
 import type { SpaceRuntime } from '../src/agent-runtime.js'
 
-// A fresh home's first sign-in, on the real agent folders and subscription store: it lands in the agent's account
-// folder for a new browser subscription, never in the agent's main folder, and the main space then runs on it.
+// A fresh home's first sign-in, on the real agent folders and subscription store: it lands in the folder of a new
+// browser subscription (subscriptions/<sub>/claude-config), never in the agent's main folder, and the main space then
+// runs on it. The agent's record is not written.
 
 const AGENT = 'juno'
 const SIGNED_IN = 'signed-in.test'
@@ -38,7 +39,7 @@ const claude = {
 afterAll(() => rmSync(home, { recursive: true, force: true }))
 
 describe('the first run\'s sign-in on a fresh home', () => {
-  it('signs in in accounts/<id>, names the subscription, sets the main space on it and leaves the main folder alone', async () => {
+  it('signs in in subscriptions/<id>, names the subscription, sets the main space on it and leaves the main folder and the record alone', async () => {
     const folder = join(AGENTS_DIR, AGENT)
     diskAgentRecords.create(newAgentRecord({ agentId: AGENT, folder, skills: 'all' }))
     const mainFolder = join(folder, 'claude-config')
@@ -61,10 +62,10 @@ describe('the first run\'s sign-in on a fresh home', () => {
 
     const target = await firstRun.target()
     if (!('subscription' in target)) throw new Error('expected a sign-in target')
-    const accountFolder = join(folder, 'accounts', target.subscription, 'claude-config')
+    const accountFolder = join(SUBSCRIPTIONS_DIR, target.subscription, 'claude-config')
     expect(target.agent).toBe(AGENT)
     expect(existsSync(accountFolder)).toBe(true)
-    expect(readAgentRuntime(AGENT)).toMatchObject({ accounts: { claude: { [target.subscription]: { configDir: accountFolder } } } })
+    expect(readAgentRuntime(AGENT)).not.toHaveProperty('accounts')
     expect(store.get(target.subscription)).toMatchObject({ cli: 'claude', kind: 'signin' })
     expect(await firstRun.settle()).toBe(false)
     expect(uses).toEqual([])
@@ -75,7 +76,7 @@ describe('the first run\'s sign-in on a fresh home', () => {
     expect(store.get(target.subscription)).toMatchObject({ name: 'Claude Max · you@example.com', label: 'Claude Max', who: 'you@example.com' })
     // The agent's record names "own" for Codex: no browser subscription for it yet, so none is selected.
     expect(uses).toEqual([{ claude: target.subscription, codex: null, qwen: null }])
-    // The main space runs Claude Code in the account folder, signed in; the main folder holds no sign-in.
+    // The main space runs Claude Code in the subscription's folder, signed in; the main folder holds no sign-in.
     expect(main.runtime.configDirs.claude).toBe(accountFolder)
     expect(await signedInFor(main, claude)).toBe(true)
     expect(existsSync(join(mainFolder, SIGNED_IN))).toBe(false)

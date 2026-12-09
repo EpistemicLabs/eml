@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest'
-import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import type { AgentCredential, AgentProvider, SessionAgentRuntime, SessionRef, SessionSpace } from '../src/domain/agent-provider.js'
@@ -473,5 +473,47 @@ describe('Claude Code provider', () => {
       terminalTools: { supported: false, reason: 'Claude Code sessions have the cockpit\'s tools built in in the chat; in the terminal fallback they have none.' },
       toolLimits: { supported: true },
     })
+  })
+})
+
+// One folder per subscription (infrastructure/subscription-folders.ts): a space's session files live outside every
+// Claude Code folder, the subscription's folder gets only what every agent on it shares, and a chat started on one
+// subscription resumes on another through the shared chat folder.
+describe('Claude Code on a subscription folder', () => {
+  const host = { mcpUrl: 'http://127.0.0.1:60001/mcp', hooksUrl: 'http://127.0.0.1:60001/hooks', mcpToken: 'e'.repeat(64) }
+  const record = (id: string) => ({
+    version: 2 as const, agentId: id, login: 'home', use: { claude: 'own', codex: null, qwen: null }, start: 'claude' as const, ask: true,
+    codex: { sandboxNetwork: false, reasoningEffort: 'default' }, skills: ['mine'], chrome: true, tempDir: join(home, 'agents', id, 'tmp'), harnesses: {},
+  })
+
+  it('writes the space files into hooks/spaces/<id>; the subscription folder holds the managed skills, .claude.json and its chat links only', async () => {
+    const { createClaudeProvider } = await import('../src/infrastructure/providers/claude/index.js')
+    const { writeRuntimeFiles } = await import('../src/infrastructure/providers/claude/isolation.js')
+    const { subscriptionFolders } = await import('../src/infrastructure/subscription-folders.js')
+    const dir = subscriptionFolders(home).ensureSubscriptionFolder('sub-aaaaaaaaaaaa', 'claude')
+    createClaudeProvider().prepare({ hookUrl: 'http://127.0.0.1:60001/api/hook', hookToken: '0123456789abcdef', mcpUrl: host.mcpUrl, cockpitMcpUrl: `${host.mcpUrl}/cockpit`, writableDirs: [] }, [{ configDirs: { claude: dir } }])
+    const problems: string[] = []
+    const files = writeRuntimeFiles({
+      kind: 'own', id: 'ada', configDirs: { claude: dir }, tempDir: join(home, 'agents', 'ada', 'tmp'), chrome: true, record: record('ada'),
+      problem: () => null, setProblem: (why) => { problems.push(why) },
+    }, 'space-9', join(home, 'hooks', 'claude-turn-hook.json'), host)
+    expect(problems).toEqual([])
+    expect(files).toEqual({ mcpConfig: join(home, 'hooks', 'spaces', 'space-9', 'mcp.json'), settings: join(home, 'hooks', 'spaces', 'space-9', 'settings.json'), emlConfig: join(home, 'eml', 'spaces', 'space-9', 'config') })
+    expect(existsSync(files.mcpConfig)).toBe(true)
+    expect(readdirSync(dir).sort()).toEqual(['.claude.json', 'file-history', 'projects', 'skills'])
+    // The agent's own skill list is not enforced there: its skills are shared by every agent on the subscription.
+    expect(existsSync(join(dir, 'skills', 'mine'))).toBe(false)
+  })
+
+  it('resumes a chat after its space moved from subscription A to B', async () => {
+    const { createClaudeProvider } = await import('../src/infrastructure/providers/claude/index.js')
+    const { subscriptionFolders } = await import('../src/infrastructure/subscription-folders.js')
+    const folders = subscriptionFolders(home)
+    const a = folders.ensureSubscriptionFolder('sub-aaaaaaaaaaab', 'claude')
+    const b = folders.ensureSubscriptionFolder('sub-bbbbbbbbbbbb', 'claude')
+    mkdirSync(join(a, 'projects', '-work'), { recursive: true })
+    writeFileSync(join(a, 'projects', '-work', 'moved-1.jsonl'), '{}\n')
+    const session: SessionRef = { sessionId: 'moved-1', providerSessionId: null, projectPath: null, greeted: null, runtime: runtimeIn('ada', b) }
+    expect(createClaudeProvider().canResume(session)).toBe(true)
   })
 })

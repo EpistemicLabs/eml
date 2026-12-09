@@ -62,7 +62,7 @@ describe('prepareRuntime', () => {
     expect(prepared).toEqual([])
   })
 
-  it('prepares every folder of the agent\'s record, its account folders too, once each, so a switch finds them ready', async () => {
+  it('prepares the folders of the agent\'s record once each, never alpha.1\'s account folders: no session runs there', async () => {
     const { BrainSpaces, openBrainSpace } = await import('../src/brain-space.js')
     const { prepareSpaceRuntime } = await import('../src/host-agents.js')
     const { newAgentRecord } = await import('../src/domain/agent-runtime.js')
@@ -79,6 +79,6 @@ describe('prepareRuntime', () => {
     spaces.onRebind((s) => prepareSpaceRuntime(s, [provider], () => {}))
     prepared.length = 0
     spaces.rebindSpace(space, 'vela', true)
-    expect(prepared).toEqual([{ id: 'vela', codex: join(folder, 'codex-config') }, { id: 'vela', codex: account }])
+    expect(prepared).toEqual([{ id: 'vela', codex: join(folder, 'codex-config') }])
   })
 })

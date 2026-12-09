@@ -5,10 +5,13 @@ import type { AgentCredential, ProviderId, SessionAgentRuntime, SignInTarget } f
 import type { FolderSet } from './domain/folder-set.js'
 import type { SpaceUse } from './domain/space-use.js'
 import { KINDS, OWN, SUBSCRIPTION_ID, useProblem, type AgentUse, type Subscription, type SubscriptionSecret } from './domain/subscription.js'
-import { agentDir, isPresent, makeTempDir } from './infrastructure/agent-folders.js'
+import { isPresent } from './infrastructure/agent-folders.js'
+import { subscriptionFolders } from './infrastructure/subscription-folders.js'
+import { subscriptionFolderOf } from './domain/subscription-folders.js'
+import { COCKPIT_HOME } from './paths.js'
 import { subscriptionStore } from './infrastructure/subscription-store.js'
 import type { SubscriptionStore } from './application/subscriptions.js'
-import { agentMcpFile, readAgentRuntime, writeAgentRuntime } from './infrastructure/agent-records.js'
+import { agentMcpFile, readAgentRuntime } from './infrastructure/agent-records.js'
 
 const CLI_LABEL: Record<ProviderId, string> = { claude: 'Claude Code', codex: 'Codex', qwen: 'Qwen Code' }
 
@@ -55,7 +58,9 @@ const useOfRecord = (record: AgentRecord | null): AgentUse | null => (record?.ve
  * The runtime every space's sessions run in. Its kind says which:
  *
  *   'own'      the bound agent's own runtime (domain/agent-runtime.ts): its record, read at boot, and the files it
- *              names, looked at before every launch. Its sessions run in its folders.
+ *              names, looked at before every launch. Its sessions run in the folder of the subscription the space
+ *              names per CLI (domain/subscription-folders.ts), the same for every agent on it; a CLI the space names
+ *              nothing for runs in the record's folder.
  *   'unbound'  a space without an agent of its own runtime: no folders, and every session refused with the reason
  *              (the agent upgrade's, or that none is bound). There is no fallback to any other folder.
  *
@@ -124,19 +129,21 @@ export function openSpaceRuntime(
     bootProblem = (err as Error).message
   }
   const useNow = use ?? (() => spaceUse ?? useOfRecord(record))
-  function configDirFor(provider: ProviderId): string | undefined {
+  /** The subscription the space names for this CLI; undefined when it names none, or one that is gone. */
+  function chosen(provider: ProviderId): Subscription | undefined {
     const id = spaceUse?.[provider]
-    if (id && record?.version === 2) {
-      let subscription: Subscription | undefined
-      try {
-        subscription = store.get(id)
-      } catch {
-        return undefined
-      }
-      if (subscription?.cli === provider && subscription.kind === 'signin') {
-        return record.accounts?.[provider]?.[id]?.configDir
-      }
+    if (!id) return undefined
+    try {
+      const subscription = store.get(id)
+      return subscription?.cli === provider ? subscription : undefined
+    } catch {
+      return undefined
     }
+  }
+  /** The subscription's folder for a CLI the space names one for (any kind); else the record's folder. */
+  function configDirFor(provider: ProviderId): string | undefined {
+    const subscription = chosen(provider)
+    if (subscription) return subscriptionFolderOf(COCKPIT_HOME, subscription.id, provider)
     return record?.harnesses[provider]?.configDir
   }
   const runtime: OwnSpaceRuntime = {
@@ -171,6 +178,8 @@ export function openSpaceRuntime(
       const configDir = configDirFor(provider)
       if (!configDir && spaceUse) return signInHere(spaceUse[provider], provider, store)
       if (!configDir) return stop(agentId, `it has no config folder for ${provider}`)
+      // A browser sign-in whose folder is not made yet: nobody signed in to it on this computer.
+      if (chosen(provider)?.kind === 'signin' && !isPresent(configDir)) return signInHere(spaceUse?.[provider], provider, store)
       if (!isPresent(configDir)) return stop(agentId, `its config folder ${configDir} is missing`)
       // Only a v1 record keeps MCP definitions of its own; a v2 record's tools are the space's plugins.
       if (record?.version === 1 && !isPresent(agentMcpFile(agentId))) return stop(agentId, `its MCP file ${agentMcpFile(agentId)} is missing`)
@@ -183,9 +192,9 @@ export function openSpaceRuntime(
 }
 
 /**
- * An agent's runtime as the target of a sign-in outside any of its spaces: an account folder of its record (made when
- * `create` asks for a new one), else its record's main folders. Unlike a space's runtime it needs no generated MCP
- * file, only its record and the CLI's folder.
+ * An agent's runtime as the target of a sign-in outside any of its spaces: the folder of a subscription (made when
+ * `create` asks for it, with its chat links; no record is written), else its record's main folders. Unlike a space's
+ * runtime it needs no generated MCP file, only its record and the CLI's folder.
  */
 export function agentSignInTarget(agentId: string, account?: { provider: ProviderId; id: string; create: boolean }): SignInTarget {
   let record: AgentRecord | null = null
@@ -196,20 +205,9 @@ export function agentSignInTarget(agentId: string, account?: { provider: Provide
     problem = (err as Error).message
   }
   if (account && !SUBSCRIPTION_ID.test(account.id)) throw new Error('Invalid browser subscription id.')
-  if (account && record?.version === 2 && !record.accounts?.[account.provider]?.[account.id] && account.create) {
-    // A legacy main folder can still hold its agent-level sign-in. Allocate a new path for each new account.
-    const configDir = path.join(agentDir(agentId), 'accounts', account.id, `${account.provider}-config`)
-    makeTempDir(configDir)
-    record = {
-      ...record,
-      accounts: {
-        ...record.accounts,
-        [account.provider]: { ...record.accounts?.[account.provider], [account.id]: { configDir } },
-      },
-    }
-    writeAgentRuntime(record)
-  }
-  const accountFolder = account && record?.version === 2 ? record.accounts?.[account.provider]?.[account.id]?.configDir : undefined
+  if (account?.create) subscriptionFolders(COCKPIT_HOME).ensureSubscriptionFolder(account.id, account.provider)
+  const folder = account ? subscriptionFolderOf(COCKPIT_HOME, account.id, account.provider) : undefined
+  const accountFolder = folder && isPresent(folder) ? folder : undefined
   const configDirs = account
     ? (accountFolder ? { [account.provider]: accountFolder } : {})
     : record ? Object.fromEntries(Object.entries(record.harnesses).map(([id, h]) => [id, h.configDir])) : {}

@@ -140,21 +140,21 @@ export interface HostFirstRunDeps {
 }
 
 /**
- * The first run's sign-in (application/first-run-sign-in.ts) on this home: the agent's account folder for a browser
- * subscription is the one Settings signs in for (agentSignInTarget), and the main space's sign-in is read as for any
+ * The first run's sign-in (application/first-run-sign-in.ts) on this home: a browser subscription's folder is the one
+ * Settings signs in for (agentSignInTarget, on the main space's agent), and the main space's sign-in is read as for any
  * session (signedInFor).
  */
 export function hostFirstRunSignIn(deps: HostFirstRunDeps): FirstRunSignIn {
-  const account = (agentId: string, id: string, create: boolean) => agentSignInTarget(agentId, { provider: 'claude', id, create })
+  const account = (id: string, create: boolean) => agentSignInTarget(deps.main().agent ?? '', { provider: 'claude', id, create })
   return createFirstRunSignIn({
     store: deps.store,
     subscriptions: deps.subscriptions,
-    accounts: {
-      has: (agentId, id) => Boolean(account(agentId, id, false).runtime?.configDirs.claude),
-      open: (agentId, id) => { account(agentId, id, true) },
-      async signedIn(agentId, id) {
+    folders: {
+      has: (id) => Boolean(account(id, false).runtime?.configDirs.claude),
+      open: (id) => { account(id, true) },
+      async signedIn(id) {
         const claude = deps.claude()
-        const target = account(agentId, id, false)
+        const target = account(id, false)
         const folder = target.runtime?.configDirs.claude
         if (!claude || !folder) return null
         const folders = { configDirs: { claude: folder } }

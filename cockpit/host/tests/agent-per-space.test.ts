@@ -14,7 +14,8 @@ const SPACE = 'fe2dcdfb-0000-4bb3-a3b4-d5261f93e165'
 const AGENT = 'test-agent'
 const agentRoot = join(home, 'agents', AGENT)
 const configDir = join(agentRoot, 'claude-config')
-const mcpFile = join(configDir, 'spaces', SPACE, 'mcp.json')
+// A space's session files live outside every Claude Code folder, in hooks/spaces/<id> (isolation.ts writeSpaceFiles).
+const mcpFile = join(home, 'hooks', 'spaces', SPACE, 'mcp.json')
 
 function writeAgent(record: Record<string, unknown> = {}, definitions: Record<string, unknown> = { alpha: { command: 'a' }, beta: { command: 'b' } }) {
   mkdirSync(configDir, { recursive: true })
@@ -125,7 +126,7 @@ describe('a space with its own agent', () => {
     expect(first.runtime?.problem('claude')).toBeNull()
     expect(second.runtime?.problem('claude')).toBeNull()
     expect(provider.launch(launchReq(sessionSpace(second))).env.CLAUDE_CONFIG_DIR).toBe(configDir)
-    expect(second.files.mcpConfig).toBe(join(configDir, 'spaces', other, 'mcp.json'))
+    expect(second.files.mcpConfig).toBe(join(home, 'hooks', 'spaces', other, 'mcp.json'))
     expect(first.files.mcpConfig).not.toBe(second.files.mcpConfig)
   })
 
@@ -158,6 +159,8 @@ describe('a space with its own agent', () => {
     expect(provider.canResume(ref)).toBe(true)
     expect(provider.canResume({ ...ref, runtime: null })).toBe(false)
     expect(provider.summary(ref).summary).toBe('in the agent folder')
+    // As at boot, when the space opens (host-agents.ts prepareSpaceRuntime): the folder's first-run state.
+    provider.prepareRuntime?.(mods.space.ownRuntimeOf(space)!)
     provider.trustProject('/work/p', sessionSpace(space))
     const stored = JSON.parse(readFileSync(join(configDir, '.claude.json'), 'utf8'))
     expect(stored.projects['/work/p'].hasTrustDialogAccepted).toBe(true)
@@ -168,29 +171,19 @@ describe('a space with its own agent', () => {
     expect(existsSync(transcript)).toBe(false)
   })
 
-  it('holds the skills to the list plus the managed ones; a listed link to the user\'s own folder stays, a link into another agent goes', () => {
-    writeAgent({ skills: ['mine', 'linked', 'borrowed'] })
+  it('no longer holds the skills to the agent\'s list: every skill its folder has stays, a link too (skills are shared per subscription)', () => {
+    writeAgent({ skills: ['mine'] })
     const skills = join(configDir, 'skills')
-    mkdirSync(join(skills, 'mine'), { recursive: true })
-    writeFileSync(join(skills, 'mine', 'SKILL.md'), 'mine')
     mkdirSync(join(skills, 'stray'), { recursive: true })
     writeFileSync(join(skills, 'stray', 'SKILL.md'), 'stray')
-    const outside = mkdtempSync(join(tmpdir(), 'cockpit-skill-'))
-    writeFileSync(join(outside, 'SKILL.md'), 'linked')
-    symlinkSync(outside, join(skills, 'linked'))
     const other = join(home, 'agents', 'other-agent', 'claude-config', 'skills', 'borrowed')
     mkdirSync(other, { recursive: true })
     writeFileSync(join(other, 'SKILL.md'), 'borrowed')
     symlinkSync(other, join(skills, 'borrowed'))
-    open(AGENT)
-    const left = readdirSync(skills)
-    expect(left).toContain('mine')
-    expect(left).toContain('consolidate')
-    expect(left).not.toContain('stray')
-    expect(left).toContain('linked')
-    expect(lstatSync(join(skills, 'linked')).isSymbolicLink()).toBe(true)
-    expect(left).not.toContain('borrowed')
-    rmSync(outside, { recursive: true, force: true })
+    const space = open(AGENT)
+    expect(space.runtime.problem('claude')).toBeNull()
+    expect(readdirSync(skills)).toEqual(expect.arrayContaining(['borrowed', 'stray']))
+    expect(lstatSync(join(skills, 'borrowed')).isSymbolicLink()).toBe(true)
     rmSync(join(home, 'agents', 'other-agent'), { recursive: true, force: true })
     rmSync(skills, { recursive: true, force: true })
   })
@@ -207,7 +200,6 @@ describe('a space with its own agent', () => {
     expect(space.runtime.problem('claude')).toBeNull()
     const left = readdirSync(join(configDir, 'skills'))
     expect(left).toContain('stray')
-    expect(left).toContain('consolidate')
     // A link the user made to their own skills folder stays; only links into another agent's folder go.
     expect(left).toContain('linked')
     expect(lstatSync(join(configDir, 'skills', 'linked')).isSymbolicLink()).toBe(true)
@@ -216,20 +208,7 @@ describe('a space with its own agent', () => {
     rmSync(agentRoot, { recursive: true, force: true })
   })
 
-  it('copyAgentSkills copies a link\'s target, not the link', () => {
-    const from = mkdtempSync(join(tmpdir(), 'cockpit-skill-src-'))
-    const real = mkdtempSync(join(tmpdir(), 'cockpit-skill-real-'))
-    writeFileSync(join(real, 'SKILL.md'), 'real')
-    symlinkSync(real, join(from, 'one'))
-    const target = mkdtempSync(join(tmpdir(), 'cockpit-skill-target-'))
-    mods.isolation.copyAgentSkills(['one'], from, target)
-    expect(lstatSync(join(target, 'skills', 'one')).isSymbolicLink()).toBe(false)
-    expect(readFileSync(join(target, 'skills', 'one', 'SKILL.md'), 'utf8')).toBe('real')
-    for (const dir of [from, real, target]) rmSync(dir, { recursive: true, force: true })
-  })
-
   it.each([
-    ['a listed skill that is not there', { skills: ['absent'] }, undefined, /absent/],
     ['an allowed server without a definition', { mcpServers: ['gamma'] }, undefined, /gamma/],
     ['an allowed server claiming the brain\'s name', { mcpServers: ['eml_brain'] }, undefined, /eml_brain/],
   ])('refuses to start with %s', (_name, record, definitions, message) => {
@@ -270,12 +249,13 @@ describe('a space with its own agent', () => {
     expect(existsSync(agentRoot)).toBe(false)
   })
 
-  it('removes the shared copy of the space\'s token files once the space has an agent', () => {
+  it('keeps the space\'s session files in hooks/spaces/<id> with an agent too, none in its Claude Code folder', () => {
     open()
-    expect(existsSync(join(home, 'hooks', 'spaces', SPACE))).toBe(true)
+    expect(existsSync(mcpFile)).toBe(true)
     writeAgent()
     open(AGENT)
-    expect(existsSync(join(home, 'hooks', 'spaces', SPACE))).toBe(false)
+    expect(existsSync(mcpFile)).toBe(true)
+    expect(existsSync(join(configDir, 'spaces'))).toBe(false)
   })
 
   it('reads the login state from the file, with no value in the answer', () => {
@@ -374,7 +354,7 @@ describe('a space moved to another agent', () => {
   const NEW_AGENT = 'nova'
   const novaRoot = join(home, 'agents', NEW_AGENT)
 
-  it('rebinds the space in the config and opens it on the agent\'s runtime, its files there; unbound again, they go', async () => {
+  it('rebinds the space in the config and opens it on the agent\'s runtime; its session files stay in hooks/spaces/<id>', async () => {
     const space = await import('../src/brain-space.js')
     const paths = await import('../src/paths.js')
     const { newAgentRecord } = await import('../src/domain/agent-runtime.js')
@@ -395,9 +375,8 @@ describe('a space moved to another agent', () => {
     expect((await config.readCockpitConfig())?.spaces?.[0].agent).toBe(NEW_AGENT)
     expect(s.agent).toBe(NEW_AGENT)
     expect(s.runtime.kind).toBe('own')
-    expect(s.files.mcpConfig).toBe(join(novaRoot, 'claude-config', 'spaces', MOVED, 'mcp.json'))
+    expect(s.files.mcpConfig).toBe(join(paths.spaceConfigDir(MOVED), 'mcp.json'))
     expect(existsSync(s.files.mcpConfig)).toBe(true)
-    expect(existsSync(paths.spaceConfigDir(MOVED))).toBe(false)
     expect(rebound).toEqual([MOVED])
     // Its sessions run in the agent's folders, and only those.
     expect(space.sessionSpaceOf(s).runtime?.configDirs).toEqual({ claude: join(novaRoot, 'claude-config'), codex: join(novaRoot, 'codex-config'), qwen: join(novaRoot, 'qwen-config') })
@@ -405,7 +384,7 @@ describe('a space moved to another agent', () => {
     await spaces.bindAgent(s, 'motti', false)
     expect(s.runtime.kind).toBe('unbound')
     expect(space.sessionSpaceOf(s).runtime).toBeNull()
-    expect(existsSync(join(novaRoot, 'claude-config', 'spaces', MOVED))).toBe(false)
+    expect(existsSync(join(novaRoot, 'claude-config', 'spaces'))).toBe(false)
     expect(existsSync(join(paths.spaceConfigDir(MOVED), 'mcp.json'))).toBe(true)
   })
 })

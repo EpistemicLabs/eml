@@ -140,7 +140,7 @@ describe('agent create', () => {
     expect(text).not.toContain('  brain:')
   })
 
-  it('status and sync-skills of a v2 record: no login model, its tools from the plugins, skills "all" with no list to copy', async () => {
+  it('status of a v2 record: no login model, its tools from the plugins, skills "all"', async () => {
     const { newAgentRecord } = await import('../src/domain/agent-runtime.js')
     const { writeAgentRuntime } = await import('../src/infrastructure/agent-records.js')
     // A record from 0.26/0.27 still names a login in its file; the status does not read it.
@@ -152,10 +152,9 @@ describe('agent create', () => {
     expect(text).toContain('  MCP: the plugins on in each of its spaces\n')
     expect(text).toContain('  skill list: all\n')
     expect(text).not.toContain('MCP file')
-    await expect(run(['agent', 'sync-skills', 'nova'])).rejects.toThrow('agent sync-skills: nova keeps the skills its folder has; it has no list to copy')
   })
 
-  it('sync-skills copies from the main space\'s agent\'s own Claude folder by default, never the home\'s old one', async () => {
+  it('sync-skills says skills are shared per subscription and copies nothing', async () => {
     const { newAgentRecord } = await import('../src/domain/agent-runtime.js')
     const { readAgentRuntime, writeAgentRuntime } = await import('../src/infrastructure/agent-records.js')
     const juno = readAgentRuntime('juno').harnesses.claude!.configDir
@@ -164,8 +163,9 @@ describe('agent create', () => {
     const vela = newAgentRecord({ agentId: 'vela', folder: join(home, 'agents', 'vela'), skills: ['review'] })
     mkdirSync(vela.harnesses.claude!.configDir, { recursive: true })
     writeAgentRuntime(vela)
-    await said(() => run(['agent', 'sync-skills', 'vela']))()
-    expect(readFileSync(join(vela.harnesses.claude!.configDir, 'skills', 'review', 'SKILL.md'), 'utf8')).toBe('# review')
-    expect(existsSync(join(home, 'claude-config', 'skills'))).toBe(false)
+    const text = await said(() => run(['agent', 'sync-skills', 'vela']))()
+    expect(text).toBe('agent vela: skills are shared by every agent on a subscription (the skills in its folder); the list is kept in the record and nothing is copied\n')
+    expect(existsSync(join(vela.harnesses.claude!.configDir, 'skills'))).toBe(false)
+    await expect(run(['agent', 'sync-skills'])).rejects.toThrow('agent sync-skills <id>')
   })
 })

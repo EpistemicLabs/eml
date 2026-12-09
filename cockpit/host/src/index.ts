@@ -16,6 +16,8 @@ import { launchBrainServer } from './server-launch.js'
 import { ProviderRegistry, defaultProviders } from './infrastructure/providers/registry.js'
 import { createSubscriptions } from './application/subscriptions.js'
 import { subscriptionStore } from './infrastructure/subscription-store.js'
+import { subscriptionFolders } from './infrastructure/subscription-folders.js'
+import type { FolderSet } from './domain/folder-set.js'
 import { hostSpaceUse, settleHostSpaceSwitch } from './space-use-host.js'
 import { SetupTokenSignIn } from './infrastructure/providers/claude/setup-token.js'
 import { claudeTokenProfile } from './infrastructure/providers/claude/login.js'
@@ -354,12 +356,21 @@ async function main() {
   // The config as (1) and (2) left it.
   const config = (await readCockpitConfig()) ?? upgradedConfig
 
-  // (3) Each agent CLI writes the files its sessions share across spaces into
-  // every login's folder (for Claude Code: the turn-hook config, the skills,
-  // .claude.json; for Codex: config.toml and hooks.json). A space's own files
-  // follow below.
+  // (3) Every subscription's folder (one per subscription and CLI, with its chat
+  // links; infrastructure/subscription-folders.ts), and each agent CLI writes the
+  // files its sessions share across spaces into those folders (for Claude Code:
+  // the turn-hook config, the skills, .claude.json; for Codex: config.toml and
+  // hooks.json). A space's own files follow below.
+  const subscriptionSets: FolderSet[] = subscriptionStore.list().flatMap((sub) => {
+    try {
+      return [{ configDirs: { [sub.cli]: subscriptionFolders(COCKPIT_HOME).ensureSubscriptionFolder(sub.id, sub.cli) } }]
+    } catch (err) {
+      log(`subscription ${sub.id}: its folder could not be made — ${(err as Error).message}`)
+      return []
+    }
+  })
   for (const provider of providers.all()) {
-    provider.prepare({ hookUrl, hookToken, mcpUrl, cockpitMcpUrl, writableDirs: [SPAWN_INBOX_DIR, TASKS_DIR] }, [])
+    provider.prepare({ hookUrl, hookToken, mcpUrl, cockpitMcpUrl, writableDirs: [SPAWN_INBOX_DIR, TASKS_DIR] }, subscriptionSets)
   }
   log('isolation files written (CLAUDE_CONFIG_DIR, CODEX_HOME, QWEN_HOME)')
 

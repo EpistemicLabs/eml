@@ -63,7 +63,7 @@ describe('a plugin server that needs its caller, in Claude Code\'s mcp.json', ()
     writeRuntimeFiles(runtime, 'space-3', join(home, 'turn-hook.json'), host, { mcpServers: { whatsapp }, outsideOn: [] })
     expect(problems).toEqual([])
     if (process.platform !== 'win32') expect(statSync(runtime.tempDir).mode & 0o777).toBe(0o700)
-    expect(readMcp(join(configDir, 'spaces', 'space-3', 'mcp.json')).whatsapp).toEqual(whatsappEntry)
+    expect(readMcp(join(home, 'hooks', 'spaces', 'space-3', 'mcp.json')).whatsapp).toEqual(whatsappEntry)
   })
 
   it('allows an own runtime\'s relay plugin and the outside servers on in its space by their URL, and denies nothing by name', () => {
@@ -77,7 +77,7 @@ describe('a plugin server that needs its caller, in Claude Code\'s mcp.json', ()
     }
     const stripe = { name: 'plugin:stripe:stripe', kind: 'claude-plugin' as const, url: 'https://mcp.stripe.com' }
     writeRuntimeFiles(runtime, 'space-5', join(home, 'turn-hook.json'), host, { mcpServers: { whatsapp }, outsideOn: [stripe] })
-    const settings = JSON.parse(readFileSync(join(configDir, 'spaces', 'space-5', 'settings.json'), 'utf8')) as Record<string, unknown>
+    const settings = JSON.parse(readFileSync(join(home, 'hooks', 'spaces', 'space-5', 'settings.json'), 'utf8')) as Record<string, unknown>
     expect(settings.allowedMcpServers).toEqual([{ serverUrl: host.mcpUrl }, { serverUrl: whatsapp.url }, { serverUrl: stripe.url }])
     expect(settings).not.toHaveProperty('deniedMcpServers')
   })
@@ -106,7 +106,7 @@ describe('a space whose outside servers are not carried over yet', () => {
       problem: () => null, setProblem: () => {},
     }
     writeRuntimeFiles(runtime, 'space-7', join(home, 'turn-hook.json'), host, { mcpServers: {}, outsideOn: [], pendingOff: [] })
-    const settings = JSON.parse(readFileSync(join(configDir, 'spaces', 'space-7', 'settings.json'), 'utf8')) as Record<string, unknown>
+    const settings = JSON.parse(readFileSync(join(home, 'hooks', 'spaces', 'space-7', 'settings.json'), 'utf8')) as Record<string, unknown>
     expect(settings.allowedMcpServers).toEqual([{ serverUrl: host.mcpUrl }])
     expect(settings).not.toHaveProperty('deniedMcpServers')
   })
@@ -126,7 +126,7 @@ describe('a runtime agent\'s session files', () => {
     }
     writeRuntimeFiles(runtime, 'space-1', join(home, 'turn-hook.json'), host, { mcpServers: { lookup }, outsideOn: [] })
     expect(problems).toEqual([])
-    const mcp = JSON.parse(readFileSync(join(configDir, 'spaces', 'space-1', 'mcp.json'), 'utf8')) as { mcpServers: Record<string, unknown> }
+    const mcp = JSON.parse(readFileSync(join(home, 'hooks', 'spaces', 'space-1', 'mcp.json'), 'utf8')) as { mcpServers: Record<string, unknown> }
     expect(Object.keys(mcp.mcpServers).sort()).toEqual(['eml_brain', 'lookup'])
     expect(mcp.mcpServers.lookup).toEqual(lookup)
   })
@@ -225,7 +225,7 @@ describe('a space\'s project servers (a project\'s own .mcp.json)', () => {
       problem: () => null, setProblem: () => {},
     }
     writeRuntimeFiles(runtime, 'space-12', join(home, 'turn-hook.json'), host, { mcpServers: {}, outsideOn: [], projectOn: [docs], projectOff: ['tool'] })
-    const settings = settingsOf(join(configDir, 'spaces', 'space-12', 'settings.json'))
+    const settings = settingsOf(join(home, 'hooks', 'spaces', 'space-12', 'settings.json'))
     expect(settings.allowedMcpServers).toEqual([{ serverUrl: host.mcpUrl }, { serverUrl: docs.url }])
     expect(settings.enabledMcpjsonServers).toEqual(['docs'])
     expect(settings.disabledMcpjsonServers).toEqual(['tool'])

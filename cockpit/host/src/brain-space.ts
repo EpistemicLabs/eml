@@ -4,7 +4,7 @@ import * as path from 'node:path'
 import { BrainProjectsClient } from './brain-projects.js'
 import { NotesWatcher } from './notes-api.js'
 import { ProjectRegistry, MAIN_REGISTRY_FILE } from './project-registry.js'
-import { removeSpaceFiles, runtimeMcpConfigPath, writeRuntimeFiles, writeSpaceFiles, type SpaceFiles } from './infrastructure/providers/claude/isolation.js'
+import { removeSpaceFiles, writeRuntimeFiles, writeSpaceFiles, type SpaceFiles } from './infrastructure/providers/claude/isolation.js'
 import type { SpaceUse } from './domain/space-use.js'
 import { SWITCHING_PROBLEM } from './application/space-use.js'
 import { openSpaceRuntime, signInHere, unboundSpaceRuntime, type OwnSpaceRuntime, type SpaceRuntime, type SubscriptionNames } from './agent-runtime.js'
@@ -118,11 +118,14 @@ export function sessionSpaceOf(space: BrainSpace): SessionSpace {
   return { id: space.id, mcpToken: space.mcpToken, runtime: own, files: space.files, ...(tempDir ? { tempDir } : {}) }
 }
 
-/** The file the cockpit writes into a CLI's folder of an agent's own runtime with the MCP servers its sessions get. */
+/**
+ * The file the cockpit writes with the MCP servers a space's sessions get: Claude Code's in the space's own folder
+ * outside every Claude Code folder (hooks/spaces/<id>), Codex's and Qwen Code's into the CLI's folder.
+ */
 function generatedFile(spaceId: string) {
   return (provider: ProviderId, configDir: string): string => {
     switch (provider) {
-      case 'claude': return runtimeMcpConfigPath(configDir, spaceId)
+      case 'claude': return path.join(spaceConfigDir(spaceId), 'mcp.json')
       case 'codex': return codexConfigFile(configDir)
       case 'qwen': return qwenSettingsFile(configDir)
     }
@@ -315,16 +318,8 @@ export function openBrainSpace(opts: OpenSpaceOptions): BrainSpace {
     : null)
   // Bound anew when the space moves to another agent (rebind).
   let own = openOwn(opts.agent, opts.ownRuntime)
-  const write = (plugins: SpacePluginFiles | undefined): SpaceFiles => {
-    if (own) {
-      writeRuntimeFiles(own, opts.id, opts.turnHookConfig, host, plugins)
-      const dir = path.dirname(runtimeMcpConfigPath(own.configDirs.claude ?? '', opts.id))
-      return { mcpConfig: path.join(dir, 'mcp.json'), settings: path.join(dir, 'settings.json'), emlConfig: path.join(spaceEmlDir(opts.id), 'config') }
-    }
-    return writeSpaceFiles(opts.id, opts.turnHookConfig, host, plugins)
-  }
-  // A copy of the session files left from before the runtime has no reader anymore.
-  if (own) fs.rmSync(spaceConfigDir(opts.id), { recursive: true, force: true })
+  const write = (plugins: SpacePluginFiles | undefined): SpaceFiles =>
+    own ? writeRuntimeFiles(own, opts.id, opts.turnHookConfig, host, plugins) : writeSpaceFiles(opts.id, opts.turnHookConfig, host, plugins)
   const files = write(opts.plugins)
   // The main space keeps the pre-spaces locations (projects.json, workspaces/)
   // so an existing home carries on unchanged; other spaces live under spaces/<id>/.
@@ -354,11 +349,7 @@ export function openBrainSpace(opts: OpenSpaceOptions): BrainSpace {
     notes: new NotesWatcher({ loopbackUrl: opts.url, brainToken: opts.token }),
     rewriteFiles: (plugins) => { write(plugins) },
     rebind: (agent, ownRuntime, plugins) => {
-      const before = own
       own = openOwn(agent, ownRuntime)
-      // The files of the runtime it leaves have no reader anymore; nor has a copy from before any runtime.
-      if (before) removeSpaceFiles(opts.id, before.configDirs.claude)
-      else if (own) fs.rmSync(spaceConfigDir(opts.id), { recursive: true, force: true })
       space.agent = agent
       space.runtime = own ?? unbound()
       space.files = write(plugins)
@@ -467,7 +458,7 @@ export class BrainSpaces {
     })
     this.byId.delete(space.id)
     this.order = this.order.filter((id) => id !== space.id)
-    removeSpaceFiles(space.id, ownRuntimeOf(space)?.configDirs.claude)
+    removeSpaceFiles(space.id)
     fs.rmSync(spaceStateDir(space.id), { recursive: true, force: true })
   }
 

@@ -8,7 +8,7 @@ import { makeTempDir } from '../../agent-folders.js'
 import { chromeWorksOn } from '../../../domain/subscription.js'
 import { targetFolder } from './folders.js'
 import { claudeApiEnv, invalidateAccountCache, loginAccountOf, permissionModeOf, readClaudeAccount } from './login.js'
-import { ensureApiKeyApproved, ensureProjectTrusted, writeIsolationFiles, writeLimitedMcpConfig, writeLimitedSettings } from './isolation.js'
+import { ensureApiKeyApproved, ensureProjectTrusted, writeIsolationFiles, writeLimitedMcpConfig, writeLimitedSettings, writeLoginFiles } from './isolation.js'
 import { CLAUDE_BIN, CLAUDE_BIN_DIR, claudeRuntime } from './runtime.js'
 import { asAgentRuntime } from '../managed-runtime.js'
 import { deleteTranscript, readSessionSummary } from './session-summary.js'
@@ -110,6 +110,15 @@ class ClaudeProvider implements AgentProvider {
   /** The files of every set's Claude Code folder; a space's mcp.json and settings.json are written by brain-space.ts (writeSpaceFiles). */
   prepare(ctx: IsolationContext, folderSets: FolderSet[]): void {
     writeIsolationFiles(ctx.hookUrl, ctx.hookToken, folderSets.flatMap((set) => set.configDirs.claude ?? []))
+  }
+
+  /**
+   * The Claude Code folder a space runs in, as it opens (a subscription's made since the boot, an agent's main folder):
+   * the managed skills and the first-run state, as prepare writes them. Nothing is created for a missing folder.
+   */
+  prepareRuntime(runtime: SessionAgentRuntime): void {
+    const configDir = runtime.configDirs.claude
+    if (configDir && fs.existsSync(configDir)) writeLoginFiles(configDir)
   }
 
   trustProject(projectPath: string, space?: SessionSpace): void {

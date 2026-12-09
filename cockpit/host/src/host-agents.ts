@@ -157,10 +157,10 @@ export function hostAgents(deps: HostAgentsDeps, ports: HostAgentPorts): Agents 
 }
 
 /**
- * Each agent CLI's files in every folder of the own runtime of a space's agent (Codex's config.toml and hooks, Qwen
- * Code's settings.json): the folders the space runs on, and every other folder its agent's record names (its main
- * folders and its account folders), so a switch finds them ready. For every space at boot, a space added, and a space
- * opened on another runtime.
+ * Each agent CLI's files in every folder a space's sessions may run in (Claude Code's first-run state and managed
+ * skills, Codex's config.toml and hooks, Qwen Code's settings.json): the folders the space runs on (its subscriptions'),
+ * and its agent's record's folders, where a CLI it names nothing for runs. For every space at boot, a space added, and
+ * a space opened on another runtime.
  */
 export function prepareSpaceRuntime(space: BrainSpace, providers: AgentProvider[], log: (line: string) => void): void {
   const own = ownRuntimeOf(space)

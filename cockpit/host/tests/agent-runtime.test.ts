@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
-import { AGENTS_DIR } from '../src/paths.js'
+import { AGENTS_DIR, COCKPIT_HOME } from '../src/paths.js'
 import { agentSignInTarget, openSpaceRuntime } from '../src/agent-runtime.js'
 import { agentRecordFile, allowedMcpServers, foldersOf, newAgentRecord, parseAgentRecord, type AgentRecordV1, type AgentRecordV2 } from '../src/domain/agent-runtime.js'
 import { readAgentMcpDefinitions, readAgentRuntime, writeAgentMcpDefinitions, writeAgentRuntime } from '../src/infrastructure/agent-records.js'
@@ -386,40 +386,46 @@ describe('a space\'s runtime', () => {
   })
 })
 
-it('resolves two spaces bound to the same agent to their own selected sign-in folders', () => {
+it('two agents on one subscription run in the same folder per CLI: the subscription\'s', () => {
   const store = fileSubscriptionStore(join(dir, 'subscriptions.json'))
-  const personal = store.add({ cli: 'claude', kind: 'signin', name: 'Personal', who: null, label: null }, {})
-  const work = store.add({ cli: 'claude', kind: 'signin', name: 'Work', who: null, label: null }, {})
-  const workFolder = join(dir, 'work-claude-config')
-  writeAgentRuntime({ ...v2(), accounts: { claude: {
-    [personal.id]: { configDir },
-    [work.id]: { configDir: workFolder },
-  } } })
-  for (const folder of [configDir, workFolder]) {
+  const claude = store.add({ cli: 'claude', kind: 'signin', name: 'Personal', who: null, label: null }, {})
+  const codex = store.add({ cli: 'codex', kind: 'signin', name: 'ChatGPT', who: null, label: null }, {})
+  const qwen = store.add({ cli: 'qwen', kind: 'api', name: 'q', who: null, label: null, endpoint: { baseUrl: 'https://h/v1', model: 'm' } }, { apiKey: 'k' })
+  const use = { claude: claude.id, codex: codex.id, qwen: qwen.id }
+  const generated = (_provider: string, folder: string) => join(folder, 'generated')
+  writeAgentRuntime({ ...v2(), accounts: { claude: { [claude.id]: { configDir: join(dir, 'accounts', claude.id, 'claude-config') } } } })
+  writeAgentRuntime({ ...v2(), agentId: 'juno', tempDir: join(AGENTS_DIR, 'juno', 'tmp'), harnesses: { claude: { configDir: join(AGENTS_DIR, 'juno', 'claude-config') } } })
+  const kira = openSpaceRuntime(AGENT, generated, store, undefined, use)
+  const juno = openSpaceRuntime('juno', generated, store, undefined, use)
+  const expected = { claude: join(COCKPIT_HOME, 'subscriptions', claude.id, 'claude-config'), codex: join(COCKPIT_HOME, 'subscriptions', codex.id, 'codex-config'), qwen: join(COCKPIT_HOME, 'subscriptions', qwen.id, 'qwen-config') }
+  expect(kira.configDirs).toEqual(expected)
+  expect(juno.configDirs).toEqual(expected)
+  for (const folder of Object.values(expected)) {
     mkdirSync(folder, { recursive: true })
-    writeFileSync(join(folder, 'mcp.json'), '{}')
+    writeFileSync(generated('', folder), '')
   }
-  const generated = (_provider: string, folder: string) => join(folder, 'mcp.json')
-  const main = openSpaceRuntime(AGENT, generated, store, undefined, { claude: personal.id, codex: null, qwen: null })
-  const extra = openSpaceRuntime(AGENT, generated, store, undefined, { claude: work.id, codex: null, qwen: null })
-
-  expect(main.configDirs.claude).toBe(configDir)
-  expect(extra.configDirs.claude).toBe(workFolder)
-  expect(extra.credential?.('claude')).toEqual({ kind: 'own' })
-  expect(extra.problem('claude')).toBeNull()
+  expect(kira.credential?.('claude')).toEqual({ kind: 'own' })
+  expect(juno.problem('claude')).toBeNull()
+  expect(juno.credential?.('qwen')).toEqual({ kind: 'api', baseUrl: 'https://h/v1', model: 'm', apiKey: 'k' })
+  // Without a choice: the record's folders, as before.
+  expect(openSpaceRuntime('juno', generated, store).configDirs.claude).toBe(join(AGENTS_DIR, 'juno', 'claude-config'))
 })
 
-it('allocates a browser account folder once without touching the agent’s main sign-in folder', () => {
+it('a sign-in target for a subscription is its folder, made when asked; the record is not written', () => {
   writeAgentRuntime(v2())
+  const before = readFileSync(recordFile, 'utf8')
   const account = { provider: 'claude' as const, id: 'sub-aaaaaa' }
+  const expected = join(COCKPIT_HOME, 'subscriptions', account.id, 'claude-config')
+  rmSync(expected, { recursive: true, force: true })
   expect(agentSignInTarget(AGENT, { ...account, create: false }).runtime?.configDirs.claude).toBeUndefined()
   const target = agentSignInTarget(AGENT, { ...account, create: true }).runtime
-  const expected = join(dir, 'accounts', account.id, 'claude-config')
   expect(target?.configDirs).toEqual({ claude: expected })
-  expect(existsSync(expected)).toBe(true)
+  expect(target?.credential?.('claude')).toEqual({ kind: 'own' })
+  expect(existsSync(join(expected, 'projects'))).toBe(true)
   expect(agentSignInTarget(AGENT, { ...account, create: false }).runtime?.configDirs.claude).toBe(expected)
   expect(agentSignInTarget(AGENT).runtime?.configDirs.claude).toBe(configDir)
-  expect(existsSync(configDir)).toBe(false)
+  expect(readFileSync(recordFile, 'utf8')).toBe(before)
+  expect(existsSync(join(dir, 'accounts'))).toBe(false)
 })
 
 it('refuses a start on a browser sign-in the agent has no folder for yet with the sign-in to do, unwrapped', () => {

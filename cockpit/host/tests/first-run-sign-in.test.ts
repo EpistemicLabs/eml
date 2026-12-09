@@ -2,12 +2,12 @@ import { describe, it, expect } from 'vitest'
 import { mkdtempSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { createFirstRunSignIn, type FirstRunAccounts } from '../src/application/first-run-sign-in.js'
+import { createFirstRunSignIn, type FirstRunFolders } from '../src/application/first-run-sign-in.js'
 import { createSubscriptions } from '../src/application/subscriptions.js'
 import { fileSubscriptionStore } from '../src/infrastructure/subscription-store.js'
 import type { SpaceUse } from '../src/domain/space-use.js'
 
-// The first run's sign-in: the agent signs in to Claude Code for a browser subscription of its own (an account folder),
+// The first run's sign-in: the agent signs in to Claude Code for a browser subscription in that subscription's folder,
 // never in its main folder; once it is signed in the subscription is named from the account and the main space runs on it.
 
 type Account = { email: string | null; plan: string | null }
@@ -18,12 +18,11 @@ function setup(opts: { mainSignedIn?: boolean; agent?: string | null; recordUse?
   const folders = new Map<string, string>()
   const signedIn = new Map<string, Account | null>()
   const opened: string[] = []
-  const accounts: FirstRunAccounts = {
-    has: (agent, id) => folders.has(`${agent}/${id}`),
-    open(agent, id) { opened.push(`${agent}/${id}`); folders.set(`${agent}/${id}`, `/agents/${agent}/accounts/${id}/claude-config`) },
-    async signedIn(agent, id) {
-      const key = `${agent}/${id}`
-      return folders.has(key) && signedIn.has(key) ? { account: signedIn.get(key) ?? null } : null
+  const subscriptionFolders: FirstRunFolders = {
+    has: (id) => folders.has(id),
+    open(id) { opened.push(id); folders.set(id, `/subscriptions/${id}/claude-config`) },
+    async signedIn(id) {
+      return folders.has(id) && signedIn.has(id) ? { account: signedIn.get(id) ?? null } : null
     },
   }
   let use: SpaceUse | null = null
@@ -32,28 +31,28 @@ function setup(opts: { mainSignedIn?: boolean; agent?: string | null; recordUse?
   const firstRun = createFirstRunSignIn({
     store,
     subscriptions,
-    accounts,
+    folders: subscriptionFolders,
     main: {
       agent: () => (opts.agent === undefined ? 'juno' : opts.agent),
-      signedIn: async () => opts.mainSignedIn === true || (use?.claude != null && signedIn.has(`juno/${use.claude}`)),
+      signedIn: async () => opts.mainSignedIn === true || (use?.claude != null && signedIn.has(use.claude)),
       use: () => use ?? opts.recordUse ?? { claude: null, codex: null, qwen: null },
       async setUse(next) { use = next; uses.push(next) },
     },
     log: (line) => logs.push(line),
   })
-  const signIn = (agent: string, id: string, account: Account | null) => signedIn.set(`${agent}/${id}`, account)
+  const signIn = (id: string, account: Account | null) => signedIn.set(id, account)
   return { store, firstRun, opened, folders, uses, logs, signIn }
 }
 
 describe('the first run\'s sign-in', () => {
-  it('makes a browser subscription with an account folder for the agent, and reuses it on the next try', async () => {
+  it('makes a browser subscription, opens its folder, and reuses it on the next try', async () => {
     const { store, firstRun, opened, folders, uses } = setup()
     const target = await firstRun.target()
     expect(target).toEqual({ agent: 'juno', subscription: expect.stringMatching(/^sub-/) })
     const id = (target as { subscription: string }).subscription
     expect(store.get(id)).toMatchObject({ cli: 'claude', kind: 'signin', name: 'Claude Code subscription', label: null, who: null })
-    expect(opened).toEqual([`juno/${id}`])
-    expect(folders.get(`juno/${id}`)).toBe(`/agents/juno/accounts/${id}/claude-config`)
+    expect(opened).toEqual([id])
+    expect(folders.get(id)).toBe(`/subscriptions/${id}/claude-config`)
     // The card shown again (a reload, an abandoned try) signs in for the same subscription: no second placeholder.
     expect(await firstRun.target()).toEqual(target)
     expect(store.list()).toHaveLength(1)
@@ -66,7 +65,7 @@ describe('the first run\'s sign-in', () => {
   it('once signed in: names it from the account, sets the main space on it, and logs ids only', async () => {
     const { store, firstRun, uses, logs, signIn } = setup({ recordUse: { claude: null, codex: null, qwen: 'sub-qwen01' } })
     const { subscription } = (await firstRun.target()) as { subscription: string }
-    signIn('juno', subscription, { email: 'you@example.com', plan: 'max' })
+    signIn(subscription, { email: 'you@example.com', plan: 'max' })
     expect(await firstRun.settle()).toBe(true)
     expect(store.get(subscription)).toMatchObject({ name: 'Claude Max · you@example.com', label: 'Claude Max', who: 'you@example.com' })
     // Claude Code on the new subscription; what the agent's record names for the other CLIs stays.
@@ -83,7 +82,7 @@ describe('the first run\'s sign-in', () => {
   it('names it "Claude Code subscription" when Claude Code reports no account', async () => {
     const { store, firstRun, signIn } = setup()
     const { subscription } = (await firstRun.target()) as { subscription: string }
-    signIn('juno', subscription, null)
+    signIn(subscription, null)
     expect(await firstRun.settle()).toBe(true)
     expect(store.get(subscription)).toMatchObject({ name: 'Claude Code subscription', label: null, who: null })
   })

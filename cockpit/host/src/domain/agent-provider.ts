@@ -378,10 +378,9 @@ export interface AgentProvider {
    */
   prepare(ctx: IsolationContext, folderSets: FolderSet[]): void
   /**
-   * The same into an agent's own runtime: its folder for this provider, when its record names one and it is there
-   * (a missing folder stays missing; the runtime's problem says so), with the plugin servers of that agent's spaces
-   * only. After prepare, for each space's runtime as it opens. Absent: the provider writes a runtime's files per space
-   * itself (Claude Code, brain-space.ts writeRuntimeFiles).
+   * The same into the folder a space's runtime runs in for this provider (its subscription's, else its agent's
+   * record's), when it is there (a missing folder stays missing; the runtime's problem says so), with the plugin
+   * servers of the spaces that run in it only. After prepare, for each space's runtime as it opens.
    */
   prepareRuntime?(runtime: SessionAgentRuntime): void
   /** Let sessions open this folder without the provider's trust prompt. Idempotent. */
