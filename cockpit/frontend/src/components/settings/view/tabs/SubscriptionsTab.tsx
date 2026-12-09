@@ -3,10 +3,11 @@
 // per agent and subscription, with the claude.ai connectors and Claude in Chrome), subscriptions signed in once (a
 // setup-token) and APIs billed per token (the Anthropic API, or Microsoft Foundry on Azure), both without the
 // connectors and Chrome. Codex: ChatGPT browser sign-ins (the default) and APIs (Azure OpenAI, OpenAI API). Qwen Code:
-// APIs. Spaces are added to a subscription here (one PATCH /api/spaces/:id each) and taken off it on their chip, except
-// from the CLI their agent starts with; a browser sign-in is signed in per space on its chip, for the space's agent,
-// which the page never names. One a space runs on can't be removed.
-import { useEffect, useId, useState } from 'react';
+// APIs. A browser sign-in is added as one flow (name, spaces, sign-in); the spaces on a subscription, their sign-ins
+// and the Codex setup line are in SubscriptionSpaces.tsx. A space is taken off on its chip, except from the tool its
+// agent starts with; a sign-in lost later is said under the chips. The page never names an agent. One a space runs on
+// can't be removed.
+import { useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Plus, TriangleAlert, X } from 'lucide-react';
 
@@ -14,11 +15,11 @@ import AgentSignIn, { type SignInAttempt } from '@/components/sign-in/AgentSignI
 import { useSignInNeeds, type SignInNeed } from '@/lib/sign-in-needs';
 import { cn } from '@/lib/utils';
 import {
-  CLI_NAMES, HostError, endpointHost, planLine, setSpaceSubscriptions, subscriptionsKey, useAddSubscription,
+  CLI_NAMES, endpointHost, planLine, setSpaceSubscriptions, useAddSubscription,
   useRemoveSubscription, useRenameSubscription, useSubscriptions,
-  type ApiService, type NewSubscription, type SpaceUse, type Subscription, type SubscriptionCli,
+  type ApiService, type NewSubscription, type Subscription, type SubscriptionCli,
 } from '@/lib/subscriptions';
-import { loadSpaces, spaceRuns, useSpaces, type SpaceInfo } from '@/stores/useSpaceStore';
+import { loadSpaces, useSpaces, type SpaceInfo } from '@/stores/useSpaceStore';
 import { Button, CHIP, Input, LINK } from '@/shared/view/ui';
 import { takeAddForSettings, useAgents, type AgentInfo } from '../../hooks/useAgents';
 import SettingsCard, { SettingsLoading } from '../SettingsCard';
@@ -26,19 +27,14 @@ import SettingsRow from '../SettingsRow';
 import SettingsSection from '../SettingsSection';
 import SettingsSegmented from '../SettingsSegmented';
 import QwenEndpointFields, { type QwenEndpointDraft } from './QwenEndpointFields';
+import {
+  AddSpaces, BrowserSignInFlow, CodexMissing, NameField, Problem, changeProblem, namesInWords, oldSignInProblem, useCodexMissing, useRefresh, withUse,
+} from './SubscriptionSpaces';
 
 const QUIET = 'py-2.5 text-ui leading-4.5 text-(--color-v2-faint)';
 const FIELD = 'flex flex-col gap-1 text-ui text-muted-foreground';
-/** What the name of a subscription is for, under its field. */
-const NAME_HINT = 'What this page and Settings › Spaces call it.';
 /** What a Claude Code setup-token or API runs without, and what it keeps. */
 const NO_CONNECTORS = 'It runs without the claude.ai connectors and Claude in Chrome; the cockpit\'s plugins and MCP servers keep working.';
-const EMPTY_USE: SpaceUse = { claude: null, codex: null, qwen: null };
-
-function Problem({ children }: { children: React.ReactNode }) {
-  return <p role="alert" className="text-ui leading-4.5 text-stopped-ink">{children}</p>;
-}
-
 /** What a Claude Code setup-token or API runs without, after how it signs in. */
 const WITHOUT = 'without claude.ai connectors and Claude in Chrome';
 /** Who bills a Codex API per token. */
@@ -52,39 +48,6 @@ function howItSignsIn(sub: Subscription): string {
   if (sub.cli === 'claude') return `${service ? API_SERVICES[service].title : 'API'} · ${WITHOUT}`;
   if (sub.cli === 'codex' && service && BILLED_BY[service]) return `API · billed per token by ${BILLED_BY[service]}`;
   return 'API';
-}
-
-/** What a space runs on for a tool, as the add list says it ("no Claude Code subscription yet"). */
-const SUB_WORD: Record<SubscriptionCli, string> = { claude: 'Claude Code subscription', codex: 'Codex subscription', qwen: 'Qwen Code API' };
-
-/** Names as a sentence says them: "Main", "Main and test 2", "Main, test 2 and Research". */
-const namesInWords = (names: string[]): string =>
-  names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names.join('');
-
-/** A space's subscriptions with one tool's changed: what the host is sent. */
-const withUse = (space: SpaceInfo, cli: SubscriptionCli, id: string | null): SpaceUse => ({ ...EMPTY_USE, ...space.use, [cli]: id });
-
-/**
- * Why a space's subscriptions can't be sent as they are: the host takes the whole choice, and an old sign-in of its
- * agent ('own') on another tool is never sent back; null when they can.
- */
-function oldSignInProblem(space: SpaceInfo, cli: SubscriptionCli): string | null {
-  const old = (Object.keys(CLI_NAMES) as SubscriptionCli[]).find((other) => other !== cli && space.use?.[other] === 'own');
-  return old ? `${space.name} still has an old sign-in for ${CLI_NAMES[old]}. Pick a ${SUB_WORD[old]} for it first.` : null;
-}
-
-/** Why the host refused a change of a space's subscriptions, in plain words. */
-function changeProblem(space: string, err: unknown): string {
-  const code = err instanceof HostError ? err.code : null;
-  if (code === 'SESSIONS_RUNNING') return `Sessions are running in ${space}. Stop them first, then try again.`;
-  if (code === 'SWITCHING') return `${space} is switching subscriptions. Try again in a moment.`;
-  return (err as Error).message || 'The cockpit host is not reachable.';
-}
-
-/** Reads the subscriptions and the spaces again, after a space's subscriptions changed. */
-function useRefresh() {
-  const qc = useQueryClient();
-  return () => Promise.all([qc.invalidateQueries({ queryKey: subscriptionsKey }), loadSpaces()]);
 }
 
 /**
@@ -116,138 +79,33 @@ function SpaceChip({ sub, space, agent, unsigned, busy, onTakeOff }: { sub: Subs
  */
 function SignInNeeded({ need }: { need: SignInNeed }) {
   const qc = useQueryClient();
+  const codexMissing = useCodexMissing();
   const [open, setOpen] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
   const sub = need.subscription;
   const what = sub.cli === 'claude' ? "can't start" : `can't start ${CLI_NAMES[sub.cli]} sessions`;
   return (
-    <div role="status" className="flex flex-wrap items-center gap-2 text-ui text-foreground">
-      <TriangleAlert aria-hidden className="size-3.5 flex-shrink-0 text-warn-ink" />
-      <span className="min-w-0">{`${namesInWords(need.spaces.map((space) => space.name))} ${what} until you sign in to ${sub.name}.`}</span>
-      <div className={cn(open && 'basis-full')}>
-        <AgentSignIn
-          provider={sub.cli as 'claude' | 'codex'}
-          agent={need.agent}
-          subscription={sub.id}
-          quiet
-          ariaLabel={`Sign in to ${sub.name}`}
-          onOpenChange={setOpen}
-          onDone={() => void qc.invalidateQueries({ queryKey: ['browser-subscription-sign-in'] })}
-        />
-      </div>
-    </div>
-  );
-}
-
-type Refusal = { message: string };
-
-/**
- * Which spaces should run on a subscription: the other spaces that can run (an agent of their own runtime), each with
- * what it runs on for that tool now, and under them what checking them does. One change per checked space; what the
- * host refuses is said next to that space, which stays checked.
- */
-function AddSpaces({ sub, subs, spaces, onClose, onKept }: { sub: Subscription; subs: Subscription[]; spaces: SpaceInfo[]; onClose: () => void; onKept: (names: string[]) => void }) {
-  const refresh = useRefresh();
-  const cli = sub.cli;
-  const candidates = spaces.filter((space) => space.agent && spaceRuns(space) && space.use?.[cli] !== sub.id);
-  const [checked, setChecked] = useState<ReadonlySet<string>>(new Set());
-  const [refused, setRefused] = useState<Record<string, Refusal>>({});
-  const [busy, setBusy] = useState(false);
-  const picked = candidates.filter((space) => checked.has(space.id));
-
-  /** What the space runs on for this tool now: a subscription's name, its old sign-in, or null for nothing. */
-  const runsOn = (space: SpaceInfo): string | null => {
-    const now = space.use?.[cli] ?? null;
-    return now === 'own' ? 'its old sign-in' : subs.find((item) => item.id === now)?.name ?? null;
-  };
-  const hint = (space: SpaceInfo): string => {
-    const now = runsOn(space);
-    if (!now) return `· no ${SUB_WORD[cli]} yet`;
-    return checked.has(space.id) ? `· switches from ${now}` : `· runs on ${now}`;
-  };
-  const switching = picked.some((space) => runsOn(space) !== null);
-  const count = picked.length;
-  const label = count === 0 ? 'Use in spaces' : `${switching ? 'Switch' : 'Use in'} ${count} ${count === 1 ? 'space' : 'spaces'}`;
-  const toggle = (id: string) => setChecked((now) => {
-    const next = new Set(now);
-    if (next.has(id)) next.delete(id); else next.add(id);
-    return next;
-  });
-
-  const add = async () => {
-    setBusy(true);
-    const refusals: Record<string, Refusal> = {};
-    const added: string[] = [];
-    const kept: string[] = [];
-    for (const space of picked) {
-      const old = oldSignInProblem(space, cli);
-      if (old) { refusals[space.id] = { message: old }; continue; }
-      try {
-        const result = await setSpaceSubscriptions(space.id, withUse(space, cli, sub.id));
-        added.push(space.id);
-        if ((result?.kept ?? 0) > 0) kept.push(space.name);
-      } catch (err) {
-        refusals[space.id] = { message: changeProblem(space.name, err) };
-      }
-    }
-    if (added.length) await refresh();
-    if (kept.length) onKept(kept);
-    if (Object.keys(refusals).length === 0) { onClose(); return; }
-    setBusy(false);
-    setRefused(refusals);
-    setChecked((now) => new Set([...now].filter((id) => !added.includes(id))));
-  };
-
-  return (
-    <div role="group" aria-label={`Use ${sub.name} in another space`} className="flex max-w-full flex-col rounded-lg border border-border bg-card px-3 py-2.5 md:max-w-md">
-      <p className="pb-1 text-ui text-muted-foreground">{`Which spaces should run on ${sub.name}?`}</p>
-      {candidates.length === 0 && <p className="py-1 text-ui text-(--color-v2-faint)">No other space can run on it: a space needs an agent with a runtime of its own.</p>}
-      {candidates.map((space) => {
-        const refusal = refused[space.id];
-        return (
-          <div key={space.id}>
-            <label className="flex min-h-(--target-comfortable) items-center gap-2.5 text-ui text-foreground">
-              <input
-                type="checkbox"
-                className="size-4 flex-shrink-0 accent-foreground"
-                checked={checked.has(space.id)}
-                disabled={busy}
-                onChange={() => toggle(space.id)}
-              />
-              <span className="min-w-0">{space.name}<span className="ml-1.5 text-(--color-v2-faint)">{hint(space)}</span></span>
-            </label>
-            {refusal && <div className="pb-1 pl-6.5"><Problem>{refusal.message}</Problem></div>}
+    <div>
+      <div role="status" className="flex flex-wrap items-center gap-2 text-ui text-foreground">
+        <TriangleAlert aria-hidden className="size-3.5 flex-shrink-0 text-warn-ink" />
+        <span className="min-w-0">{`${namesInWords(need.spaces.map((space) => space.name))} ${what} until you sign in to ${sub.name}.`}</span>
+        {/* While Codex is missing, the line at the top of Codex says what to do first. */}
+        {!(sub.cli === 'codex' && codexMissing) && (
+          <div className={cn(open && 'basis-full')}>
+            <AgentSignIn
+              provider={sub.cli as 'claude' | 'codex'}
+              agent={need.agent}
+              subscription={sub.id}
+              quiet
+              ariaLabel={`Sign in to ${sub.name}`}
+              onOpenChange={setOpen}
+              onProblem={setProblem}
+              onDone={() => void qc.invalidateQueries({ queryKey: ['browser-subscription-sign-in'] })}
+            />
           </div>
-        );
-      })}
-      {picked.length > 0 && (
-        <div data-effect className="space-y-0.5 pt-2 text-ui text-foreground">
-          {picked.map((space) => {
-            const now = runsOn(space);
-            return (
-              <p key={space.id}>
-                <strong className="font-semibold">{space.name}</strong>
-                {now ? ` switches from ${now} to ${sub.name}.` : ` starts running on ${sub.name}.`}
-              </p>
-            );
-          })}
-        </div>
-      )}
-      <div className="flex items-center gap-2 pt-2">
-        <Button size="sm" disabled={count === 0} loading={busy} onClick={() => void add()}>{label}</Button>
-        <Button variant="ghost" size="sm" disabled={busy} onClick={onClose}>Cancel</Button>
+        )}
       </div>
-    </div>
-  );
-}
-
-/** The name field of the add forms: required, with what it is for. */
-function NameField({ value, onChange, disabled, placeholder }: { value: string; onChange: (value: string) => void; disabled?: boolean; placeholder: string }) {
-  const id = useId();
-  return (
-    <div className={FIELD}>
-      <label htmlFor={id}>Name</label>
-      <Input id={id} aria-describedby={`${id}-hint`} value={value} onChange={(e) => onChange(e.target.value)} maxLength={80} autoComplete="off" disabled={disabled} placeholder={placeholder} />
-      <span id={`${id}-hint`} className="text-(--color-v2-faint)">{NAME_HINT}</span>
+      {problem && <Problem>{problem}</Problem>}
     </div>
   );
 }
@@ -374,7 +232,7 @@ function SubscriptionRow({ sub, subs, spaces, agents, needs }: { sub: Subscripti
         {needs.map((need) => <SignInNeeded key={need.agent} need={need} />)}
         {takeOffProblem && <Problem>{takeOffProblem}</Problem>}
         {kept.length > 0 && <p role="status" className="text-ui leading-4.5 text-muted-foreground">{keptNote(kept)}</p>}
-        {adding && <AddSpaces sub={sub} subs={subs} spaces={spaces} onClose={() => setAdding(false)} onKept={setKept} />}
+        {adding && <AddSpaces sub={sub} onClose={() => setAdding(false)} onKept={setKept} />}
       </div>
     </div>
   );
@@ -426,7 +284,7 @@ const API_SERVICES: Record<ApiService, {
  * An API of Claude Code or Codex: where it runs, its endpoint, key and model, and its name, which follows the
  * service, model and host until the user types one.
  */
-function ApiForm({ cli, services, onClose, footer }: { cli: 'claude' | 'codex'; services: readonly ApiService[]; onClose: () => void; footer?: React.ReactNode }) {
+function ApiForm({ cli, services, onAdded, footer }: { cli: 'claude' | 'codex'; services: readonly ApiService[]; onAdded: (sub: Subscription) => void; footer?: React.ReactNode }) {
   const add = useAddSubscription();
   const [service, setService] = useState<ApiService>(services[0]);
   const [draft, setDraft] = useState({ baseUrl: '', apiKey: '', model: '' });
@@ -467,7 +325,7 @@ function ApiForm({ cli, services, onClose, footer }: { cli: 'claude' | 'codex'; 
         e.preventDefault();
         setTried(true);
         if (missing || !name.trim()) return;
-        add.mutate({ cli, service, ...(baseUrl ? { baseUrl } : {}), ...(apiKey ? { apiKey } : {}), ...(typedModel ? { model: typedModel } : {}), name: name.trim() } as NewSubscription, { onSuccess: onClose });
+        add.mutate({ cli, service, ...(baseUrl ? { baseUrl } : {}), ...(apiKey ? { apiKey } : {}), ...(typedModel ? { model: typedModel } : {}), name: name.trim() } as NewSubscription, { onSuccess: ({ subscription }) => onAdded(subscription) });
       }}
     >
       <SettingsSegmented<ApiService>
@@ -491,46 +349,49 @@ function ApiForm({ cli, services, onClose, footer }: { cli: 'claude' | 'codex'; 
   );
 }
 
-/**
- * A browser sign-in, added by its name: each agent then signs in to it on its row, into a folder of its own for this
- * subscription.
- */
-function BrowserSignInForm({ cli, onClose }: { cli: 'claude' | 'codex'; onClose: () => void }) {
-  const add = useAddSubscription();
-  const [name, setName] = useState('');
-  return (
-    <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); if (name.trim()) add.mutate({ cli, kind: 'signin', name: name.trim() }, { onSuccess: onClose }); }}>
-      <NameField value={name} onChange={setName} disabled={add.isPending} placeholder={cli === 'claude' ? 'e.g. Claude Max · you@example.com' : 'e.g. ChatGPT Plus · you@example.com'} />
-      {add.isError && <Problem>{add.error.message}</Problem>}
-      <Button type="submit" size="sm" disabled={add.isPending || !name.trim()}>Add</Button>
-    </form>
-  );
-}
-
-/** The other ways to add one, and Cancel. */
-function OtherWays({ ways, onClose }: { ways: Array<{ label: string; pick: () => void }>; onClose: () => void }) {
+/** The other ways to add one, and Cancel (none inside the browser sign-in's flow, which has its own). */
+function OtherWays({ ways, onClose }: { ways: Array<{ label: string; pick: () => void }>; onClose?: () => void }) {
   return (
     <div className="flex flex-wrap items-center gap-3">
       {ways.map((way) => <button key={way.label} type="button" className={LINK} onClick={way.pick}>{way.label}</button>)}
-      <Button variant="ghost" size="sm" onClick={onClose}>Cancel</Button>
+      {onClose && <Button variant="ghost" size="sm" onClick={onClose}>Cancel</Button>}
     </div>
   );
 }
 
-/** Adding a Codex subscription: a ChatGPT browser sign-in (the default), or an API (Azure OpenAI or the OpenAI API). */
-function AddCodex({ onClose }: { onClose: () => void }) {
+/** After a setup-token or an API is added: which spaces should run on it, if any (no sign-in to do). */
+function ThenSpaces({ sub, onClose }: { sub: Subscription; onClose: () => void }) {
+  return <div className="py-2.5"><AddSpaces sub={sub} onClose={onClose} onKept={() => {}} /></div>;
+}
+
+type Pending = (id: string | null) => void;
+
+/**
+ * Adding a Codex subscription: a ChatGPT browser sign-in (the default; its flow names it, picks its spaces and signs
+ * them in), or an API (Azure OpenAI or the OpenAI API), after which its spaces may be picked.
+ */
+function AddCodex({ onClose, onPending }: { onClose: () => void; onPending: Pending }) {
   const [via, setVia] = useState<'browser' | 'api'>('browser');
+  const [added, setAdded] = useState<Subscription | null>(null);
+  if (added) return <ThenSpaces sub={added} onClose={onClose} />;
+  if (via === 'browser') {
+    return (
+      <BrowserSignInFlow
+        cli="codex"
+        title="Add a Codex subscription"
+        lead="A ChatGPT plan, signed in in the browser."
+        placeholder="e.g. ChatGPT Plus · you@example.com"
+        otherWays={<OtherWays ways={[{ label: 'Use an API key instead', pick: () => setVia('api') }]} />}
+        onClose={onClose}
+        onPending={onPending}
+      />
+    );
+  }
   return (
     <div className="space-y-3 py-2.5">
-      <div>
-        <div className="text-body font-medium text-foreground">{via === 'api' ? 'Add a Codex API' : 'Add a Codex subscription'}</div>
-        {via === 'browser' && <p className="mt-px text-ui leading-4.5 text-(--color-v2-faint)">A ChatGPT plan, signed in in the browser. Once it is added, add the spaces that run on it and sign in for each.</p>}
-      </div>
-      {via === 'browser' ? <BrowserSignInForm cli="codex" onClose={onClose} /> : <ApiForm cli="codex" services={['azure', 'openai']} onClose={onClose} />}
-      <OtherWays
-        ways={via === 'browser' ? [{ label: 'Use an API key instead', pick: () => setVia('api') }] : [{ label: 'Sign in in the browser instead', pick: () => setVia('browser') }]}
-        onClose={onClose}
-      />
+      <div className="text-body font-medium text-foreground">Add a Codex API</div>
+      <ApiForm cli="codex" services={['azure', 'openai']} onAdded={setAdded} />
+      <OtherWays ways={[{ label: 'Sign in in the browser instead', pick: () => setVia('browser') }]} onClose={onClose} />
     </div>
   );
 }
@@ -541,8 +402,9 @@ function AddCodex({ onClose }: { onClose: () => void }) {
  * pasted from `claude setup-token`), or an API key (Microsoft Foundry or the Anthropic API). A setup-token and an API
  * run without the claude.ai connectors and Claude in Chrome.
  */
-function AddClaude({ onClose }: { onClose: () => void }) {
+function AddClaude({ onClose, onPending }: { onClose: () => void; onPending: Pending }) {
   const add = useAddSubscription();
+  const [added, setAdded] = useState<Subscription | null>(null);
   const [via, setVia] = useState<'browser' | 'token' | 'api'>('browser');
   const [tokenVia, setTokenVia] = useState<'signin' | 'paste'>('signin');
   const [token, setToken] = useState('');
@@ -561,18 +423,40 @@ function AddClaude({ onClose }: { onClose: () => void }) {
     onClose();
   };
   const submit = (input: { attempt: string } | { token: string }) => {
-    if (name.trim()) add.mutate({ cli: 'claude', ...input, name: name.trim() }, { onSuccess: onClose });
+    if (name.trim()) add.mutate({ cli: 'claude', ...input, name: name.trim() }, { onSuccess: ({ subscription }) => setAdded(subscription) });
   };
+  const ways = [
+    ...(via === 'token' ? [tokenVia === 'signin'
+      ? { label: 'Paste a token instead', pick: () => { add.reset(); setTokenVia('paste'); } }
+      : { label: 'Sign in for the token instead', pick: () => { add.reset(); setTokenVia('signin'); } }] : []),
+    ...(via !== 'browser' ? [{ label: 'Use a browser sign-in instead', pick: () => { add.reset(); setVia('browser'); } }] : []),
+    ...(via !== 'token' ? [{ label: 'Use a setup-token instead', pick: () => { add.reset(); setVia('token'); setTokenVia('signin'); } }] : []),
+    ...(via !== 'api' ? [{ label: 'Use an API key instead', pick: () => { add.reset(); setVia('api'); } }] : []),
+  ];
+
+  if (added) return <ThenSpaces sub={added} onClose={onClose} />;
+  if (via === 'browser') {
+    return (
+      <BrowserSignInFlow
+        cli="claude"
+        title="Add a Claude Code subscription"
+        lead="With your claude.ai connectors and Claude in Chrome."
+        placeholder="e.g. Claude Max · you@example.com"
+        otherWays={<OtherWays ways={ways} />}
+        onClose={onClose}
+        onPending={onPending}
+      />
+    );
+  }
 
   return (
     <div className="space-y-3 py-2.5">
       <div>
         <div className="text-body font-medium text-foreground">
-          {via === 'api' ? 'Add a Claude Code API' : via === 'token' ? 'Add a Claude Code setup-token subscription' : 'Add a Claude Code subscription'}
+          {via === 'api' ? 'Add a Claude Code API' : 'Add a Claude Code setup-token subscription'}
         </div>
-        {via === 'browser' && <p className="mt-px text-ui leading-4.5 text-(--color-v2-faint)">With your claude.ai connectors and Claude in Chrome. Once it is added, add the spaces that run on it and sign in for each.</p>}
         {!signedIn && via === 'token' && <p className="mt-px text-ui leading-4.5 text-(--color-v2-faint)">{lead}</p>}
-        {via !== 'browser' && <p className="mt-px text-ui leading-4.5 text-(--color-v2-faint)">{NO_CONNECTORS}</p>}
+        <p className="mt-px text-ui leading-4.5 text-(--color-v2-faint)">{NO_CONNECTORS}</p>
       </div>
       {signedIn ? (
         <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); submit({ attempt: signedIn.id }); }}>
@@ -584,12 +468,10 @@ function AddClaude({ onClose }: { onClose: () => void }) {
             <Button variant="ghost" size="sm" disabled={add.isPending} onClick={close}>Cancel</Button>
           </div>
         </form>
-      ) : via === 'browser' ? (
-        <BrowserSignInForm cli="claude" onClose={onClose} />
       ) : via === 'token' && tokenVia === 'signin' ? (
         <AgentSignIn provider="claude" path={SIGN_IN_PATH} onDone={done} onOpenChange={setSigningIn} />
       ) : via === 'api' ? (
-        <ApiForm cli="claude" services={['anthropic', 'foundry']} onClose={onClose} />
+        <ApiForm cli="claude" services={['anthropic', 'foundry']} onAdded={setAdded} />
       ) : (
         <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); if (token.trim()) submit({ token: token.trim() }); }}>
           <p className="text-ui leading-4.5 text-muted-foreground">
@@ -613,14 +495,7 @@ function AddClaude({ onClose }: { onClose: () => void }) {
       )}
       {!signedIn && !signingIn && (
         <OtherWays
-          ways={[
-            ...(via === 'token' ? [tokenVia === 'signin'
-              ? { label: 'Paste a token instead', pick: () => { add.reset(); setTokenVia('paste'); } }
-              : { label: 'Sign in for the token instead', pick: () => { add.reset(); setTokenVia('signin'); } }] : []),
-            ...(via !== 'browser' ? [{ label: 'Use a browser sign-in instead', pick: () => { add.reset(); setVia('browser'); } }] : []),
-            ...(via !== 'token' ? [{ label: 'Use a setup-token instead', pick: () => { add.reset(); setVia('token'); setTokenVia('signin'); } }] : []),
-            ...(via !== 'api' ? [{ label: 'Use an API key instead', pick: () => { add.reset(); setVia('api'); } }] : []),
-          ]}
+          ways={ways}
           onClose={close}
         />
       )}
@@ -634,18 +509,20 @@ function AddClaude({ onClose }: { onClose: () => void }) {
  */
 function AddQwen({ onClose }: { onClose: () => void }) {
   const add = useAddSubscription();
+  const [added, setAdded] = useState<Subscription | null>(null);
   const [endpoint, setEndpoint] = useState<QwenEndpointDraft>({ baseUrl: '', model: '', apiKey: '' });
   const [typedName, setTypedName] = useState<string | null>(null);
   const baseUrl = endpoint.baseUrl.trim();
   const model = endpoint.model.trim();
   const apiKey = endpoint.apiKey.trim();
   const name = typedName ?? planLine(model, endpointHost(baseUrl));
+  if (added) return <ThenSpaces sub={added} onClose={onClose} />;
   return (
     <form
       className="space-y-3 py-2.5"
       onSubmit={(e) => {
         e.preventDefault();
-        add.mutate({ cli: 'qwen', baseUrl, model, ...(apiKey ? { apiKey } : {}), name: name.trim() }, { onSuccess: onClose });
+        add.mutate({ cli: 'qwen', baseUrl, model, ...(apiKey ? { apiKey } : {}), name: name.trim() }, { onSuccess: ({ subscription }) => setAdded(subscription) });
       }}
     >
       <div className="text-body font-medium text-foreground">Add a Qwen Code API</div>
@@ -667,7 +544,10 @@ export default function SubscriptionsTab() {
   const spaces = useSpaces();
   const { agents } = useAgents();
   const needs = useSignInNeeds();
+  const codexMissing = useCodexMissing();
   const [adding, setAdding] = useState<Adding>(takeAddForSettings);
+  // A browser sign-in being added: made for its sign-ins, shown once its flow is done.
+  const [pending, setPending] = useState<string | null>(null);
   useEffect(() => { void loadSpaces(); }, []);
 
   if (!subs) {
@@ -675,7 +555,7 @@ export default function SubscriptionsTab() {
       ? <Problem>The cockpit host is not reachable. Check that the cockpit is running, then reopen Settings.</Problem>
       : <SettingsLoading rows={3} label="Reading the subscriptions…" />;
   }
-  const of = (cli: SubscriptionCli) => subs.filter((s) => s.cli === cli && s.kind !== 'own');
+  const of = (cli: SubscriptionCli) => subs.filter((s) => s.cli === cli && s.kind !== 'own' && s.id !== pending);
   const close = () => setAdding(null);
   const addButton = (cli: 'claude' | 'codex' | 'qwen', label: string) => (
     <div className="py-2.5">
@@ -699,15 +579,16 @@ export default function SubscriptionsTab() {
         <SettingsCard divided>
           {claude.length === 0 && <div className={QUIET}>No Claude Code subscription yet.</div>}
           {claude.map(row)}
-          {adding === 'claude' ? <AddClaude onClose={close} /> : addButton('claude', 'Add a Claude Code subscription')}
+          {adding === 'claude' ? <AddClaude onClose={close} onPending={setPending} /> : addButton('claude', 'Add a Claude Code subscription')}
         </SettingsCard>
       </SettingsSection>
 
       <SettingsSection title="Codex subscriptions">
         <SettingsCard divided>
+          {codexMissing && <CodexMissing />}
           {codex.length === 0 && <div className={QUIET}>No Codex subscription yet.</div>}
           {codex.map(row)}
-          {adding === 'codex' ? <AddCodex onClose={close} /> : addButton('codex', 'Add a Codex subscription')}
+          {adding === 'codex' ? <AddCodex onClose={close} onPending={setPending} /> : addButton('codex', 'Add a Codex subscription')}
         </SettingsCard>
       </SettingsSection>
 

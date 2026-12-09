@@ -43,7 +43,7 @@ const AGENTS = [
   { id: 'vera', name: 'Vera', ownRuntime: true, start: 'claude' },
 ];
 /** Who is signed in to which browser sign-in: agent/subscription. */
-const SIGNED_IN = new Set(['juno/sub-lasse']);
+const SIGNED_IN = new Set(['juno/sub-lasse', 'juno/sub-rp']);
 
 type Call = { url: string; method: string; body: unknown };
 let calls: Call[];
@@ -52,6 +52,10 @@ let suggestedName: string | null;
 /** What the host answers a space's PATCH, by space id; absent: done, no chat file kept. */
 /** What /api/spaces answers now. */
 let spacesNow: unknown[];
+/** What /api/providers answers now: none by default (nothing about Codex is known). */
+let providersNow: unknown[];
+/** The host's refusal of a sign-in's start, if any. */
+let signInRefusal: string | null;
 let spaceAnswers: Record<string, { status: number; body: unknown }>;
 
 beforeEach(() => {
@@ -60,6 +64,8 @@ beforeEach(() => {
   suggestedName = null;
   spaceAnswers = {};
   spacesNow = SPACES;
+  providersNow = [];
+  signInRefusal = null;
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const method = init?.method ?? 'GET';
@@ -72,7 +78,20 @@ beforeEach(() => {
     }
     if (url === '/api/subscriptions/claude/sign-in/a1' && method === 'DELETE') return Response.json({ id: 'a1', state: 'cancelled' });
     if (url.startsWith('/api/subscriptions/') && method === 'PATCH') return Response.json({ subscription: { ...SUBS[1], name: 'Renamed' } });
-    if (url === '/api/subscriptions' && method === 'POST') return Response.json({ subscription: SUBS[1] }, { status: 201 });
+    if (url === '/api/subscriptions' && method === 'POST') {
+      const body = JSON.parse(String(init?.body)) as { cli: string; kind?: string; name: string };
+      // A browser sign-in comes back as itself; the other kinds as Private Pro.
+      return Response.json({ subscription: body.kind === 'signin' ? { id: 'sub-new', cli: body.cli, kind: 'signin', name: body.name, label: null, who: null, agents: [], spaces: [], removable: true, removalProblem: null } : SUBS[1] }, { status: 201 });
+    }
+    if (url === '/api/providers' && method === 'GET') return Response.json({ providers: providersNow });
+    if (url === '/api/providers/codex/runtime/check' && method === 'POST') {
+      providersNow = providersNow.map((p) => ({ ...(p as object), runtime: { ...(p as { runtime: object }).runtime, current: '0.50.0' } }));
+      return Response.json({ providers: providersNow });
+    }
+    if (/^\/api\/providers\/(claude|codex)\/sign-in\/p1\/code/.test(url) && method === 'POST') {
+      return Response.json({ id: 'p1', state: 'done', url: 'https://claude.example/oauth', userCode: null, takesCode: true, error: null });
+    }
+    if (/^\/api\/providers\/(claude|codex)\/sign-in\/p1/.test(url) && method === 'DELETE') return Response.json({ id: 'p1', state: 'cancelled' });
     if (url.startsWith('/api/subscriptions/') && method === 'DELETE') return new Response(null, { status: 204 });
     if (url === '/api/agents') return Response.json({ agents: AGENTS });
     if (url === '/api/spaces') return Response.json({ spaces: spacesNow });
@@ -86,6 +105,7 @@ beforeEach(() => {
       return Response.json({ signedIn: SIGNED_IN.has(key) });
     }
     if (/^\/api\/providers\/(claude|codex)\/sign-in\?/.test(url) && method === 'POST') {
+      if (signInRefusal) return Response.json({ error: { code: 'SIGN_IN_FAILED', message: signInRefusal } }, { status: 400 });
       return Response.json({ id: 'p1', state: 'waiting', url: 'https://claude.example/oauth', userCode: null, takesCode: true, error: null });
     }
     if (url === '/api/subscriptions') return Response.json({ subscriptions: subs });
@@ -289,7 +309,8 @@ describe('Settings › Subscriptions & APIs', () => {
     expect(within(codex).getAllByRole('button', { name: /^Add a/ }).map((b) => b.textContent)).toEqual(['Add a Codex subscription']);
     fireEvent.click(within(codex).getByRole('button', { name: 'Add a Codex subscription' }));
     fireEvent.change(within(codex).getByRole('textbox', { name: 'Name' }), { target: { value: 'ChatGPT Plus' } });
-    await act(async () => { fireEvent.click(within(codex).getByRole('button', { name: 'Add' })); });
+    fireEvent.click(within(codex).getByRole('button', { name: 'Next' }));
+    await act(async () => { fireEvent.click(within(codex).getByRole('button', { name: /Or add it without spaces for now/ })); });
     expect(calls.find((c) => c.method === 'POST' && c.url === '/api/subscriptions')?.body).toEqual({ cli: 'codex', kind: 'signin', name: 'ChatGPT Plus' });
   });
 
@@ -330,15 +351,18 @@ describe('Settings › Subscriptions & APIs', () => {
     expect(within(codex).getByText('No Codex subscription yet.')).toBeTruthy();
   });
 
-  it('adds a Claude Code subscription as a browser sign-in by default, under the name given', async () => {
+  it('adds a Claude Code browser sign-in by default, under the name given, without spaces if asked', async () => {
     await renderTab();
     const claude = await screen.findByRole('region', { name: 'Claude Code subscriptions' });
     fireEvent.click(within(claude).getByRole('button', { name: 'Add a Claude Code subscription' }));
     expect(within(claude).getByText('Add a Claude Code subscription', { selector: 'div' })).toBeTruthy();
-    expect((within(claude).getByRole('button', { name: 'Add' }) as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.change(within(claude).getByRole('textbox', { name: 'Name' }), { target: { value: 'Lasse Max' } });
-    await act(async () => { fireEvent.click(within(claude).getByRole('button', { name: 'Add' })); });
-    expect(calls.find((c) => c.method === 'POST' && c.url === '/api/subscriptions')?.body).toEqual({ cli: 'claude', kind: 'signin', name: 'Lasse Max' });
+    expect((within(claude).getByRole('button', { name: 'Next' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(within(claude).getByRole('textbox', { name: 'Name' }), { target: { value: 'Lasse Pro' } });
+    fireEvent.click(within(claude).getByRole('button', { name: 'Next' }));
+    await act(async () => { fireEvent.click(within(claude).getByRole('button', { name: 'Or add it without spaces for now; you can use it in a space later.' })); });
+    expect(calls.find((c) => c.method === 'POST' && c.url === '/api/subscriptions')?.body).toEqual({ cli: 'claude', kind: 'signin', name: 'Lasse Pro' });
+    expect(patches()).toEqual([]);
+    await waitFor(() => expect(within(claude).queryByText('Which spaces should run on Lasse Pro?')).toBeNull());
   });
 
   it('adds a setup-token subscription by signing in once', async () => {
@@ -392,6 +416,13 @@ describe('Settings › Subscriptions & APIs', () => {
     fireEvent.change(within(claude).getByRole('textbox', { name: 'Name' }), { target: { value: 'Pasted Max' } });
     await act(async () => { fireEvent.click(within(claude).getByRole('button', { name: 'Add' })); });
     expect(calls.find((c) => c.method === 'POST' && c.url === '/api/subscriptions')?.body).toEqual({ cli: 'claude', token: 'sk-ant-oat01-abc', name: 'Pasted Max' });
+    // Then, optionally, the spaces that run on it: no sign-in step.
+    const spaces = await within(claude).findByRole('group', { name: 'Use Private Pro in another space' });
+    expect(within(spaces).getByText('Which spaces should run on Private Pro?')).toBeTruthy();
+    expect(within(claude).queryByText('3 Sign in')).toBeNull();
+    fireEvent.click(within(spaces).getByRole('checkbox', { name: /^Research/ }));
+    await act(async () => { fireEvent.click(within(spaces).getByRole('button', { name: 'Use in 1 space' })); });
+    await waitFor(() => expect(patches()).toEqual([{ url: '/api/spaces/research-id', method: 'PATCH', body: { use: { claude: 'sub-pro', codex: null, qwen: null } } }]));
   });
 
   it('adds a Claude Code API on Microsoft Foundry by its resource, key and deployment', async () => {
@@ -510,19 +541,19 @@ describe('Settings › Subscriptions & APIs › Use in another space', () => {
 
   it('says what checking a space does, and names the button by it', async () => {
     await renderTab();
-    const list = await openAdd('Lasse rpvibat');
+    const list = await openAdd('Work Max');
     expect((within(list).getByRole('button', { name: 'Use in spaces' }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(box(list, 'Research'));
     expect(box(list, 'Research').closest('label')?.textContent).toBe('Research· no Claude Code subscription yet');
-    expect(effect(list)).toEqual(['Research starts running on Lasse rpvibat.']);
+    expect(effect(list)).toEqual(['Research starts running on Work Max.']);
     expect(list.querySelector('[data-effect] strong')?.textContent).toBe('Research');
-    expect(within(list).getByRole('button', { name: 'Use in 1 space' })).toBeTruthy();
+    expect(await within(list).findByRole('button', { name: 'Use in 1 space' })).toBeTruthy();
     fireEvent.click(box(list, 'Main'));
     expect(box(list, 'Main').closest('label')?.textContent).toBe('Main· switches from Lasse Max');
-    expect(effect(list)).toEqual(['Main switches from Lasse Max to Lasse rpvibat.', 'Research starts running on Lasse rpvibat.']);
-    expect(within(list).getByRole('button', { name: 'Switch 2 spaces' })).toBeTruthy();
+    expect(effect(list)).toEqual(['Main switches from Lasse Max to Work Max.', 'Research starts running on Work Max.']);
+    expect(await within(list).findByRole('button', { name: 'Switch 2 spaces' })).toBeTruthy();
     fireEvent.click(within(list).getByRole('button', { name: 'Cancel' }));
-    expect(screen.queryByRole('group', { name: 'Use Lasse rpvibat in another space' })).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Use Work Max in another space' })).toBeNull();
     expect(patches()).toEqual([]);
   });
 
@@ -539,7 +570,7 @@ describe('Settings › Subscriptions & APIs › Use in another space', () => {
     fireEvent.click(box(list, 'Main'));
     fireEvent.click(box(list, 'test 2'));
     const before = { subs: calls.filter((c) => c.url === '/api/subscriptions' && c.method === 'GET').length, spaces: calls.filter((c) => c.url === '/api/spaces').length };
-    await act(async () => { fireEvent.click(within(list).getByRole('button', { name: 'Switch 2 spaces' })); });
+    await act(async () => { fireEvent.click(await within(list).findByRole('button', { name: 'Switch 2 spaces' })); });
     await waitFor(() => expect(patches()).toEqual([
       { url: '/api/spaces/main-id', method: 'PATCH', body: { use: { claude: 'sub-rp', codex: 'sub-gpt', qwen: null } } },
       { url: '/api/spaces/test2-id', method: 'PATCH', body: { use: { claude: 'sub-rp', codex: null, qwen: 'sub-qwen' } } },
@@ -553,22 +584,24 @@ describe('Settings › Subscriptions & APIs › Use in another space', () => {
 
   it('puts a space on the old sign-in\'s own tool in place of the old sign-in', async () => {
     await renderTab();
-    const list = await openAdd('Lasse rpvibat');
+    const list = await openAdd('Work Max');
     fireEvent.click(box(list, 'Oldie'));
-    expect(effect(list)).toEqual(['Oldie switches from its old sign-in to Lasse rpvibat.']);
-    await act(async () => { fireEvent.click(within(list).getByRole('button', { name: 'Switch 1 space' })); });
-    await waitFor(() => expect(patches()).toEqual([{ url: '/api/spaces/oldie-id', method: 'PATCH', body: { use: { claude: 'sub-rp', codex: null, qwen: null } } }]));
+    expect(effect(list)).toEqual(['Oldie switches from its old sign-in to Work Max.']);
+    await act(async () => { fireEvent.click(await within(list).findByRole('button', { name: 'Switch 1 space' })); });
+    await waitFor(() => expect(patches()).toEqual([{ url: '/api/spaces/oldie-id', method: 'PATCH', body: { use: { claude: 'sub-max', codex: null, qwen: null } } }]));
   });
 
   it('never sends an old sign-in back: a space still on one elsewhere is refused next to its name', async () => {
+    subs = SUBS.map((s) => (s.id === 'sub-qwen' ? { ...s, spaces: [] } : s));
+    spacesNow = SPACES.map((s) => (s.id === 'oldie-id' ? { ...s, use: { ...NONE, codex: 'own' } } : s));
     await renderTab();
-    const list = await openAdd('ChatGPT Plus');
+    const list = await openAdd('Work Max');
     fireEvent.click(box(list, 'Oldie'));
     fireEvent.click(box(list, 'Research'));
     await act(async () => { fireEvent.click(within(list).getByRole('button', { name: 'Use in 2 spaces' })); });
-    await waitFor(() => expect(patches()).toEqual([{ url: '/api/spaces/research-id', method: 'PATCH', body: { use: { claude: null, codex: 'sub-gpt', qwen: null } } }]));
-    const open = screen.getByRole('group', { name: 'Use ChatGPT Plus in another space' });
-    expect(within(open).getByRole('alert').textContent).toBe('Oldie still has an old sign-in for Claude Code. Pick a Claude Code subscription for it first.');
+    await waitFor(() => expect(patches()).toEqual([{ url: '/api/spaces/research-id', method: 'PATCH', body: { use: { claude: 'sub-max', codex: null, qwen: null } } }]));
+    const open = screen.getByRole('group', { name: 'Use Work Max in another space' });
+    expect(within(open).getByRole('alert').textContent).toBe('Oldie still has an old sign-in for Codex. Pick a Codex subscription for it first.');
   });
 
   it('says per space what went wrong, in plain words, and keeps the list open for those', async () => {
@@ -581,7 +614,7 @@ describe('Settings › Subscriptions & APIs › Use in another space', () => {
     fireEvent.click(box(list, 'Main'));
     fireEvent.click(box(list, 'test 2'));
     fireEvent.click(box(list, 'Tokens'));
-    await act(async () => { fireEvent.click(within(list).getByRole('button', { name: 'Switch 3 spaces' })); });
+    await act(async () => { fireEvent.click(await within(list).findByRole('button', { name: 'Switch 3 spaces' })); });
     await waitFor(() => expect(patches()).toHaveLength(3));
     const open = screen.getByRole('group', { name: 'Use Lasse rpvibat in another space' });
     expect(within(open).getAllByRole('alert').map((a) => a.textContent)).toEqual([
@@ -592,13 +625,30 @@ describe('Settings › Subscriptions & APIs › Use in another space', () => {
     expect(box(open, 'Tokens').checked).toBe(true);
   });
 
-  it('puts a space on a browser sign-in before it is signed in; its chip then offers the sign-in', async () => {
+  it('signs a checked space in right in the list when its agent is not signed in, and switches it once that is done', async () => {
     await renderTab();
     const list = await openAdd('Lasse rpvibat');
     fireEvent.click(box(list, 'Research'));
-    await act(async () => { fireEvent.click(within(list).getByRole('button', { name: 'Use in 1 space' })); });
+    expect(await within(list).findByText((_, el) => el?.tagName === 'P' && el.textContent === 'Research starts running on Lasse rpvibat. It needs a sign-in first:')).toBeTruthy();
+    expect(within(list).getByText('Research switches as soon as you finish.')).toBeTruthy();
+    // Nothing switches right away: only Cancel.
+    expect(within(list).queryByRole('button', { name: /^(Use in|Switch) / })).toBeNull();
+    await act(async () => { fireEvent.click(within(list).getByRole('button', { name: 'Sign in to Lasse rpvibat' })); });
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.url === '/api/providers/claude/sign-in?agent=vera&subscription=sub-rp')).toBe(true));
+    expect(patches()).toEqual([]);
+    fireEvent.change(await within(list).findByLabelText('Code from the sign-in page'), { target: { value: 'code#1' } });
+    await act(async () => { fireEvent.click(within(list).getByRole('button', { name: 'Finish' })); });
     await waitFor(() => expect(patches()).toEqual([{ url: '/api/spaces/research-id', method: 'PATCH', body: { use: { claude: 'sub-rp', codex: null, qwen: null } } }]));
-    expect(screen.queryByText(/first, then add it again/)).toBeNull();
+  });
+
+  it('switches the signed-in spaces right away and leaves the one that needs a sign-in to it', async () => {
+    await renderTab();
+    const list = await openAdd('Lasse rpvibat');
+    fireEvent.click(box(list, 'Main'));
+    fireEvent.click(box(list, 'Research'));
+    await within(list).findByText('Research switches as soon as you finish.');
+    await act(async () => { fireEvent.click(await within(list).findByRole('button', { name: 'Switch 1 space' })); });
+    await waitFor(() => expect(patches()).toEqual([{ url: '/api/spaces/main-id', method: 'PATCH', body: { use: { claude: 'sub-rp', codex: 'sub-gpt', qwen: null } } }]));
   });
 
   it('says when chat files stayed in the folder of the previous subscription', async () => {
@@ -606,7 +656,7 @@ describe('Settings › Subscriptions & APIs › Use in another space', () => {
     await renderTab();
     const list = await openAdd('Lasse rpvibat');
     fireEvent.click(box(list, 'Main'));
-    await act(async () => { fireEvent.click(within(list).getByRole('button', { name: 'Switch 1 space' })); });
+    await act(async () => { fireEvent.click(await within(list).findByRole('button', { name: 'Switch 1 space' })); });
     expect(await screen.findByText('Some chat files of Main stayed in the folder of its previous subscription, because the new one already had them.')).toBeTruthy();
   });
 });
@@ -657,5 +707,151 @@ describe('Settings › Subscriptions & APIs › a sign-in missing', () => {
     await act(async () => { fireEvent.click(within(second).getByRole('button', { name: 'Sign in to Lasse rpvibat' })); });
     await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.url === '/api/providers/claude/sign-in?agent=vera&subscription=sub-rp')).toBe(true));
     expect(calls.some((c) => c.method === 'POST' && c.url.includes('agent=atlas'))).toBe(false);
+  });
+});
+
+describe('Settings › Subscriptions & APIs › adding a browser sign-in', () => {
+  const claudeSection = () => screen.findByRole('region', { name: 'Claude Code subscriptions' });
+  /** Opens Add, names it Lasse Pro and goes on to the spaces. */
+  const toSpaces = async () => {
+    const claude = await claudeSection();
+    fireEvent.click(within(claude).getByRole('button', { name: 'Add a Claude Code subscription' }));
+    expect(within(claude).getByLabelText('Step 1 of 3').textContent).toBe('1 Name›2 Spaces›3 Sign in');
+    fireEvent.change(within(claude).getByRole('textbox', { name: 'Name' }), { target: { value: 'Lasse Pro' } });
+    fireEvent.click(within(claude).getByRole('button', { name: 'Next' }));
+    return claude;
+  };
+  const box = (claude: HTMLElement, space: string) => within(claude).getByRole('checkbox', { name: new RegExp(`^${space}`) }) as HTMLInputElement;
+  const finish = async (claude: HTMLElement) => {
+    fireEvent.change(await within(claude).findByLabelText('Code from the sign-in page'), { target: { value: 'code#1' } });
+    await act(async () => { fireEvent.click(within(claude).getByRole('button', { name: 'Finish' })); });
+  };
+
+  it('asks which spaces should run on it, with the hints and effects of the switch, Back keeping the name', async () => {
+    await renderTab();
+    const claude = await toSpaces();
+    expect(within(claude).getByLabelText('Step 2 of 3').textContent).toBe('✓ Name›2 Spaces›3 Sign in');
+    expect(within(claude).getByText('Which spaces should run on Lasse Pro?')).toBeTruthy();
+    expect((within(claude).getByRole('button', { name: 'Next: sign in' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(box(claude, 'Main'));
+    fireEvent.click(box(claude, 'Research'));
+    expect(box(claude, 'Main').closest('label')?.textContent).toBe('Main· switches from Lasse Max');
+    expect([...claude.querySelectorAll('[data-effect] p')].map((p) => p.textContent)).toEqual(['Main switches from Lasse Max to Lasse Pro.', 'Research starts running on Lasse Pro.']);
+    fireEvent.click(within(claude).getByRole('button', { name: 'Back' }));
+    expect((within(claude).getByRole('textbox', { name: 'Name' }) as HTMLInputElement).value).toBe('Lasse Pro');
+    expect(calls.some((c) => c.method === 'POST')).toBe(false);
+  });
+
+  it('signs in once for spaces of one agent, and saves the switches only once that is done', async () => {
+    await renderTab();
+    const claude = await toSpaces();
+    fireEvent.click(box(claude, 'Main'));
+    fireEvent.click(box(claude, 'test 2'));
+    await act(async () => { fireEvent.click(within(claude).getByRole('button', { name: 'Next: sign in' })); });
+    expect(within(claude).getByLabelText('Step 3 of 3').textContent).toBe('✓ Name›✓ Spaces›3 Sign in');
+    expect(await within(claude).findByText('Sign in to Lasse Pro')).toBeTruthy();
+    expect(within(claude).getByText('One sign-in serves both spaces.')).toBeTruthy();
+    await act(async () => { fireEvent.click(within(claude).getByRole('button', { name: 'Sign in to Lasse Pro' })); });
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.url === '/api/providers/claude/sign-in?agent=juno&subscription=sub-new')).toBe(true));
+    expect(patches()).toEqual([]);
+    await finish(claude);
+    await waitFor(() => expect(patches()).toEqual([
+      { url: '/api/spaces/main-id', method: 'PATCH', body: { use: { claude: 'sub-new', codex: 'sub-gpt', qwen: null } } },
+      { url: '/api/spaces/test2-id', method: 'PATCH', body: { use: { claude: 'sub-new', codex: null, qwen: 'sub-qwen' } } },
+    ]));
+    await waitFor(() => expect(within(claude).queryByText('Sign in to Lasse Pro')).toBeNull());
+    expect(document.body.textContent).not.toMatch(/Juno|Atlas|Vera/);
+  });
+
+  it('signs in each agent in turn, saying which spaces each is for, never naming the agent', async () => {
+    await renderTab();
+    const claude = await toSpaces();
+    fireEvent.click(box(claude, 'Main'));
+    fireEvent.click(box(claude, 'Kevin'));
+    await act(async () => { fireEvent.click(within(claude).getByRole('button', { name: 'Next: sign in' })); });
+    expect(await within(claude).findByText('Sign-in 1 of 2 · for Main.')).toBeTruthy();
+    await act(async () => { fireEvent.click(within(claude).getByRole('button', { name: 'Sign in to Lasse Pro' })); });
+    await finish(claude);
+    expect(await within(claude).findByText('Sign-in 2 of 2 · for Kevin.')).toBeTruthy();
+    expect(patches()).toEqual([]);
+    await act(async () => { fireEvent.click(within(claude).getByRole('button', { name: 'Sign in to Lasse Pro' })); });
+    await finish(claude);
+    await waitFor(() => expect(patches().map((p) => p.url)).toEqual(['/api/spaces/main-id', '/api/spaces/kevin-id']));
+    const signIns = calls.filter((c) => c.method === 'POST' && c.url.startsWith('/api/providers/claude/sign-in?')).map((c) => c.url);
+    expect(signIns).toEqual(['/api/providers/claude/sign-in?agent=juno&subscription=sub-new', '/api/providers/claude/sign-in?agent=atlas&subscription=sub-new']);
+    expect(document.body.textContent).not.toMatch(/Juno|Atlas|Vera/);
+  });
+
+  it('leaves everything as it was on Cancel: the open sign-in ends and the subscription goes again', async () => {
+    await renderTab();
+    const claude = await toSpaces();
+    fireEvent.click(box(claude, 'Main'));
+    await act(async () => { fireEvent.click(within(claude).getByRole('button', { name: 'Next: sign in' })); });
+    await act(async () => { fireEvent.click(await within(claude).findByRole('button', { name: 'Sign in to Lasse Pro' })); });
+    await within(claude).findByLabelText('Code from the sign-in page');
+    await act(async () => { fireEvent.click(within(claude).getAllByRole('button', { name: 'Cancel' }).at(-1)!); });
+    await waitFor(() => expect(calls.some((c) => c.method === 'DELETE' && c.url.startsWith('/api/providers/claude/sign-in/p1'))).toBe(true));
+    await waitFor(() => expect(calls.some((c) => c.method === 'DELETE' && c.url === '/api/subscriptions/sub-new')).toBe(true));
+    expect(patches()).toEqual([]);
+    expect(within(claude).getByRole('button', { name: 'Add a Claude Code subscription' })).toBeTruthy();
+  });
+
+  it('goes Back from the sign-in to the spaces, ending the open sign-in and taking the subscription back', async () => {
+    await renderTab();
+    const claude = await toSpaces();
+    fireEvent.click(box(claude, 'Main'));
+    await act(async () => { fireEvent.click(within(claude).getByRole('button', { name: 'Next: sign in' })); });
+    await act(async () => { fireEvent.click(await within(claude).findByRole('button', { name: 'Sign in to Lasse Pro' })); });
+    await within(claude).findByLabelText('Code from the sign-in page');
+    await act(async () => { fireEvent.click(within(claude).getByRole('button', { name: 'Back' })); });
+    await waitFor(() => expect(calls.some((c) => c.method === 'DELETE' && c.url.startsWith('/api/providers/claude/sign-in/p1'))).toBe(true));
+    await waitFor(() => expect(calls.some((c) => c.method === 'DELETE' && c.url === '/api/subscriptions/sub-new')).toBe(true));
+    expect(within(claude).getByText('Which spaces should run on Lasse Pro?')).toBeTruthy();
+    expect(box(claude, 'Main').checked).toBe(true);
+  });
+});
+
+describe('Settings › Subscriptions & APIs › Codex not installed', () => {
+  const CODEX = { id: 'codex', label: 'Codex', version: null, problem: 'Codex is not set up yet.', problemHint: '', runtime: { channel: 'stable', autoUpdate: true, current: null, previous: null, lastCheckAt: null, lastResult: null }, signedIn: false, isDefault: false, settings: null };
+
+  it('says so at the top of Codex with a Set up Codex that runs the same setup as Settings › About', async () => {
+    providersNow = [CODEX];
+    await renderTab();
+    const codex = await screen.findByRole('region', { name: 'Codex subscriptions' });
+    const line = await within(codex).findByText("Codex isn't installed in this cockpit yet. Spaces can't start Codex sessions until it is.");
+    expect(line.closest('[role="status"]')?.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
+    await act(async () => { fireEvent.click(within(codex).getByRole('button', { name: 'Set up Codex' })); });
+    expect(calls.some((c) => c.method === 'POST' && c.url === '/api/providers/codex/runtime/check')).toBe(true);
+    await waitFor(() => expect(within(codex).queryByText(/Codex isn't installed/)).toBeNull());
+  });
+
+  it('offers no Codex sign-in while it is missing: the line stands in for it', async () => {
+    providersNow = [CODEX];
+    await renderTab();
+    const codex = await screen.findByRole('region', { name: 'Codex subscriptions' });
+    await within(codex).findAllByText(/Codex isn't installed/);
+    await waitFor(() => expect(within(codex).getAllByRole('status').some((el) => /can't start Codex sessions until you sign in/.test(el.textContent ?? ''))).toBe(true));
+    expect(within(codex).queryByRole('button', { name: /^Sign in/ })).toBeNull();
+    fireEvent.click(within(codex).getByRole('button', { name: 'Use ChatGPT Plus in another space' }));
+    fireEvent.click(within(codex).getByRole('checkbox', { name: /^Research/ }));
+    await waitFor(() => expect(within(codex).getAllByText(/Codex isn't installed/).length).toBeGreaterThan(1));
+    expect(within(codex).queryByRole('button', { name: /^Sign in/ })).toBeNull();
+  });
+});
+
+describe('Settings › Subscriptions & APIs › a sign-in that fails', () => {
+  it('says what went wrong under its line, not next to the button', async () => {
+    signInRefusal = 'Claude Code could not start the sign-in.';
+    await renderTab();
+    const row = (await screen.findByRole('list', { name: 'Spaces on Lasse rpvibat' })).closest('[data-subscription]') as HTMLElement;
+    const line = await waitFor(() => {
+      const found = within(row).getAllByRole('status').find((el) => /can't start until/.test(el.textContent ?? ''));
+      if (!found) throw new Error('no line');
+      return found;
+    });
+    await act(async () => { fireEvent.click(within(line).getByRole('button', { name: 'Sign in to Lasse rpvibat' })); });
+    const problem = await within(row).findByText('Claude Code could not start the sign-in.');
+    expect(line.contains(problem)).toBe(false);
+    expect(line.compareDocumentPosition(problem) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });
