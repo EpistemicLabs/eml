@@ -184,12 +184,12 @@ describe('Claude Code provider', () => {
     // The Chrome tests above take the home folder's .claude.json away after each.
     const claudeJson = (dir: string) => existsSync(join(dir, '.claude.json')) ? JSON.parse(readFileSync(join(dir, '.claude.json'), 'utf8')) as Record<string, unknown> : {}
 
-    it('prepare seeds every folder set\'s folder, owner-only, and keeps one turn-hook config in the home folder', () => {
+    it('prepare seeds every folder set\'s folder, owner-only, and keeps one turn-hook config outside every Claude Code folder', () => {
       expect(claudeJson(workDir).hasCompletedOnboarding).toBe(true)
       for (const dir of [configDir, workDir]) expect(existsSync(join(dir, 'skills'))).toBe(true)
       if (process.platform !== 'win32') expect(statSync(workDir).mode & 0o777).toBe(0o700)
-      expect(existsSync(join(configDir, 'turn-hook.json'))).toBe(true)
-      expect(existsSync(join(workDir, 'turn-hook.json'))).toBe(false)
+      expect(existsSync(join(home, 'hooks', 'claude-turn-hook.json'))).toBe(true)
+      for (const dir of [configDir, workDir]) expect(existsSync(join(dir, 'turn-hook.json'))).toBe(false)
     })
 
     it('runs a session in its runtime\'s folder, and none in a space without one', () => {

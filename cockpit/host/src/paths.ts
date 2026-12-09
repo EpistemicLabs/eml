@@ -153,16 +153,19 @@ export const ACCOUNT_FILE = path.join(COCKPIT_HOME, 'account')     // { url, ema
 export const ACCOUNT_URL = (process.env.EML_ACCOUNT_URL || 'https://account.eml-cockpit.com').replace(/\/+$/, '')
 // EML client config the session hooks read (brain URL + token of this boot).
 export const EML_HOOK_DIR = path.join(COCKPIT_HOME, 'eml')
+// The cockpit's own files for Claude Code sessions, outside every Claude Code folder: an agent's folders hold its
+// sign-in and chats only, and the home's old claude-config/ stays free for the migration's undo to rename back into.
+export const CLAUDE_HOOKS_DIR = path.join(COCKPIT_HOME, 'hooks')
 // Per brain space (brain-space.ts): the files a space's sessions start with —
-// mcp.json + settings.json under claude-config/spaces/<id>/, the EML hook
-// config (with its logs/ and state/) under eml/spaces/<id>/.
-export const spaceConfigDir = (spaceId: string) => path.join(CONFIG_DIR, 'spaces', spaceId)
+// mcp.json + settings.json of a space without an agent's own runtime under hooks/spaces/<id>/ (an own runtime's sit
+// in its Claude folder), the EML hook config (with its logs/ and state/) under eml/spaces/<id>/.
+export const spaceConfigDir = (spaceId: string) => path.join(CLAUDE_HOOKS_DIR, 'spaces', spaceId)
 export const spaceEmlDir = (spaceId: string) => path.join(EML_HOOK_DIR, 'spaces', spaceId)
 // Pre-spaces locations of those files (one brain per home); removed on boot.
 export const LEGACY_EML_HOOK_CONFIG = path.join(EML_HOOK_DIR, 'config')
 // The turn-state hook's config (URL + per-boot token) for Claude Code — written by
-// the Claude provider, named in every space's settings.json.
-export const CLAUDE_TURN_HOOK_CONFIG = path.join(CONFIG_DIR, 'turn-hook.json')
+// the Claude provider at every boot, named in every space's settings.json (rewritten at every boot too).
+export const CLAUDE_TURN_HOOK_CONFIG = path.join(CLAUDE_HOOKS_DIR, 'claude-turn-hook.json')
 // Worker requests as files, for sessions whose sandbox has no network (spawn-inbox.ts).
 export const SPAWN_INBOX_DIR = path.join(COCKPIT_HOME, 'spawn-inbox')
 // What an outside service presents to send a session a message (message-token.ts).

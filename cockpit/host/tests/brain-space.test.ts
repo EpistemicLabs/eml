@@ -72,7 +72,8 @@ describe('brain spaces', () => {
 
     const isolation = mods.writeIsolationFiles(HOOK_URL, HOOK_TOKEN)
 
-    expect(isolation.turnHookConfig).toBe(join(mods.CONFIG_DIR, 'turn-hook.json'))
+    // Outside every Claude Code folder: the old home folder stays free for the migration's undo.
+    expect(isolation.turnHookConfig).toBe(join(home, 'hooks', 'claude-turn-hook.json'))
     expect(readFileSync(isolation.turnHookConfig, 'utf8')).toContain(HOOK_TOKEN)
     for (const file of legacy) expect(existsSync(file)).toBe(false)
     // The host's commands are gone, Claude Code's own settings and hooks stay, the mode is kept.
@@ -105,8 +106,8 @@ describe('brain spaces', () => {
     })
     expect(space.agent).toBe('atlas')
 
-    expect(space.files.mcpConfig).toBe(join(mods.CONFIG_DIR, 'spaces', SPACE_ID, 'mcp.json'))
-    expect(space.files.settings).toBe(join(mods.CONFIG_DIR, 'spaces', SPACE_ID, 'settings.json'))
+    expect(space.files.mcpConfig).toBe(join(home, 'hooks', 'spaces', SPACE_ID, 'mcp.json'))
+    expect(space.files.settings).toBe(join(home, 'hooks', 'spaces', SPACE_ID, 'settings.json'))
     expect(space.files.emlConfig).toBe(join(mods.EML_HOOK_DIR, 'spaces', SPACE_ID, 'config'))
     for (const file of Object.values(space.files)) expectOwnerOnly(file)
 
@@ -166,6 +167,19 @@ describe('brain spaces', () => {
     expect(spaces.resolve(SPACE_ID)).toBe(main)
     expect(spaces.resolve(undefined)).toBe(main)
     expect(spaces.resolve('no-such-space')).toBe(main)
+  })
+
+  it('writes nothing into the home\'s old Claude folder: the turn-hook config and an unbound space\'s files live in hooks/', () => {
+    rmSync(mods.CONFIG_DIR, { recursive: true, force: true })
+    const isolation = mods.writeIsolationFiles(HOOK_URL, HOOK_TOKEN, [])
+    mods.openBrainSpace({
+      id: KEPT_ID, name: 'Kept', agent: null, main: false, url: 'http://127.0.0.1:60000', token: TOKEN,
+      turnHookConfig: isolation.turnHookConfig, mcpUrl: MCP_URL, hooksUrl: HOOKS_URL,
+    })
+    expect(existsSync(isolation.turnHookConfig)).toBe(true)
+    expect(existsSync(join(home, 'hooks', 'spaces', KEPT_ID, 'mcp.json'))).toBe(true)
+    // The migration's undo renames an account folder back into it: it must stay free.
+    expect(existsSync(mods.CONFIG_DIR)).toBe(false)
   })
 
   it('an unbound space starts nothing and says why: no folders, no login, no fallback', async () => {
@@ -235,7 +249,7 @@ describe('brain spaces', () => {
 
     expect(spaces.list().map((s) => s.name)).toEqual(['Main', 'Kept'])
     expect((await mods.readCockpitConfig())?.spaces).toEqual([{ token: 'eml_kept', name: 'Kept', agent: 'atlas' }])
-    expect(existsSync(join(mods.CONFIG_DIR, 'spaces', GONE_ID))).toBe(false)
+    expect(existsSync(join(home, 'hooks', 'spaces', GONE_ID))).toBe(false)
     expect(existsSync(join(mods.EML_HOOK_DIR, 'spaces', GONE_ID))).toBe(false)
     expect(existsSync(stateDir)).toBe(false)
     for (const file of Object.values(kept.files)) expect(existsSync(file)).toBe(true)

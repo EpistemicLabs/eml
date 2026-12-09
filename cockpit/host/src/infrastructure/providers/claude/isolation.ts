@@ -37,8 +37,9 @@ import { platform } from '../../platform/index.js'
  * Files written here, shared by every brain space (writeIsolationFiles):
  *   - turn-hook.json (chmod 600): URL and per-boot token for the turn-state
  *     hook (turn-hook.ts), so the token stays out of the hook command line.
- *     One copy in CONFIG_DIR: a space's settings.json names it by its path,
- *     whichever folder the session runs in.
+ *     One copy in the cockpit's hooks/ folder, outside every Claude Code
+ *     folder: a space's settings.json names it by its path, whichever folder
+ *     the session runs in.
  * In each folder (writeLoginFiles):
  *   - skills/<name>/SKILL.md: the EML skills (consolidate, checkpoint, getting-started) from the
  *     bundled mcp-server plus the cockpit's own (schedule, task-run), refreshed each

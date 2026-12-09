@@ -60,7 +60,7 @@ describe('a space with its own agent', () => {
   it('a space without an agent: unbound, no folder to launch in, the brain alone in its files and its allowlist', () => {
     const space = open()
     expect(space.runtime.kind).toBe('unbound')
-    expect(space.files.mcpConfig).toBe(join(mods.sharedConfigDir, 'spaces', SPACE, 'mcp.json'))
+    expect(space.files.mcpConfig).toBe(join(home, 'hooks', 'spaces', SPACE, 'mcp.json'))
     expect(sessionSpace(space).runtime).toBeNull()
     // No fallback to the shared folder: a launch has no folder to run in.
     expect(() => provider.launch(launchReq(sessionSpace(space)))).toThrow('This space has no agent with its own runtime; bind one in Settings › Spaces.')
@@ -272,10 +272,10 @@ describe('a space with its own agent', () => {
 
   it('removes the shared copy of the space\'s token files once the space has an agent', () => {
     open()
-    expect(existsSync(join(mods.sharedConfigDir, 'spaces', SPACE))).toBe(true)
+    expect(existsSync(join(home, 'hooks', 'spaces', SPACE))).toBe(true)
     writeAgent()
     open(AGENT)
-    expect(existsSync(join(mods.sharedConfigDir, 'spaces', SPACE))).toBe(false)
+    expect(existsSync(join(home, 'hooks', 'spaces', SPACE))).toBe(false)
   })
 
   it('reads the login state from the file, with no value in the answer', () => {

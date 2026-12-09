@@ -42,8 +42,8 @@ const RUNTIME = fakeOwnRuntime({ id: 'atlas', configDirs: { claude: join(home, '
 const space: SessionSpace = {
   id: SPACE_ID, mcpToken: MCP_TOKEN, runtime: RUNTIME,
   files: {
-    mcpConfig: join(home, 'claude-config', 'spaces', SPACE_ID, 'mcp.json'),
-    settings: join(home, 'claude-config', 'spaces', SPACE_ID, 'settings.json'),
+    mcpConfig: join(home, 'hooks', 'spaces', SPACE_ID, 'mcp.json'),
+    settings: join(home, 'hooks', 'spaces', SPACE_ID, 'settings.json'),
     emlConfig: join(home, 'eml', 'spaces', SPACE_ID, 'config'),
   },
 }
@@ -102,10 +102,10 @@ const ADAPTERS: Adapter[] = [
     boot: async (provider, boot) => {
       provider.prepare({ ...boot, writableDirs: [] }, [RUNTIME])
       const { writeSpaceFiles } = await import('../src/infrastructure/providers/claude/isolation.js')
-      writeSpaceFiles(SPACE_ID, join(claudeDir, 'turn-hook.json'), { mcpUrl: boot.mcpUrl, hooksUrl: boot.hooksUrl, mcpToken: MCP_TOKEN })
+      writeSpaceFiles(SPACE_ID, join(home, 'hooks', 'claude-turn-hook.json'), { mcpUrl: boot.mcpUrl, hooksUrl: boot.hooksUrl, mcpToken: MCP_TOKEN })
     },
     configFiles: [space.files.mcpConfig, space.files.settings],
-    turnHookConfig: join(claudeDir, 'turn-hook.json'),
+    turnHookConfig: join(home, 'hooks', 'claude-turn-hook.json'),
     servers: () => Object.fromEntries(Object.entries(JSON.parse(read(space.files.mcpConfig)).mcpServers as Record<string, Server>).map(([name, { url, headers }]) => [name, { url, headers }])),
     hooks: () => Object.fromEntries(Object.entries(JSON.parse(read(space.files.settings)).hooks as Record<string, Array<{ hooks: Array<{ command: string; args?: string[] }> }>>)
       .map(([name, entries]) => [name, entries.flatMap((entry) => entry.hooks)])),
