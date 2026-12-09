@@ -213,7 +213,7 @@ function serialised<T>(fn: () => Promise<T>): Promise<T> {
   return run
 }
 
-/** Replace the whole config (first-run provisioning). */
+/** Replace the whole config (first-run provisioning, the agent upgrade); keys the type does not know stay in the file. */
 export function writeCockpitConfig(config: CockpitConfig): Promise<void> {
   return serialised(() => writeConfigFile(config))
 }
@@ -242,7 +242,55 @@ export function updateCockpitConfig(
   })
 }
 
+type SpaceEntry = NonNullable<CockpitConfig['spaces']>[number]
+
+/** Every key the config's type knows, top level and per space entry: a write that leaves one out removes it. */
+const CONFIG_KEYS: Record<keyof CockpitConfig, true> = {
+  token: true, onboarding: true, mainName: true, mainColor: true, mainUse: true, handle: true, name: true, agent: true, spaces: true,
+  logins: true, homeLoginLabel: true, defaultLogin: true, mainLogin: true,
+  spaceOrder: true, agents: true, hygiene: true, plugins: true,
+}
+const SPACE_KEYS: Record<keyof SpaceEntry, true> = { token: true, name: true, agent: true, color: true, login: true, use: true }
+/** Keys of earlier versions that are gone for good: a write drops them (the task system switch). */
+const RETIRED_KEYS = new Set(['mainTaskSystem'])
+const RETIRED_SPACE_KEYS = new Set(['taskSystem'])
+
+const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
+
+/** What the file holds that the type does not know: kept as it is, top level and per space entry (by token). */
+function unknownKeys(raw: unknown): { top: Record<string, unknown>; spaces: Map<string, Record<string, unknown>> } {
+  const top: Record<string, unknown> = {}
+  const spaces = new Map<string, Record<string, unknown>>()
+  if (!isObject(raw)) return { top, spaces }
+  for (const [key, value] of Object.entries(raw)) if (!(key in CONFIG_KEYS) && !RETIRED_KEYS.has(key)) top[key] = value
+  for (const entry of Array.isArray(raw.spaces) ? raw.spaces : []) {
+    if (!isObject(entry) || typeof entry.token !== 'string') continue
+    const extra = Object.fromEntries(Object.entries(entry).filter(([key]) => !(key in SPACE_KEYS) && !RETIRED_SPACE_KEYS.has(key)))
+    if (Object.keys(extra).length > 0) spaces.set(entry.token, extra)
+  }
+  return { top, spaces }
+}
+
+/**
+ * The config as it is written: what the type knows from `config`, and every key it does not know from the file as it
+ * is (a newer version's, or the login keys of 0.26/0.27 the migration and a rollback to them read).
+ */
+async function withUnknownKeys(config: CockpitConfig): Promise<Record<string, unknown>> {
+  let raw: unknown = null
+  try { raw = JSON.parse(await fs.readFile(CONFIG_FILE, 'utf8')) } catch { /* none yet, or unreadable: nothing to keep */ }
+  const { top, spaces } = unknownKeys(raw)
+  return {
+    ...top,
+    ...config,
+    ...(config.spaces ? { spaces: config.spaces.map((space) => ({ ...spaces.get(space.token), ...space })) } : {}),
+  }
+}
+
 async function writeConfigFile(config: CockpitConfig): Promise<void> {
+  await writeRawConfigFile(await withUnknownKeys(config))
+}
+
+async function writeRawConfigFile(config: Record<string, unknown>): Promise<void> {
   await fs.mkdir(COCKPIT_HOME, { recursive: true, mode: 0o700 })
   // Write a temp file and rename it over the config: writeFile truncates first,
   // so a reader outside the write chain could otherwise see an empty file.
