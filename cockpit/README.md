@@ -212,7 +212,7 @@ cross-brain reference. The first-run setup creates the main space and the first 
 brains' tokens are the host's alone.
 
 Host side: `brain-space.ts` (one `BrainSpace` per brain: token, bound agent, session files under
-`claude-config/spaces/<brain id>/`, project list, local registry, notes), `agents.ts` (the agent
+`hooks/spaces/<brain id>/`, project list, local registry, notes), `agents.ts` (the agent
 brains), `brain-mcp.ts` (the routing); the frontend names the active space in the `x-cockpit-space`
 header of every host request (missing = main).
 
@@ -265,16 +265,26 @@ skill list. A space without one behaves as described above; the main space keeps
 ```
 <home>/agents/<id>/agent.json         agent id, brain id, allowed MCP servers and skills, temp folder, config folder per agent CLI
 <home>/agents/<id>/mcp-servers.json   definitions of the allowed servers (chmod 600)
-<home>/agents/<id>/claude-config/     generated files, transcripts, and the login Claude Code keeps there
+<home>/agents/<id>/<cli>-config/      where a space runs that names no subscription for that CLI
+<home>/subscriptions/<sub>/<cli>-config/   one per subscription and CLI: its sign-in, the CLI's own state, the
+                                           cockpit's files for that CLI, the skills; used by every agent and space on it
+<home>/chats/<cli>/…                  the chats of every subscription folder of a CLI: claude projects and file-history,
+                                      codex sessions, qwen projects, each a link (a junction on Windows) from every
+                                      subscription folder; chats/<cli>/conflicts/ keeps two copies that went apart
+<home>/hooks/spaces/<brain id>/       a space's Claude Code mcp.json and settings.json, outside every CLI folder
 ```
+
+A space that names a subscription for a CLI runs in that subscription's folder (`agent-runtime.ts`); a switch moves
+no file, since every subscription folder of a CLI links the same chats (`infrastructure/subscription-folders.ts`).
+Skills are shared per subscription: the record's skill list is kept, not enforced.
 
 Stop the cockpit, then set one up. Start it again and sign the agent in once (Settings › Agents › its Claude Code row):
 
 ```bash
 eml-cockpit agent create <id> --space <name|brain id> \
-  [--mcp a,b --mcp-from <json with mcpServers>] [--skills x,y] [--skills-from <folder>]
+  [--mcp a,b --mcp-from <json with mcpServers>] [--skills x,y]
 eml-cockpit agent status [<id>]        # reads the files only; never starts `claude`
-eml-cockpit agent sync-skills <id>     # copy the listed skills in again
+eml-cockpit agent sync-skills <id>     # says skills are shared per subscription; copies nothing
 ```
 
 - **Sessions** run with `CLAUDE_CONFIG_DIR` set to the agent's folder and its own `CLAUDE_CODE_TMPDIR`. Resume, trust,
@@ -484,8 +494,11 @@ There is no fallback to the home's folders.
   keeps keys it does not know, so a rollback to 0.26/0.27 finds them.
 - **Only the runtime migration reads them**, through `host/src/infrastructure/runtime-migration-legacy.ts`; only
   files named `runtime-migration*` import it (`tests/login-model-gone.test.ts`).
-- **Every home migrates at start**, also one whose base run 0.26/0.27 undid. The one undo is the step to
-  subscriptions per space (`migrate-runtimes --undo`, the app rollback to 0.26/0.27); there is no way back below 0.26.
+- **Every home migrates at start**, also one whose base run 0.26/0.27 undid. Then one layout run makes one folder per
+  subscription from whatever layout the home has (the login model, 0.27's main folders, alpha.1's account folders),
+  journaled and resumable, old folders untouched. The undo takes back the layout run and alpha.1's step to account
+  folders, newest first (`migrate-runtimes --undo`, the app rollback to alpha.1 or 0.26/0.27); there is no way back
+  below 0.26.
 
 ## Projects and sessions
 
