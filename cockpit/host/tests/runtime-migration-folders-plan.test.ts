@@ -107,6 +107,20 @@ describe('the layout run: one folder per subscription', () => {
     neverMoves(plan)
   })
 
+  it("a kind-B agent's empty folders get the user's config of its login's folders, once", () => {
+    const bo = record('bo')
+    const state = home({
+      agents: [agent(record('ada', {}, homeLogin.configDirs)), agent(bo)],
+      spaces: [space('m', 'ada', { main: true, use: { claude: null, codex: null, qwen: null } }), space('b', 'bo', { use: { claude: null, codex: null, qwen: null } })],
+      fromLogin: { bo: 'home' },
+      existing: [...Object.values(homeLogin.configDirs), ...Object.values(bo.harnesses).map((h) => h.configDir)],
+    })
+    const plan = planSubscriptionFolders(state, [], probeOf({}), factsOf({}), SINCE)
+    expect(opsOf(plan, 'carry-config')).toEqual((['claude', 'codex', 'qwen'] as const).map((cli) => ({ op: 'carry-config', provider: cli, from: [homeLogin.configDirs[cli]], to: bo.harnesses[cli]!.configDir })))
+    const again = planSubscriptionFolders({ ...state, carried: Object.values(bo.harnesses).map((h) => h.configDir) }, [], probeOf({}), factsOf({}), SINCE)
+    expect(opsOf(again, 'carry-config')).toEqual([])
+  })
+
   it('a 0.27 home: the main folder is the source and the space gets its choice', () => {
     const ada = record('ada')
     const main = ada.harnesses.claude!.configDir

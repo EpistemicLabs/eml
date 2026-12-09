@@ -348,6 +348,11 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
         return
       }
       case 'share-chats': effects.shareChats!(op.provider, op.from); return
+      case 'carry-config': {
+        const clashes = effects.carryConfig!(op.provider, op.from, op.to)
+        if (clashes.length > 0) deps.log(`runtime migration: ${clashes.length} name(s) in more than one old folder, the first kept: ${clashes.join(', ')}`)
+        return
+      }
     }
   }
 
@@ -404,6 +409,7 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
       // The subscription folders and the shared chats stay: an older version reads neither, and no old folder was written.
       case 'subscription-folder': return []
       case 'share-chats': return []
+      case 'carry-config': return []
       default: throw unknownOp(op)
     }
   }
@@ -862,7 +868,7 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
   /** The old folders a layout run in force shared the chats of (MigrationHome.shared). */
   const sharedFolders = (): string[] => layoutOps().flatMap((op) => (op.op === 'share-chats' ? [sharedKey(op.provider, op.from)] : []))
   /** The folders a layout run in force carried a sign-in and config into (MigrationHome.carried). */
-  const carriedFolders = (): string[] => layoutOps().flatMap((op) => (op.op === 'subscription-folder' ? [op.dir] : []))
+  const carriedFolders = (): string[] => layoutOps().flatMap((op) => (op.op === 'subscription-folder' ? [op.dir] : op.op === 'carry-config' ? [op.to] : []))
 
   /**
    * The layout run (planSubscriptionFolders). At the boot no session runs (they end with the host, and the bridges
@@ -978,5 +984,6 @@ function describe(op: MigrationOp): string {
     case 'main-folder': return `making the main folder ${op.dir}`
     case 'subscription-folder': return `making the folder of subscription ${op.subscription}`
     case 'share-chats': return `sharing the chats of ${op.from}`
+    case 'carry-config': return `carrying the config into ${op.to}`
   }
 }

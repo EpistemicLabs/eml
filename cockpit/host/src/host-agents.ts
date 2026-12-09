@@ -12,7 +12,10 @@ import { readCockpitConfig } from './config.js'
 import { diskAgentRecords } from './infrastructure/agent-records.js'
 import { subscriptionStore } from './infrastructure/subscription-store.js'
 import { diskTranscripts } from './infrastructure/session-transcripts.js'
-import { CORE_INDEX } from './paths.js'
+import { COCKPIT_HOME, CORE_INDEX } from './paths.js'
+import { isPresent } from './infrastructure/agent-folders.js'
+import { subscriptionFolders } from './infrastructure/subscription-folders.js'
+import type { FolderSet } from './domain/folder-set.js'
 import { bundledCore, forgetAgent, homeHuman, provisionAgent, type Core } from './provision.js'
 import type { SessionLedger } from './session-ledger.js'
 
@@ -76,7 +79,9 @@ export function hostAgentPorts(deps: HostAgentsDeps): HostAgentPorts {
       deps.agents.add({ id: agentId, brainId: brain.brainId, url: deps.brainUrl, token: brain.token, runtime: true })
       // Each CLI's files in the agent's own folders (Codex's config.toml and hooks, Qwen Code's settings.json), as at boot.
       const { runtime } = agentSignInTarget(agentId)
-      if (runtime) for (const provider of deps.providers()) provider.prepareRuntime?.(runtime)
+      if (!runtime) return
+      linkChats(runtime, () => {})
+      for (const provider of deps.providers()) provider.prepareRuntime?.(runtime)
     },
     async reopen(agentId) {
       for (const space of deps.spaces().list()) {
@@ -98,6 +103,15 @@ export function hostAgentPorts(deps: HostAgentsDeps): HostAgentPorts {
     },
   }
   return { brains, live, subscriptionAgents: recordSubscriptionAgents({ records: diskAgentRecords, brains, live }) }
+}
+
+/** Every folder of a set that is there links its chat folders to the shared ones (subscription-folders.ts ensureChatLinks). */
+function linkChats(set: FolderSet, log: (line: string) => void): void {
+  for (const provider of PROVIDER_IDS) {
+    const dir = set.configDirs[provider]
+    if (!dir || !isPresent(dir)) continue
+    try { subscriptionFolders(COCKPIT_HOME).ensureChatLinks(dir, provider) } catch (err) { log(`${provider} folder ${dir}: chats not linked — ${(err as Error).message}`) }
+  }
 }
 
 /** Where an agent's sign-in is per CLI it runs with: the folder set of its record that has a folder for that CLI (foldersOf). */
@@ -166,6 +180,8 @@ export function prepareSpaceRuntime(space: BrainSpace, providers: AgentProvider[
   const own = ownRuntimeOf(space)
   if (!own) return
   const sets = [own, ...(own.record ? foldersOf(own.record).map((folders) => ({ ...own, configDirs: folders.configDirs })) : [])]
+  // Each of them links its chat folders to the shared ones, so a switch between them keeps the chats.
+  for (const set of sets) linkChats(set, log)
   for (const provider of providers) {
     const prepared = new Set<string>()
     for (const runtime of sets) {

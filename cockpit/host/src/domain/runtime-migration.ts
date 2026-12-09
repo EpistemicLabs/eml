@@ -177,6 +177,8 @@ export type MigrationOp =
   | { op: 'subscription-folder'; subscription: string; provider: ProviderId; dir: string; signInFrom: string | null; configFrom: string[] }
   /** Every chat of an old folder hard-linked into the shared chat folder of its CLI; the old folder is never written. */
   | { op: 'share-chats'; provider: ProviderId; from: string }
+  /** The user's config of `from` carried into an agent's empty folder, as into a subscription's (kind B, fromLogin). */
+  | { op: 'carry-config'; provider: ProviderId; from: string[]; to: string }
 
 export interface PlannedAgent {
   id: string
@@ -392,7 +394,7 @@ export interface MovedAccount {
 export const accountFolderOf = (agentsDir: string, agentId: string, subscription: string, cli: ProviderId): string =>
   path.join(agentsDir, agentId, 'accounts', subscription, `${cli}-config`)
 
-const FOLDER_BUCKETS = ['subscription', 'subscription-folder', 'share-chats', 'space-use'] as const
+const FOLDER_BUCKETS = ['subscription', 'subscription-folder', 'carry-config', 'share-chats', 'space-use'] as const
 const NO_USE: SpaceUse = { claude: null, codex: null, qwen: null }
 
 /**
@@ -463,6 +465,13 @@ export function planSubscriptionFolders(
     const record = homeAgent.record
     if (record?.version !== 2) continue
     const id = record.agentId
+    // A kind-B agent's folders were made empty beside its login's: they get the user's config of the login's folders.
+    const login = fromLogin[id] !== undefined ? home.logins.find((item) => item.id === fromLogin[id]) : undefined
+    for (const cli of login ? PROVIDER_IDS : []) {
+      const to = record.harnesses[cli]?.configDir
+      const from = login!.configDirs[cli]
+      if (to && existing.has(to) && existing.has(from) && !carried.has(to)) push({ op: 'carry-config', provider: cli, from: [from], to })
+    }
     for (const cli of PROVIDER_IDS) {
       for (const [sub, { configDir }] of Object.entries(record.accounts?.[cli] ?? {})) if (known.get(sub)?.cli === cli) addSource(sub, configDir)
     }
