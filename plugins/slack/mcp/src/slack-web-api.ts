@@ -41,6 +41,8 @@ export function refusalText(refusal: Refusal): string {
 const REVOKED = new Set(['invalid_auth', 'not_authed', 'account_inactive', 'token_revoked', 'token_expired'])
 const NOT_FOUND = new Set(['channel_not_found', 'thread_not_found', 'message_not_found', 'user_not_found', 'users_not_found', 'is_archived'])
 const SLACK_DOWN = new Set(['internal_error', 'fatal_error', 'service_unavailable', 'request_timeout'])
+/** The methods that post something: their outcome can be unclear, and they are never sent again. */
+const SENDS = new Set<SlackMethod>(['chat.postMessage'])
 const MAX_WAIT_SECONDS = 10
 const MAX_RETRIES = 2
 
@@ -77,7 +79,7 @@ export class SlackWebApi {
   }
 
   async call<T>(method: SlackMethod, params: Params, schema: z.ZodType<T>): Promise<ApiResult<T>> {
-    const sending = method === 'chat.postMessage'
+    const sending = SENDS.has(method)
     const unsure: Refusal = sending ? { ok: false, reason: 'unclear' } : { ok: false, reason: 'unreachable' }
     for (let attempt = 0; ; attempt++) {
       const reply = await this.post(method, params)
