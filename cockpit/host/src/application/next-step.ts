@@ -45,7 +45,8 @@ import { trackWaits } from './task-waits.js'
  * off until its pane is closed, and a nudge from before they looked in is void.
  *
  * Any other session on a task is the user's conversation (a desk session): no
- * trigger is required of it and it gets no reminder. An answer they have not
+ * trigger is required of it and it gets no reminder from here (the chat's
+ * reminder for a turn without a call is the same for every session). An answer they have not
  * opened shows as unread; a question reaches the Inbox when the session
  * declares it (decision session-kind-follows-task-delegate).
  *
@@ -93,8 +94,7 @@ interface Task {
 
 /**
  * Something brings the task back by itself: its schedule has a run coming (`nextRunAt`), or this cockpit's record of it
- * a channel that wakes it or a run waiting to start, unless the record is held. The job trigger, also for
- * application/task-standing.ts.
+ * a channel that wakes it or a run waiting to start, unless the record is held. The job trigger.
  */
 export function comesBack(facts: { nextRunAt: string | null; jobs: readonly JobFacts[] }): boolean {
   return facts.nextRunAt !== null || facts.jobs.some((j) => !j.held && (j.channel || j.runWaiting))
@@ -102,7 +102,7 @@ export function comesBack(facts: { nextRunAt: string | null; jobs: readonly JobF
 
 /**
  * Another session holds the task: one not put away that works on it now, or one of the user's own (not a worker), in
- * whose conversation the task is. The session trigger, also for application/task-standing.ts.
+ * whose conversation the task is. The session trigger.
  */
 export function otherSessionOn(
   entries: ReadonlyArray<{ sessionId: string } & Pick<LedgerEntry, 'taskId' | 'archivedAt' | 'worker'>>,

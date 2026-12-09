@@ -106,24 +106,6 @@ export const MAIN_TASK = 'main task'
 /** Every open step of the task is covered: it waits on them, and that brings it back up as a check would. */
 export const waitsOnSteps = (ctx: Pick<TurnContext, 'steps'>): boolean => (ctx.steps?.open ?? 0) > 0 && ctx.steps!.covered === true
 
-/** Where a session's task stands at a stop without a call (application/task-standing.ts). */
-export interface TaskStanding {
-  open: boolean
-  /** The task's waits, on anyone. */
-  waits: number
-  /** Something brings the task back: a run coming from its schedule, or this cockpit's record of it (application/next-step.ts). */
-  nextRun: boolean
-  /** Another session holds the task: it works on it now, or it is the user's own (application/next-step.ts otherSessionOn). */
-  otherSession: boolean
-  steps?: TurnContext['steps']
-}
-
-/**
- * Nobody has a move on the task: it is open, waits on nobody, no other session holds it, and nothing brings it back,
- * neither a next run nor covered open steps. A stop without a call leaves it as missingOf finds next for a call without an ask or a check.
- */
-export const nobodysMove = (task: TaskStanding): boolean => task.open && task.waits === 0 && !task.nextRun && !task.otherSession && !waitsOnSteps(task)
-
 export interface TurnWait {
   who: string
   kind: WaitKind
@@ -153,9 +135,9 @@ export function wakeEditOf(check: EndTurn['check'] | undefined): WakeEdit {
 
 /**
  * What a reminder can name. missingOf finds call and next (no ask or check) and when (an ask for others without a check);
- * the chat finds move (no call, watched, and the task with nobody's move), reply and questions.
+ * the chat finds call (a turn on a task that ended without one, chat-bridge.ts onTurnEnding), reply and questions.
  */
-export type Missing = 'call' | 'move' | 'reply' | 'questions' | 'next' | 'when'
+export type Missing = 'call' | 'reply' | 'questions' | 'next' | 'when'
 
 export const END_TURN_TOOL = 'end_turn'
 
@@ -466,10 +448,8 @@ const FIELD = {
 /** The when field, naming the user's zone when it is known: "… in the user's time zone: Asia/Bangkok (UTC+7)". */
 const whenField = (zone?: string | null) => (zone ? `${FIELD.when}: ${zone}` : FIELD.when)
 
-const STOP = 'when you stop and the stop changes who has to act or where the task stands'
-/** Watched or not, an autonomous task needs the call at every stop; a task with its owner only when the stop changes something. */
-const HANDED_OVER = 'On an autonomous task, every stop needs a call unless the task already says who moves next'
-const PLAIN = 'for plain conversation on a task you work on with the user (mode with_you)'
+/** Every session the same: every turn ends with the call, whatever the task's mode and whoever watches (chat-bridge.ts onTurnEnding). */
+const EVERY_TURN = `Call ${END_TURN_TOOL} once at the end of every turn, whatever the task's mode and whether or not anyone is watching. A turn that ends without the call is sent back for it.`
 /** An ask for someone else needs something that brings the task back up. */
 const OTHERS_NEED_CHECK = 'An ask for anyone but the user needs a check, or a next run from the task\'s schedule'
 /** What a check does to the task's wake-up, and what leaving it out does. */
@@ -501,7 +481,7 @@ const mcpTool = (server: string) => `mcp__${server}__${END_TURN_TOOL}`
  */
 export function endTurnDescription(zone?: string | null): string {
   return [
-    `Call ${END_TURN_TOOL} once ${STOP}. ${HANDED_OVER}. Make no call ${PLAIN}.`,
+    EVERY_TURN,
     `Call it first, then write your reply once ${VISIBLE}, as the last thing in the turn: the user reads only that, never the call or your thinking.`,
     `result: ${FIELD.result}. It is shown under the task's name in every list.`,
     `ask: whose move it is, when it is not yours. who: ${FIELD.who}. what: ${FIELD.what}. kind: ${FIELD.kind}. due: ${FIELD.due}. ${OTHERS_NEED_CHECK}.`,
@@ -521,19 +501,18 @@ const CALL_NOW = `Call ${END_TURN_TOOL} now.`
 
 /** What a reminder or the tool's answer says about each missing thing. */
 const MISSING: Record<Missing, string> = {
-  call: `You stopped without an ${END_TURN_TOOL} call, and nobody is watching this session. ${CALL_NOW}`,
-  move: `You stopped without an ${END_TURN_TOOL} call, and the task is still open with nothing that says who moves next: no ask, no check, and no next run from its schedule. ${CALL_NOW}`,
+  call: `You ended this turn without an ${END_TURN_TOOL} call; every turn on a task ends with one. ${CALL_NOW} Your reply stands: after the call, write one short line, not the reply again.`,
   reply: `No visible reply follows your call. Write it now, as text, not in thinking: what was asked, what you did, what changed.`,
   questions: `Your ${END_TURN_TOOL} call has questions, but your reply does not ask them. Write them in your reply as a numbered list.`,
   next: `The task is still open, and nothing says who moves next: no ask, no check, and no next run from its schedule. ${CALL_WITH_NEXT}`,
   when: `An ask for anyone but the user needs something that brings the task back up, and this task has no check and no next run from its schedule. Call ${END_TURN_TOOL} with check.when: ${FIELD.when}.`,
 }
 
-const MISSING_ORDER: readonly Missing[] = ['call', 'move', 'reply', 'questions', 'next', 'when']
+const MISSING_ORDER: readonly Missing[] = ['call', 'reply', 'questions', 'next', 'when']
 
 function missingText(missing: readonly Missing[]): string {
   // Without a call there is nothing an ask or a check could be missing from.
-  const named = missing.includes('call') || missing.includes('move') ? missing.filter((m) => m !== 'next' && m !== 'when') : missing
+  const named = missing.includes('call') ? missing.filter((m) => m !== 'next' && m !== 'when') : missing
   return MISSING_ORDER.filter((m) => named.includes(m)).map((m) => MISSING[m]).join(' ')
 }
 
