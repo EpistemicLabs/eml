@@ -514,8 +514,6 @@ async function main() {
       if (bound) spaces.rebindSpace(space, bound, agents.expectsRuntime(bound), snapshot.filesFor(space.id))
     }
     await writeCodexServers().catch((err: Error) => log(`plugins: Codex and Qwen config — ${err.message}`))
-  // A space opened on another runtime (a switch, another agent): its servers in the home it runs in now.
-  followRebinds(spaces, writeCodexServers, log)
   }
 
   // A new session keeps its temp files in a folder of its own while the switch is on, for its whole life
