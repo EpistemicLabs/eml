@@ -26,11 +26,27 @@ export interface HeldSpace {
   logins: string[];
 }
 
+/** A browser sign-in the step to subscriptions per space moved into an account folder of its agent. */
+export interface MovedAccount {
+  agent: string;
+  agentName: string;
+  cli: string;
+  subscription: string;
+  name: string;
+  /** Its folder was renamed there; false: the account folder was there already, or another agent has the folder. */
+  moved: boolean;
+  from: string;
+  to: string;
+  /** Predicted: Claude Code on macOS signs in once more after a move. */
+  signInNeeded: boolean;
+}
+
 export interface RuntimeMigration {
   state: MigrationState;
   at?: string;
   agents: MigratedAgent[];
   held: HeldSpace[];
+  accounts: MovedAccount[];
   memoryNotes: number;
   unmatched: string[];
   problems: string[];
@@ -62,6 +78,7 @@ export function useRuntimeMigration() {
         ...(typeof body?.at === 'string' ? { at: body.at } : {}),
         agents: Array.isArray(body?.agents) ? body.agents : [],
         held: Array.isArray(body?.held) ? body.held : [],
+        accounts: Array.isArray(body?.accounts) ? body.accounts : [],
         memoryNotes: typeof body?.memoryNotes === 'number' ? body.memoryNotes : 0,
         unmatched: Array.isArray(body?.unmatched) ? body.unmatched : [],
         problems: Array.isArray(body?.problems) ? body.problems : [],

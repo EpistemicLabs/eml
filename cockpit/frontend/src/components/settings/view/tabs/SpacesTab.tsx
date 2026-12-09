@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ChevronRight, FolderSearch, HardDriveDownload, Loader2, Pencil, Plus, Trash2 } from 'lucide-react';
 
+import AgentSignIn from '@/components/sign-in/AgentSignIn';
 import { setSpaceSubscriptions, useBrowserSubscriptionSignIn, useSubscriptions, type SpaceUse, type SubscriptionCli } from '@/lib/subscriptions';
 import { spaceTone } from '@/lib/space-color';
 import { SPACE_HEADER } from '@/lib/space-header';
@@ -231,14 +232,31 @@ function NewLocalSpace({ agents, spaces }: { agents: AgentInfo[]; spaces: SpaceI
 const SPACE_CLIS: Record<SubscriptionCli, string> = { claude: 'Claude Code', codex: 'Codex', qwen: 'Qwen Code' };
 const EMPTY_SPACE_USE: SpaceUse = { claude: null, codex: null, qwen: null };
 
-function SpaceBrowserStatus({ cli, agent, subscription }: { cli: SubscriptionCli; agent: string; subscription: string }) {
-  const status = useBrowserSubscriptionSignIn(cli, agent, subscription);
-  return (
-    <span role="status" className="text-ui text-muted-foreground">
-      {status.isPending ? 'Checking sign-in…' : status.isError ? 'Could not check sign-in' :
-        status.data.signedIn ? 'Signed in' : 'Sign in under Subscriptions & APIs'}
-    </span>
-  );
+/**
+ * Whether the space's agent is signed in to a browser subscription it picked: if not, the sign-in right here; signed in
+ * to another account than the subscription names, it says so (a warning, nothing is blocked).
+ */
+function SpaceBrowserStatus({ cli, agent, agentLabel, subscription }: { cli: 'claude' | 'codex'; agent: string; agentLabel: string; subscription: { id: string; name: string } }) {
+  const status = useBrowserSubscriptionSignIn(cli, agent, subscription.id);
+  if (status.isPending) return <span role="status" className="text-ui text-muted-foreground">Checking sign-in…</span>;
+  if (status.isError) return <span role="status" className="text-ui text-muted-foreground">Could not check sign-in</span>;
+  if (!status.data.signedIn) {
+    return (
+      <AgentSignIn
+        provider={cli}
+        agent={agent}
+        subscription={subscription.id}
+        quiet
+        ariaLabel={`Sign in to ${subscription.name} for ${agentLabel}`}
+        onDone={() => void status.refetch()}
+      />
+    );
+  }
+  const { account, expected } = status.data;
+  if (account && expected && account.toLowerCase() !== expected.toLowerCase()) {
+    return <span role="status" className="text-ui text-warn-ink">Signed in as {account}; this subscription is {expected}.</span>;
+  }
+  return <span role="status" className="text-ui text-muted-foreground">Signed in</span>;
 }
 
 function SpaceSubscriptions({ space }: { space: SpaceInfo }) {
@@ -270,7 +288,8 @@ function SpaceSubscriptions({ space }: { space: SpaceInfo }) {
         {(Object.keys(SPACE_CLIS) as SubscriptionCli[]).map((cli) => {
           const choices = subscriptions.data?.filter((sub) => sub.cli === cli && sub.kind !== 'own') ?? [];
           const value = selected[cli];
-          const browserSignIn = choices.find((sub) => sub.id === value)?.kind === 'signin';
+          const picked = choices.find((sub) => sub.id === value);
+          const browserSignIn = picked?.kind === 'signin';
           const missing = value && value !== 'own' && !choices.some((sub) => sub.id === value);
           return (
             <SettingsRow key={cli} label={SPACE_CLIS[cli]}>
@@ -286,8 +305,11 @@ function SpaceSubscriptions({ space }: { space: SpaceInfo }) {
                 {missing && <option value={value} disabled>Subscription unavailable</option>}
                 {choices.map((sub) => <option key={sub.id} value={sub.id}>{sub.name}</option>)}
               </Select>
-              {browserSignIn && value && space.agent && cli !== 'qwen' && (
-                <SpaceBrowserStatus cli={cli} agent={space.agent} subscription={value} />
+              {picked && browserSignIn && space.agent && cli !== 'qwen' && (
+                <SpaceBrowserStatus cli={cli} agent={space.agent} agentLabel={space.agentName ?? space.agent} subscription={picked} />
+              )}
+              {picked && cli === 'claude' && (picked.kind === 'token' || picked.kind === 'api') && (
+                <span className="text-ui text-muted-foreground">Runs without Chrome and without your claude.ai connectors.</span>
               )}
             </SettingsRow>
           );
@@ -491,7 +513,13 @@ function SpacePage({ space, spaces, agents, team, onBack }: { space: SpaceInfo; 
         </SettingsCard>
       </SettingsSection>
 
-      {space.ownRuntime && <SpaceSubscriptions key={space.id} space={space} />}
+      {space.ownRuntime ? <SpaceSubscriptions key={space.id} space={space} /> : space.problem && (
+        <SettingsSection title="Runs on">
+          <SettingsCard>
+            <p role="status" className="py-2.5 text-ui leading-4.5 text-muted-foreground">{space.problem}</p>
+          </SettingsCard>
+        </SettingsSection>
+      )}
 
       {!space.shared && (
         <SettingsSection title="Brain">

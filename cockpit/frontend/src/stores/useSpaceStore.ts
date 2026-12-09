@@ -26,6 +26,8 @@ export interface SpaceInfo {
   use?: SpaceUse;
   /** What tells it apart: a name from the palette (lib/space-color.ts). */
   color?: string;
+  /** Why it starts no session at all (no agent with a runtime of its own); null when it can. */
+  problem?: string | null;
   /** The login its sessions run on; null when its agent has a runtime of its own. Missing from an older host. */
   login?: { id: string; label: string } | null;
 }
@@ -69,6 +71,7 @@ export async function loadSpaces(): Promise<SpaceInfo[]> {
         ownRuntime: s.ownRuntime === true,
         ...(s.use ? { use: s.use } : {}),
         ...(typeof s.color === 'string' ? { color: s.color } : {}),
+        ...(typeof s.problem === 'string' ? { problem: s.problem } : {}),
         ...(spaceLogin(s.login) !== undefined ? { login: spaceLogin(s.login) } : {}),
       }));
     // A persisted active space the host no longer knows → back to main.

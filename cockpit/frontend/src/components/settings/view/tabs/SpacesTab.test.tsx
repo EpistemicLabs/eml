@@ -199,3 +199,59 @@ describe('Settings › Spaces › Agent', () => {
     expect(await screen.findByText(/Stop its sessions first/)).toBeTruthy();
   });
 });
+
+describe('Settings › Spaces › Runs on', () => {
+  const WORK = { id: 'sub-work', cli: 'claude', kind: 'signin', name: 'Claude Max · work@example.com', label: 'Claude Max', who: 'work@example.com', agents: [], removable: true, removalProblem: null };
+  const TOKEN = { id: 'sub-token', cli: 'claude', kind: 'token', name: 'Team token', label: null, who: null, agents: [], removable: true, removalProblem: null };
+  const NONE = { claude: null, codex: null, qwen: null };
+  const RUNS = [
+    { id: 'main-id', name: 'Main', main: true, shared: false, agent: 'juno', agentName: 'Juno', ownRuntime: true, problem: null, use: { ...NONE, claude: 'sub-work' } },
+    { id: 'token-id', name: 'Tokens', main: false, shared: false, agent: 'juno', agentName: 'Juno', ownRuntime: true, problem: null, use: { ...NONE, claude: 'sub-token' } },
+    { id: 'lost-id', name: 'Lost', main: false, shared: false, agent: null, agentName: null, ownRuntime: false, problem: 'Bind an agent with its own runtime in Settings › Spaces.' },
+  ];
+  let signIn: { signedIn: boolean; account: string | null; expected: string | null };
+
+  beforeEach(async () => {
+    signIn = { signedIn: false, account: null, expected: 'work@example.com' };
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const space = new Headers(init?.headers).get(SPACE_HEADER) ?? 'none';
+      const body = url.startsWith('/api/spaces') ? { spaces: RUNS }
+        : url === '/api/agents' ? { handle: 'alex', name: 'Alex', agents: AGENTS }
+        : url === '/api/subscriptions' ? { subscriptions: [WORK, TOKEN] }
+        : url.startsWith('/api/providers/claude/sign-in?agent=juno&subscription=sub-work') ? signIn
+        : url.startsWith('/api/brain-info') ? brainInfo(space)
+        : url.startsWith('/api/brain-backups') ? { backups: [], backup: {} }
+        : {};
+      return new Response(JSON.stringify(body));
+    }));
+    await loadSpaces();
+  });
+
+  it('offers the sign-in right there when the agent is not signed in to the picked subscription', async () => {
+    renderTab();
+    await openSpace('Main');
+    expect(await screen.findByRole('button', { name: 'Sign in to Claude Max · work@example.com for Juno' })).toBeTruthy();
+    expect(screen.queryByText('Sign in under Subscriptions & APIs')).toBeNull();
+  });
+
+  it('says when the sign-in is another account than the subscription', async () => {
+    signIn = { signedIn: true, account: 'me@example.com', expected: 'work@example.com' };
+    renderTab();
+    await openSpace('Main');
+    expect(await screen.findByText('Signed in as me@example.com; this subscription is work@example.com.')).toBeTruthy();
+  });
+
+  it('says a setup-token runs without Chrome and the claude.ai connectors', async () => {
+    renderTab();
+    await openSpace('Tokens');
+    expect(await screen.findByText('Runs without Chrome and without your claude.ai connectors.')).toBeTruthy();
+  });
+
+  it('shows why a space starts nothing in place of its pickers', async () => {
+    renderTab();
+    await openSpace('Lost');
+    expect(await screen.findByText('Bind an agent with its own runtime in Settings › Spaces.')).toBeTruthy();
+    expect(screen.queryByRole('combobox', { name: 'Claude Code subscription' })).toBeNull();
+  });
+});

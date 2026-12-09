@@ -135,7 +135,8 @@ export function useBrowserSubscriptionSignIn(cli: SubscriptionCli, agent: string
   return useQuery({
     queryKey: ['browser-subscription-sign-in', cli, agent, subscription],
     enabled: !!agent && !!subscription,
-    queryFn: () => request<{ signedIn: boolean }>(
+    // account: who is signed in there; expected: who the subscription names (either null when unknown).
+    queryFn: () => request<{ signedIn: boolean; account?: string | null; expected?: string | null }>(
       `/api/providers/${cli}/sign-in?agent=${encodeURIComponent(agent ?? '')}&subscription=${encodeURIComponent(subscription ?? '')}`,
     ),
     staleTime: 0,
