@@ -16,7 +16,7 @@ import { confineEnv, type AgentProvider, type SessionRef, type TurnState } from 
 import { ledgerShowsWork, type SessionLedger } from './session-ledger.js'
 import { brainIdFromProjectId } from './project-registry.js'
 import { sessionAddress } from './session-address.js'
-import { launchProblem, ownRuntimeOf, sessionSpaceOf, type BrainSpace, type BrainSpaces } from './brain-space.js'
+import { launchProblem, ownRuntimeOf, resumeRefusal, sessionSpaceOf, type BrainSpace, type BrainSpaces } from './brain-space.js'
 import { greetingFor } from './session-greeting.js'
 import type { ProjectEntry } from './project-registry.js'
 import type { SpawnRequest } from './spawn-queue.js'
@@ -329,8 +329,6 @@ export interface SpawnContext {
   sessionEnv: Record<string, string>
   /** A session's own temp folder, as its process starts (application/session-temp.ts); absent: the system temp. */
   sessionTemp?: SessionTemp
-  /** A session starts in a space: its projects' own .mcp.json servers are looked at again, so its files follow (application/space-plugins.ts rediscover). */
-  rediscoverProjectServers?: (spaceId: string) => void
   /** One writer per conversation: a session enters the terminal through this, once the chat side has let go. */
   handoff?: () => SessionHandoff
   /** Whether the chat view runs this session right now. */
@@ -521,7 +519,6 @@ export class PtyBridge {
     const pty = require('node-pty') as typeof import('node-pty')
     const sessionSpace = sessionSpaceOf(space)
     provider.trustProject(cwd, sessionSpace)
-    this.ctx.rediscoverProjectServers?.(space.id)
     // Workers — opened by another session, nobody watching — run unattended.
     // An externally queued command maps to the agent's initial prompt (the
     // cockpit spawns agents, not shells). The greeting is a first prompt too,
@@ -1202,8 +1199,9 @@ export class PtyBridge {
       this.log(`not starting session ${sessionId}: ${problem}`)
       return null
     }
-    // A space without an agent of its own runtime starts nothing; there is no fallback to another folder.
-    const agentProblem = launchProblem(space, provider.id)
+    // A space with its own agent never falls back to its login's folders, nor one whose login is gone to another login;
+    // a session resumes on the login it started on only.
+    const agentProblem = launchProblem(space, provider.id) ?? resumeRefusal(space, this.ledger.get(sessionId))
     if (agentProblem) {
       sendJson(ws, { type: 'output', data: `\r\n\x1b[31m${agentProblem}\x1b[0m\r\n` })
       this.log(`not starting session ${sessionId}: ${agentProblem}`)

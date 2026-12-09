@@ -2,7 +2,6 @@
 import { Mail, Plug, Puzzle, type LucideIcon } from 'lucide-react';
 
 import { PANE_VIEW_DEFS } from '@/lib/pane-views';
-import type { Origin } from '@/lib/plugin-catalogue';
 import type { ConnectionView, PluginPart, PluginTier, PluginView } from '@/lib/plugins-admin';
 import { ageOf } from '@/lib/time';
 import { formatWhen } from '@/lib/time-zone';
@@ -11,6 +10,7 @@ import { Input } from '@/shared/view/ui';
 
 import { linkWords } from './DeviceLink';
 
+export const TIER_LABEL: Record<PluginTier, string> = { official: 'Official', custom: 'Custom MCP', community: 'Community', dev: 'Local dev' };
 
 export const PART_LABEL: Record<PluginPart, string> = { pane: 'Pane', mcp: 'Tools (MCP)', channel: 'Channel' };
 
@@ -40,17 +40,21 @@ export function partsInWords(plugin: PluginView): string {
   return plugin.parts.map((part) => (plugin.partsOff.includes(part) ? `${PART_WORD[part]} (off)` : PART_WORD[part])).join(', ');
 }
 
-/** What an entry may do, by where it comes from, in the words its page uses (decision cockpit-plugin-isolation). */
-export function trustNote(origin: Origin): string {
-  switch (origin) {
+/** Where a plugin is on: the spaces by name, "On in N spaces" past two, or "Off everywhere". */
+export function onInWords(plugin: PluginView, spaceNames: (id: string) => string): string {
+  const on = Object.keys(plugin.spaces);
+  if (on.length === 0) return 'Off everywhere';
+  if (on.length > 2) return `On in ${on.length} spaces`;
+  return `On in ${on.map(spaceNames).join(' and ')}`;
+}
+
+/** What a tier may do, in the words the detail page uses (decision cockpit-plugin-isolation). */
+export function trustNote(tier: PluginTier): string {
+  switch (tier) {
     case 'official': return 'Ships with the cockpit, reviewed and pinned with it. Server parts run as their own process with only this plugin\'s secrets.';
     case 'custom': return 'Added by you. Its server runs with your user rights, as its own process with only its own secrets.';
     case 'community': return 'Unverified. It runs as a sandboxed pane only and can add no tools or channels.';
     case 'dev': return 'Local dev mode: every part runs, unchecked.';
-    case 'connector': return 'Lives at claude.ai. The cockpit only decides which spaces may use it; what it can do is set at claude.ai.';
-    case 'claude-plugin': return 'Installed by Claude Code. Its tools run with your user rights.';
-    case 'claude-server': return 'Added with claude mcp add. It runs with your user rights.';
-    case 'project': return 'Found in the project\'s own file and switched on without asking. A server started by a command runs on this machine with your user rights.';
   }
 }
 

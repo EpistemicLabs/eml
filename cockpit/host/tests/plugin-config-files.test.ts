@@ -5,13 +5,14 @@ import { join } from 'node:path'
 import { DEFAULT_CHOICES, DEFAULT_CODEX } from '../src/domain/agent-runtime.js'
 
 // What the plugins write for a session to start with: a runtime agent's mcp.json (its space's plugin
-// servers in place of its agent.json list) and an agent's Codex config.toml (its spaces' servers off,
+// servers in place of its agent.json list) and Codex's one config.toml (each space's servers off,
 // a session switching on its own). paths.ts reads the home at import time — set it first.
 const home = mkdtempSync(join(tmpdir(), 'cockpit-plugin-config-files-'))
 process.env.EML_COCKPIT_HOME = home
 
 const { writeLimitedMcpConfig, writeLimitedSettings, writeRuntimeFiles, writeSpaceFiles } = await import('../src/infrastructure/providers/claude/isolation.js')
 const codex = await import('../src/infrastructure/providers/codex/index.js')
+const { CODEX_CONFIG_DIR } = await import('../src/paths.js')
 
 afterAll(() => rmSync(home, { recursive: true, force: true }))
 
@@ -133,101 +134,23 @@ describe('a runtime agent\'s session files', () => {
 })
 
 describe('Codex\'s plugin servers', () => {
-  // An agent's Codex home, prepared as the boot prepares every folder of an agent's record; space 'a' runs in it.
-  const codexHome = join(home, 'agents', 'vega', 'codex-config')
-  const runtimes = { a: { configDirs: { codex: codexHome } } }
-  const prepare = () => codex.createCodexProvider().prepare({
-    hookUrl: 'http://127.0.0.1:60000/api/hook', hookToken: 'hook-token', mcpUrl: host.mcpUrl, cockpitMcpUrl: 'http://127.0.0.1:60000/mcp/cockpit', writableDirs: [],
-  }, [{ configDirs: { codex: codexHome } }])
-
   it('writes nothing where Codex is not set up', () => {
-    prepare()
-    rmSync(join(codexHome, 'config.toml'))
-    codex.writeCodexPluginServers({ a: { lookup } }, runtimes)
-    expect(existsSync(join(codexHome, 'config.toml'))).toBe(false)
+    codex.writeCodexPluginServers({ a: { lookup } })
+    expect(existsSync(join(CODEX_CONFIG_DIR, 'config.toml'))).toBe(false)
   })
 
   it('replaces the plugin tables an earlier write left and leaves the rest of config.toml alone', () => {
-    prepare()
-    writeFileSync(join(codexHome, 'config.toml'), 'check_for_update_on_startup = false\n\n[mcp_servers.eml_brain]\nurl = "http://127.0.0.1:1/mcp"\n')
-    codex.writeCodexPluginServers({ a: { lookup, other: { ...lookup, command: 'other-mcp' } } }, runtimes)
-    let config = readFileSync(join(codexHome, 'config.toml'), 'utf8')
+    mkdirSync(CODEX_CONFIG_DIR, { recursive: true })
+    writeFileSync(join(CODEX_CONFIG_DIR, 'config.toml'), 'check_for_update_on_startup = false\n\n[mcp_servers.eml_brain]\nurl = "http://127.0.0.1:1/mcp"\n')
+    codex.writeCodexPluginServers({ a: { lookup, other: { ...lookup, command: 'other-mcp' } } })
+    let config = readFileSync(join(CODEX_CONFIG_DIR, 'config.toml'), 'utf8')
     expect(config).toContain('[mcp_servers.lookup]')
     expect(config).toContain('[mcp_servers.other]')
-    codex.writeCodexPluginServers({ a: { lookup } }, runtimes)
-    config = readFileSync(join(codexHome, 'config.toml'), 'utf8')
+    codex.writeCodexPluginServers({ a: { lookup } })
+    config = readFileSync(join(CODEX_CONFIG_DIR, 'config.toml'), 'utf8')
     expect(config).toContain('[mcp_servers.lookup]')
     expect(config).not.toContain('[mcp_servers.other]')
     expect(config).toContain('[mcp_servers.eml_brain]')
     expect(config).toContain('check_for_update_on_startup = false')
-  })
-})
-
-describe('a space\'s project servers (a project\'s own .mcp.json)', () => {
-  const settingsOf = (file: string) => JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>
-  const docs = { name: 'docs', url: 'https://docs.example.com/mcp' }
-
-  it('are allowed by URL or, stdio, by name, and enabled by name so no approval dialog stops a session', () => {
-    writeFileSync(join(home, 'turn-hook.json'), '{}')
-    const files = writeSpaceFiles('space-8', join(home, 'turn-hook.json'), host, { mcpServers: { lookup }, outsideOn: [], projectOn: [docs, { name: 'tool' }], projectOff: [] })
-    const settings = settingsOf(files.settings)
-    expect(settings.allowedMcpServers).toEqual([{ serverUrl: host.mcpUrl }, { serverName: 'lookup' }, { serverUrl: docs.url }, { serverName: 'tool' }])
-    expect(settings.enabledMcpjsonServers).toEqual(['docs', 'tool'])
-    expect(settings).not.toHaveProperty('disabledMcpjsonServers')
-    expect(settings).not.toHaveProperty('deniedMcpServers')
-  })
-
-  it('that are off are disabled by name, which touches .mcp.json servers only: a plugin of the same name is not denied', () => {
-    writeFileSync(join(home, 'turn-hook.json'), '{}')
-    const files = writeSpaceFiles('space-9', join(home, 'turn-hook.json'), host, { mcpServers: { docs: lookup }, outsideOn: [], projectOn: [], projectOff: ['docs'] })
-    const settings = settingsOf(files.settings)
-    expect(settings.disabledMcpjsonServers).toEqual(['docs'])
-    expect(settings).not.toHaveProperty('deniedMcpServers')
-    expect(settings.allowedMcpServers).toEqual([{ serverUrl: host.mcpUrl }, { serverName: 'docs' }])
-    expect(settings).not.toHaveProperty('enabledMcpjsonServers')
-  })
-
-  it('leave the settings as they were without any', () => {
-    writeFileSync(join(home, 'turn-hook.json'), '{}')
-    const files = writeSpaceFiles('space-10', join(home, 'turn-hook.json'), host, { mcpServers: {}, outsideOn: [], projectOn: [], projectOff: [] })
-    const settings = settingsOf(files.settings)
-    expect(settings).not.toHaveProperty('enabledMcpjsonServers')
-    expect(settings).not.toHaveProperty('disabledMcpjsonServers')
-    expect(settings.allowedMcpServers).toEqual([{ serverUrl: host.mcpUrl }])
-  })
-
-  it('in a space whose carry is pending: no allowlist, the off outside servers denied by name, the project servers still enabled and disabled', () => {
-    writeFileSync(join(home, 'turn-hook.json'), '{}')
-    const files = writeSpaceFiles('space-11', join(home, 'turn-hook.json'), host, { mcpServers: {}, outsideOn: [], pendingOff: ['claude.ai Drive'], projectOn: [docs], projectOff: ['tool'] })
-    const settings = settingsOf(files.settings)
-    expect(settings).not.toHaveProperty('allowedMcpServers')
-    expect(settings.enabledMcpjsonServers).toEqual(['docs'])
-    expect(settings.disabledMcpjsonServers).toEqual(['tool'])
-    expect(settings.deniedMcpServers).toEqual([{ serverName: 'claude.ai Drive' }])
-  })
-
-  it('in a pending space with nothing denied, a project server switched off is still disabled', () => {
-    writeFileSync(join(home, 'turn-hook.json'), '{}')
-    const files = writeSpaceFiles('space-13', join(home, 'turn-hook.json'), host, { mcpServers: {}, outsideOn: [], pendingOff: [], projectOn: [], projectOff: ['tool'] })
-    const settings = settingsOf(files.settings)
-    expect(settings.disabledMcpjsonServers).toEqual(['tool'])
-    expect(settings).not.toHaveProperty('deniedMcpServers')
-    expect(settings).not.toHaveProperty('allowedMcpServers')
-  })
-
-  it('reach an agent\'s own runtime the same way', () => {
-    const configDir = join(home, 'agents', 'rhea', 'claude-config')
-    mkdirSync(configDir, { recursive: true })
-    writeFileSync(join(home, 'turn-hook.json'), '{}')
-    const runtime = {
-      kind: 'own' as const, id: 'rhea', configDirs: { claude: configDir }, tempDir: join(home, 'agents', 'rhea', 'tmp'), chrome: false,
-      record: { version: 2 as const, ...DEFAULT_CHOICES, codex: DEFAULT_CODEX, agentId: 'rhea', login: 'home', skills: [], chrome: false, tempDir: join(home, 'agents', 'rhea', 'tmp'), harnesses: {} },
-      problem: () => null, setProblem: () => {},
-    }
-    writeRuntimeFiles(runtime, 'space-12', join(home, 'turn-hook.json'), host, { mcpServers: {}, outsideOn: [], projectOn: [docs], projectOff: ['tool'] })
-    const settings = settingsOf(join(configDir, 'spaces', 'space-12', 'settings.json'))
-    expect(settings.allowedMcpServers).toEqual([{ serverUrl: host.mcpUrl }, { serverUrl: docs.url }])
-    expect(settings.enabledMcpjsonServers).toEqual(['docs'])
-    expect(settings.disabledMcpjsonServers).toEqual(['tool'])
   })
 })

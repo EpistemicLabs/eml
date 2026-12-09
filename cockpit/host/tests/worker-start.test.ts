@@ -110,18 +110,6 @@ describe('worker start without a tab', () => {
     expect(bridge.started).toHaveLength(1)
   })
 
-  it('a request of a space that switches its subscriptions stays in line and starts after the switch', () => {
-    const r = request(spawns)
-    let switching = true
-    const starter = new WorkerStarter({ spawns, bridge, turnOf: () => ({ state: 'idle', since: null }), log: () => {}, switching: () => switching })
-    starter.tick()
-    expect(bridge.started).toHaveLength(0)
-    expect(spawns.list().map((s) => s.id)).toEqual([r.id])
-    switching = false
-    starter.tick()
-    expect(bridge.started.map((s) => s.id)).toEqual([r.id])
-  })
-
   it('a request waits while the machine has little free memory', () => {
     request(spawns)
     bridge.room = false

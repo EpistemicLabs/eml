@@ -13,9 +13,8 @@ import { McpRelay, RELAY_PATH, stringValues } from './infrastructure/plugins/mcp
 import { SharedMcpHost, sharedLaunchOf } from './infrastructure/plugins/shared-mcp.js'
 import { PluginKeys } from './infrastructure/plugins/plugin-keys.js'
 import { CallerSigner } from './infrastructure/plugins/caller-assertion.js'
-import { asOutsideOn, kindOf as outsideKindOf, type OutsideFolder, type OutsideServer, type OutsideSignIn } from './infrastructure/plugins/outside-servers.js'
+import { asOutsideOn, type OutsideServer, type OutsideSignIn } from './infrastructure/plugins/outside-servers.js'
 import { SpacePluginService } from './application/space-plugins.js'
-import { isLockedPlugin, mcpTargetOf, type ClaudeSide, type OutsideReading } from './domain/plugin-catalogue.js'
 import { connectionHealth, connectionSchema, isOn, needsCockpitSignIn, PART_KINDS, partOn, pluginTargetId, spacesOf, type Connection, type SpacePlugins } from './domain/space-plugins.js'
 import { CUSTOM_PLUGINS_FILE, HOST_ROOT, OFFICIAL_PLUGINS_DIR, PLUGINS_HOME } from './paths.js'
 import { redactSecrets } from './diagnostics/redact.js'
@@ -44,25 +43,13 @@ export interface TimeNames {
  * connectors and Claude Code plugin servers switched off in it. Brain off hides
  * only the pane view; the brain itself and the header's Brain tab stay.
  *
- *   GET    /api/plugins?space=                  → { plugins: [PluginView], importNotice, repairNotice }, enabled for that space
+ *   GET    /api/plugins?space=                  → { plugins: [PluginView] }, enabled for that space
  *   PATCH  /api/plugins  { id, enabled, space?, connections? } → in one space (with the sign-ins it uses), or every open one
  *   PATCH  /api/plugins/parts  { id, part, enabled } → a part off or on for every space; `note` when a linked number
  *          could not be unlinked as its channel went off
  *   DELETE /api/plugins/import-notice           → the user has seen the notice about the imported servers
- *   DELETE /api/plugins/repair-notice           → the user has seen the notice about the connectors switched on again
  *   GET    /api/plugins/outside                 → { servers: [{ name, kind, on: [space], off: [space] }] }
  *   PATCH  /api/plugins/outside  { space, server, enabled } → a connector on or off in a space
- *   GET    /api/v1/plugins/catalogue            → { spaces: [{ id, claude, checkedAt, checking }], entries, importNotice, repairNotice }:
- *          every plugin, connector, Claude Code plugin, `claude mcp add` server and project server as one entry with its
- *          origin and, per space, its state (domain/plugin-catalogue.ts). Answered from what is kept: a Claude folder
- *          not read yet is read in the background (`checking: true`, `checkedAt: null`), so the page asks again. A folder
- *          Claude Code could not be asked stays `checking: false, checkedAt: null`. Never an environment value.
- *   PATCH  /api/v1/plugins/catalogue  { space, entry, enabled, connections? } → the same answer. `entry` is an id of the
- *          catalogue: `plugin:<id>`, `outside:<name>`, `project:<projectId>:<name>`; `connections` (plugin entries only)
- *          are the sign-ins it uses there. Refusals carry a code: BAD_REQUEST 400, SPACE_UNKNOWN 404, ENTRY_UNKNOWN 404,
- *          LOCKED 409 (the brain off), REFUSED 400 (the service said no), SERVER_UNKNOWN 422 (no address to name it by).
- *   POST   /api/v1/plugins/catalogue/check  { space } → 202: "Check again": what was read of the space's Claude folder is
- *          dropped and read again in the background, and the projects' .mcp.json files are looked at again
  *   GET    /api/plugins/connections             → { connections: [{ id, plugin, label, secrets }] }
  *   POST   /api/plugins/connections  { plugin, label, values } → { connection }
  *   DELETE /api/plugins/connections/<id>        → { removed }
@@ -242,13 +229,20 @@ export function pluginView(manifest: PluginManifest, state: SpacePlugins, space:
     pane: pane && 'builtin' in pane ? pane.builtin : null,
     channel: channel?.adapter ?? null,
     // The command without its arguments: they may carry a token.
-    mcp: mcp ? { transport: mcp.transport, target: mcpTargetOf(mcp), settings } : null,
+    mcp: mcp ? { transport: mcp.transport, target: mcpTarget(mcp), settings } : null,
     auth: manifest.auth ?? null,
     enabled,
     spaces,
     partsOff: state.partsOff[manifest.id] ?? [],
     imported: state.imported.includes(manifest.id),
   }
+}
+
+/** What an MCP part runs or reaches, for the page: a command, a bundled server's file, or a URL's origin. */
+function mcpTarget(mcp: McpPart): string {
+  if (mcp.transport !== 'stdio') return typeof mcp.url === 'string' ? new URL(mcp.url).origin : 'a URL kept as a secret'
+  const first = mcp.args[0]
+  return mcp.command.startsWith('${') && typeof first === 'string' ? path.basename(first) : mcp.command
 }
 
 /**
@@ -322,18 +316,7 @@ export interface WorktreesGit {
   worktrees: Worktree[] | null
 }
 
-/** A space as the catalogue reads it: how its Claude Code signs in, and the reader of the Claude folder its sessions run in. */
-export interface CatalogueSpace {
-  id: string
-  claude: ClaudeSide
-  folder: OutsideFolder
-  /** The servers of local scope the folder keeps for this space's projects (domain/space-plugins.ts localServersOf). */
-  local(): OutsideServer[]
-}
-
 export interface PluginsApiDeps {
-  /** The spaces the catalogue covers (outside-host.ts); without it the catalogue has none. */
-  catalogue?: { spaces(): Promise<CatalogueSpace[]> }
   /** The plugins and their per-space state; the cockpit's own when left out. */
   plugins?: PluginsContext
   /** The ids of the open spaces: a switch without a space applies to all of them. */
@@ -392,44 +375,6 @@ export type Git = (cwd: string, args: string[]) => Promise<string | null>
 export const notFound = (json: Json, res: http.ServerResponse, message: string) =>
   json(res, 404, { error: { code: 'NOT_FOUND', message } })
 
-/** What a space keeps of an outside server it switches on: the address (or, stdio, the name) Claude Code reports for it, else null. */
-function outsideToSwitchOn(listed: OutsideServer[], name: string): ReturnType<typeof asOutsideOn> | null {
-  const found = listed.find((server) => server.name === name)
-  const server = found ? asOutsideOn(found) : null
-  // The space's allowlist names it by that address or name; without either there is nothing to name it by.
-  return server?.url || server?.stdio ? server : null
-}
-
-const serverUnknown = (name: string) => `Claude Code reports no address for ${name} in this space's Claude folder; check it with \`claude mcp list\` there.`
-
-/**
- * The catalogue as the page gets it: answered from what is kept. A Claude folder nothing was read of yet is read in the
- * background (its servers count as unknown until then, never as none), so a cold answer is not held up by `claude mcp list`.
- */
-async function catalogueAnswer(ctx: PluginsContext, spaces: CatalogueSpace[]) {
-  for (const space of spaces) {
-    if (space.folder.peek() === null && !space.folder.checking) void space.folder.known()
-  }
-  const outside: Record<string, OutsideReading> = {}
-  for (const space of spaces) {
-    const kept = space.folder.peek()
-    outside[space.id] = { listed: kept ? [...kept, ...space.local()] : null, signIns: await space.folder.signIns(), installed: space.folder.installed() }
-  }
-  const state = await ctx.store.spaces()
-  const repaired = Object.entries(state.repaired).map(([id, servers]) => ({ id, servers }))
-  return {
-    spaces: spaces.map((space) => ({
-      id: space.id,
-      claude: space.claude,
-      checkedAt: space.folder.checkedAt === null ? null : new Date(space.folder.checkedAt).toISOString(),
-      checking: space.folder.checking,
-    })),
-    entries: await ctx.service.catalogue(spaces.map(({ id, claude }) => ({ id, claude })), outside),
-    importNotice: !state.importNoticeDone && state.imported.length > 0 ? { count: state.imported.length } : null,
-    repairNotice: repaired.length > 0 ? { spaces: repaired } : null,
-  }
-}
-
 export async function handlePluginsApi(
   req: http.IncomingMessage,
   res: http.ServerResponse,
@@ -472,15 +417,7 @@ export async function handlePluginsApi(
     const state = await ctx.store.spaces()
     // The notice about the import, until the user has seen it: how many servers became plugins.
     const importNotice = !state.importNoticeDone && state.imported.length > 0 ? { count: state.imported.length } : null
-    // The notice about the connector repair, until the user has seen it: per space the servers it switched on.
-    const repaired = Object.entries(state.repaired).map(([id, servers]) => ({ id, servers }))
-    const repairNotice = repaired.length > 0 ? { spaces: repaired } : null
-    json(res, 200, { plugins: await pluginViews(ctx, space), importNotice, repairNotice })
-    return true
-  }
-  if (pathname === '/api/plugins/repair-notice' && method === 'DELETE') {
-    await ctx.store.updateSpaces((state) => ({ ...state, repaired: {} }))
-    json(res, 200, { repairNotice: null })
+    json(res, 200, { plugins: await pluginViews(ctx, space), importNotice })
     return true
   }
   if (pathname === '/api/plugins/import-notice' && method === 'DELETE') {
@@ -518,10 +455,14 @@ export async function handlePluginsApi(
       if (typeof body.space !== 'string' || typeof body.server !== 'string' || typeof body.enabled !== 'boolean') return badRequest('space, server and enabled are needed')
       const name = body.server
       if (body.enabled) {
+        // Switched on with the address (or, a stdio one, the name) Claude Code reports for it in that space's folder:
+        // the space's allowlist names it by that. Without one there is nothing to name it by.
         const folder = deps.outsideIn?.(body.space)
-        const server = outsideToSwitchOn(folder ? [...await folder.list(), ...Object.values(folder.local()).flat()] : [], name)
-        if (!server) {
-          json(res, 422, { error: { code: 'SERVER_UNKNOWN', message: serverUnknown(name) } })
+        const listed = folder ? [...await folder.list(), ...Object.values(folder.local()).flat()] : []
+        const found = listed.find((s) => s.name === name)
+        const server = found ? asOutsideOn(found) : null
+        if (!server?.url && !server?.stdio) {
+          json(res, 422, { error: { code: 'SERVER_UNKNOWN', message: `Claude Code reports no address for ${name} in this space's Claude folder; check it with \`claude mcp list\` there.` } })
           return true
         }
         await service.setOutside(body.space, server, true)
@@ -541,61 +482,6 @@ export async function handlePluginsApi(
       }),
     })
     return true
-  }
-  if (pathname === '/api/v1/plugins/catalogue' || pathname === '/api/v1/plugins/catalogue/check') {
-    const spaces = (await deps.catalogue?.spaces()) ?? []
-    const refuse = (status: number, code: string, message: string) => { json(res, status, { error: { code, message } }); return true }
-    if (pathname === '/api/v1/plugins/catalogue' && method === 'GET') {
-      json(res, 200, await catalogueAnswer(ctx, spaces))
-      return true
-    }
-    if (pathname === '/api/v1/plugins/catalogue/check' && method === 'POST') {
-      const body = await readJson(req)
-      if (typeof body.space !== 'string') return refuse(400, 'BAD_REQUEST', 'space is a space id')
-      const target = spaces.find((space) => space.id === body.space)
-      if (!target) return refuse(404, 'SPACE_UNKNOWN', 'no such space')
-      target.folder.forget()
-      void target.folder.known()
-      await service.rediscover(target.id)
-      json(res, 202, { checking: true })
-      return true
-    }
-    if (pathname === '/api/v1/plugins/catalogue' && method === 'PATCH') {
-      const body = await readJson(req)
-      if (typeof body.space !== 'string' || typeof body.entry !== 'string' || typeof body.enabled !== 'boolean') return refuse(400, 'BAD_REQUEST', 'space and entry are strings, enabled a boolean')
-      if (body.connections !== undefined && !(Array.isArray(body.connections) && body.connections.every((c): c is string => typeof c === 'string'))) return refuse(400, 'BAD_REQUEST', 'connections is a list of connection ids')
-      const target = spaces.find((space) => space.id === body.space)
-      if (!target) return refuse(404, 'SPACE_UNKNOWN', 'no such space')
-      const unknown = () => refuse(404, 'ENTRY_UNKNOWN', 'no such entry in the catalogue')
-      const [kind, ...rest] = body.entry.split(':')
-      const id = rest.join(':')
-      if (kind === 'plugin' && id) {
-        if (!(await registry.get(id))) return unknown()
-        if (isLockedPlugin(id) && !body.enabled) return refuse(409, 'LOCKED', `${id} stays on`)
-        const result = await service.setPlugin(target.id, id, body.enabled, body.connections as string[] | undefined)
-        if (!result.ok) return refuse(400, 'REFUSED', result.reason)
-      } else if (kind === 'outside' && id) {
-        if (body.enabled) {
-          const listed = [...((await target.folder.known()) ?? []), ...target.local()]
-          const server = outsideToSwitchOn(listed, id)
-          if (!server) return refuse(422, 'SERVER_UNKNOWN', serverUnknown(id))
-          await service.setOutside(target.id, server, true)
-        } else {
-          const listed = [...((await target.folder.known()) ?? []), ...target.local()]
-          const on = (await ctx.store.spaces()).spaces[target.id]?.on ?? []
-          if (![...listed, ...on].some((server) => server.name === id)) return unknown()
-          await service.setOutside(target.id, { name: id, kind: outsideKindOf(id) }, false)
-        }
-      } else if (kind === 'project') {
-        const [project, ...named] = rest
-        const name = named.join(':')
-        if (!project || !name || !service.foundProjectServers(target.id).some((server) => server.project === project && server.name === name)) return unknown()
-        await service.setProjectServer(target.id, { project, name }, body.enabled)
-      } else return unknown()
-      json(res, 200, await catalogueAnswer(ctx, spaces))
-      return true
-    }
-    return false
   }
   if (pathname.startsWith('/api/plugins/oauth/') && ctx.oauth) {
     // OAuth sign-ins to remote MCP servers (mcp-oauth.ts). The server's consent page always comes

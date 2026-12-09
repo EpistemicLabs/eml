@@ -1,6 +1,8 @@
+import { createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { describe, expect, it, vi } from 'vitest'
-import type { SessionAgentRuntime, SessionSpace, SignInTarget } from '../src/domain/agent-provider.js'
+import type { LoginTarget, SessionAgentRuntime, SessionSpace } from '../src/domain/agent-provider.js'
+import type { SessionLogin } from '../src/domain/login.js'
 import { targetFolder } from '../src/infrastructure/providers/claude/folders.js'
 import { ClaudeSignIn, loginEnv, type LoginProcess } from '../src/infrastructure/providers/claude/sign-in.js'
 
@@ -42,10 +44,10 @@ class FakeLogin extends EventEmitter {
   }
 }
 
-// A space without an agent of its own runtime; a test that signs in there gives the folder itself (configDirFor).
-const SPACE: SessionSpace = { id: 'main', mcpToken: 't', runtime: null, files: { mcpConfig: 'm', settings: 's', emlConfig: 'e' } }
+const loginOf = (id: string): SessionLogin => ({ id, label: id, configDirs: { claude: `/logins/${id}/claude-config`, codex: `/logins/${id}/codex-config`, qwen: `/logins/${id}/qwen-config` } })
+const SPACE = { id: 'main', mcpToken: 't', login: loginOf('home'), files: { mcpConfig: 'm', settings: 's', emlConfig: 'e' } } as SessionSpace
 
-function setup(opts: { configDir?: string; configDirFor?: (target: SignInTarget) => string; urlTimeoutMs?: number; attemptTtlMs?: number } = {}) {
+function setup(opts: { configDir?: string; configDirFor?: (target: LoginTarget) => string; urlTimeoutMs?: number; attemptTtlMs?: number } = {}) {
   const processes: FakeLogin[] = []
   const spawned: Array<{ args: string[]; env: Record<string, string> }> = []
   const signedIn = vi.fn()
@@ -69,8 +71,8 @@ function setup(opts: { configDir?: string; configDirFor?: (target: SignInTarget)
 
 const until = async (check: () => boolean) => { for (let i = 0; i < 200 && !check(); i++) await new Promise((r) => setTimeout(r, 5)) }
 // Two agents with folders of their own: a sign-in for one leaves the other's open.
-const agentTarget = (id: string): SignInTarget => ({ runtime: { id, configDirs: { claude: `/agents/${id}/claude` }, tempDir: `/tmp/${id}`, chrome: false, problem: () => null, setProblem: () => {} } })
-const byFolder = (target: SignInTarget) => target.runtime?.configDirs.claude ?? '/config/shared'
+const agentTarget = (id: string): LoginTarget => ({ login: loginOf('home'), runtime: { id, configDirs: { claude: `/agents/${id}/claude` }, tempDir: `/tmp/${id}`, chrome: false, problem: () => null, setProblem: () => {} } })
+const byFolder = (target: LoginTarget) => target.runtime?.configDirs.claude ?? '/config/shared'
 const NOVA = agentTarget('nova')
 const MOTTI = agentTarget('motti')
 
@@ -198,10 +200,11 @@ describe('ClaudeSignIn', () => {
     expect(of(done.id).map(outcome)).toEqual(['started', 'done'])
     expect(of(failed.id).map(outcome)).toEqual(['started', 'failed'])
     expect(of(cancelled.id).map(outcome)).toEqual(['started', 'cancelled'])
-    // An agent by its id; a target without an agent's runtime as none.
+    // An agent by its id; a login, whose id may carry a person's name, only by a short hash of it.
     expect(of(done.id)[0].split(' ')[2]).toBe('agent:nova')
     expect(of(failed.id)[0].split(' ')[2]).toBe('agent:motti')
-    expect(of(cancelled.id)[0].split(' ')[2]).toBe('none')
+    expect(of(cancelled.id)[0].split(' ')[2]).toBe(`login:${createHash('sha256').update('home').digest('hex').slice(0, 8)}`)
+    expect(of(cancelled.id).join('\n')).not.toMatch(/\bhome\b/)
     expect(of(failed.id)[1]).toContain('<email>')
     expect(of(done.id)[1]).toMatch(/\d+s\b/)
     for (const line of lines) {
@@ -249,15 +252,16 @@ describe('ClaudeSignIn', () => {
     expect(await signIn.cancel('any', SPACE)).toBeNull()
   })
 
-  it('signs into the target agent\'s own folder, and into none without one', async () => {
+  it('signs into the target\'s login folder, or its agent\'s own folder whatever the login', async () => {
     const { signIn, spawned } = setup({ configDirFor: targetFolder })
     const runtime = { id: 'motti', configDirs: { claude: '/agents/motti/claude' }, tempDir: '/tmp/m', chrome: false, problem: () => null, setProblem: () => {} } satisfies SessionAgentRuntime
-    await signIn.start({ runtime })
-    expect(spawned.map((s) => s.env.CLAUDE_CONFIG_DIR)).toEqual(['/agents/motti/claude'])
-    await expect(signIn.start({ runtime: null })).rejects.toThrow('This space has no agent with its own runtime; bind one in Settings › Spaces.')
-    await expect(signIn.start({ runtime: { ...runtime, configDirs: {} } })).rejects.toThrow(/no config folder/)
-    await expect(signIn.start({ runtime: { ...runtime, problem: () => 'its folder is missing' } })).rejects.toThrow('its folder is missing')
-    expect(spawned).toHaveLength(1)
+    await signIn.start({ login: loginOf('work') })
+    await signIn.start({ login: loginOf('work'), runtime })
+    await signIn.start({ login: loginOf('home'), runtime: null })
+    expect(spawned.map((s) => s.env.CLAUDE_CONFIG_DIR)).toEqual(['/logins/work/claude-config', '/agents/motti/claude', '/logins/home/claude-config'])
+    await expect(signIn.start({ login: loginOf('work'), runtime: { ...runtime, configDirs: {} } })).rejects.toThrow(/no config folder/)
+    await expect(signIn.start({ login: loginOf('work'), runtime: { ...runtime, problem: () => 'its folder is missing' } })).rejects.toThrow('its folder is missing')
+    expect(spawned).toHaveLength(3)
   })
 
   it('runs the CLI with an allowlisted environment, never the host\'s Claude variables', () => {

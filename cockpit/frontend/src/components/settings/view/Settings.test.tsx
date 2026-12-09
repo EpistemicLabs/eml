@@ -18,13 +18,10 @@ vi.mock('../hooks/useSettingsController', () => ({
 let teams: Record<string, Team> = {};
 let connections: Partial<ConnectionView>[] = [];
 vi.mock('@/stores/useTeamStore', () => ({ useTeams: () => teams }));
-vi.mock('@/lib/plugins-admin', async (importOriginal) => ({ ...(await importOriginal<object>()), useConnections: () => ({ data: connections }) }));
+vi.mock('@/lib/plugins-admin', () => ({ useConnections: () => ({ data: connections }) }));
 // …and the agents, for one whose sessions can't start.
 let agents: Array<Record<string, unknown>> = [];
 vi.mock('../hooks/useAgents', async (importOriginal) => ({ ...(await importOriginal<object>()), useAgents: () => ({ agents, loaded: true }) }));
-// …and the spaces on a browser sign-in whose agent is not signed in there.
-let needs: Array<{ subscription: { id: string; name: string }; agent: string; spaces: Array<{ id: string; name: string }> }> = [];
-vi.mock('@/lib/sign-in-needs', () => ({ useSignInNeeds: () => needs }));
 
 /** Data, with a page inside it that the test opens and leaves. */
 function DataWithPage() {
@@ -41,7 +38,6 @@ afterEach(() => {
   teams = {};
   connections = [];
   agents = [];
-  needs = [];
 });
 
 const team = (role: 'owner' | 'member', pending: number): Team => ({
@@ -126,16 +122,6 @@ describe('Settings', () => {
     render(<Settings isOpen onClose={() => {}} />);
     const nav = screen.getByRole('navigation', { name: 'Settings sections' });
     expect(within(within(nav).getByRole('button', { name: /^Agents/ })).getByRole('img', { name: 'An agent can\'t start sessions' })).toBeTruthy();
-  });
-
-  it('warns on Subscriptions & APIs while a space can\'t start for a missing sign-in, and not once it is signed in', () => {
-    needs = [{ subscription: { id: 'sub-rp', name: 'Lasse rpvibat' }, agent: 'atlas', spaces: [{ id: 'k', name: 'Kevin' }] }];
-    const { rerender } = render(<Settings isOpen onClose={() => {}} />);
-    const nav = screen.getByRole('navigation', { name: 'Settings sections' });
-    expect(within(nav).getByRole('button', { name: /Subscriptions & APIs/ }).querySelector('[aria-label="A space can\'t start until you sign in"]')).toBeTruthy();
-    needs = [];
-    rerender(<Settings isOpen onClose={() => {}} />);
-    expect(within(nav).getByRole('button', { name: /Subscriptions & APIs/ }).querySelector('[aria-label="A space can\'t start until you sign in"]')).toBeNull();
   });
 
   it('shows no marker when nothing needs the user', () => {

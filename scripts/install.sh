@@ -37,6 +37,7 @@
 # .github/workflows/ci.yml) and install.ps1's $NodeMajor. Change them together.
 NODE_MAJOR=22
 
+# Everything runs inside main, so a download cut off halfway through runs nothing.
 # Whether the agent runtime migration changed this home: what its summary says (backups/agent-runtime/state.json,
 # written by the cockpit after every step): applied, held, or a run or an undo in progress. Runs without a summary
 # count as in progress. A version without the runtime model must not run on such a home.
@@ -53,37 +54,6 @@ runtime_migration_applied() {
   compgen -G "$root/*/plan.json" >/dev/null
 }
 
-# Whether v<version> may be installed into this home (the same rules as the way back in app-update.ts): below 0.26
-# never on a home the runtime model touched (a migration run, an agent's record, an agent marked runtime, or set up on
-# a newer version); 0.26/0.27 not while the home runs on the account folders of subscriptions per space (undo that
-# first) or a run is unfinished, and never on a home set up on the newer version (mainUse, and no migration run ever:
-# nothing to undo). Prints why not and fails; install.ps1 runs the same script (a test keeps the two the same).
-older_version_refusal() {
-  node -e '
-const fs = require(`fs`), p = require(`path`);
-const [home, v] = process.argv.slice(1);
-const m = /^(\d+)\.(\d+)\./.exec(v || ``);
-const minor = !m ? Infinity : Number(m[1]) > 0 ? Infinity : Number(m[2]);
-const read = (f) => { try { return JSON.parse(fs.readFileSync(f, `utf8`)) } catch { return null } };
-const list = (d) => { try { return fs.readdirSync(d) } catch { return [] } };
-const config = read(p.join(home, `config`)) || {};
-const runs = p.join(home, `backups`, `agent-runtime`);
-const state = read(p.join(runs, `state.json`)) || {};
-const ran = list(runs).some((d) => fs.existsSync(p.join(runs, d, `plan.json`)));
-const setUpHere = Boolean(config.mainUse) && !ran;
-const records = list(p.join(home, `agents`)).some((d) => fs.existsSync(p.join(home, `agents`, d, `agent.json`)));
-const runtimes = (config.agents || []).some((a) => Boolean(a && a.runtime === true));
-const touched = setUpHere || fs.existsSync(runs) || records || runtimes;
-if (minor >= 28 || !touched) process.exit(0);
-const say = (text) => { console.log(text); process.exit(1) };
-if (minor < 26) say(`There is no way back below 0.26; restore the home from a backup made before the update.`);
-if (state.inProgress === true) say(`A migration run of this home is unfinished; start the newer cockpit once so it finishes, then install v${v}.`);
-if (state.spaceSubscriptions === true) say(`v${v} does not know the account folders this home runs on; start the newer cockpit and undo that (eml-cockpit migrate-runtimes --undo), then install v${v}.`);
-if (setUpHere) say(`v${v} does not know the account folders this home was set up with, and there is nothing to undo; restore a backup from before the update.`);
-' "$1" "$2"
-}
-
-# Everything runs inside main, so a download cut off halfway through runs nothing.
 main() {
   set -euo pipefail
 
@@ -325,10 +295,6 @@ main() {
     (cd "$staging" && npm install --no-fund --no-audit --no-update-notifier --omit=dev --loglevel=error \
       "./tarballs/engramprotocol-mcp-server-$v.tgz" "./tarballs/eml-cockpit-$v.tgz") || fail "setting up EML Cockpit failed. Run the command again; if it stops here again, $help."
 
-    local refusal
-    if ! refusal="$(older_version_refusal "$home_dir" "$v")"; then
-      fail "$refusal Nothing was installed."
-    fi
     if [[ ! -e "$staging/node_modules/eml-cockpit/dist/domain/runtime-migration.js" ]] && runtime_migration_applied "$home_dir"; then
       fail "v$v does not know the agents' own runtimes, and this home was moved onto them. Start the newer cockpit and undo that in Settings › Agents (or run: eml-cockpit migrate-runtimes --undo), then install v$v. Nothing was installed."
     fi

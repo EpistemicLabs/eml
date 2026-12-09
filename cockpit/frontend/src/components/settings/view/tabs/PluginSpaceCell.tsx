@@ -1,7 +1,8 @@
-// The sign-ins a plugin uses in one space (Settings › Plugins › a plugin's page). A space may use several sign-ins of one plugin, each its own server.
+// One plugin's switch in one space, and the sign-ins it uses there (Settings › Plugins: the Spaces
+// table and the plugin page). A space may use several sign-ins of one plugin, each its own server.
 import { useSetPlugin, type ConnectionView, type PluginView } from '@/lib/plugins-admin';
 import { cn } from '@/lib/utils';
-import { Chip, FOCUS, HUE } from '@/shared/view/ui';
+import { Chip, FOCUS, HUE, Switch } from '@/shared/view/ui';
 import type { SpaceInfo } from '@/stores/useSpaceStore';
 
 import { needsSignIn } from './PluginShared';
@@ -51,5 +52,23 @@ export function SignInPicker({ plugin, space, connections }: { plugin: PluginVie
       })}
       {picked.length === 0 && <span className={cn('text-ui', HUE.warn.ink)}>pick one</span>}
     </span>
+  );
+}
+
+/** A plugin's switch in one space, with its sign-ins there. */
+export default function SpaceCell({ plugin, space, connections }: { plugin: PluginView; space: SpaceInfo; connections: ConnectionView[] }) {
+  const setPlugin = useSetPlugin();
+  const on = space.id in plugin.spaces;
+  return (
+    <div className="flex flex-col items-start gap-1.5 max-md:items-end">
+      <Switch
+        checked={on}
+        disabled={setPlugin.isPending}
+        onChange={(enabled) => setPlugin.mutate({ id: plugin.id, space: space.id, enabled })}
+        ariaLabel={`${plugin.name} in ${space.name}`}
+      />
+      {on && needsSignIn(plugin) && <SignInPicker plugin={plugin} space={space} connections={connections} />}
+      {setPlugin.isError && <span className="text-ui text-stopped-ink">{setPlugin.error.message}</span>}
+    </div>
   );
 }

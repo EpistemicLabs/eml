@@ -1,22 +1,19 @@
 // Cockpit addition: Settings › Spaces. Local | Shared, the spaces of that kind as a list, then the rows that add one.
 // A space opens on its own page inside Settings (without opening it in the cockpit): its details (name, colour,
-// agent), what it runs on (changed in Settings › Subscriptions & APIs), its brain (local) or members and invites
-// (shared), WAL-safe backups, the technical details of a shared space, and deleting it — all from the host (GET
-// /api/brain-info, /api/brain-backups). Read-only except rename, colour, agent, "Back up now", invites and delete. A
-// new local space picks its agent, or a new one; switching the source to a remote brain and restoring a backup are
-// later steps.
+// agent), its brain (local) or members and invites (shared), WAL-safe backups, the technical details of a shared
+// space, and deleting it — all from the host (GET /api/brain-info, /api/brain-backups). Read-only except rename,
+// colour, agent, "Back up now", invites and delete. A new local space picks its agent, or a new one; switching the source to a remote brain and restoring a backup
+// are later steps.
 import { useCallback, useEffect, useState } from 'react';
 import { ChevronRight, FolderSearch, HardDriveDownload, Loader2, Pencil, Plus, Trash2 } from 'lucide-react';
 
-import { CLI_NAMES, useBrowserSubscriptionSignIn, useSubscriptions, type Subscription, type SubscriptionCli } from '@/lib/subscriptions';
 import { spaceTone } from '@/lib/space-color';
 import { SPACE_HEADER } from '@/lib/space-header';
 import { stateTitle, type Team } from '@/lib/team';
 import { cn } from '@/lib/utils';
-import { createSharedSpace, createSpace, joinSharedSpace, loadSpaces, moveSpaceToAgent, removeSpace, renameSpace, spaceRuns, switchSpace, useActiveSpace, useSpaces, type SpaceInfo } from '@/stores/useSpaceStore';
-import { Button, FOCUS, LINK, Select } from '@/shared/view/ui';
+import { createSharedSpace, createSpace, joinSharedSpace, loadSpaces, moveSpaceToAgent, removeSpace, renameSpace, switchSpace, useActiveSpace, useSpaces, type SpaceInfo } from '@/stores/useSpaceStore';
+import { Button, FOCUS, Select } from '@/shared/view/ui';
 import SettingsCard from '../SettingsCard';
-import { useSettingsNav } from '../SettingsNav';
 import { SpaceColorPicker } from '../SpaceColorPicker';
 import SettingsRow from '../SettingsRow';
 import SettingsSection from '../SettingsSection';
@@ -229,52 +226,7 @@ function NewLocalSpace({ agents, spaces }: { agents: AgentInfo[]; spaces: SpaceI
   );
 }
 
-/** A browser sign-in's value: its name, and whether the space's agent is signed in to it. */
-function SignInValue({ cli, agent, sub }: { cli: 'claude' | 'codex'; agent: string; sub: Subscription }) {
-  const status = useBrowserSubscriptionSignIn(cli, agent, sub.id);
-  const state = status.isPending ? 'Checking sign-in…' : status.isError ? 'Could not check sign-in' : status.data.signedIn ? 'Signed in' : 'Not signed in';
-  return <>{`${sub.name} · ${state}`}</>;
-}
-
-/**
- * What a space runs on per CLI, read-only, and where to change it: Settings › Subscriptions & APIs, which adds spaces
- * to a subscription and signs them in.
- */
-function SpaceRunsOn({ space }: { space: SpaceInfo }) {
-  const subscriptions = useSubscriptions();
-  const nav = useSettingsNav();
-  const use = space.use ?? { claude: null, codex: null, qwen: null };
-  const where = nav
-    ? <button type="button" className={LINK} onClick={() => nav('subscriptions')}>Subscriptions &amp; APIs</button>
-    : 'Subscriptions & APIs';
-  const value = (cli: SubscriptionCli) => {
-    const id = use[cli];
-    if (!id) return 'None';
-    if (id === 'own') return 'Agent’s sign-in';
-    const sub = subscriptions.data?.find((item) => item.id === id);
-    if (!sub) return subscriptions.isPending ? '…' : 'Subscription unavailable';
-    return sub.kind === 'signin' && cli !== 'qwen' && space.agent ? <SignInValue cli={cli} agent={space.agent} sub={sub} /> : sub.name;
-  };
-
-  return (
-    <SettingsSection title="Runs on" description={<>Pick what this space runs on in {where}.</>}>
-      <SettingsCard divided>
-        {(Object.keys(CLI_NAMES) as SubscriptionCli[]).map((cli) => (
-          <SettingsRow
-            key={cli}
-            label={CLI_NAMES[cli]}
-            description={cli === 'claude' && use.claude && space.chrome?.claude === false ? 'Runs without Chrome and without your claude.ai connectors.' : undefined}
-            inline
-          >
-            <span className="text-ui text-muted-foreground">{value(cli)}</span>
-          </SettingsRow>
-        ))}
-        {subscriptions.isError && <div className="py-2.5"><Problem>Subscriptions could not be loaded.</Problem></div>}
-      </SettingsCard>
-    </SettingsSection>
-  );
-}
-
+/** The agent working in a space, and moving the space to another one: its chats move along, once its sessions stopped. */
 function SpaceAgentRow({ space, agents }: { space: SpaceInfo; agents: AgentInfo[] }) {
   const [pending, setPending] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -453,14 +405,6 @@ function SpacePage({ space, spaces, agents, team, onBack }: { space: SpaceInfo; 
           <SpaceAgentRow space={space} agents={agents} />
         </SettingsCard>
       </SettingsSection>
-
-      {spaceRuns(space) ? <SpaceRunsOn space={space} /> : space.problem && (
-        <SettingsSection title="Runs on">
-          <SettingsCard>
-            <p role="status" className="py-2.5 text-ui leading-4.5 text-muted-foreground">{space.problem}</p>
-          </SettingsCard>
-        </SettingsSection>
-      )}
 
       {!space.shared && (
         <SettingsSection title="Brain">

@@ -57,42 +57,6 @@ describe('cockpit config writes', () => {
     expect(written).not.toContain('askSystem')
   })
 
-  it('keeps the keys it does not know, top level and per space, through a write', async () => {
-    // The login keys of 0.26/0.27: the migration still reads them, and a rollback to those versions needs them.
-    writeFileSync(join(home, 'config'), JSON.stringify({
-      token: 't', mainLogin: 'work', defaultLogin: 'work', homeLoginLabel: 'Private', logins: [{ id: 'work', label: 'Work' }], fromNewer: { x: 1 },
-      spaces: [{ token: 'u', name: 'Privat', login: 'home', later: true }, { token: 'v' }],
-    }))
-    await config.updateCockpitConfig((c) => c && { ...c, mainName: 'Work', spaces: [...(c.spaces ?? []).map((s) => ({ ...s, name: `${s.name ?? 'x'}!` })), { token: 'w' }] })
-    const written = JSON.parse(readFileSync(join(home, 'config'), 'utf8')) as Record<string, unknown>
-    expect(written).toEqual({
-      token: 't', mainName: 'Work', mainLogin: 'work', defaultLogin: 'work', homeLoginLabel: 'Private', logins: [{ id: 'work', label: 'Work' }], fromNewer: { x: 1 },
-      spaces: [{ token: 'u', name: 'Privat!', login: 'home', later: true }, { token: 'v', name: 'x!' }, { token: 'w' }],
-    })
-  })
-
-  it('drops a known key that a write leaves out', async () => {
-    writeFileSync(join(home, 'config'), JSON.stringify({ token: 't', mainName: 'Work', mainUse: { claude: null, codex: null, qwen: null }, spaces: [{ token: 'u', name: 'Privat', use: { claude: null, codex: null, qwen: null } }] }))
-    await config.updateCockpitConfig((c) => {
-      if (!c) return null
-      const { mainUse: _main, ...rest } = c
-      return { ...rest, spaces: (c.spaces ?? []).map(({ use: _use, ...s }) => s) }
-    })
-    expect(JSON.parse(readFileSync(join(home, 'config'), 'utf8'))).toEqual({ token: 't', mainName: 'Work', spaces: [{ token: 'u', name: 'Privat' }] })
-  })
-
-  it('keeps independent subscription choices for the main and additional spaces through config updates', async () => {
-    const mainUse = { claude: 'sub-aaaaaa', codex: null, qwen: null }
-    const use = { claude: 'sub-bbbbbb', codex: null, qwen: null }
-    await config.writeCockpitConfig({ token: 't', mainUse, spaces: [{ token: 'u', use }] })
-
-    await config.updateCockpitConfig((c) => c && { ...c, mainName: 'Work' })
-
-    expect(await config.readCockpitConfig()).toEqual({
-      token: 't', mainName: 'Work', mainUse, spaces: [{ token: 'u', use }],
-    })
-  })
-
   it('leaves the file as it is when the change returns null', async () => {
     const before = readFileSync(join(home, 'config'), 'utf8')
     expect(await config.updateCockpitConfig(() => null)).toBeNull()

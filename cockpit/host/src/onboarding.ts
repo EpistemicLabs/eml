@@ -3,12 +3,6 @@ import type { ProjectRegistry } from './project-registry.js'
 import type { SpawnQueue } from './spawn-queue.js'
 import type { EmlApi } from '@engramprotocol/mcp-server'
 import { openTasks } from './application/task-read.js'
-import { agentSignInTarget } from './agent-runtime.js'
-import { ownRuntimeOf, signedInFor, type BrainSpace } from './brain-space.js'
-import { createFirstRunSignIn, type FirstRunSignIn } from './application/first-run-sign-in.js'
-import type { SubscriptionStore, Subscriptions } from './application/subscriptions.js'
-import type { AgentProvider } from './domain/agent-provider.js'
-import { parseSpaceUse, type SpaceUse } from './domain/space-use.js'
 
 /**
  * The first session of a fresh brain: after the first-run setup the host opens
@@ -20,11 +14,9 @@ import { parseSpaceUse, type SpaceUse } from './domain/space-use.js'
  *
  * A fresh home is not signed in to Claude yet, and a first message would land
  * on "Not logged in". So the page first shows its sign-in card (GET
- * /api/setup → signIn), which signs the agent in without a session for a
- * browser subscription of its own (hostFirstRunSignIn below); the task and its
- * session come only once Claude Code is installed and the main space runs on
- * that subscription, signed in. It runs in the chat like every session
- * (application/start-worker.ts). Onboarding counts as done once a tab has
+ * /api/setup → signIn), which signs in without a session (the provider's
+ * signIn, Settings › Agents); the task and its session come only once Claude
+ * Code is installed and signed in. Onboarding counts as done once a tab has
  * opened that session; until then (no tab yet, host restarted) it starts over
  * on the next start, on the same task (ensureTask finds it by its title).
  */
@@ -127,54 +119,4 @@ export function startOnboarding(deps: OnboardingDeps): () => void {
 
 async function markOnboardingDone(): Promise<void> {
   await updateCockpitConfig((config) => (config && config.onboarding !== 'done' ? { ...config, onboarding: 'done' } : null))
-}
-
-export interface HostFirstRunDeps {
-  main: () => Pick<BrainSpace, 'agent' | 'use' | 'runtime'>
-  claude: () => AgentProvider | undefined
-  store: SubscriptionStore
-  subscriptions: Subscriptions
-  /** The space switch (application/space-use.ts) of the main space. */
-  setMainUse: (use: SpaceUse) => Promise<void>
-  log: (line: string) => void
-}
-
-/**
- * The first run's sign-in (application/first-run-sign-in.ts) on this home: the agent's account folder for a browser
- * subscription is the one Settings signs in for (agentSignInTarget), and the main space's sign-in is read as for any
- * session (signedInFor).
- */
-export function hostFirstRunSignIn(deps: HostFirstRunDeps): FirstRunSignIn {
-  const account = (agentId: string, id: string, create: boolean) => agentSignInTarget(agentId, { provider: 'claude', id, create })
-  return createFirstRunSignIn({
-    store: deps.store,
-    subscriptions: deps.subscriptions,
-    accounts: {
-      has: (agentId, id) => Boolean(account(agentId, id, false).runtime?.configDirs.claude),
-      open: (agentId, id) => { account(agentId, id, true) },
-      async signedIn(agentId, id) {
-        const claude = deps.claude()
-        const target = account(agentId, id, false)
-        const folder = target.runtime?.configDirs.claude
-        if (!claude || !folder) return null
-        const folders = { configDirs: { claude: folder } }
-        if (!await claude.auth.signedIn(folders).catch(() => false)) return null
-        return { account: await claude.auth.account(folders).catch(() => null) }
-      },
-    },
-    main: {
-      agent: () => deps.main().agent,
-      signedIn: async () => {
-        const claude = deps.claude()
-        return claude ? signedInFor(deps.main(), claude) : false
-      },
-      use: () => {
-        const main = deps.main()
-        const record = ownRuntimeOf(main)?.record
-        return main.use ?? parseSpaceUse(record?.version === 2 ? record.use : null) ?? { claude: null, codex: null, qwen: null }
-      },
-      setUse: deps.setMainUse,
-    },
-    log: deps.log,
-  })
 }

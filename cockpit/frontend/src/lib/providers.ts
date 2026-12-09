@@ -152,3 +152,24 @@ export const useRuntimeAction = (id: LLMProvider) =>
 
 export const useSetProviderSettings = (id: LLMProvider) =>
   useProviderMutation((patch: Record<string, boolean | string>) => request(`/${id}/settings`, send('PATCH', patch)));
+
+/**
+ * The providers as one space's sign-ins see them (`?login=`): an agent without a runtime of its own runs on them
+ * (Settings › Agents). The id stays internal; the screens never name it.
+ */
+export function useLoginProviders(login: string) {
+  return useQuery({
+    queryKey: [...providersKey, 'login', login],
+    queryFn: () => request(`?login=${encodeURIComponent(login)}`),
+    staleTime: 15_000,
+  });
+}
+
+/** A provider's settings on those sign-ins (Qwen Code's endpoint). */
+export const useSetLoginProviderSettings = (id: LLMProvider, login: string) => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (patch: Record<string, boolean | string>) => request(`/${id}/settings?login=${encodeURIComponent(login)}`, send('PATCH', patch)),
+    onSuccess: (providers) => qc.setQueryData([...providersKey, 'login', login], providers),
+  });
+};

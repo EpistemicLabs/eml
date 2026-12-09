@@ -12,38 +12,17 @@ const TOKEN = `sk-ant-oat01-${'b'.repeat(40)}`
 
 type Account = { email: string | null; plan: string | null }
 
-function setup(agents: SubscriptionAgentView[], accounts: Record<string, Record<string, Account | null>> = {}, profile: Account | null = { email: 'a@example.com', plan: 'max' }, spacesUsing?: (id: string) => string[]) {
+function setup(agents: SubscriptionAgentView[], accounts: Record<string, Record<string, Account | null>> = {}, profile: Account | null = { email: 'a@example.com', plan: 'max' }) {
   const store = fileSubscriptionStore(join(mkdtempSync(join(tmpdir(), 'cockpit-subs-uc-')), 'subscriptions.json'))
   const subscriptions = createSubscriptions({
     store,
     agents: { list: async () => agents, accounts: async (id) => accounts[id] ?? {} },
     profile: async () => profile,
-    ...(spacesUsing ? { spacesUsing } : {}),
   })
   return { store, subscriptions }
 }
 
 describe('the subscriptions', () => {
-  it('lists the spaces that use a subscription, and keeps it from being removed while they do', async () => {
-    let using: string[] = ['Main', 'test 2']
-    const { subscriptions } = setup([], {}, undefined, () => using)
-    const made = await subscriptions.addBrowserSignIn('claude', 'Lasse Max')
-    expect(made).toMatchObject({ spaces: ['Main', 'test 2'], removable: false, removalProblem: 'Main and test 2 still run on Lasse Max. Switch them to another subscription first.' })
-    await expect(subscriptions.remove(made.id)).rejects.toMatchObject({ code: 'IN_USE' })
-    using = []
-    expect((await subscriptions.list()).find((s) => s.id === made.id)).toMatchObject({ spaces: [], removable: true, removalProblem: null })
-    await subscriptions.remove(made.id)
-  })
-
-  it('names the spaces that keep a subscription from being removed in words: one, two, or a list ending in "and"', async () => {
-    let using: string[] = ['Main']
-    const { subscriptions } = setup([], {}, undefined, () => using)
-    const made = await subscriptions.addBrowserSignIn('claude', 'Lasse Max')
-    expect(made.removalProblem).toBe('Main still runs on Lasse Max. Switch it to another subscription first.')
-    using = ['Main', 'test 2', 'Research']
-    expect((await subscriptions.list()).find((s) => s.id === made.id)?.removalProblem).toBe('Main, test 2 and Research still run on Lasse Max. Switch them to another subscription first.')
-  })
-
   it('adds a Claude Code subscription from a setup-token under the name given, without the token in the view', async () => {
     const { store, subscriptions } = setup([])
     const made = await subscriptions.addClaudeToken(` ${TOKEN} `, ' Work Max ')
@@ -107,19 +86,6 @@ describe('the subscriptions', () => {
     await expect(subscriptions.rename('own:claude:atlas', 'x')).rejects.toMatchObject({ code: 'NO_SUCH_SUBSCRIPTION' })
   })
 
-  it('names a browser sign-in from the account it signed in to, else by its CLI, and only a browser sign-in', async () => {
-    const { store, subscriptions } = setup([])
-    const made = await subscriptions.addBrowserSignIn('claude', 'Claude Code subscription')
-    expect(await subscriptions.nameFromAccount(made.id, { email: 'you@example.com', plan: 'max' }))
-      .toMatchObject({ id: made.id, kind: 'signin', name: 'Claude Max · you@example.com', label: 'Claude Max', who: 'you@example.com' })
-    const silent = await subscriptions.addBrowserSignIn('claude', 'Placeholder')
-    expect((await subscriptions.nameFromAccount(silent.id, null)).name).toBe('Claude Code subscription')
-    const token = await subscriptions.addClaudeToken(TOKEN, 'Team')
-    await expect(subscriptions.nameFromAccount(token.id, { email: 'b@example.com', plan: 'pro' })).rejects.toMatchObject({ code: 'NO_SUCH_SUBSCRIPTION' })
-    expect(store.get(token.id)?.name).toBe('Team')
-    await expect(subscriptions.nameFromAccount('sub-nothere0', null)).rejects.toMatchObject({ code: 'NO_SUCH_SUBSCRIPTION' })
-  })
-
   it('adds a Qwen Code API by its host and model', async () => {
     const { subscriptions } = setup([])
     const made = await subscriptions.addApi({ baseUrl: 'https://maas.example.com/compatible-mode/v1', model: 'qwen3', apiKey: 'sk-q' })
@@ -155,8 +121,8 @@ describe('the subscriptions', () => {
       nova: { claude: null, codex: null },
     })
     expect(await subscriptions.list()).toEqual([
-      { id: 'own:claude:atlas', cli: 'claude', kind: 'own', name: "Claude Max · l@example.com · atlas's own sign-in", label: 'Claude Max', who: 'l@example.com', agents: [{ id: 'atlas', name: 'atlas' }], spaces: [], removable: false, removalProblem: expect.any(String) },
-      { id: 'own:codex:l@example.com', cli: 'codex', kind: 'own', name: 'ChatGPT Go · L@example.com', label: 'ChatGPT Go', who: 'L@example.com', agents: [{ id: 'atlas', name: 'atlas' }, { id: 'sachi', name: 'Sachi' }], spaces: [], removable: false, removalProblem: expect.any(String) },
+      { id: 'own:claude:atlas', cli: 'claude', kind: 'own', name: "Claude Max · l@example.com · atlas's own sign-in", label: 'Claude Max', who: 'l@example.com', agents: [{ id: 'atlas', name: 'atlas' }], removable: false, removalProblem: expect.any(String) },
+      { id: 'own:codex:l@example.com', cli: 'codex', kind: 'own', name: 'ChatGPT Go · L@example.com', label: 'ChatGPT Go', who: 'L@example.com', agents: [{ id: 'atlas', name: 'atlas' }, { id: 'sachi', name: 'Sachi' }], removable: false, removalProblem: expect.any(String) },
     ])
   })
 })

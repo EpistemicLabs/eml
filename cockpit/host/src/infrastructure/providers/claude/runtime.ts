@@ -1,6 +1,6 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { AGENTS_DIR, CLAUDE_RUNTIME_DIR } from '../../../paths.js'
+import { CLAUDE_RUNTIME_DIR, CONFIG_DIR } from '../../../paths.js'
 import {
   ManagedRuntime, downloadTo, fetchText, fileDigest, isVersion, maxVersion,
   type RuntimeSource,
@@ -56,44 +56,31 @@ const source: RuntimeSource = {
     await platform.verifyCodeSignature(bin, ANTHROPIC_TEAM_ID, 'Anthropic')
   },
 
-  // A neutral env: no user HOME config, a config dir of the runtime's own (no agent's sign-in or chats), updater off.
-  selfTestEnv: () => {
-    fs.mkdirSync(SELF_TEST_CONFIG, { recursive: true, mode: 0o700 })
-    return { ...platform.minimalEnv(), CLAUDE_CONFIG_DIR: SELF_TEST_CONFIG, DISABLE_AUTOUPDATER: '1' }
-  },
+  // A neutral env: no user HOME config, the app's own config dir, updater off.
+  selfTestEnv: () => ({
+    ...platform.minimalEnv(),
+    CLAUDE_CONFIG_DIR: CONFIG_DIR,
+    DISABLE_AUTOUPDATER: '1',
+  }),
 
   reportedVersion: (stdout) => stdout.trim().split(/\s+/)[0],
 
   /**
-   * The newest Claude Code the agents' folders have already run — written by Claude Code itself into each folder's
-   * .claude.json (never the user's): every agent's main folder and account folders. The floor for the first install:
-   * no automatic downgrade below it.
+   * The newest Claude Code this home's config has already run — written by Claude
+   * Code itself into the cockpit's own .claude.json (never the user's). The floor
+   * for the first install: no automatic downgrade below it.
    */
   floorVersion() {
-    return maxVersion(agentClaudeFolders().flatMap((dir) => {
-      try {
-        const cfg = JSON.parse(fs.readFileSync(path.join(dir, '.claude.json'), 'utf8')) as Record<string, unknown>
-        return [cfg.lastOnboardingVersion, cfg.lastReleaseNotesSeen, cfg.firstStartVersion] as string[]
-      } catch {
-        return []
-      }
-    }))
+    try {
+      const cfg = JSON.parse(fs.readFileSync(path.join(CONFIG_DIR, '.claude.json'), 'utf8')) as Record<string, unknown>
+      return maxVersion([cfg.lastOnboardingVersion, cfg.lastReleaseNotesSeen, cfg.firstStartVersion] as string[])
+    } catch {
+      return null
+    }
   },
 }
 
 /** Sessions need Claude Code, so a home without one installs it on host start. */
-/** The Claude Code config folder the version check runs in (selfTestEnv), inside the runtime's folder. */
-const SELF_TEST_CONFIG = path.join(CLAUDE_RUNTIME_DIR, 'self-test-config')
-
-/** Every agent's Claude Code folders: agents/<id>/claude-config and agents/<id>/accounts/<sub>/claude-config. */
-function agentClaudeFolders(): string[] {
-  const entries = (dir: string) => { try { return fs.readdirSync(dir) } catch { return [] } }
-  return entries(AGENTS_DIR).flatMap((agent) => [
-    path.join(AGENTS_DIR, agent, 'claude-config'),
-    ...entries(path.join(AGENTS_DIR, agent, 'accounts')).map((sub) => path.join(AGENTS_DIR, agent, 'accounts', sub, 'claude-config')),
-  ])
-}
-
 export const claudeRuntime = new ManagedRuntime(CLAUDE_RUNTIME_DIR, 'claude', source, { installUnasked: true })
 
 /** What sessions run (managed-runtime.ts, ManagedRuntime.bin). */
