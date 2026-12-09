@@ -1,6 +1,6 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { CODEX_CONFIG_DIR, CODEX_RUNTIME_DIR } from '../../../paths.js'
+import { CODEX_RUNTIME_DIR } from '../../../paths.js'
 import {
   ManagedRuntime, downloadTo, fetchText, fileDigest, isVersion, run,
   type RuntimeSource,
@@ -82,11 +82,19 @@ const source: RuntimeSource = {
     await platform.verifyCodeSignature(path.join(dir, source.entry), OPENAI_TEAM_ID, 'OpenAI')
   },
 
-  // A neutral env: the app's own Codex home, never the user's ~/.codex.
-  selfTestEnv: () => ({ ...platform.minimalEnv(), CODEX_HOME: CODEX_CONFIG_DIR }),
+  // A neutral env: a Codex home of the runtime's own that holds no sign-in and no chat, never the user's ~/.codex nor
+  // an agent's folder.
+  selfTestEnv: () => {
+    // Codex refuses a CODEX_HOME that is not there.
+    fs.mkdirSync(SELF_TEST_HOME, { recursive: true, mode: 0o700 })
+    return { ...platform.minimalEnv(), CODEX_HOME: SELF_TEST_HOME }
+  },
 
   // "codex-cli 0.162.1"
   reportedVersion: (stdout) => stdout.trim().split(/\s+/).pop() ?? '',
 }
+
+/** The Codex home the version check runs in (selfTestEnv), inside the runtime's folder. */
+const SELF_TEST_HOME = path.join(CODEX_RUNTIME_DIR, 'self-test-home')
 
 export const codexRuntime = new ManagedRuntime(CODEX_RUNTIME_DIR, 'codex', source, { installUnasked: false })

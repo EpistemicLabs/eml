@@ -90,7 +90,9 @@ export async function handleSubscriptionsApi(
   if (pathname === '/api/subscriptions' && method === 'POST') {
     const body = await readJson(req)
     try {
-      if (body.cli === 'claude' && body.attempt !== undefined) {
+      if (body.kind === 'signin') {
+        json(res, 201, { subscription: await deps.subscriptions.addBrowserSignIn(body.cli, body.name) })
+      } else if (body.cli === 'claude' && body.attempt !== undefined) {
         json(res, 201, { subscription: await deps.subscriptions.addFromSignIn(deps.setupToken, body.attempt, body.name) })
       } else if (body.cli === 'claude' && body.service !== undefined) {
         json(res, 201, { subscription: await deps.subscriptions.addClaudeApi({ service: body.service, baseUrl: body.baseUrl, model: body.model, apiKey: body.apiKey, name: body.name }) })

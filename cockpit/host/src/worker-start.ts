@@ -43,6 +43,8 @@ export interface WorkerStartDeps {
   stale?: (request: SpawnRequest) => string | null
   /** True while the cockpit is locked without an EML account login (account-gate.ts): requests wait. */
   locked?: () => boolean
+  /** True while the request's space switches its subscriptions (application/space-use.ts): it waits in line until that is done. */
+  switching?: (request: SpawnRequest) => boolean
   graceMs?: number
   /** How long a quiet worker keeps its process; read at every sweep. */
   idleMs?: () => number
@@ -82,6 +84,7 @@ export class WorkerStarter {
     if (ended > 0) this.deps.log(`[worker] stopped ${ended} idle session(s)`)
     if (this.deps.locked?.()) return
     for (const request of this.due()) {
+      if (this.deps.switching?.(request)) continue
       const stale = this.deps.stale?.(request) ?? null
       if (stale) {
         // The queue's 'revoked' event carries why; the host logs it there.

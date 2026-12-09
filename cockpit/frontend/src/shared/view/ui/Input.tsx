@@ -21,7 +21,7 @@ Textarea.displayName = 'Textarea';
 /** The native select, dressed as a field: the browser keeps the list, the keyboard and the reader. */
 export const Select = React.forwardRef<HTMLSelectElement, React.SelectHTMLAttributes<HTMLSelectElement>>(
   function Select({ className, ...rest }, ref) {
-    return <select ref={ref} className={cn(FIELD, 'w-auto cursor-pointer pr-2', className)} {...rest} />;
+    return <select ref={ref} className={cn(FIELD, 'field-select w-auto cursor-pointer', className)} {...rest} />;
   },
 );
 Select.displayName = 'Select';
