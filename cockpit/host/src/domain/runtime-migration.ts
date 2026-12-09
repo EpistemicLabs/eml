@@ -119,6 +119,11 @@ export interface MigrationHome {
    */
   carried?: string[]
   /**
+   * A layout run is in force: a space's choice is one made since (in Settings), never one the main folder ran before,
+   * so the main folder is no source of it.
+   */
+  laidOut?: boolean
+  /**
    * What the agents' records name beside their folders (domain/agent-runtime.ts use, start, ask): the cockpit-wide
    * choices of before (Settings › Models of before: the CLI new sessions started with, the permission mode) and the
    * subscriptions carried over from the logins (a setup-token, a Qwen Code endpoint), by login. Absent: the defaults.
@@ -490,8 +495,11 @@ export function planSubscriptionFolders(
       if (space.use) {
         for (const cli of PROVIDER_IDS) {
           const sub = space.use[cli]
-          if (!sub || known.get(sub)?.cli !== cli) continue
-          addSource(sub, record.accounts?.[cli]?.[sub]?.configDir ?? record.harnesses[cli]?.configDir)
+          const chosen = sub ? known.get(sub) : undefined
+          if (!sub || chosen?.cli !== cli) continue
+          // Where it ran before: a browser sign-in in alpha.1's account folder; a token or an API in the main folder,
+          // and only before any layout run (a choice made since never ran there).
+          addSource(sub, record.accounts?.[cli]?.[sub]?.configDir ?? (chosen.kind !== 'signin' && !home.laidOut ? record.harnesses[cli]?.configDir : undefined))
           chosenBy(sub, id)
         }
         continue

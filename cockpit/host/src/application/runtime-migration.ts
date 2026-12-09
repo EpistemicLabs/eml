@@ -226,7 +226,7 @@ export interface RuntimeMigrationDeps {
    * alpha.1 step planned (MigrationHome.stepped), those a base run gave empty folders beside a login's (fromLogin), and
    * the old folders a layout run shared (shared).
    */
-  subscriptionFolders?: (input: { held: HeldSpace[]; stepped: string[]; fromLogin: Record<string, string>; shared: string[]; carried: string[] }) => Promise<MigrationPlan>
+  subscriptionFolders?: (input: { held: HeldSpace[]; stepped: string[]; fromLogin: Record<string, string>; shared: string[]; carried: string[]; laidOut: boolean }) => Promise<MigrationPlan>
   /** Settles what the agents' records name from before `use` (legacy choices); at every start, before anything returns early. */
   settleChoices?: () => Promise<void>
   memory: MemoryPorts | null
@@ -890,7 +890,7 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
     if (!deps.subscriptionFolders) return
     if (!again && stepUndoneByUser()) return
     const previousHeld = current()?.file.plan.held ?? []
-    const plan = await deps.subscriptionFolders({ held: previousHeld, stepped: await steppedAgents(), fromLogin: fromLogin(), shared: sharedFolders(), carried: carriedFolders() })
+    const plan = await deps.subscriptionFolders({ held: previousHeld, stepped: await steppedAgents(), fromLogin: fromLogin(), shared: sharedFolders(), carried: carriedFolders(), laidOut: inForce().some((run) => run.file.kind === 'subscription-folders') })
     if (plan.ops.length === 0 && sameHeld(previousHeld, plan.held)) return
     if (plan.ops.length > 0 && !atBoot && deps.running()) return
     const refused = effects.preflight(plan.ops)

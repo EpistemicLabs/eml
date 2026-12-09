@@ -276,12 +276,29 @@ describe('the layout run: one folder per subscription', () => {
     const facts = factsOf({ [main]: 1 })
     const first = planSubscriptionFolders(home({ agents: [agent(ada)], spaces: [space('m', 'ada', { main: true })], existing: withChats(main) }), [], probe, facts, SINCE)
     const sub = subscriptionOf(first, 'claude', 'ada@example.com')
-    // The first run was refused or undone; the boot made the folder empty since, and the space kept no choice.
-    const state = home({ agents: [agent(ada)], spaces: [space('m', 'ada', { main: true, use: { claude: sub.id, codex: null, qwen: null } })], existing: [...withChats(main), subDir(sub.id, 'claude')] })
+    // The first run was refused or undone: the space has no choice again; the boot made the folder empty since.
+    const state = home({ agents: [agent(ada)], spaces: [space('m', 'ada', { main: true })], existing: [...withChats(main), subDir(sub.id, 'claude')] })
     expect(opsOf(planSubscriptionFolders(state, [sub], probe, facts, SINCE), 'subscription-folder')).toEqual([
       { op: 'subscription-folder', subscription: sub.id, provider: 'claude', dir: subDir(sub.id, 'claude'), signInFrom: main, configFrom: [main] },
     ])
     expect(opsOf(planSubscriptionFolders({ ...state, carried: [subDir(sub.id, 'claude')] }, [sub], probe, facts, SINCE), 'subscription-folder')).toEqual([])
+  })
+
+  it('a subscription chosen after the layout run gets nothing of the main folder: no old sign-in on a new account', () => {
+    const work = signin('sub-work00000001', 'claude', 'work@example.com')
+    const token: Subscription = { id: 'sub-token0000001', cli: 'claude', kind: 'token', name: 'Max', label: null, who: null, since: SINCE }
+    const ada = record('ada')
+    const main = ada.harnesses.claude!.configDir
+    const facts = factsOf({ [main]: 1 })
+    const state = home({
+      agents: [agent(ada)],
+      spaces: [space('m', 'ada', { main: true, use: { claude: work.id, codex: null, qwen: null } }), space('t', 'ada', { use: { claude: token.id, codex: null, qwen: null } })],
+      existing: withChats(main),
+      laidOut: true,
+    })
+    expect(opsOf(planSubscriptionFolders(state, [work, token], probeOf({}), facts, SINCE), 'subscription-folder')).toEqual([])
+    // Before any layout run a browser sign-in never ran in the main folder either (alpha.1 ran it in an account folder).
+    expect(opsOf(planSubscriptionFolders({ ...state, laidOut: false }, [work, token], probeOf({}), facts, SINCE), 'subscription-folder').map((o) => o.subscription)).toEqual([token.id])
   })
 
   it('a folder without chats is not shared', () => {
