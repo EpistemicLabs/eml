@@ -64,7 +64,10 @@ export class WorkspaceStore {
 
 /** A repo URL as a comparison key: lower case, without a trailing slash or .git. */
 export function repoKey(url: string): string {
-  return url.trim().toLowerCase().replace(/\/+$/, '').replace(/\.git$/, '')
+  // trailing slashes cut in a loop: a regex on them is slow on input of many slashes
+  let key = url.trim().toLowerCase()
+  while (key.endsWith('/')) key = key.slice(0, -1)
+  return key.endsWith('.git') ? key.slice(0, -4) : key
 }
 
 /**

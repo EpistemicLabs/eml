@@ -77,7 +77,12 @@ export function withoutCredentials(url: string): string {
 }
 
 /** A repo URL as a comparison key: lower case, without a trailing slash or .git (core workspaces.ts repoKey). */
-export const repoKey = (url: string): string => url.trim().toLowerCase().replace(/\/+$/, '').replace(/\.git$/, '')
+export function repoKey(url: string): string {
+  // trailing slashes cut in a loop: a regex on them is slow on input of many slashes
+  let key = url.trim().toLowerCase()
+  while (key.endsWith('/')) key = key.slice(0, -1)
+  return key.endsWith('.git') ? key.slice(0, -4) : key
+}
 
 /** The folder's origin URL without credentials, or null: not a git repo, no origin, git missing or slow. */
 export async function originOf(dir: string): Promise<string | null> {
