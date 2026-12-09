@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest'
+import { describe, it, expect, beforeAll, afterAll, afterEach, beforeEach } from 'vitest'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -26,6 +26,8 @@ const writeRun = (dir: string) => {
 describe('the rollback guard', () => {
   let mods: typeof import('../src/app-update.js')
   beforeAll(async () => { mods = await import('../src/app-update.js') })
+  const afterTest: Array<() => void> = []
+  afterEach(() => { for (const done of afterTest.splice(0)) done() })
   beforeEach(() => {
     writeConfig({})
     rmSync(join(home, 'backups'), { recursive: true, force: true })
@@ -120,8 +122,29 @@ describe('the rollback guard', () => {
       .rejects.toThrow(/in the middle of a run/)
   })
 
+  it('goes back to alpha.1 on a home set up on alpha.1 whose layout run did not stay: its account folders are there', async () => {
+    const { fileSubscriptionStore } = await import('../src/infrastructure/subscription-store.js')
+    const store = fileSubscriptionStore(join(home, 'subscriptions.json'))
+    const sub = store.add({ cli: 'claude', kind: 'signin', name: 'Work', label: null, who: null }, {})
+    writeConfig({ agent: 'ada', mainUse: { claude: sub.id, codex: null, qwen: null } })
+    const guard = { state: () => 'clean' as const, hasSpaceSubscriptions: () => false, hasSubscriptionFolders: () => false, undo: NO_UNDO, undoFolders: NO_UNDO }
+    mkdirSync(join(home, 'agents', 'ada', 'accounts', sub.id, 'claude-config'), { recursive: true })
+    try {
+      expect(mods.rollbackRefusal('0.28.0-alpha.1', guard)).toBeNull()
+      rmSync(join(home, 'agents'), { recursive: true, force: true })
+      expect(mods.rollbackRefusal('0.28.0-alpha.1', guard)).toMatch(/nothing to undo/)
+    } finally {
+      store.remove(sub.id)
+      rmSync(join(home, 'agents'), { recursive: true, force: true })
+    }
+  })
+
   it('refuses alpha.1 on a home with choices and nothing to undo: alpha.1 finds no account folders for them', async () => {
-    writeConfig({ mainUse: { claude: 'sub-aaaaaaaaaaaa', codex: null, qwen: null } })
+    const { fileSubscriptionStore } = await import('../src/infrastructure/subscription-store.js')
+    const store = fileSubscriptionStore(join(home, 'subscriptions.json'))
+    const sub = store.add({ cli: 'claude', kind: 'signin', name: 'Work', label: null, who: null }, {})
+    afterTest.push(() => store.remove(sub.id))
+    writeConfig({ agent: 'ada', mainUse: { claude: sub.id, codex: null, qwen: null } })
     const guard = { state: () => 'clean' as const, hasSpaceSubscriptions: () => false, hasSubscriptionFolders: () => false, undo: NO_UNDO, undoFolders: NO_UNDO }
     await expect(mods.beforeRollback('0.28.0-alpha.1', guard)).rejects.toThrow('v0.28.0-alpha.1 keeps each space\'s sign-in in account folders this home does not have, and there is nothing to undo; restore the home from a backup made before the update.')
     expect(mods.rollbackRefusal('0.28.0-alpha.1', guard)).toMatch(/nothing to undo/)

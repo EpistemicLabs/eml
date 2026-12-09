@@ -4,7 +4,12 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
-import { APP_DIR, BACKUPS_DIR, CONFIG_FILE, HOST_ROOT } from './paths.js'
+import { AGENTS_DIR, APP_DIR, BACKUPS_DIR, CONFIG_FILE, HOST_ROOT } from './paths.js'
+import { PROVIDER_IDS } from './domain/agent-provider.js'
+import { accountFolderOf } from './domain/runtime-migration.js'
+import { parseSpaceUse } from './domain/space-use.js'
+import { readAgentRuntime } from './infrastructure/agent-records.js'
+import { subscriptionStore } from './infrastructure/subscription-store.js'
 import { AccountApiError, fetchWithLogin } from './account.js'
 import { platform } from './infrastructure/platform/index.js'
 import { SERVICE_ENV } from './domain/autostart.js'
@@ -481,6 +486,34 @@ const minorNumber = (version: string): number => {
   return Number(match[1]) > 0 ? Infinity : Number(match[2])
 }
 
+/**
+ * Whether the spaces chose browser sign-ins and none of them has an account folder of alpha.1 (one its agent's record
+ * names, or agents/<id>/accounts/<sub>/<cli>-config on disk): alpha.1 would run none of them.
+ */
+function lacksAccountFolders(): boolean {
+  let config: { agent?: string; mainUse?: unknown; spaces?: Array<{ agent?: string; use?: unknown }> }
+  try {
+    config = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8')) as typeof config
+  } catch {
+    return false
+  }
+  const chosen = [{ agent: config.agent, use: parseSpaceUse(config.mainUse) }, ...(config.spaces ?? []).map((space) => ({ agent: space.agent, use: parseSpaceUse(space.use) }))]
+    .flatMap(({ agent, use }) => (agent && use ? PROVIDER_IDS.flatMap((cli) => {
+      const id = use[cli]
+      return id && subscriptionStore.get(id)?.kind === 'signin' ? [{ agent, cli, id }] : []
+    }) : []))
+  if (chosen.length === 0) return false
+  return !chosen.some(({ agent, cli, id }) => {
+    if (fs.existsSync(accountFolderOf(AGENTS_DIR, agent, id, cli))) return true
+    try {
+      const record = readAgentRuntime(agent)
+      return record.version === 2 && Boolean(record.accounts?.[cli]?.[id])
+    } catch {
+      return false
+    }
+  })
+}
+
 /** Whether the main space chose its subscriptions (mainUse): a home on the model of subscriptions per space. */
 function spacesChose(): boolean {
   try {
@@ -515,8 +548,8 @@ export function rollbackRefusal(previous: string, guard: MigrationRollbackGuard 
   if (minor >= ACCOUNT_FOLDERS_MINOR) {
     if (knowsSubscriptionFolders(previous)) return null
     if (guard?.state() === 'unfinished') return `v${previous} does not know one folder per subscription, and the runtime migration is in the middle of a run; start the cockpit once so it finishes, then go back.`
-    // Neither its own step nor the layout run to undo, and spaces that chose: it finds no account folder for them.
-    if (guard && !guard.hasSubscriptionFolders?.() && !guard.hasSpaceSubscriptions?.() && spacesChose()) {
+    // Neither its own step nor the layout run to undo, and no account folder for any browser sign-in a space chose.
+    if (guard && !guard.hasSubscriptionFolders?.() && !guard.hasSpaceSubscriptions?.() && lacksAccountFolders()) {
       return `v${previous} keeps each space's sign-in in account folders this home does not have, and there is nothing to undo; restore the home from a backup made before the update.`
     }
     return null
