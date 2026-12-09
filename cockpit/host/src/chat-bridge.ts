@@ -164,6 +164,13 @@ export function liftNotice(limits: Pick<SessionLimitsView, 'deniedTools' | 'mcpS
 export const RESTART_NOTICE = 'Restarted. MCP servers, settings and skills were loaded fresh.'
 const CARRY_OVER_NOTICE = 'This chat continues the terminal session. "Allow for this session" grants from there do not carry over.'
 
+/** What a message makes of the turn it starts: the stop's reminder, the cockpit's own about a stop, one that answers nothing. */
+interface TurnStart {
+  reminder: boolean
+  aboutStop: boolean
+  keepAsk: boolean
+}
+
 interface ChatEntry {
   sessionId: string
   /** The provider its view opened it with: what a session the ledger does not know yet starts with. */
@@ -217,6 +224,8 @@ interface ChatEntry {
   aboutStop: boolean
   /** Its turn answers nothing the session asked (a hand-back): without a word of its own, what it asked stays as it was. */
   keepAsk: boolean
+  /** A message sent while a turn ran: the turn it starts, once the runtime takes it up (startTurn). */
+  nextTurn?: TurnStart
   /** The messages sent that the agent has not taken up yet, oldest first: a read names the one it goes with. */
   prompts: Array<{ id: string; text: string; reads: boolean }>
   /** The lines of the read the chat showed last. */
@@ -1238,6 +1247,21 @@ export class ChatBridge {
     entry.ceiling = memory.place(entry.sessionId, pid, session) ? { limits: session, kills: memory.oomKills(entry.sessionId) } : null
   }
 
+  /** A message's turn starts: nothing said yet, and what the message makes of the turn. */
+  private startTurn(entry: ChatEntry, turn: TurnStart): void {
+    entry.nextTurn = undefined
+    this.resetTurnStatus(entry)
+    entry.keepAsk = turn.keepAsk
+    entry.aboutStop = turn.aboutStop
+    // The turn a reminder starts is the stop's second chance: it had its reminder.
+    if (turn.reminder) entry.reminded = true
+  }
+
+  /** The turn of a message sent while the last one ran starts now, if one waits. */
+  private takeNextTurn(entry: ChatEntry): void {
+    if (entry.nextTurn) this.startTurn(entry, entry.nextTurn)
+  }
+
   /** A new turn starts with nothing said yet: how it stands, and whether it was sent back. */
   private resetTurnStatus(entry: ChatEntry): void {
     entry.declared = false
@@ -1264,6 +1288,8 @@ export class ChatBridge {
   private reporting(entry: ChatEntry): NonNullable<SessionRuntimeStart['worker']> {
     return {
       onPrompt: (text) => {
+        // The runtime takes up a message: a turn that waited for the last one to end starts here.
+        this.takeNextTurn(entry)
         const joined = takePrompts(entry.prompts, text)
         const prompt = joined.at(-1) ?? null
         for (const taken of joined) (entry.takenIds ??= new Set()).add(taken.id)
@@ -1526,6 +1552,7 @@ export class ChatBridge {
         if (event.reason !== 'interrupted' && !entry.closing && stillRunning({ agents: helperCount(entry), status: entry.status })) {
           entry.turnText = ''
           this.resetTurnStatus(entry)
+          this.takeNextTurn(entry)
           // Its turn state stays working (holdTurnOpen kept the Stop hook's done back), and says what it waits for.
           entry.held = true
           entry.parked = true
@@ -1560,6 +1587,8 @@ export class ChatBridge {
           if (!entry.stopAfterTurn) entry.worked = true
         }
         entry.turnText = ''
+        // A message sent while it ran starts the next turn.
+        this.takeNextTurn(entry)
         // Its handoff before an idle stop is written: now it stops.
         if (entry.stopAfterTurn && !entry.closing) {
           entry.stopAfterTurn = false
@@ -1576,6 +1605,7 @@ export class ChatBridge {
         entry.runtime = null
         entry.active = false
         entry.prompts = []
+        entry.nextTurn = undefined
         this.ctx.stepReads.forget(entry.sessionId)
         entry.openRequests.clear()
         entry.backgroundTasks.clear()
@@ -1625,8 +1655,7 @@ export class ChatBridge {
         files: fileIds.map((fileId) => this.ctx.chatFiles.resolve(entry.sessionId, fileId)),
       }
     })
-    entry.keepAsk = opts.keepAsk === true
-    entry.aboutStop = reminder || opts.aboutStop === true
+    const turn: TurnStart = { reminder, aboutStop: reminder || opts.aboutStop === true, keepAsk: opts.keepAsk === true }
     refusing(() => this.ensureStarted(entry))
     // A client's id the cockpit used for a message of its own would make the user's text look like one.
     const taken = this.ctx.cockpitMessages.taken(entry.sessionId, clientId)
@@ -1643,11 +1672,11 @@ export class ChatBridge {
       ...(files.length > 0 ? { files } : {}),
     })
     entry.lastActivity = Date.now()
-    // A new turn: whoever it waited for has answered.
-    this.resetTurnStatus(entry)
+    // A new turn: whoever it waited for has answered. One sent while a turn runs waits for it: until the runtime takes
+    // it up (or the running turn ends), that turn keeps what it said.
+    if (entry.active) entry.nextTurn = turn
+    else this.startTurn(entry, turn)
     this.wake(entry)
-    // The turn a reminder starts is the stop's second chance: it had its reminder.
-    if (reminder) entry.reminded = true
     const asked = this.ctx.ledger.get(entry.sessionId)
     if (!opts.keepAsk) {
       if (asked?.attention || asked?.taskId) this.ctx.answered?.(entry.sessionId, by === 'user' ? message : undefined)
@@ -1665,7 +1694,7 @@ export class ChatBridge {
     // The agent gets the files as lines with their paths; its prompt is found again by that text.
     const prompt = withAttachmentLines(message, files.map(({ path }) => path))
     // A command goes as it is: some agents take one only at the start of the text.
-    entry.prompts = [...entry.prompts.slice(-MAX_PROMPTS), { id, text: prompt, reads: !entry.aboutStop && !COMMAND.test(message) }]
+    entry.prompts = [...entry.prompts.slice(-MAX_PROMPTS), { id, text: prompt, reads: !turn.aboutStop && !COMMAND.test(message) }]
     // Handed over: its files stay with the session from here on (the boot sweep leaves a marked folder).
     if (files.length > 0) this.ctx.chatFiles.markSent(entry.sessionId)
     entry.runtime?.send(id, prompt, images.map(({ mediaType, data }) => ({ mediaType, data })), origin !== null)

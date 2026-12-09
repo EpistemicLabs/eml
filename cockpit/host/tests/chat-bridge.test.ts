@@ -1058,6 +1058,7 @@ describe('ChatBridge', () => {
     runtimes[0].emit({ kind: 'text', blockId: 'b1', text: 'I need those three answers before I change anything.' })
     expect(await worker.onTurnEnding()).toBe(reminder(['questions']))
     expect(await worker.onTurnEnding()).toBeNull()
+    runtimes[0].emit({ kind: 'turn_end', reason: 'success' })
     void bridge.deliver('s1', 'next', { origin: 'session' })
     await worker.endTurn({ result: 'finished' })
     expect(await worker.onTurnEnding()).toBe(reminder(['reply']))
@@ -1335,6 +1336,30 @@ describe('ChatBridge', () => {
         runtime.emit({ kind: 'turn_end', reason: 'success' })
         expect(ends.at(-1)).toEqual({ call: null, ctx: null, reminded: false, said: false, keepAsk: true })
         expect((ledgerEntries.get('s1') as unknown as { attention: unknown }).attention).toEqual(question)
+      })
+
+      it('does not send back a turn that called because a message came in while it ran; the turn that message starts is clean', async () => {
+        const ends: unknown[] = []
+        const { worker, runtime, ws } = await onTask({ turnDone: (_id, _text, turn) => ends.push(turn) })
+        const call = { result: 'Draft ready', ask: { who: 'lara', what: 'read it' } }
+        await worker.endTurn(call)
+        runtime.emit({ kind: 'text', blockId: 'b1', text: 'The draft is ready.' })
+        ws.client({ type: 'send', id: 'm2', text: 'And the other one?' })
+        expect(await worker.onTurnEnding()).toBeNull()
+        runtime.emit({ kind: 'turn_end', reason: 'success' })
+        expect(ends).toEqual([{ call, ctx, reminded: false, said: true }])
+        await worker.onPrompt?.('And the other one?')
+        runtime.emit({ kind: 'text', blockId: 'b2', text: 'Looking at it.' })
+        expect(await worker.onTurnEnding()).toBe(reminder(['call']))
+      })
+
+      it('a reminder delivered while a turn runs counts for the turn it starts, not for the one that runs', async () => {
+        const { worker, runtime, bridge } = await onTask()
+        void bridge.deliver('s1', reminder(['next']), { origin: 'notice', reminder: true })
+        expect(await worker.onTurnEnding()).toBe(reminder(['call']))
+        runtime.emit({ kind: 'turn_end', reason: 'success' })
+        await worker.onPrompt?.(reminder(['next']))
+        expect(await worker.onTurnEnding()).toBeNull()
       })
 
       it('does not send back the turn before an idle stop', async () => {
