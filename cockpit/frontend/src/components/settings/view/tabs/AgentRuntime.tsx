@@ -1,9 +1,8 @@
 // Settings › Agents: what an agent runs with in its own environment (host GET/PATCH /api/agents): per CLI what its
 // sessions run on (a Claude Code subscription or its own sign-in, its own Codex sign-in, a Qwen Code API), the CLI its
 // new sessions start with, whether they ask before risky actions, Codex's network in the sandbox and reasoning effort,
-// Chrome and its skills; a new agent
-// of the agents into their own environments. A warning shows only when the CLI it starts with can't run for it. A
-// refusal says why in the host's words (a record from before version 2: the migration brings it up first).
+// Chrome and its skills; a new agent. A warning shows only when the CLI it starts with can't run for it. A refusal says
+// why in the host's words (a record from before version 2: the migration brings it up first).
 import { useState, type ReactNode } from 'react';
 import { AlertTriangle, Loader2, Plus } from 'lucide-react';
 

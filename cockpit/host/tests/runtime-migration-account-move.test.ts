@@ -42,7 +42,7 @@ const opsOf = <K extends MigrationOp['op']>(plan: MigrationPlan, op: K) => plan.
 const signedIn = (email: string | null, plan: string | null = 'max'): MigrationAccount => ({ email, plan })
 const subOf = (plan: MigrationPlan, cli: 'claude' | 'codex') => opsOf(plan, 'subscription').find((o) => o.subscription.cli === cli)!.subscription
 const recordOf = (plan: MigrationPlan, id: string) => opsOf(plan, 'record').find((o) => o.record.agentId === id)!.record
-/** The home after a plan: records, subscriptions and the spaces' choices as its ops leave them. */
+/** The home after a plan: records, subscriptions and the spaces' choices as its ops leave them; its agents stepped. */
 function after(state: MigrationHome, plan: MigrationPlan, subscriptions: Subscription[] = []): { home: MigrationHome; subscriptions: Subscription[] } {
   const records = new Map(opsOf(plan, 'record').map((o) => [o.record.agentId, o.record]))
   const uses = new Map(opsOf(plan, 'space-use').map((o) => [o.space, o.use]))
@@ -50,6 +50,7 @@ function after(state: MigrationHome, plan: MigrationPlan, subscriptions: Subscri
     home: {
       ...state,
       held: [],
+      stepped: state.agents.filter((a) => a.record?.version === 2).map((a) => a.id),
       agents: state.agents.map((a) => (records.has(a.id) ? { ...a, record: records.get(a.id)! } : a)),
       spaces: state.spaces.map((s) => (uses.has(s.id) ? { ...s, use: uses.get(s.id)! } : s)),
       sessions: state.sessions.map((s) => ({ ...s, loginId: null })),
@@ -239,6 +240,57 @@ describe('the sign-in move: plan', () => {
     expect(probes).toEqual([])
   })
 
+  it('a space bound after the step, with no choice: the fresh main folder is neither probed nor moved again (macOS keychain)', () => {
+    const state = home({
+      os: 'darwin', agents: [agent('ada', record27('ada'))],
+      spaces: [space('m', 'ada', { main: true }), space('x', null)], sessions: [session('c1', null)],
+    })
+    const first = planSpaceSubscriptions(state, [], () => signedIn('ada@example.com'), SINCE)
+    const next = after(state, first)
+    const bound = { ...next.home, spaces: next.home.spaces.map((s) => (s.id === 'x' ? { ...s, agent: 'ada' } : s)), sessions: [...next.home.sessions, session('x1', 'x')] }
+    const probes: string[] = []
+    // The old keychain entry answers at the main folder's path: signed in, no email.
+    const second = planSpaceSubscriptions(bound, next.subscriptions, (cli, dir) => { probes.push(`${cli} ${dir}`); return signedIn(null) }, SINCE)
+    expect(probes).toEqual([])
+    expect(second.ops).toEqual([{
+      op: 'space-use', space: 'x', use: { claude: null, codex: null, qwen: null },
+      before: { claude: `${A}/ada/claude-config`, codex: `${A}/ada/codex-config`, qwen: `${A}/ada/qwen-config` },
+      after: { claude: `${A}/ada/claude-config`, codex: `${A}/ada/codex-config`, qwen: `${A}/ada/qwen-config` },
+    }])
+    expect(second.accounts ?? []).toEqual([])
+  })
+
+  it("a space bound after the step keeps the record's choice that is not its own sign-in", () => {
+    const token: Subscription = { id: 'sub-token00001', cli: 'claude', kind: 'token', name: 'Token', label: null, who: null, since: SINCE }
+    const state = home({ os: 'darwin', agents: [agent('ada', record27('ada', { use: { claude: token.id, codex: 'own', qwen: null } }))], spaces: [space('m', 'ada', { main: true }), space('x', null)] })
+    const first = planSpaceSubscriptions(state, [token], () => signedIn('ada@example.com'), SINCE)
+    const next = after(state, first, [token])
+    const bound = { ...next.home, spaces: next.home.spaces.map((s) => (s.id === 'x' ? { ...s, agent: 'ada' } : s)) }
+    const second = planSpaceSubscriptions(bound, next.subscriptions, () => signedIn(null), SINCE)
+    expect(second.ops).toEqual([expect.objectContaining({ op: 'space-use', space: 'x', use: { claude: token.id, codex: null, qwen: null } })])
+  })
+
+  for (const order of ['ada first', 'bo first']) {
+    it(`a folder another agent moves into its account folder: the chats of the space that ran there are read where it went (${order})`, () => {
+      const work = added('work')
+      const bo = record27('bo', { harnesses: { ...record27('bo').harnesses, claude: { configDir: work.configDirs.claude } } })
+      const agents = [agent('ada', record27('ada')), agent('bo', bo)]
+      const state = home({
+        logins: [homeLogin, work],
+        agents: order === 'ada first' ? agents : [...agents].reverse(),
+        spaces: [space('m', 'ada', { main: true, use: { claude: null, codex: null, qwen: null } }), space('w', 'ada', { login: 'work' }), space('b', 'bo')],
+        held: [{ space: 'w', spaceName: 'W', agent: 'ada', logins: ['home', 'work'] }],
+        sessions: [session('w1', 'w', { loginId: 'work' }), session('b1', 'b')],
+      })
+      const plan = planSpaceSubscriptions(state, [], (cli, dir) => (cli === 'claude' && dir === work.configDirs.claude ? signedIn('work@example.com') : null), SINCE)
+      const sub = subOf(plan, 'claude')
+      expect(opsOf(plan, 'account-folder')).toEqual([{ op: 'account-folder', agent: 'bo', provider: 'claude', subscription: sub.id, from: work.configDirs.claude, to: accountDir('bo', sub.id) }])
+      expect(opsOf(plan, 'mkdir')).toEqual([{ op: 'mkdir', agent: 'ada', provider: 'claude', dir: accountDir('ada', sub.id) }])
+      // Ada's chat is in Bo's account folder once the rename ran: read there, never where the folder was.
+      expect(opsOf(plan, 'move-session')).toEqual([expect.objectContaining({ sessionId: 'w1', from: accountDir('bo', sub.id), to: accountDir('ada', sub.id) })])
+    })
+  }
+
   it('the report lists the moved accounts', () => {
     const state = home({ os: 'darwin', agents: [agent('ada', record27('ada'))], spaces: [space('m', 'ada', { main: true })] })
     const plan = planSpaceSubscriptions(state, [], (cli) => (cli === 'claude' ? signedIn('ada@example.com') : null), SINCE)
@@ -252,7 +304,7 @@ describe('the sign-in move: apply and undo on disk', () => {
   type Disk = Awaited<ReturnType<typeof disk>>
   const TOKEN: Subscription = { id: 'sub-token00001', cli: 'claude', kind: 'token', name: 'Token', label: null, who: null, since: SINCE }
 
-  async function disk(opts: { failMainFolder?: boolean; otherDisk?: boolean; cutAt?: number } = {}) {
+  async function disk(opts: { failMainFolder?: boolean; otherDisk?: boolean; cutAt?: number; keychain?: boolean } = {}) {
     const fs = await import('node:fs')
     const os = await import('node:os')
     const path = await import('node:path')
@@ -292,18 +344,22 @@ describe('the sign-in move: apply and undo on disk', () => {
       const base = path.join(agentsDir, 'ada', 'accounts')
       return fs.existsSync(base) ? fs.readdirSync(base).flatMap((sub) => fs.readdirSync(path.join(base, sub)).map((cli) => path.join(base, sub, cli))) : []
     }
+    /** Spaces bound to ada since, without a choice. */
+    const later: HomeSpace[] = []
     const homeNow = (): MigrationHome => {
       const current = records.readAgentRuntime('ada') as AgentRecordV2
       return home({
         agentsDir,
         agents: [agent('ada', current)],
-        spaces: [space('m', 'ada', { main: true, use: useOf('m') }), space('t', 'ada', { use: useOf('t') })],
+        spaces: [space('m', 'ada', { main: true, use: useOf('m') }), space('t', 'ada', { use: useOf('t') }), ...later],
         sessions: sessions.map((s) => ({ ...s })),
         existing: accountDirs(),
       })
     }
+    // keychain: as on macOS, the main folder still answers signed in (no email) through the entry of the folder that left.
     const probe = (cli: 'claude' | 'codex', folder: string): MigrationAccount | null =>
-      fs.existsSync(path.join(folder, cli === 'claude' ? '.credentials.json' : 'auth.json')) ? signedIn(`ada@${cli}.example`) : null
+      fs.existsSync(path.join(folder, cli === 'claude' ? '.credentials.json' : 'auth.json')) ? signedIn(`ada@${cli}.example`)
+        : opts.keychain && (folder === main || folder === codexMain) ? signedIn(null) : null
     const base = files.diskMigrationFiles(opts.otherDisk ? { deviceOf: (file) => (/-config$/.test(file) ? 2 : 1) } : {})
     const runs = files.diskMigrationRuns({
       root: path.join(root, 'backups'), home: root, configFile, ledgerFile,
@@ -339,7 +395,7 @@ describe('the sign-in move: apply and undo on disk', () => {
         ledger: { sessions: () => sessions.map((s) => ({ ...s })), setLogin: (id, loginId) => { const s = sessions.find((x) => x.sessionId === id); if (s) s.loginId = loginId; writeLedger() } },
       },
       home: async () => homeNow(),
-      spaceSubscriptions: async () => planSpaceSubscriptions(homeNow(), [...subs.values()], probe, SINCE),
+      spaceSubscriptions: async (_held, stepped) => planSpaceSubscriptions({ ...homeNow(), stepped }, [...subs.values()], probe, SINCE),
       memory: null, appVersion: '0.28.0', now: () => new Date('2026-12-09T10:00:00.000Z'), running: () => false, log: () => {},
     })
     /** Every file under the agent's folder with its content, links shown as links. */
@@ -358,7 +414,7 @@ describe('the sign-in move: apply and undo on disk', () => {
       return out
     }
     const cleanup = () => fs.rmSync(root, { recursive: true, force: true })
-    return { fs, path, root, main, codexMain, agentsDir, service, runs, tree, config, useOf, sessions, subs, records, write, cleanup, writeLedger }
+    return { fs, path, root, main, codexMain, agentsDir, service, runs, tree, config, useOf, sessions, subs, records, write, cleanup, writeLedger, later }
   }
 
   const accountOf = (d: Disk, cli: 'claude' | 'codex') => {
@@ -392,6 +448,19 @@ describe('the sign-in move: apply and undo on disk', () => {
       const before = d.tree()
       await d.service().atStart()
       expect(d.tree()).toEqual(before)
+    } finally { d.cleanup() }
+  })
+
+  it('a space bound since, with no choice, on macOS: the next start probes and moves no main folder again', async () => {
+    const d = await disk({ keychain: true })
+    try {
+      await d.service().atStart()
+      const moved = d.tree()
+      d.later.push(space('x', 'ada'))
+      await d.service().atStart()
+      expect(d.tree()).toEqual(moved)
+      const steps = d.runs.list().filter((r) => r.file.kind === 'space-subscriptions')
+      expect(steps.at(-1)!.file.plan.ops).toEqual([expect.objectContaining({ op: 'space-use', space: 'x', use: { claude: null, codex: null, qwen: null } })])
     } finally { d.cleanup() }
   })
 

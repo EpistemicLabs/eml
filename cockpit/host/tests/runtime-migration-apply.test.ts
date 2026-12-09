@@ -841,6 +841,26 @@ describe('an interrupted or failed run', () => {
     expect(w.spaceUses.has('life')).toBe(true)
   })
 
+  it("settles the records' choices from before at every start, before any early return of the step", async () => {
+    const w = mixed()
+    // No step to plan on this home.
+    await w.service().atStart()
+    expect(w.settled()).toBe(1)
+    // A step with nothing to do.
+    w.planSubscriptions({ agents: [], held: [], ops: [], orphans: [], problems: [], waits: [], notes: [] })
+    await w.service().atStart()
+    expect(w.settled()).toBe(2)
+    // A step the user undid: it stays undone, and the choices are settled all the same.
+    w.planSubscriptions({ agents: [], held: [], ops: [{ op: 'space-use', space: 'life', use: { claude: null, codex: null, qwen: null } }], orphans: [], problems: [], waits: [], notes: [] })
+    await w.service().atStart()
+    expect(w.spaceUses.has('life')).toBe(true)
+    await w.service().undo()
+    const settledBefore = w.settled()
+    await w.service().atStart()
+    expect(w.settled()).toBe(settledBefore + 1)
+    expect(w.spaceUses.get('life')).toBeUndefined()
+  })
+
   it('keeps a summary of the state for the way back and the installer', async () => {
     const w = single()
     w.step()

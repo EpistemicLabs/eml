@@ -360,8 +360,10 @@ describe('a space whose agent has no record of its own (not migrated) starts no 
     expect(launch.args).not.toContain('--strict-mcp-config')
     expect(launch.env.CLAUDE_CONFIG_DIR).toBe(configDir)
     expect(space.spaceView(s)).toMatchObject({ problem: null })
-    // Chrome as its record says for Claude Code on its folder's sign-in; a token takes it away.
-    expect(space.spaceView(s).chrome).toEqual({ claude: own!.chrome, codex: false, qwen: false })
+    // Chrome and the claude.ai connectors work for Claude Code on its folder's sign-in, whatever the agent's switch; a
+    // token takes them away.
+    expect(space.spaceView(s).chrome).toEqual({ claude: true, codex: false, qwen: false })
+    expect(space.spaceView({ ...s, runtime: { ...own!, chrome: false } }).chrome.claude).toBe(true)
     expect(space.spaceView({ ...s, runtime: { ...own!, chrome: true, credential: () => ({ kind: 'token', token: 'sk-ant-oat-x' }) } }).chrome.claude).toBe(false)
     expect(space.spaceView({ ...s, runtime: { ...own!, chrome: true, credential: () => ({ kind: 'own' }) } }).chrome.claude).toBe(true)
   })

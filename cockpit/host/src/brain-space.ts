@@ -172,16 +172,18 @@ export interface SpaceView {
   use?: SpaceUse
   /** Why it starts no session at all (no agent with a runtime of its own), shown in place of its pickers; null when it can. */
   problem: string | null
-  /** Per CLI whether its sessions get Claude in Chrome: the agent's switch, on a browser sign-in only. */
+  /**
+   * Per CLI whether Claude in Chrome and the claude.ai connectors can work on what it runs on now (chromeWorksOn): on a
+   * browser sign-in, not on a setup-token or an API. Settings › Spaces warns from it; the agent's switch is its own.
+   */
   chrome: Record<ProviderId, boolean>
 }
 
-/** Per CLI whether a space's sessions get Claude in Chrome: Claude Code only, as its agent's record says, on its folder's sign-in. */
+/** Per CLI whether Chrome and the claude.ai connectors can work on what a space runs on: Claude Code, on its folder's sign-in. */
 function chromeOf(space: Pick<BrainSpace, 'runtime'>): Record<ProviderId, boolean> {
   const own = ownRuntimeOf(space)
   const credential = own?.credential?.('claude') ?? null
-  const claude = Boolean(own?.chrome) && (!credential || chromeWorksOn(credential.kind))
-  return { claude, codex: false, qwen: false }
+  return { claude: Boolean(own) && (!credential || chromeWorksOn(credential.kind)), codex: false, qwen: false }
 }
 
 /**

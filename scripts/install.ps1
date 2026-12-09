@@ -46,28 +46,35 @@ function VerifyRefusal($status, $invite) {
   return $null
 }
 
-# Everything runs inside the function, so a download cut off halfway through runs nothing.
-# Whether v<version> may be installed into this home: below 0.26 never on a home the runtime model touched; 0.26/0.27
-# not while it runs on the account folders of subscriptions per space, a run is unfinished, or it was set up on the
-# newer version. The same script as install.sh older_version_refusal (no double quotes: it is passed as one argument).
+# Whether v<version> may be installed into this home: below 0.26 never on a home the runtime model touched (a
+# migration run, an agent's record, an agent marked runtime, or set up on a newer version); 0.26/0.27 not while it
+# runs on the account folders of subscriptions per space, a run is unfinished, or it was set up on the newer version
+# (mainUse, and no migration run ever). The same script as install.sh older_version_refusal, kept the same by a test
+# (no double quotes: it is passed as one argument).
 $olderVersionCheck = @'
 const fs = require(`fs`), p = require(`path`);
 const [home, v] = process.argv.slice(1);
 const m = /^(\d+)\.(\d+)\./.exec(v || ``);
 const minor = !m ? Infinity : Number(m[1]) > 0 ? Infinity : Number(m[2]);
 const read = (f) => { try { return JSON.parse(fs.readFileSync(f, `utf8`)) } catch { return null } };
+const list = (d) => { try { return fs.readdirSync(d) } catch { return [] } };
 const config = read(p.join(home, `config`)) || {};
-const state = read(p.join(home, `backups`, `agent-runtime`, `state.json`)) || {};
-const chosen = Boolean(config.mainUse) || (config.spaces || []).some((s) => Boolean(s && s.use));
-const touched = chosen || fs.existsSync(p.join(home, `backups`, `agent-runtime`));
+const runs = p.join(home, `backups`, `agent-runtime`);
+const state = read(p.join(runs, `state.json`)) || {};
+const ran = list(runs).some((d) => fs.existsSync(p.join(runs, d, `plan.json`)));
+const setUpHere = Boolean(config.mainUse) && !ran;
+const records = list(p.join(home, `agents`)).some((d) => fs.existsSync(p.join(home, `agents`, d, `agent.json`)));
+const runtimes = (config.agents || []).some((a) => Boolean(a && a.runtime === true));
+const touched = setUpHere || fs.existsSync(runs) || records || runtimes;
 if (minor >= 28 || !touched) process.exit(0);
 const say = (text) => { console.log(text); process.exit(1) };
 if (minor < 26) say(`There is no way back below 0.26; restore the home from a backup made before the update.`);
 if (state.inProgress === true) say(`A migration run of this home is unfinished; start the newer cockpit once so it finishes, then install v${v}.`);
 if (state.spaceSubscriptions === true) say(`v${v} does not know the account folders this home runs on; start the newer cockpit and undo that (eml-cockpit migrate-runtimes --undo), then install v${v}.`);
-if (chosen) say(`v${v} does not know the account folders this home was set up with, and there is nothing to undo; restore a backup from before the update.`);
+if (setUpHere) say(`v${v} does not know the account folders this home was set up with, and there is nothing to undo; restore a backup from before the update.`);
 '@
 
+# Everything runs inside the function, so a download cut off halfway through runs nothing.
 function Install-EmlCockpit {
   $ErrorActionPreference = 'Stop'
   $ProgressPreference = 'SilentlyContinue'  # Invoke-WebRequest is many times slower with the bar

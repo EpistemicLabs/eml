@@ -207,8 +207,8 @@ describe('Settings › Spaces › Runs on', () => {
   const TOKEN = { id: 'sub-token', cli: 'claude', kind: 'token', name: 'Team token', label: null, who: null, agents: [], removable: true, removalProblem: null };
   const NONE = { claude: null, codex: null, qwen: null };
   const RUNS = [
-    { id: 'main-id', name: 'Main', main: true, shared: false, agent: 'juno', agentName: 'Juno', problem: null, use: { ...NONE, claude: 'sub-work' } },
-    { id: 'token-id', name: 'Tokens', main: false, shared: false, agent: 'juno', agentName: 'Juno', problem: null, use: { ...NONE, claude: 'sub-token' } },
+    { id: 'main-id', name: 'Main', main: true, shared: false, agent: 'juno', agentName: 'Juno', problem: null, use: { ...NONE, claude: 'sub-work' }, chrome: { claude: true, codex: false, qwen: false } },
+    { id: 'token-id', name: 'Tokens', main: false, shared: false, agent: 'juno', agentName: 'Juno', problem: null, use: { ...NONE, claude: 'sub-token' }, chrome: { claude: false, codex: false, qwen: false } },
     { id: 'lost-id', name: 'Lost', main: false, shared: false, agent: null, agentName: null, problem: 'Bind an agent with its own runtime in Settings › Spaces.' },
   ];
   let signIn: { signedIn: boolean; account: string | null; expected: string | null };
@@ -244,10 +244,23 @@ describe('Settings › Spaces › Runs on', () => {
     expect(await screen.findByText('Signed in as me@example.com; this subscription is work@example.com.')).toBeTruthy();
   });
 
-  it('says a setup-token runs without Chrome and the claude.ai connectors', async () => {
+  it('says a setup-token runs without Chrome and the claude.ai connectors, as the host says of the space', async () => {
     renderTab();
     await openSpace('Tokens');
     expect(await screen.findByText('Runs without Chrome and without your claude.ai connectors.')).toBeTruthy();
+  });
+
+  it('says nothing of Chrome where the host says it works', async () => {
+    RUNS[1] = { ...RUNS[1], chrome: { claude: true, codex: false, qwen: false } };
+    try {
+      await loadSpaces();
+      renderTab();
+      await openSpace('Tokens');
+      expect(await screen.findByRole('combobox', { name: 'Claude Code subscription' })).toBeTruthy();
+      expect(screen.queryByText('Runs without Chrome and without your claude.ai connectors.')).toBeNull();
+    } finally {
+      RUNS[1] = { ...RUNS[1], chrome: { claude: false, codex: false, qwen: false } };
+    }
   });
 
   it('shows why a space starts nothing in place of its pickers', async () => {

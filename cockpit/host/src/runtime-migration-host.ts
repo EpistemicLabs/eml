@@ -75,7 +75,12 @@ export async function readMigrationHome(ledger: HostMigrationDeps['ledger'], opt
   })
   const existing = presentPaths([
     ...logins.flatMap((l) => Object.values(l.configDirs)),
-    ...agents.flatMap((a) => [...PROVIDER_IDS.map((p) => path.join(AGENTS_DIR, a.id, `${p}-config`)), ...folderEntries(path.join(AGENTS_DIR, a.id))]),
+    ...agents.flatMap((a) => [
+      ...PROVIDER_IDS.map((p) => path.join(AGENTS_DIR, a.id, `${p}-config`)),
+      ...folderEntries(path.join(AGENTS_DIR, a.id)),
+      // Its account folders (agents/<id>/accounts/<sub>/<cli>-config): the step moves no folder onto one.
+      ...folderEntries(path.join(AGENTS_DIR, a.id, 'accounts')).flatMap((dir) => PROVIDER_IDS.map((p) => path.join(dir, `${p}-config`))),
+    ]),
   ])
   return {
     os: platform.os,
@@ -207,8 +212,8 @@ export function hostRuntimeMigration(deps: HostMigrationDeps): RuntimeMigration 
       const initial = await readMigrationHome(deps.ledger, { carry: true })
       if (initial.choices) settleAtBoot(initial.agents.map((agent) => agent.id), () => initial.choices!, deps.log)
     },
-    async spaceSubscriptions(held) {
-      const home = { ...await readMigrationHome(deps.ledger), held }
+    async spaceSubscriptions(held, stepped) {
+      const home = { ...await readMigrationHome(deps.ledger), held, stepped }
       const cache = new Map<string, MigrationAccount | null | undefined>()
       const needed = new Map<string, { cli: 'claude' | 'codex'; folder: string }>()
       const subscriptions = subscriptionStore.list()

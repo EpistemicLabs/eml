@@ -9,6 +9,7 @@ import {
   planRuntimeMigration,
   type HeldSpace,
   type HomeSession,
+  type HomeSpace,
   type MemoryNote,
   type MemoryProject,
   type MigrationHome,
@@ -194,7 +195,8 @@ export interface RuntimeMigrationDeps {
    * for a look.
    */
   home: (options?: { carry: boolean }) => Promise<MigrationHome>
-  spaceSubscriptions?: (held: HeldSpace[]) => Promise<MigrationPlan>
+  /** The step's plan; `stepped`: the agents a step run in force planned (MigrationHome.stepped). */
+  spaceSubscriptions?: (held: HeldSpace[], stepped: string[]) => Promise<MigrationPlan>
   /** Settles what the agents' records name from before `use` (legacy choices); at every start, before anything returns early. */
   settleChoices?: () => Promise<void>
   memory: MemoryPorts | null
@@ -485,39 +487,86 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
     mark(run, { mark: 'applied' })
   }
 
+  /** What a step run added: its subscriptions, and the account entries its records added (not in the snapshot). */
+  function addedBy(run: MigrationRun, ops: MigrationOp[]): Set<string> {
+    const snapshot = runs.snapshot(run)
+    const added = new Set<string>()
+    for (const op of ops) {
+      if (op.op === 'subscription') added.add(op.subscription.id)
+      if (op.op !== 'record') continue
+      const raw = snapshot.record(op.record.agentId)
+      const was = raw ? JSON.parse(raw) as AgentRecordV2 : null
+      for (const cli of Object.keys({ ...op.record.accounts }) as ProviderId[]) {
+        for (const sub of Object.keys(op.record.accounts?.[cli] ?? {})) if (!was?.accounts?.[cli]?.[sub]) added.add(sub)
+      }
+    }
+    return added
+  }
+
   /**
-   * Before the step's ops are taken back: every chat of a moved agent's spaces goes to the folder its space will run in
-   * after the undo, read from where the chats are now (the fresh main folder, any account folder, also one added
-   * since), so chats a later switch moved are found too. A space the run chose for goes to the folder it ran in before
-   * (through the account folder that is renamed back); any other space of the agent to its main folder's account.
-   * Returns the chats started since the run that it moved.
+   * Before the step's ops are taken back: a space made since the run whose choice names a subscription or an account
+   * the run added has it reset, so it runs on its agent's record again (the undo takes those away).
+   */
+  async function resetLaterChoices(run: MigrationRun): Promise<void> {
+    const ops = doneOps(run).map((i) => run.file.plan.ops[i])
+    const added = addedBy(run, ops)
+    if (added.size === 0) return
+    const chose = new Set(ops.flatMap((op) => (op.op === 'space-use' ? [op.space] : [])))
+    for (const space of (await deps.home()).spaces) {
+      if (chose.has(space.id) || !space.use) continue
+      if (Object.values(space.use).some((sub) => sub !== null && added.has(sub))) await effects.setSpaceUse!(space.id, undefined)
+    }
+  }
+
+  /**
+   * Before the step's ops are taken back: every chat of an agent the run gave folders goes to the folder its space runs
+   * in after the undo, read from where the chats are now (the fresh main folder, any account folder, also one added
+   * since), so chats a later switch moved are found too. A space the run chose for goes to the folder it ran in before;
+   * any other to what its choice names after the undo (an account kept, else the main folder of before); a folder the
+   * run renamed is taken where the rename put it, whichever agent's it was. A space whose chats are already there is
+   * left alone. Returns the chats started since the run that it moved.
    */
   async function rehomeAccounts(run: MigrationRun): Promise<string[]> {
     const ops = doneOps(run).map((i) => run.file.plan.ops[i])
-    const moves = ops.filter((op): op is Extract<MigrationOp, { op: 'account-folder' }> => op.op === 'account-folder')
-    if (moves.length === 0) return []
+    const made = ops.filter((op): op is Extract<MigrationOp, { op: 'account-folder' | 'main-folder' | 'mkdir' }> => op.op === 'account-folder' || op.op === 'main-folder' || op.op === 'mkdir')
+    if (made.length === 0) return []
+    const moves = made.filter((op): op is Extract<MigrationOp, { op: 'account-folder' }> => op.op === 'account-folder')
+    /** Where a folder is until the undo renames it back: at the target of the run's rename of it, any agent's. */
+    const now = (dir: string) => moves.find((m) => m.from === dir)?.to ?? dir
+    const added = addedBy(run, ops)
     const snapshot = runs.snapshot(run)
     const home = await deps.home()
     const sessions = effects.ledger.sessions()
     const kept = new Set<string>()
     const mainSpace = run.file.mainSpace
-    for (const agentId of new Set(moves.map((m) => m.agent))) {
+    for (const agentId of new Set(made.map((op) => op.agent))) {
       const record = effects.readRecord?.(agentId) ?? null
       const was = (() => { const raw = snapshot.record(agentId); return raw ? JSON.parse(raw) as AgentRecordV2 : null })()
-      const spaces = new Set(home.spaces.filter((space) => space.agent === agentId).map((space) => space.id))
-      for (const cli of new Set(moves.filter((m) => m.agent === agentId).map((m) => m.provider))) {
-        const mine = moves.filter((m) => m.agent === agentId && m.provider === cli)
-        const mainMove = mine.find((m) => m.from === was?.harnesses[cli]?.configDir) ?? mine[0]
+      const spaces = home.spaces.filter((space) => space.agent === agentId)
+      for (const cli of new Set(made.filter((op) => op.agent === agentId).map((op) => op.provider))) {
+        const main = was?.harnesses[cli]?.configDir ?? record?.harnesses[cli]?.configDir
+        if (!main) continue
+        /** The account folders the record names after the undo: those the run did not add, where they are now. */
+        const accountAfter = (sub: string | null | undefined): string | undefined => {
+          if (!sub || added.has(sub)) return undefined
+          const entry = was?.accounts?.[cli]?.[sub] ?? record?.accounts?.[cli]?.[sub]
+          return entry ? now(entry.configDir) : undefined
+        }
+        const runsIn = (space: HomeSpace): string => {
+          const chose = ops.find((op): op is Extract<MigrationOp, { op: 'space-use' }> => op.op === 'space-use' && op.space === space.id)
+          if (chose) return now(chose.before?.[cli] ?? main)
+          const use = space.use ?? record?.use
+          return accountAfter(use?.[cli]) ?? now(main)
+        }
         const folders = new Set([
-          ...ops.flatMap((op) => (op.op === 'main-folder' && op.agent === agentId && op.provider === cli ? [op.dir] : [])),
+          ...made.flatMap((op) => (op.agent !== agentId || op.provider !== cli ? [] : op.op === 'account-folder' ? [op.to] : [op.dir])),
           ...(record?.harnesses[cli] ? [record.harnesses[cli].configDir] : []),
           ...Object.values(record?.accounts?.[cli] ?? {}).map((entry) => entry.configDir),
-          ...mine.map((m) => m.to),
         ])
-        for (const session of sessions.filter((item) => item.provider === cli && spaces.has(item.spaceId ?? mainSpace ?? ''))) {
-          const chose = ops.find((op): op is Extract<MigrationOp, { op: 'space-use' }> => op.op === 'space-use' && op.space === (session.spaceId ?? mainSpace))
-          const before = chose?.before?.[cli]
-          const dest = before ? mine.find((m) => m.from === before)?.to ?? before : mainMove.to
+        for (const session of sessions.filter((item) => item.provider === cli)) {
+          const space = spaces.find((item) => item.id === (session.spaceId ?? mainSpace))
+          if (!space) continue
+          const dest = runsIn(space)
           for (const folder of folders) {
             if (folder === dest) continue
             const files = effects.transcripts.find(spaceSessionOf(session), folder)
@@ -552,7 +601,10 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
     const base = undoing.filter((run) => run.file.kind !== 'space-subscriptions')
     const kept: string[] = base.length > 0 ? rehome(base.flatMap((run) => doneOps(run).map((i) => run.file.plan.ops[i])), runs.snapshot(base[0])) : []
     for (const run of [...undoing].reverse()) {
-      if (run.file.kind === 'space-subscriptions') kept.push(...await rehomeAccounts(run))
+      if (run.file.kind === 'space-subscriptions') {
+        await resetLaterChoices(run)
+        kept.push(...await rehomeAccounts(run))
+      }
       kept.push(...await takeBack(run))
       mark(run, { mark: 'undone', for: markLine(run)?.for ?? 'user' })
     }
@@ -676,6 +728,23 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
   }
 
   /**
+   * The agents a step run in force planned: one it moved a folder of, wrote the record of, or gave a space a choice.
+   * The step never probes or moves their main folders again.
+   */
+  async function steppedAgents(): Promise<string[]> {
+    const ops = inForce().filter((run) => run.file.kind === 'space-subscriptions').flatMap((run) => run.file.plan.ops)
+    if (ops.length === 0) return []
+    const home = await deps.home()
+    const agentOf = new Map(home.spaces.map((space) => [space.id, space.agent]))
+    return [...new Set(ops.flatMap((op) => {
+      if (op.op === 'record') return [op.record.agentId]
+      if (op.op === 'account-folder' || op.op === 'main-folder' || op.op === 'mkdir') return [op.agent]
+      if (op.op === 'space-use') return agentOf.get(op.space) ? [agentOf.get(op.space)!] : []
+      return []
+    }))]
+  }
+
+  /**
    * The spaces' subscriptions (planSpaceSubscriptions). At the boot no session runs (they end with the host, and the
    * bridges that would say so are not up yet); asked from Settings, it waits while one runs.
    */
@@ -683,7 +752,7 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
     if (!deps.spaceSubscriptions) return
     if (!again && stepUndoneByUser()) return
     const previousHeld = current()?.file.plan.held ?? []
-    const plan = await deps.spaceSubscriptions(previousHeld)
+    const plan = await deps.spaceSubscriptions(previousHeld, await steppedAgents())
     if (plan.ops.length === 0 && sameHeld(previousHeld, plan.held)) return
     if (plan.ops.length > 0 && !atBoot && deps.running()) return
     const refused = effects.preflight(plan.ops)
