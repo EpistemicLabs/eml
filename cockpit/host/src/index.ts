@@ -89,7 +89,7 @@ import { createNextStepCheck, type JobFacts } from './application/next-step.js'
 import { createSessionKind } from './application/session-kind.js'
 import { createCycles } from './application/cycles.js'
 import { loadAgentBrains } from './agents.js'
-import { hostAgentPorts, hostAgents, prepareSpaceRuntime, type HostAgentPorts, type HostAgentsDeps } from './host-agents.js'
+import { followRebinds, hostAgentPorts, hostAgents, prepareSpaceRuntime, type HostAgentPorts, type HostAgentsDeps } from './host-agents.js'
 import { upgradeAtStart } from './agent-upgrade.js'
 import { runUpgradeAgentsCommand } from './agent-upgrade-cli.js'
 import { hostRuntimeMigration } from './runtime-migration-host.js'
@@ -514,6 +514,8 @@ async function main() {
       if (bound) spaces.rebindSpace(space, bound, agents.expectsRuntime(bound), snapshot.filesFor(space.id))
     }
     await writeCodexServers().catch((err: Error) => log(`plugins: Codex and Qwen config — ${err.message}`))
+  // A space opened on another runtime (a switch, another agent): its servers in the home it runs in now.
+  followRebinds(spaces, writeCodexServers, log)
   }
 
   // A new session keeps its temp files in a folder of its own while the switch is on, for its whole life
@@ -558,6 +560,8 @@ async function main() {
     writeQwenPluginServers(bySpace, runtimes)
   }
   await writeCodexServers().catch((err: Error) => log(`plugins: Codex and Qwen config — ${err.message}`))
+  // A space opened on another runtime (a switch, another agent): its servers in the home it runs in now.
+  followRebinds(spaces, writeCodexServers, log)
   // Set once the channel bridge runs: a switch may change its accounts.
   let channelsChanged: () => void = () => {}
   // A switch changed later rewrites that space's session files (its next session starts with it).

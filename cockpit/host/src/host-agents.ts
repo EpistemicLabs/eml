@@ -109,6 +109,14 @@ export function hostAgentPorts(deps: HostAgentsDeps): HostAgentPorts {
 }
 
 /**
+ * The plugin servers written into the Codex and Qwen Code homes again after every rebind of a space (a switch of its
+ * subscriptions, another agent): the home it runs in now holds them at once. A failure is logged.
+ */
+export function followRebinds(spaces: Pick<BrainSpaces, 'onRebind'>, write: () => Promise<void>, log: (line: string) => void): void {
+  spaces.onRebind(() => { void write().catch((err: Error) => log(`plugins: Codex and Qwen config — ${err.message}`)) })
+}
+
+/**
  * The folders a space runs in on another agent: the subscription's folder for every CLI it names one for, of any kind
  * (the same as before the move, so no chat moves), else that agent's record folder.
  */

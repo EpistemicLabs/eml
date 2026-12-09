@@ -134,3 +134,21 @@ describe('the folders of a space moved to another agent', () => {
     })
   })
 })
+
+// A space opened on another runtime (a switch of its subscriptions, another agent) has its plugin servers written into
+// the Codex and Qwen Code homes it runs in now, at once (index.ts writes them with followRebinds).
+describe('the plugin servers after a rebind', () => {
+  it('are written again for every rebind, a failure logged', async () => {
+    const { followRebinds } = await import('../src/host-agents.js')
+    const listeners: Array<(space: unknown) => void> = []
+    const spaces = { onRebind: (listener: (space: never) => void) => { listeners.push(listener as (space: unknown) => void); return () => {} } }
+    let writes = 0
+    const logged: string[] = []
+    followRebinds(spaces, async () => { writes += 1; if (writes === 2) throw new Error('disk full') }, (line) => logged.push(line))
+    listeners[0]({})
+    listeners[0]({})
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(writes).toBe(2)
+    expect(logged).toEqual(['plugins: Codex and Qwen config — disk full'])
+  })
+})
