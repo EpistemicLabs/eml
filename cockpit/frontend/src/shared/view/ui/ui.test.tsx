@@ -43,6 +43,11 @@ describe('Select', () => {
     render(<Select aria-label="Model"><option>A</option></Select>);
     expect(screen.getByRole('combobox', { name: 'Model' }).className).toContain('border-input');
   });
+
+  it('draws its own dropdown arrow, not the browser\'s', () => {
+    render(<Select aria-label="Model"><option>A</option></Select>);
+    expect(screen.getByRole('combobox', { name: 'Model' }).className.split(' ')).toContain('field-select');
+  });
 });
 
 describe('Switch', () => {
