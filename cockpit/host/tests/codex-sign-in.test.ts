@@ -252,7 +252,7 @@ describe('CodexSignIn', () => {
     await signIn.start(agent('work'))
     expect(homes).toEqual(['/agents/work/codex'])
     await expect(signIn.start(noCodex)).rejects.toThrow(/no Codex folder/)
-    await expect(signIn.start({ runtime: null })).rejects.toThrow(/no Codex folder/)
+    await expect(signIn.start({ runtime: null })).rejects.toThrow('This space has no agent with its own runtime; bind one in Settings › Spaces.')
     expect(homes).toHaveLength(1)
   })
 })

@@ -140,7 +140,11 @@ export class CodexSignIn implements AgentSignIn {
   /** Into the Codex home the target's sessions use; one sign-in open per home, so two accounts can sign in at once. */
   async start(target: SignInTarget): Promise<SignInAttempt> {
     const codexHome = folderFor(target, 'codex')
-    if (!codexHome) throw new Error('This agent has no Codex folder of its own, so Codex cannot sign in for it.')
+    if (!codexHome) {
+      throw new Error(target.runtime
+        ? 'This agent has no Codex folder of its own, so Codex cannot sign in for it.'
+        : 'This space has no agent with its own runtime; bind one in Settings › Spaces.')
+    }
     const before = this.open.get(codexHome)
     if (before) await this.stop(before, 'replaced')
     this.finished.delete(codexHome)
