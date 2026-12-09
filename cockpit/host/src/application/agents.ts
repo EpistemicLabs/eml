@@ -127,12 +127,29 @@ export interface SessionHome {
   loginId: string | null
 }
 
+/** One chat file moved: where it was, and the folders it went from and to (so it can be moved back). */
+export interface MovedChat { file: string; from: string; to: string }
+
+/**
+ * One session's chat files renamed from `fromDir` into the same place under `toDir`: a file the target has already is
+ * never overwritten and stays where it was (`kept`), as does every file when there is no target folder. Nothing
+ * without a source, or into the folder it is in. Credentials are never touched: only the transcripts move.
+ */
+export function moveSessionChats(transcripts: SessionTranscripts, session: SpaceSession, fromDir: string | undefined, toDir: string | undefined): { moved: MovedChat[]; kept: string[] } {
+  const moved: MovedChat[] = []
+  const kept: string[] = []
+  if (!fromDir || fromDir === toDir) return { moved, kept }
+  for (const file of transcripts.find(session, fromDir)) {
+    if (toDir && transcripts.move(file, fromDir, toDir)) moved.push({ file, from: fromDir, to: toDir })
+    else kept.push(file)
+  }
+  return { moved, kept }
+}
+
 /**
  * The chats of a space move with it from one agent to another (and, in the migration, from a login into an agent's
  * own folders): each session the ledger keeps under the space has its CLI's transcript renamed from where `from`
- * keeps it to the same place where `to` does, and the ledger names the login that keeps it now. A file the target
- * has already is never overwritten and stays where it was (`kept`), as does a session whose CLI the target has no
- * folder for. Credentials are never touched: only the transcripts move.
+ * keeps it to the same place where `to` does (moveSessionChats), and the ledger names the login that keeps it now.
  */
 export function moveSpaceSessions(
   deps: SpaceSessionsDeps,
@@ -148,10 +165,9 @@ export function moveSpaceSessions(
     const fromDir = source.configDirs[session.provider]
     const toDir = target.configDirs[session.provider]
     if (!fromDir || fromDir === toDir) continue
-    for (const file of deps.transcripts.find(session, fromDir)) {
-      if (toDir && deps.transcripts.move(file, fromDir, toDir)) moved += 1
-      else kept.push(file)
-    }
+    const result = moveSessionChats(deps.transcripts, session, fromDir, toDir)
+    moved += result.moved.length
+    kept.push(...result.kept)
     if (toDir && source.loginId !== target.loginId) deps.setLogin(session.sessionId, target.loginId)
   }
   return { moved, kept }

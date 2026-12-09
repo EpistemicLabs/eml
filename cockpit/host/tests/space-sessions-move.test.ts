@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterAll } from 'vitest'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { moveSpaceSessions, type SpaceSession } from '../src/application/agents.js'
+import { moveSessionChats, moveSpaceSessions, type SpaceSession } from '../src/application/agents.js'
 import { diskTranscripts } from '../src/infrastructure/session-transcripts.js'
 
 // A space's chat transcripts follow it to another agent: the ledger says which sessions are the space's, each one's
@@ -88,5 +88,29 @@ describe('moving a space\'s sessions between agents', () => {
       join(juno.codex, 'sessions', '2026', '12', '06', 'rollout-2026-12-06T10-00-00-c-1.jsonl'),
       join(juno.qwen, 'projects', 'abc', 'chats', 'q-1.jsonl'),
     ])
+  })
+})
+
+describe("one session's chats (moveSessionChats, shared by the move to another agent and the space switch)", () => {
+  const session: SpaceSession = { sessionId: 's-1', provider: 'claude', providerSessionId: null, loginId: null }
+  const from = join(root, 'one', 'from')
+  const to = join(root, 'one', 'to')
+  beforeEach(() => rmSync(join(root, 'one'), { recursive: true, force: true }))
+
+  it('renames its files and names each move, so it can be taken back; a file the target has stays', () => {
+    put(join(from, 'projects', 'p', 's-1.jsonl'), 'chat')
+    put(join(from, 'projects', 'q', 's-1.jsonl'), 'chat in q')
+    put(join(to, 'projects', 'q', 's-1.jsonl'), 'there already')
+    const result = moveSessionChats(diskTranscripts, session, from, to)
+    expect(result.moved).toEqual([{ file: join(from, 'projects', 'p', 's-1.jsonl'), from, to }])
+    expect(result.kept).toEqual([join(from, 'projects', 'q', 's-1.jsonl')])
+    expect(readFileSync(join(to, 'projects', 'p', 's-1.jsonl'), 'utf8')).toBe('chat')
+  })
+
+  it('moves nothing without a source, into the same folder, or without a target', () => {
+    put(join(from, 'projects', 'p', 's-1.jsonl'), 'chat')
+    expect(moveSessionChats(diskTranscripts, session, undefined, to)).toEqual({ moved: [], kept: [] })
+    expect(moveSessionChats(diskTranscripts, session, from, from)).toEqual({ moved: [], kept: [] })
+    expect(moveSessionChats(diskTranscripts, session, from, undefined)).toEqual({ moved: [], kept: [join(from, 'projects', 'p', 's-1.jsonl')] })
   })
 })

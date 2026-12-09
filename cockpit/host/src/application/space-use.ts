@@ -2,7 +2,7 @@ import * as path from 'node:path'
 import { PROVIDER_IDS, type ProviderId } from '../domain/agent-provider.js'
 import type { SpaceUse } from '../domain/space-use.js'
 import type { Subscription } from '../domain/subscription.js'
-import type { SessionTranscripts, SpaceSession } from './agents.js'
+import { moveSessionChats, type MovedChat, type SessionTranscripts, type SpaceSession } from './agents.js'
 
 /**
  * A space switches what its CLIs run on (Settings › Spaces › "Runs on", and the first run's sign-in): its chats move
@@ -103,25 +103,18 @@ export class SpaceUseError extends Error {
 const SESSIONS_RUNNING = 'Stop this space’s sessions before changing its subscriptions.'
 const NO_RUNTIME = 'Bind an agent with its own runtime in Settings › Spaces first.'
 
-/** One chat file moved, so it can be moved back. */
-interface Moved { file: string; from: string; to: string }
-
 /** Moves the chats of a space's sessions from `from` to `to`, each move noted in `moved`; returns how many stayed. */
-function moveChats(sessions: SpaceSession[], transcripts: SessionTranscripts, from: FolderMap, to: FolderMap, moved: Moved[]): number {
+function moveChats(sessions: SpaceSession[], transcripts: SessionTranscripts, from: FolderMap, to: FolderMap, moved: MovedChat[]): number {
   let kept = 0
   for (const session of sessions) {
-    const fromDir = from[session.provider]
-    const toDir = to[session.provider]
-    if (!fromDir || fromDir === toDir) continue
-    for (const file of transcripts.find(session, fromDir)) {
-      if (toDir && transcripts.move(file, fromDir, toDir)) moved.push({ file, from: fromDir, to: toDir })
-      else kept += 1
-    }
+    const result = moveSessionChats(transcripts, session, from[session.provider], to[session.provider])
+    moved.push(...result.moved)
+    kept += result.kept.length
   }
   return kept
 }
 
-function moveBack(transcripts: SessionTranscripts, moved: Moved[]): void {
+function moveBack(transcripts: SessionTranscripts, moved: MovedChat[]): void {
   for (const { file, from, to } of [...moved].reverse()) {
     transcripts.move(path.join(to, path.relative(from, file)), to, from)
   }
@@ -153,7 +146,7 @@ export function createSpaceUse(deps: SpaceUseDeps): SpaceUseCase {
         space: spaceId, ledgerKey: space.ledgerKey, configKey: space.configKey,
         before: { use: before ?? null, folders: space.folders }, after: { use, folders: after },
       })
-      const moved: Moved[] = []
+      const moved: MovedChat[] = []
       let written = false
       let kept: number
       try {
@@ -178,7 +171,7 @@ export function createSpaceUse(deps: SpaceUseDeps): SpaceUseCase {
    * Takes a failed switch back: the config, the chats, the space reopened on what it had. A config that cannot be put
    * back keeps the new choice, and then the chats stay with it, so config and chats always agree.
    */
-  const rollBack = async (spaceId: string, before: SpaceUse | undefined, moved: Moved[], written: boolean) => {
+  const rollBack = async (spaceId: string, before: SpaceUse | undefined, moved: MovedChat[], written: boolean) => {
     if (written) {
       try {
         await deps.spaces.writeUse(spaceId, before)
@@ -248,7 +241,7 @@ export async function settleSpaceSwitch(deps: SettleSpaceSwitchDeps): Promise<'n
     deps.log(`space ${intent.space}: an interrupted switch had written its choice; intent cleared`)
     return 'cleared'
   }
-  const moved: Moved[] = []
+  const moved: MovedChat[] = []
   moveChats(deps.sessions.list(intent.ledgerKey), deps.transcripts, intent.after.folders, intent.before.folders, moved)
   deps.intents.clear()
   deps.log(`space ${intent.space}: an interrupted switch was taken back, ${moved.length} chat file(s) moved back`)
