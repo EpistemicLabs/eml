@@ -1,6 +1,6 @@
 import type { EML } from './index'
-import type { Engram, MissionKpi, Workspace } from './types'
-import { assigneesOf, previewText, SHOW_PREVIEW_CHARS } from './render'
+import type { Engram, Workspace } from './types'
+import { assigneesOf, kpiLine, previewText, SHOW_PREVIEW_CHARS } from './render'
 import { isLegacyFormat } from './validate'
 import { backlogLine } from './open-tasks'
 
@@ -108,17 +108,6 @@ export function missionScopeChain(eml: EML, missionId: string): string[] {
 export function inheritedRules(eml: EML, scope: string): Engram[] {
   if (!scope.startsWith('mission.')) return []
   return missionScopeChain(eml, scope.slice('mission.'.length)).slice(1).flatMap(rulesOf(eml))
-}
-
-/** A KPI in one line: "Active users 270 / 1000 users · due 2027-03-31". */
-export function kpiLine(kpi: MissionKpi | null): string | null {
-  if (!kpi) return null
-  const unit = kpi.unit ? ` ${kpi.unit}` : ''
-  const measure = kpi.target !== undefined
-    ? `${kpi.label ? `${kpi.label} ` : ''}${kpi.value !== undefined ? `${kpi.value} / ` : ''}${kpi.target}${unit}`
-    : kpi.label ?? null
-  const due = kpi.due ? `due ${kpi.due.slice(0, 10)}` : null
-  return [measure, due].filter(Boolean).join(' · ') || null
 }
 
 const rulesOf = (eml: EML) => (scope: string): Row[] =>

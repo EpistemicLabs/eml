@@ -1,3 +1,4 @@
+import { aliasScope } from '@engramprotocol/core'
 import * as fs from 'fs'
 import * as path from 'path'
 import { createHash } from 'crypto'
@@ -6,7 +7,7 @@ import type { EmlConfig } from '../config'
 /**
  * Note edits for the UserPromptSubmit hook (decision cockpit-notes-pane): the
  * user edits `type=note` engrams in a note pane; before each prompt the agent
- * sees what changed in the notes of its project since its last prompt.
+ * sees what changed in the notes of its mission since its last prompt.
  *
  * Only the user's edits are shown. A note pane stamps
  * properties.app.user_content_hash on every save; an agent edit (eml_update)
@@ -14,7 +15,7 @@ import type { EmlConfig } from '../config'
  * last — its own edit, which it already knows. Those only move the snapshot.
  *
  * Scope: EML_PROJECT_SCOPE (the cockpit sets it per session), else
- * project.<basename(cwd)> like the reminder's nudge. State: one snapshot file
+ * mission.<basename(cwd)> like the reminder's nudge. State: one snapshot file
  * per session in <stateDir>/notes. Every failure is silent — a hook never
  * blocks a prompt.
  */
@@ -23,7 +24,7 @@ const NOTES_TIMEOUT_MS = 3000
 const MAX_OUTPUT = 2500
 const MAX_NEW_NOTE_LINES = 15
 const SAFE_SESSION_ID = /^[A-Za-z0-9_.-]+$/
-const SAFE_SCOPE = /^project\.[A-Za-z0-9_.-]+$/
+const SAFE_SCOPE = /^mission\.[A-Za-z0-9_.-]+$/
 /** Notes written in the cockpit notes pane carry this origin (cockpit notes-api; v0.19, was properties.source_id). */
 const PANE_ORIGIN = 'cockpit-notes'
 
@@ -48,10 +49,11 @@ export function noteTitle(content: string): string {
 }
 
 export function notesScope(cwd: string, env: NodeJS.ProcessEnv = process.env): string | null {
-  const fromEnv = env.EML_PROJECT_SCOPE ?? ''
+  // v0.28: EML_MISSION_SCOPE; a session started before it has EML_PROJECT_SCOPE=project.<id>
+  const fromEnv = env.EML_MISSION_SCOPE || aliasScope(env.EML_PROJECT_SCOPE ?? '')
   if (SAFE_SCOPE.test(fromEnv)) return fromEnv
   const base = cwd ? path.basename(cwd) : ''
-  const scope = `project.${base}`
+  const scope = `mission.${base}`
   return base && SAFE_SCOPE.test(scope) ? scope : null
 }
 
@@ -157,7 +159,7 @@ export async function notesUpdate(
     if (!notes.length) return { output: '', log: `notes: first turn, none in ${scope}` }
     const list = notes.map((n) => `- "${noteTitle(n.content)}" (${n.id})`).join('\n')
     return {
-      output: `[Notes in ${scope}] — the user's notes for this project (eml_get <id> to read):\n${list}`,
+      output: `[Notes in ${scope}] — the user's notes for this mission (eml_get <id> to read):\n${list}`,
       log: `notes: first turn, ${notes.length} in ${scope}`,
     }
   }

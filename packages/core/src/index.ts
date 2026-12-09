@@ -222,8 +222,9 @@ export {
   type EngramCreateInput, type EngramCreateResult, type LearningCreateInput, type EngramUpdateInput, type TaskTrackInput,
   type LearningAddEvidenceInput, type EngramConfirmReviewInput, type ObjectCreateInput, type ObjectUpdateInput,
 } from './commands'
+export { kpiLine } from './render'
 export { renderLogContent, LEARNING_CONTENT_MAX_CHARS, type EngramPatch, type LearnInput, type LearnResult } from './engrams'
-export { missionBlock, missionScopeChain, inheritedRules, kpiLine, type MissionBlockResult, type MissionBlockOptions, type MissionBlockBudgetReport } from './mission-block'
+export { missionBlock, missionScopeChain, inheritedRules, type MissionBlockResult, type MissionBlockOptions, type MissionBlockBudgetReport } from './mission-block'
 export { recordedDismissal, DISMISSAL_VERB, DISMISSAL_EXPLANATION_PREFIX } from './write/conflicts'
 export { hygieneCheck, hygieneSweep, HYGIENE_CHECKS, type ConflictSweepState, type HygieneCheck, type HygieneCheckKind, type HygieneDecider, type HygieneCheckResult, type HygieneFinding, type HygieneReport } from './hygiene'
 export { ALL_RULES, BEHAVIOR_DEFAULTS, SYSTEM_RULES, type SystemRule } from './system-rules'

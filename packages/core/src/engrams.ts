@@ -757,11 +757,18 @@ export class EngramStore {
       ? this.db.prepare(`SELECT status_tracks, metadata FROM ${m[1] === 'mission' ? 'missions' : 'entities'} WHERE id = ?`).get(m[2]) as { status_tracks: string | null, metadata: string | null } | undefined
       : undefined
     const metadata = object?.metadata ? JSON.parse(object.metadata) as Record<string, unknown> : null
+    // v0.28: a mission's goal, KPI and workspaces
+    const mission = m?.[1] === 'mission' ? this.missionStore?.get(m[2]) ?? null : null
+    const workspaces = mission
+      ? (this.db.prepare(`SELECT w.id, w.name, w.repo_url FROM workspaces w JOIN mission_workspaces mw ON mw.workspace_id = w.id
+           WHERE mw.mission_id = ? AND w.status = 'active' ORDER BY w.name COLLATE NOCASE, w.id`).all(mission.id) as Array<{ id: string, name: string, repo_url: string | null }>)
+      : []
     return {
       scope, current_status, open_tasks, open_tasks_total, backlog_tasks, recent_decisions, recent_logs, rules, pending_reviews,
       status_tracks: object?.status_tracks ?? null,
       metadata,
       moved: movedFrom(metadata),
+      ...(mission ? { mission_facts: { goal: mission.goal, kpi: mission.kpi, mode: mission.mode, status: mission.status, intent: mission.intent, workspaces } } : {}),
     }
   }
 

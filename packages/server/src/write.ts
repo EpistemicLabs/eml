@@ -1,4 +1,4 @@
-import { CommandError, knownAssignees, spacePeople, type CommandMap, type CommandName, type EML, type Env, type SpaceMember } from '@engramprotocol/core'
+import { CommandError, aliasScope, knownAssignees, spacePeople, type CommandMap, type CommandName, type EML, type Env, type SpaceMember } from '@engramprotocol/core'
 import type { Sync } from './sync/sync'
 
 /**
@@ -9,7 +9,7 @@ import type { Sync } from './sync/sync'
  * team file exists but cannot be used (`sync` an Error) is shared and
  * read-only until the user fixes it. A brain without a genesis — an empty
  * brain only /team/create or /team/join act on — takes no write either. A
- * brain a project move holds (`moving`, move.ts) refuses the write at once,
+ * brain a mission move holds (`moving`, move.ts) refuses the write at once,
  * before it would wait on the move's lock.
  */
 export async function applyWrite<N extends CommandName>(eml: EML, command: { name: N, input: CommandMap[N][0] }, env: Env, sync: Sync | Error | undefined, moving = false): Promise<CommandMap[N][1]> {
@@ -47,9 +47,9 @@ export function readOnly(reason: string, lasting = false): SharedWriteError {
   return new SharedWriteError(503, 'SHARED_BRAIN_READ_ONLY', `This shared brain is read-only right now: ${reason}. Reads still work; ${next}.`)
 }
 
-/** 503 BRAIN_BUSY: a project is being moved out of this brain (move.ts holds its lock); nothing was written. Text agreed by Dominik 2026-11-03. */
+/** 503 BRAIN_BUSY: a mission is being moved out of this brain (move.ts holds its lock); nothing was written. Text agreed by Dominik 2026-11-03. */
 export function busy(): SharedWriteError {
-  return new SharedWriteError(503, 'BRAIN_BUSY', 'This brain is busy right now: a project is being moved out of it. Reads still work; try the write again in a moment.')
+  return new SharedWriteError(503, 'BRAIN_BUSY', 'This brain is busy right now: a mission is being moved out of it. Reads still work; try the write again in a moment.')
 }
 
 /**
@@ -84,7 +84,7 @@ function checkAssignees(eml: EML, command: { name: CommandName, input: unknown }
 }
 
 /**
- * A task an agent writes has a place and an owner: its scope is project.<id>, or global for a task of the space, and its
+ * A task an agent writes has a place and an owner: its scope is mission.<id>, or global for a task of the space, and its
  * assignee_ids name at least one person of the brain (spacePeople's users, or the writer's
  * own handle) and no agent — an agent works on a task as its agent, never as its owner
  * (decision task-assignee-owner-and-agent-delegate). Applies to a create, and to a track that
@@ -96,10 +96,11 @@ function checkAgentTask(eml: EML, command: { name: CommandName, input: unknown }
   const input = command.input as Record<string, unknown> | null
   const create = command.name === 'engram.create' && input?.type === 'task'
   if (!create && command.name !== 'task.track') return
-  const scope = input?.scope
-  // A task serves a project, or no mission and belongs to the space: scope global (decision space-level-tasks-allowed).
-  if ((create || scope !== undefined) && !(typeof scope === 'string' && (scope.startsWith('project.') || scope === 'global'))) {
-    throw new CommandError('INVALID', `Invalid engram: a task an agent ${create ? 'creates' : 'moves'} belongs to a project — scope project.<id> — or, when it serves no project, to the space — scope global; not ${typeof scope === 'string' ? scope : 'none'}. Take the project the work is for (the parent task's project for a sub-task).`)
+  // v0.28: project.<id> is mission.<id> (aliases.ts)
+  const scope = aliasScope(input?.scope)
+  // A task serves a mission, or no mission and belongs to the space: scope global (decision space-level-tasks-allowed).
+  if ((create || scope !== undefined) && !(typeof scope === 'string' && (scope.startsWith('mission.') || scope === 'global'))) {
+    throw new CommandError('INVALID', `Invalid engram: a task an agent ${create ? 'creates' : 'moves'} belongs to a mission — scope mission.<id> — or, when it serves no mission, to the space — scope global; not ${typeof scope === 'string' ? scope : 'none'}. Take the mission the work is for (the parent task's mission for a sub-task).`)
   }
   const owners = create ? (input?.properties as Record<string, unknown> | undefined)?.assignee_ids : input?.assignee_ids
   if (!create && owners === undefined) return

@@ -1,4 +1,5 @@
 import {
+  aliasScope,
   hygieneSweep,
   inheritedRules,
   renderBrainStateMarkdown,
@@ -59,7 +60,7 @@ const CLOSED = /^(?:(?:resolved|invalidated): |superseded by )/
 function list(eml: EML, { q, reviewDue }: { q: Query, reviewDue: boolean | undefined }): ReadAnswer {
   const results = eml.engrams.query({
     type: q.type as EngramType | undefined,
-    scope: q.scope,
+    scope: aliasScope(q.scope),
     tag: q.tag,
     search: q.search,
     title: q.title,
@@ -123,11 +124,13 @@ function recall(eml: EML, { query, limit }: { query: string, limit?: number }): 
 }
 
 /** GET /brain-state?scope=: the compact dashboard markdown of any scope. */
-function brainState(eml: EML, { scope }: { scope: string }): ReadAnswer {
+function brainState(eml: EML, { scope: asked }: { scope: string }): ReadAnswer {
+  // v0.28: project.<id> is mission.<id> (aliases.ts)
+  const scope = aliasScope(asked)
   // Return the compact dashboard markdown, not the full structured state
   // (callTool stringifies the whole response → full engrams would blow the budget).
   const state = eml.engrams.buildBrainState(scope)
-  // A project's dashboard shows its parents' rules too, marked inherited.
+  // A mission's dashboard shows its parents' rules too, marked inherited.
   state.rules = [...(state.rules ?? []), ...inheritedRules(eml, scope)]
   return answer(200, { scope, markdown: renderBrainStateMarkdown(state) })
 }
@@ -151,11 +154,11 @@ function stats(eml: EML): ReadAnswer {
   })
 }
 
-/** GET /project/:id/engrams: the query checked by the route, review_due already read from it. */
-function projectEngrams(eml: EML, { id, q, reviewDue }: { id: string, q: Query, reviewDue: boolean | undefined }): ReadAnswer {
-  if (!eml.missions.get(id)) return answer(404, { error: `project "${id}" not found` })
+/** GET /mission/:id/engrams: the query checked by the route, review_due already read from it. */
+function missionEngrams(eml: EML, { id, q, reviewDue }: { id: string, q: Query, reviewDue: boolean | undefined }): ReadAnswer {
+  if (!eml.missions.get(id)) return answer(404, { error: `mission "${id}" not found` })
   const engrams = eml.engrams.query({
-    scope: `project.${id}`,
+    scope: `mission.${id}`,
     type: q.type as EngramType | undefined,
     status: q.status as EngramStatus | undefined,
     title: q.title,
@@ -172,10 +175,10 @@ function projectEngrams(eml: EML, { id, q, reviewDue }: { id: string, q: Query, 
   return answer(200, { count: engrams.length, engrams })
 }
 
-/** GET /project/:id/relations. */
-function projectRelations(eml: EML, { id }: { id: string }): ReadAnswer {
-  if (!eml.missions.get(id)) return answer(404, { error: `project "${id}" not found` })
-  const relations = eml.engrams.relationsInScope(`project.${id}`)
+/** GET /mission/:id/relations. */
+function missionRelations(eml: EML, { id }: { id: string }): ReadAnswer {
+  if (!eml.missions.get(id)) return answer(404, { error: `mission "${id}" not found` })
+  const relations = eml.engrams.relationsInScope(`mission.${id}`)
   return answer(200, { count: relations.length, relations })
 }
 
@@ -203,8 +206,8 @@ const READS = {
   recall,
   'brain-state': brainState,
   stats,
-  'project-engrams': projectEngrams,
-  'project-relations': projectRelations,
+  'mission-engrams': missionEngrams,
+  'mission-relations': missionRelations,
   hygiene,
 } as const
 

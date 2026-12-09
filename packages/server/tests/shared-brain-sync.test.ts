@@ -145,11 +145,11 @@ describe('a shared brain through the server', () => {
 
   it('rescopes through the relay: 200 with the count, in the relay\'s log, the engram in its new scope', async () => {
     const id = (await get(BRAIN, '/list?search=through')).body.engrams[0].id
-    expect((await post(BRAIN, '/object/project', { id: 'moved-here', name: 'Moved here' })).status).toBe(201)
-    const r = await post(BRAIN, '/rescope', { ids: [id], scope: 'project.moved-here' })
+    expect((await post(BRAIN, '/object/mission', { goal: 'g', kpi: { due: '2027-06-30' }, mode: 'grows', id: 'moved-here', name: 'Moved here' })).status).toBe(201)
+    const r = await post(BRAIN, '/rescope', { ids: [id], scope: 'mission.moved-here' })
     expect(r).toMatchObject({ status: 200, body: { moved: 1, unchanged: 0 } })
     expect(relay.log).toHaveLength(4)
-    expect((await get(BRAIN, `/engram/${id}`)).body.scope).toBe('project.moved-here')
+    expect((await get(BRAIN, `/engram/${id}`)).body.scope).toBe('mission.moved-here')
   })
 
   it('GET /team: a private brain is not shared; the team brain shows its state, no read-only text, its member and the member set', async () => {
@@ -320,8 +320,8 @@ describe('a shared brain through the server', () => {
 
   it('who works in the shared brain: its members as users, the agents that wrote in it, both in the boot; assignee_ids names only them', async () => {
     const asPilot = { Authorization: `Bearer ${tokens[BRAIN]}`, 'x-eml-agent': 'pilot' }
-    expect((await post(BRAIN, '/object/project', { id: 'shared-work', name: 'Shared work' })).status).toBe(201)
-    const task = (assignee_ids: string[]) => request('POST', `${baseUrl}/engram/task`, asPilot, JSON.stringify(flat(validTask({ title: `t-for-${assignee_ids.join('-')}`, scope: 'project.shared-work', properties: { assignee_ids } })).body))
+    expect((await post(BRAIN, '/object/mission', { goal: 'g', kpi: { due: '2027-06-30' }, mode: 'grows', id: 'shared-work', name: 'Shared work' })).status).toBe(201)
+    const task = (assignee_ids: string[]) => request('POST', `${baseUrl}/engram/task`, asPilot, JSON.stringify(flat(validTask({ title: `t-for-${assignee_ids.join('-')}`, scope: 'mission.shared-work', properties: { assignee_ids } })).body))
     expect(await task(['lara'])).toMatchObject({ status: 201, body: { properties: { assignee_ids: ['lara'] }, ingested_by: 'juno' } })
     // a member is a person: an agent's task may name any member as its owner, never only an agent
     expect((await task(['pilot'])).body.error).toBe('Invalid engram: assignee_ids names the agent "pilot" — assignee_ids is the task\'s owner, a person; the agent working on it is the task\'s agent (agent).')
@@ -352,9 +352,9 @@ describe('a shared brain through the server', () => {
 
   it('a task\'s agent is one of its owner\'s agents, and only the owner (or their agent) sets it autonomous', async () => {
     const asPilot = { Authorization: `Bearer ${tokens[BRAIN]}`, 'x-eml-agent': 'pilot' }
-    expect((await post(BRAIN, '/object/project', { id: 'agent-mode', name: 'Agent and mode' })).status).toBe(201)
+    expect((await post(BRAIN, '/object/mission', { goal: 'g', kpi: { due: '2027-06-30' }, mode: 'grows', id: 'agent-mode', name: 'Agent and mode' })).status).toBe(201)
     const create = (title: string, properties: Record<string, unknown>) => request('POST', `${baseUrl}/engram/task`, asPilot,
-      JSON.stringify(flat(validTask({ title, scope: 'project.agent-mode', properties })).body))
+      JSON.stringify(flat(validTask({ title, scope: 'mission.agent-mode', properties })).body))
     // the writer owns it: its own agent is filled in, and it may be autonomous
     const own = await create('mine', { assignee_ids: ['juno'], mode: 'autonomous', goal: 'it is done' })
     expect(own).toMatchObject({ status: 201, body: { properties: { agent: 'pilot', mode: 'autonomous', checkpoint: 'after' } } })
@@ -378,8 +378,8 @@ describe('a shared brain through the server', () => {
     expect((await get(OTHER, '/object/agent')).body.objects.map((a: { id: string, works_for: string[] }) => [a.id, a.works_for])).toEqual([['pilot', []]])
     const task = (assignee_ids: string[], agent?: string) => request('POST', `${baseUrl}/engram/task`,
       { Authorization: `Bearer ${tokens[OTHER]}`, ...(agent ? { 'x-eml-agent': agent } : {}) },
-      JSON.stringify(flat(validTask({ title: `p-for-${assignee_ids.join('-')}`, scope: 'project.private-work', properties: { assignee_ids } })).body))
-    expect((await post(OTHER, '/object/project', { id: 'private-work', name: 'Private work' })).status).toBe(201)
+      JSON.stringify(flat(validTask({ title: `p-for-${assignee_ids.join('-')}`, scope: 'mission.private-work', properties: { assignee_ids } })).body))
+    expect((await post(OTHER, '/object/mission', { goal: 'g', kpi: { due: '2027-06-30' }, mode: 'grows', id: 'private-work', name: 'Private work' })).status).toBe(201)
     expect((await task(['juno', 'pilot'])).status).toBe(201)
     // the writer's agent is no owner; the person it writes for is
     expect((await task(['scout'], 'scout')).status).toBe(400)

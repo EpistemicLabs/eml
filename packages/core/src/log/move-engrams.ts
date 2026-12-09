@@ -312,7 +312,7 @@ function projectPlanned(source: Database.Database, target: Database.Database, pr
   const ids = all.filter(id => !kept_statuses.includes(id))
   // the tree counts what moves: a kept status stays with its project
   const tree = held.map(t => ({ ...t, engrams: t.engrams - kept.filter(s => s.scope === `mission.${t.id}`).length }))
-  if (ids.length === 0) throw new CommandError('INVALID', `Invalid move: project ${project} has no engrams to move.`)
+  if (ids.length === 0) throw new CommandError('INVALID', `Invalid move: mission ${project} has no engrams to move.`)
   const { plan, set } = planned(source, target, ids)
   const legacy = legacyAuthorship(source, ids)
   if (legacy.engrams + legacy.entries > 0) {

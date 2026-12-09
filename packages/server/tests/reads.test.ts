@@ -27,11 +27,11 @@ beforeAll(() => {
   writes(eml).agents.store({ id: 'assistant', name: 'Assistant' })
   writes(eml).missions.create({ id: 'demo', name: 'Demo' })
   writes(eml).missions.create({ id: 'empty', name: 'Empty' })
-  const parent = writes(eml).store(validTask({ scope: 'project.demo', title: 'parent-task', status: 'active' }))
-  task = writes(eml).store(validTask({ scope: 'project.demo', title: 'child-task', parent_id: parent.id }))
+  const parent = writes(eml).store(validTask({ scope: 'mission.demo', title: 'parent-task', status: 'active' }))
+  task = writes(eml).store(validTask({ scope: 'mission.demo', title: 'child-task', parent_id: parent.id }))
   writes(eml).trackTask(task.id, { text: 'half way there' })
-  const decision = writes(eml).store(validDecision({ scope: 'project.demo', title: 'use-the-read-pool', content: 'Reads that grow with the brain run in worker threads.' }))
-  const note = writes(eml).store(validNote({ scope: 'project.demo', title: 'worker-note', content: 'The worker opens the brain read-only.' }))
+  const decision = writes(eml).store(validDecision({ scope: 'mission.demo', title: 'use-the-read-pool', content: 'Reads that grow with the brain run in worker threads.' }))
+  const note = writes(eml).store(validNote({ scope: 'mission.demo', title: 'worker-note', content: 'The worker opens the brain read-only.' }))
   writes(eml).relate({ source_id: note.id, target_id: decision.id, relation: 'supports' })
   writes(eml).store(validNote({ scope: 'global', title: 'elsewhere', content: 'Not in the project.' }))
 })
@@ -65,9 +65,9 @@ describe('the reads, on a brain file', () => {
   })
 
   it('brain-state: a scope\'s dashboard as markdown', () => {
-    const { status, body } = read('brain-state', { scope: 'project.demo' })
+    const { status, body } = read('brain-state', { scope: 'mission.demo' })
     expect(status).toBe(200)
-    expect(body.scope).toBe('project.demo')
+    expect(body.scope).toBe('mission.demo')
     expect(body.markdown).toContain('## Open tasks (2)')
     expect(body.markdown).toContain('child-task')
   })
@@ -75,23 +75,23 @@ describe('the reads, on a brain file', () => {
   it('stats: the counts by type and scope', () => {
     const { status, body } = read('stats', undefined)
     expect(status).toBe(200)
-    expect(body).toMatchObject({ total_engrams: 5, by_type: { task: 2, note: 2, decision: 1 }, by_scope: { 'project.demo': 4, global: 1 }, agents: 1, missions: 2 })
+    expect(body).toMatchObject({ total_engrams: 5, by_type: { task: 2, note: 2, decision: 1 }, by_scope: { 'mission.demo': 4, global: 1 }, agents: 1, missions: 2 })
   })
 
   it('project-engrams: a project\'s engrams, and a 404 for a project that is not there', () => {
-    const found = read('project-engrams', { id: 'demo', q: { type: 'note' }, reviewDue: undefined })
+    const found = read('mission-engrams', { id: 'demo', q: { type: 'note' }, reviewDue: undefined })
     expect(found.status).toBe(200)
     expect(found.body.engrams.map((e: { title: string }) => e.title)).toEqual(['worker-note'])
-    expect(read('project-engrams', { id: 'empty', q: {}, reviewDue: undefined }).body).toEqual({ count: 0, engrams: [] })
-    expect(read('project-engrams', { id: 'ghost', q: {}, reviewDue: undefined })).toEqual({ status: 404, body: { error: 'project "ghost" not found' } })
+    expect(read('mission-engrams', { id: 'empty', q: {}, reviewDue: undefined }).body).toEqual({ count: 0, engrams: [] })
+    expect(read('mission-engrams', { id: 'ghost', q: {}, reviewDue: undefined })).toEqual({ status: 404, body: { error: 'mission "ghost" not found' } })
   })
 
   it('project-relations: the relations in a project, and a 404 for a project that is not there', () => {
-    const found = read('project-relations', { id: 'demo' })
+    const found = read('mission-relations', { id: 'demo' })
     expect(found.status).toBe(200)
     expect(found.body.relations.map((r: { relation: string }) => r.relation)).toEqual(expect.arrayContaining(['supports', 'part_of']))
     expect(found.body.count).toBe(found.body.relations.length)
-    expect(read('project-relations', { id: 'ghost' })).toEqual({ status: 404, body: { error: 'project "ghost" not found' } })
+    expect(read('mission-relations', { id: 'ghost' })).toEqual({ status: 404, body: { error: 'mission "ghost" not found' } })
   })
 
   it('hygiene: the report with the log head and the time it is from, and the state the next sweep starts from', () => {

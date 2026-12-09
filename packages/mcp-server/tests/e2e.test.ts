@@ -178,20 +178,28 @@ describe('eml-mcp-server E2E (built server + MCP client via stdio)', () => {
       expect(textOf(r)).toMatch(/significance|Unrecognized|unrecognized/)
     })
 
-    it('eml_create_object / eml_read_object / eml_update_object for project, entity, tag, subject', async () => {
-      const project = await call('eml_create_object', { object: 'project', name: 'EML', id: 'eml', goal: 'memory layer' })
+    it('eml_create_object / eml_read_object / eml_update_object for mission, workspace, entity, tag, subject', async () => {
+      // v0.28: a new mission needs goal, KPI and mode, and says so in one answer
+      const bare = await call('eml_create_object', { object: 'mission', name: 'EML', id: 'eml', goal: 'memory layer' })
+      expect(bare.isError).toBe(true)
+      expect(textOf(bare)).toMatch(/a new mission needs kpi .*mode/)
+      // object=project still works: the old name lands on the mission
+      const project = await call('eml_create_object', { object: 'project', name: 'EML', id: 'eml', goal: 'memory layer', kpi: { due: '2027-06-30' }, mode: 'grows' })
       expect(project.isError).toBeFalsy()
       expect(jsonOf(project).created).toBe(true)
+      const ws = await call('eml_create_object', { object: 'workspace', name: 'EML repo', kind: 'repo', repo_url: 'https://github.com/example/eml', missions: ['eml'] })
+      expect(ws.isError).toBeFalsy()
+      expect(jsonOf(ws).object).toMatchObject({ id: 'eml-repo', missions: ['eml'] })
       expect((await call('eml_create_object', { object: 'entity', id: 'bob', name: 'Bob', kind: 'person' })).isError).toBeFalsy()
       expect((await call('eml_create_object', { object: 'tag', name: 'deploy' })).isError).toBeFalsy()
       expect((await call('eml_create_object', { object: 'subject', name: 'v0-19-build' })).isError).toBeFalsy()
 
-      const list = await call('eml_read_object', { object: 'project' })
+      const list = await call('eml_read_object', { object: 'mission' })
       expect(textOf(list)).toContain('"id": "eml"')
       const one = await call('eml_read_object', { object: 'entity', id: 'bob' })
       expect(jsonOf(one).object.kind).toBe('person')
 
-      const upd = await call('eml_update_object', { object: 'project', id: 'eml', goal: 'engram protocol', status_tracks: 'brain schema version' })
+      const upd = await call('eml_update_object', { object: 'mission', id: 'eml', goal: 'engram protocol', status_tracks: 'brain schema version' })
       expect(upd.isError).toBeFalsy()
       expect(jsonOf(upd).diff.goal).toEqual(['memory layer', 'engram protocol'])
 
@@ -441,8 +449,11 @@ describe('eml-mcp-server E2E (built server + MCP client via stdio)', () => {
     })
 
     it('eml_show(scope) returns the brain state', async () => {
-      const text = textOf(await call('eml_show', { scope: 'project.eml' }))
-      expect(text).toContain('project.eml — brain state')
+      const shown = await call('eml_show', { scope: 'project.eml' })
+      const text = textOf(shown)
+      expect(text).toContain('mission.eml — brain state')
+      // v0.28: the old name works, and the answer names the new one
+      expect(shown.content.at(-1)).toEqual({ type: 'text', text: 'Note: project.eml is now mission.eml — use the new name from now on.' })
       expect(text).toContain('_tracks: brain schema version_')
       expect(text).toContain('## Open tasks')
     })

@@ -236,21 +236,21 @@ describe('Cluster-A E2E — Token-Bound Routing + Cross-Brain-Isolation', () => 
     const post = (url: string, body: unknown) => request('POST', `${baseUrl}${url}`, auth(), JSON.stringify(body))
 
     it('POST /project-block → block within the budget, parents\' rules inherited; 404 / 400 otherwise', async () => {
-      expect((await post('/object/project', { id: 'pb-base', name: 'Base' })).status).toBe(201)
-      expect((await post('/object/project', { id: 'pb-app', name: 'App', parent_mission: 'pb-base' })).status).toBe(201)
-      const rule = await create(provA.tokenPlaintext, validRule({ scope: 'project.pb-base', title: 'base-rule', content: 'Test before merge.' }))
+      expect((await post('/object/mission', { goal: 'g', kpi: { due: '2027-06-30' }, mode: 'grows', id: 'pb-base', name: 'Base' })).status).toBe(201)
+      expect((await post('/object/mission', { goal: 'g', kpi: { due: '2027-06-30' }, mode: 'grows', id: 'pb-app', name: 'App', parent_mission: 'pb-base' })).status).toBe(201)
+      const rule = await create(provA.tokenPlaintext, validRule({ scope: 'mission.pb-base', title: 'base-rule', content: 'Test before merge.' }))
       expect(rule.status).toBe(201)
 
-      const r = await post('/mission-block', { scope: 'project.pb-app', budget: 10_000 })
+      const r = await post('/mission-block', { scope: 'mission.pb-app', budget: 10_000 })
       expect(r.status).toBe(200)
-      expect(r.body.markdown).toContain('# Mission — project.pb-app (App)')
-      expect(r.body.markdown).toContain('- **base-rule** (inherited from project.pb-base) Test before merge.')
+      expect(r.body.markdown).toContain('# Mission — mission.pb-app (App)')
+      expect(r.body.markdown).toContain('- **base-rule** (inherited from mission.pb-base) Test before merge.')
       expect(r.body.budget).toMatchObject({ limit: 10_000, fits: true })
 
-      const show = await request('GET', `${baseUrl}/brain-state?scope=project.pb-app`, auth())
-      expect(show.body.markdown).toContain('- **base-rule** (inherited from project.pb-base) — Test before merge.')
+      const show = await request('GET', `${baseUrl}/brain-state?scope=mission.pb-app`, auth())
+      expect(show.body.markdown).toContain('- **base-rule** (inherited from mission.pb-base) — Test before merge.')
 
-      expect((await post('/mission-block', { scope: 'project.no-such' })).status).toBe(404)
+      expect((await post('/mission-block', { scope: 'mission.no-such' })).status).toBe(404)
       expect((await post('/mission-block', { scope: 'global' })).status).toBe(400)
     })
   })
@@ -458,10 +458,10 @@ describe('Cluster-A E2E — Token-Bound Routing + Cross-Brain-Isolation', () => 
     })
 
     it('?stage= filters /list and /project/:id/engrams', async () => {
-      expect((await post('/object/project', { id: 'stagep', name: 'Stage project' })).status).toBe(201)
-      const r = await create(tok(), validTask({ scope: 'project.stagep', content: 'being built', properties: { stage: 'implementation' } }))
-      await create(tok(), validTask({ scope: 'project.stagep', content: 'just an idea', properties: { stage: 'ideation' } }))
-      for (const path of ['/list?stage=implementation&scope=project.stagep', '/project/stagep/engrams?stage=implementation']) {
+      expect((await post('/object/mission', { goal: 'g', kpi: { due: '2027-06-30' }, mode: 'grows', id: 'stagep', name: 'Stage project' })).status).toBe(201)
+      const r = await create(tok(), validTask({ scope: 'mission.stagep', content: 'being built', properties: { stage: 'implementation' } }))
+      await create(tok(), validTask({ scope: 'mission.stagep', content: 'just an idea', properties: { stage: 'ideation' } }))
+      for (const path of ['/list?stage=implementation&scope=mission.stagep', '/mission/stagep/engrams?stage=implementation']) {
         const l = await get(path)
         expect(l.status, path).toBe(200)
         expect(l.body.engrams.map((e: { id: string }) => e.id), path).toEqual([r.body.id])
@@ -529,7 +529,7 @@ describe('Cluster-A E2E — Token-Bound Routing + Cross-Brain-Isolation', () => 
       expect(h.body.checks.map((c: { id: string }) => c.id)).toEqual([
         'rule-profile-format', 'reference-without-source', 'profile-scope',
         'rule-without-why', 'rule-without-agreement', 'task-link-without-binding', 'decision-without-rationale',
-        'rule-in-global-scope', 'rule-in-user-scope', 'learning-outside-agent-scope', 'task-without-display-title', 'task-agent-and-mode', 'review-due', 'task-without-owner-or-project', 'learning-unclear',
+        'rule-in-global-scope', 'rule-in-user-scope', 'learning-outside-agent-scope', 'task-without-display-title', 'task-agent-and-mode', 'mission-goal-and-kpi', 'review-due', 'task-without-owner-or-mission', 'learning-unclear',
         'conflict-scan',
       ])
       expect(h.body.checks[0]).toMatchObject({ kind: 'migration', since_schema: 18, findings: [] })
@@ -538,10 +538,10 @@ describe('Cluster-A E2E — Token-Bound Routing + Cross-Brain-Isolation', () => 
     })
 
     it('a read that runs in the read pool answers its own status: a project that is not there is a 404', async () => {
-      const engrams = await get('/project/ghost-project/engrams')
+      const engrams = await get('/mission/ghost-project/engrams')
       expect(engrams.status).toBe(404)
-      expect(engrams.body).toEqual({ error: 'project "ghost-project" not found' })
-      expect((await get('/project/ghost-project/relations')).status).toBe(404)
+      expect(engrams.body).toEqual({ error: 'mission "ghost-project" not found' })
+      expect((await get('/mission/ghost-project/relations')).status).toBe(404)
       // the checks the route keeps in front of the pool still answer
       expect((await get('/list?type=nope')).status).toBe(400)
       expect((await get('/list?nope=1')).body.error).toBe('unknown query params')

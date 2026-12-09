@@ -3,7 +3,7 @@ import * as path from 'path'
 import { EML_CONFIG, HOME_DIR, readConfig, type EmlConfig } from '../config'
 import { notesUpdate } from './notes'
 import { compactionNote, RESUME_NOTE, resumed, stopHook, type CompactionInput } from './compaction'
-import { projectBlockHook } from './mission-block'
+import { missionBlockHook } from './mission-block'
 
 /**
  * Claude Code hooks as CLI commands (no bash/curl/jq needed, so they run
@@ -12,7 +12,7 @@ import { projectBlockHook } from './mission-block'
  *
  *   eml-mcp-server hook session-start      [--config <path>] [--json]
  *   eml-mcp-server hook user-prompt-submit [--config <path>] [--json] [--no-cwd-nudge]
- *   eml-mcp-server hook project-block      [--config <path>] [--json]
+ *   eml-mcp-server hook mission-block      [--config <path>] [--json]   (project-block: the name before schema 28)
  *   eml-mcp-server hook stop               [--config <path>]
  *
  * --json prints the context as the hook JSON envelope
@@ -30,7 +30,7 @@ import { projectBlockHook } from './mission-block'
 export const REMINDER_TEXT = `[EML Reminder]
 - Store-worthy moments (decisions, status changes, tasks, events) → the matching create tool (eml_decide / eml_set_status / eml_create_task / eml_event / eml_note); anything about an existing task → eml_track_task.
 - The user corrects you, turns down a proposal, or you notice your own mistake → eml_learning. A rule only with the user's yes.
-- The brain is the knowledge base: for a customer, project or topic, eml_recall or eml_show first — don't guess from conversation memory.
+- The brain is the knowledge base: for a customer, mission or topic, eml_recall or eml_show first — don't guess from conversation memory.
 - Before write: matching active engram exists? skip, correct it (eml_update), or replace it (supersedes=[id]) — don't duplicate.
 - Routine updates: act + inform in 1-2 lines, no permission-asking.`
 
@@ -182,14 +182,14 @@ export function shouldRemind(turn: number, msSinceLastTurn: number | null): bool
 }
 
 /**
- * The reminder, plus a nudge naming the likely active project (basename(cwd) ==
- * project id). A host that delivers the project block (hook project-block)
- * passes --no-cwd-nudge: the session then gets the project itself, not a guess.
+ * The reminder, plus a nudge naming the likely active mission (basename(cwd) ==
+ * mission id). A host that delivers the mission block (hook mission-block)
+ * passes --no-cwd-nudge: the session then gets the mission itself, not a guess.
  */
 export function reminderFor(cwd: string, home: string = HOME_DIR, cwdNudge = true): string {
-  const projectId = cwd ? path.basename(cwd) : ''
-  if (!cwdNudge || !cwd || cwd === home || !projectId) return REMINDER_TEXT
-  return `${REMINDER_TEXT}\n- Active working dir: ${cwd} — if \`project.${projectId}\` is a tracked project, call \`eml_show project.${projectId}\` FIRST to load its status, open tasks and project-specific rules before editing code or making decisions in it.`
+  const missionId = cwd ? path.basename(cwd) : ''
+  if (!cwdNudge || !cwd || cwd === home || !missionId) return REMINDER_TEXT
+  return `${REMINDER_TEXT}\n- Active working dir: ${cwd} — if \`mission.${missionId}\` is a tracked mission, call \`eml_show mission.${missionId}\` FIRST to load its goal, status, open tasks and mission-specific rules before editing code or making decisions in it.`
 }
 
 const SAFE_SESSION_ID = /^[A-Za-z0-9_.-]+$/
@@ -240,7 +240,7 @@ async function readStdin(): Promise<string> {
   return Buffer.concat(chunks).toString('utf8')
 }
 
-const HOOK_EVENT = { 'session-start': 'SessionStart', 'user-prompt-submit': 'UserPromptSubmit', 'mission-block': 'SessionStart' } as const
+const HOOK_EVENT = { 'session-start': 'SessionStart', 'user-prompt-submit': 'UserPromptSubmit', 'mission-block': 'SessionStart', 'project-block': 'SessionStart' } as const
 
 /** What a hook prints: the context as it is, or wrapped in the hook JSON envelope. */
 export function formatHookOutput(hook: keyof typeof HOOK_EVENT, output: string, json: boolean): string {
@@ -281,9 +281,10 @@ export async function runHook(argv: string[]): Promise<void> {
       const notes = await notesUpdate(readConfig(configPath), ctx.stateDir, input)
       logLine(ctx, name, notes.log)
       if (notes.output) result = { ...result, output: [result.output, notes.output].filter(Boolean).join('\n\n') }
-    } else if (name === 'mission-block') {
-      // The project's context on every session start (hooks/project-block.ts).
-      result = await projectBlockHook(readConfig(configPath), input)
+    } else if (name === 'mission-block' || name === 'project-block') {
+      // The mission's context on every session start (hooks/mission-block.ts); a session
+      // whose hook settings were written before schema 28 still calls it project-block.
+      result = await missionBlockHook(readConfig(configPath), input)
     } else if (name === 'stop') {
       // Consolidate before the session goes idle (hooks/compaction.ts). The
       // output is the block decision as JSON, the same for Claude Code, Codex and Qwen Code.
@@ -292,7 +293,7 @@ export async function runHook(argv: string[]): Promise<void> {
       logLine(ctx, name, stop.log)
       return
     } else {
-      process.stderr.write(`Unknown hook "${name ?? ''}". Use: hook session-start | hook user-prompt-submit | hook project-block | hook stop [--config <path>] [--json]\n`)
+      process.stderr.write(`Unknown hook "${name ?? ''}". Use: hook session-start | hook user-prompt-submit | hook mission-block | hook stop [--config <path>] [--json]\n`)
       return
     }
     if (result.output) process.stdout.write(formatHookOutput(name, result.output, argv.includes('--json')) + '\n')

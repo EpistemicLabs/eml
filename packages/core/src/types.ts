@@ -545,6 +545,11 @@ export interface ScopedBrainState {
   // moved_to / moved_at / moved_to_name in its metadata): where it went, under which
   // name the space was known at the move (null when none was recorded), and when.
   moved?: { to: string, name: string | null, at: string } | null
+  // v0.28: a mission's goal, KPI, mode and the workspaces it works in (eml_show of mission.<id>)
+  mission_facts?: {
+    goal: string | null, kpi: MissionKpi | null, mode: MissionMode, status: MissionStatus, intent: string | null,
+    workspaces: Array<{ id: string, name: string, repo_url: string | null }>,
+  } | null
 }
 
 /**

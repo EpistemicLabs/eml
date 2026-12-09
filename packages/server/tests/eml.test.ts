@@ -17,7 +17,7 @@ function raw(eml: EML, sql: string, ...params: unknown[]): void {
   db.prepare(sql).run(...params)
 }
 
-// v0.8 C3: hard scope validation. Tests that use scope='project.<id>' / 'agent.<id>'
+// v0.8 C3: hard scope validation. Tests that use scope='mission.<id>' / 'agent.<id>'
 // / 'user.<id>' / 'entity.<id>' must register the referenced entity first.
 // This helper creates the fixtures the tests typically need. Tests that need
 // specific scopes register their own.
@@ -74,14 +74,14 @@ describe('EML v0.2', () => {
     it('stores and retrieves an engram', () => {
       const engram = writes(eml).store(validDecision({
         content: 'EML uses SQLite with FTS5',
-        scope: 'project.eml',
+        scope: 'mission.eml',
         title: 'EML',
       }))
 
       expect(engram.id).toBeDefined()
       expect(engram.content).toBe('EML uses SQLite with FTS5')
       expect(engram.type).toBe('decision')
-      expect(engram.scope).toBe('project.eml')
+      expect(engram.scope).toBe('mission.eml')
       expect(engram.status).toBe('active')
       expect(engram.significance).toBe('normal')
 
@@ -212,7 +212,7 @@ describe('EML v0.2', () => {
       expect(() => writes(eml).store({
         content: 'We use SQLite',
         type: 'decision',
-        scope: 'project.eml',
+        scope: 'mission.eml',
       })).toThrow(/^Invalid engram: a decision needs/)
     })
   })
@@ -225,7 +225,7 @@ describe('EML v0.2', () => {
       const engram = writes(eml).store({
         content: 'EML: v0.2 done, bootstrap next',
         type: 'status',
-        scope: 'project.eml',
+        scope: 'mission.eml',
         properties: {
           state: 'v0.2 complete',
           next_step: 'Bootstrap: assistant knowledge into EML',
@@ -326,9 +326,9 @@ describe('EML v0.2', () => {
     })
 
     it('relationsInScope returns edges with either endpoint in scope, incl. cross-scope', () => {
-      const inA = writes(eml).store(validDecision({ content: 'inA', scope: 'project.eml' }))
-      const inB = writes(eml).store(validDecision({ content: 'inB', scope: 'project.eml' }))
-      const ext = writes(eml).store(validDecision({ content: 'ext', scope: 'project.frank' }))
+      const inA = writes(eml).store(validDecision({ content: 'inA', scope: 'mission.eml' }))
+      const inB = writes(eml).store(validDecision({ content: 'inB', scope: 'mission.eml' }))
+      const ext = writes(eml).store(validDecision({ content: 'ext', scope: 'mission.frank' }))
       const outX = writes(eml).store(validDecision({ content: 'outX', scope: 'global' }))
       const outY = writes(eml).store(validDecision({ content: 'outY', scope: 'global' }))
 
@@ -337,7 +337,7 @@ describe('EML v0.2', () => {
       writes(eml).relate({ source_id: outX.id, target_id: inB.id, relation: 'related_to', detection_method: 'agent_declared' }) // cross-scope (target in)
       writes(eml).relate({ source_id: outX.id, target_id: outY.id, relation: 'related_to', detection_method: 'agent_declared' }) // fully outside
 
-      const rels = eml.engrams.relationsInScope('project.eml')
+      const rels = eml.engrams.relationsInScope('mission.eml')
       expect(rels).toHaveLength(3)
       const pairs = rels.map(r => `${r.source_id}->${r.target_id}`)
       expect(pairs).toContain(`${inA.id}->${inB.id}`)
@@ -352,7 +352,7 @@ describe('EML v0.2', () => {
   // ============================================================
   describe('query', () => {
     beforeEach(() => {
-      const d = writes(eml).store(validDecision({ content: 'EML decision', scope: 'project.eml', title: 'EML' }))
+      const d = writes(eml).store(validDecision({ content: 'EML decision', scope: 'mission.eml', title: 'EML' }))
       plantSignificance(eml, d.id, 'high')
       writes(eml).store(validRule({ content: 'Workflow rule', title: 'workflow', properties: { applies: 'situational', trigger: 'when it applies' } }))
       const n = writes(eml).store(validNote({ content: 'BTC metric', title: 'BTC', properties: { detail: 'value: 74200 USD' } }))
@@ -360,7 +360,7 @@ describe('EML v0.2', () => {
     })
 
     it('filters by scope', () => {
-      const results = eml.engrams.query({ scope: 'project.eml' })
+      const results = eml.engrams.query({ scope: 'mission.eml' })
       expect(results).toHaveLength(1)
       expect(results[0].content).toBe('EML decision')
     })
@@ -416,8 +416,8 @@ describe('EML v0.2', () => {
   // ============================================================
   describe('fts', () => {
     it('searches across content', () => {
-      writes(eml).store(validDecision({ content: 'SQLite is the database engine', scope: 'project.eml' }))
-      writes(eml).store(validDecision({ content: 'PostgreSQL is not used', scope: 'project.eml' }))
+      writes(eml).store(validDecision({ content: 'SQLite is the database engine', scope: 'mission.eml' }))
+      writes(eml).store(validDecision({ content: 'PostgreSQL is not used', scope: 'mission.eml' }))
 
       const results = eml.engrams.query({ search: 'SQLite' })
       expect(results).toHaveLength(1)
@@ -430,8 +430,8 @@ describe('EML v0.2', () => {
   // ============================================================
   describe('search_mode (v0.10.5)', () => {
     it("'or' matches engrams containing ANY token; default 'and' requires ALL", () => {
-      writes(eml).store(validDecision({ content: 'Turso migration planned', scope: 'project.eml' }))
-      writes(eml).store(validDecision({ content: 'SQLite chosen as engine', scope: 'project.eml' }))
+      writes(eml).store(validDecision({ content: 'Turso migration planned', scope: 'mission.eml' }))
+      writes(eml).store(validDecision({ content: 'SQLite chosen as engine', scope: 'mission.eml' }))
 
       // No single engram contains both 'turso' and 'sqlite'.
       const andResults = eml.engrams.query({ search: 'turso sqlite' }) // default 'and'
@@ -442,8 +442,8 @@ describe('EML v0.2', () => {
     })
 
     it("default 'and' still narrows to engrams containing ALL tokens", () => {
-      writes(eml).store(validDecision({ content: 'Turso migration planned for Q2', scope: 'project.eml' }))
-      writes(eml).store(validDecision({ content: 'Turso evaluation only', scope: 'project.eml' }))
+      writes(eml).store(validDecision({ content: 'Turso migration planned for Q2', scope: 'mission.eml' }))
+      writes(eml).store(validDecision({ content: 'Turso evaluation only', scope: 'mission.eml' }))
 
       const results = eml.engrams.query({ search: 'turso migration' }) // 'and'
       expect(results).toHaveLength(1)
@@ -453,15 +453,15 @@ describe('EML v0.2', () => {
     it("'or' is the multi-word fix: a phrase query that AND-misses now hits", () => {
       // Reproduces the 2026-05-25 prod failure shape: tokens spread across
       // different engrams → AND returns 0, OR returns the union.
-      writes(eml).store(validDecision({ content: 'delivery pipeline notes', scope: 'project.eml' }))
-      writes(eml).store(validDecision({ content: 'channel selection rationale', scope: 'project.eml' }))
+      writes(eml).store(validDecision({ content: 'delivery pipeline notes', scope: 'mission.eml' }))
+      writes(eml).store(validDecision({ content: 'channel selection rationale', scope: 'mission.eml' }))
 
       expect(eml.engrams.query({ search: 'delivery channel' })).toHaveLength(0)
       expect(eml.engrams.query({ search: 'delivery channel', search_mode: 'or' })).toHaveLength(2)
     })
 
     it('whitespace-only search does not throw and applies no text filter', () => {
-      writes(eml).store(validDecision({ content: 'anything at all', scope: 'project.eml' }))
+      writes(eml).store(validDecision({ content: 'anything at all', scope: 'mission.eml' }))
 
       expect(() => eml.engrams.query({ search: '   ' })).not.toThrow()
       expect(() => eml.engrams.query({ search: '   ', search_mode: 'or' })).not.toThrow()
@@ -470,8 +470,8 @@ describe('EML v0.2', () => {
     })
 
     it("'or' tolerates extra internal whitespace between tokens", () => {
-      writes(eml).store(validDecision({ content: 'alpha topic', scope: 'project.eml' }))
-      writes(eml).store(validDecision({ content: 'beta topic', scope: 'project.eml' }))
+      writes(eml).store(validDecision({ content: 'alpha topic', scope: 'mission.eml' }))
+      writes(eml).store(validDecision({ content: 'beta topic', scope: 'mission.eml' }))
 
       const results = eml.engrams.query({ search: 'alpha    beta', search_mode: 'or' })
       expect(results).toHaveLength(2)
@@ -484,11 +484,11 @@ describe('EML v0.2', () => {
   describe('statuses set (v0.10.5)', () => {
     it("filters to a status SET (recall's {active, planned}); excludes historical states", () => {
       // active knowledge, open work, and a dead/historical engram sharing a term.
-      writes(eml).store(validDecision({ content: 'kappa active fact', scope: 'project.eml' }))
-      writes(eml).store(validTask({ content: 'kappa open work', scope: 'project.eml', status: 'planned' }))
+      writes(eml).store(validDecision({ content: 'kappa active fact', scope: 'mission.eml' }))
+      writes(eml).store(validTask({ content: 'kappa open work', scope: 'mission.eml', status: 'planned' }))
       // a status is superseded by the next one in its scope
-      writes(eml).store(validStatus({ content: 'kappa old state', scope: 'project.eml', properties: { state: 'old' } }))
-      writes(eml).store(validStatus({ content: 'the newer state', scope: 'project.eml', properties: { state: 'new' } }))
+      writes(eml).store(validStatus({ content: 'kappa old state', scope: 'mission.eml', properties: { state: 'old' } }))
+      writes(eml).store(validStatus({ content: 'the newer state', scope: 'mission.eml', properties: { state: 'new' } }))
 
       const live = eml.engrams.query({ search: 'kappa', statuses: ['active', 'planned'] })
       expect(live).toHaveLength(2)
@@ -501,8 +501,8 @@ describe('EML v0.2', () => {
     })
 
     it('statuses takes precedence over single status when both are passed', () => {
-      writes(eml).store(validDecision({ content: 'lambda active', scope: 'project.eml' }))
-      writes(eml).store(validTask({ content: 'lambda planned', scope: 'project.eml', status: 'planned' }))
+      writes(eml).store(validDecision({ content: 'lambda active', scope: 'mission.eml' }))
+      writes(eml).store(validTask({ content: 'lambda planned', scope: 'mission.eml', status: 'planned' }))
 
       // statuses wins → both returned, single `status: 'active'` ignored.
       const results = eml.engrams.query({ search: 'lambda', status: 'active', statuses: ['active', 'planned'] })
@@ -516,9 +516,9 @@ describe('EML v0.2', () => {
   describe('bm25 ranking (v0.10.5)', () => {
     it('relevance leads over significance: a dense trivial match outranks a sparse critical one', () => {
       // 'zeta' dense + dedicated (strong bm25) but trivial significance.
-      plantSignificance(eml, writes(eml).store(validDecision({ content: 'zeta zeta zeta dedicated note', scope: 'project.eml' })).id, 'trivial')
+      plantSignificance(eml, writes(eml).store(validDecision({ content: 'zeta zeta zeta dedicated note', scope: 'mission.eml' })).id, 'trivial')
       // 'zeta' once inside a long unrelated passage (weak bm25) but critical.
-      plantSignificance(eml, writes(eml).store(validDecision({ content: 'zeta appears once inside a very long passage about many entirely unrelated subjects and other matters', scope: 'project.eml' })).id, 'critical')
+      plantSignificance(eml, writes(eml).store(validDecision({ content: 'zeta appears once inside a very long passage about many entirely unrelated subjects and other matters', scope: 'mission.eml' })).id, 'critical')
 
       const results = eml.engrams.query({ search: 'zeta', order_by: 'score' })
       expect(results).toHaveLength(2)
@@ -529,8 +529,8 @@ describe('EML v0.2', () => {
     it('bucket-tiebreak: equally-relevant matches are ordered by significance', () => {
       // Identical content → identical bm25 rank → same relevance bucket →
       // significance × recency breaks the tie.
-      writes(eml).store(validDecision({ content: 'omega identical body text', scope: 'project.eml', title: 'low-sig' }))
-      plantSignificance(eml, writes(eml).store(validDecision({ content: 'omega identical body text', scope: 'project.eml', title: 'high-sig' })).id, 'critical')
+      writes(eml).store(validDecision({ content: 'omega identical body text', scope: 'mission.eml', title: 'low-sig' }))
+      plantSignificance(eml, writes(eml).store(validDecision({ content: 'omega identical body text', scope: 'mission.eml', title: 'high-sig' })).id, 'critical')
 
       const results = eml.engrams.query({ search: 'omega', order_by: 'score' })
       expect(results).toHaveLength(2)
@@ -538,7 +538,7 @@ describe('EML v0.2', () => {
     })
 
     it('does not leak the transient bm25_rank column into results', () => {
-      writes(eml).store(validDecision({ content: 'psi searchable content', scope: 'project.eml' }))
+      writes(eml).store(validDecision({ content: 'psi searchable content', scope: 'mission.eml' }))
       const results = eml.engrams.query({ search: 'psi', order_by: 'score' })
       expect(results).toHaveLength(1)
       expect(results[0]).not.toHaveProperty('bm25_rank')
@@ -551,17 +551,17 @@ describe('EML v0.2', () => {
       // in DISTINCT relevance buckets, so pure bm25 order holds and the recency
       // tiebreak never engages. (A shallower 3/2/1 spread puts tf3+tf2 inside one
       // bucket — gap ~0.12 < EPS — where recency, not frequency, would decide.)
-      writes(eml).store(validDecision({ content: 'rho rho rho rho rho rho rho rho rho filler', scope: 'project.eml', title: 'tf3' }))
-      writes(eml).store(validDecision({ content: 'rho rho rho filler filler filler filler filler filler filler', scope: 'project.eml', title: 'tf2' }))
-      writes(eml).store(validDecision({ content: 'rho filler filler filler filler filler filler filler filler filler', scope: 'project.eml', title: 'tf1' }))
+      writes(eml).store(validDecision({ content: 'rho rho rho rho rho rho rho rho rho filler', scope: 'mission.eml', title: 'tf3' }))
+      writes(eml).store(validDecision({ content: 'rho rho rho filler filler filler filler filler filler filler', scope: 'mission.eml', title: 'tf2' }))
+      writes(eml).store(validDecision({ content: 'rho filler filler filler filler filler filler filler filler filler', scope: 'mission.eml', title: 'tf1' }))
 
       const results = eml.engrams.query({ search: 'rho', order_by: 'score' })
       expect(results.map(e => e.title)).toEqual(['tf3', 'tf2', 'tf1'])
     })
 
     it('list path (non-score) is unaffected: keeps AND default + created_at order', () => {
-      writes(eml).store(validDecision({ content: 'chi alpha', scope: 'project.eml' }))
-      writes(eml).store(validDecision({ content: 'chi beta', scope: 'project.eml' }))
+      writes(eml).store(validDecision({ content: 'chi alpha', scope: 'mission.eml' }))
+      writes(eml).store(validDecision({ content: 'chi beta', scope: 'mission.eml' }))
 
       // No order_by → default path, default AND. 'chi' matches both.
       const both = eml.engrams.query({ search: 'chi' })
@@ -613,7 +613,7 @@ describe('EML v0.2', () => {
   describe('renderRecallMarkdown DISPLAY (v0.10.5)', () => {
     const hit = (over: Record<string, unknown> = {}) => ({
       id: 'id-x', type: 'log', significance: 'high',
-      scope: 'project.eml', title: 'subj', content: 'body',
+      scope: 'mission.eml', title: 'subj', content: 'body',
       properties: { context: 'HUGE_CONTEXT_BLOB', source_id: 'assistant' },
       ...over,
     })
@@ -645,7 +645,7 @@ describe('EML v0.2', () => {
     // v0.19: significance is no longer written, so the meta line leaves it out.
     it('meta line is [type | scope | title]', () => {
       const md = renderRecallMarkdown('q', [hit()] as any)
-      expect(md).toContain('[log | project.eml | subj]')
+      expect(md).toContain('[log | mission.eml | subj]')
       expect(md).not.toContain('high')
     })
   })
@@ -655,14 +655,14 @@ describe('EML v0.2', () => {
   // ============================================================
   describe('renderBrainStateMarkdown DISPLAY (v0.10.5)', () => {
     const state = (over: Record<string, unknown> = {}) => ({
-      scope: 'project.eml',
+      scope: 'mission.eml',
       current_status: [], open_tasks: [], recent_decisions: [], recent_logs: [], rules: [],
       ...over,
     })
 
     it('status shows [state] + capped preview + next_step + id', () => {
       const md = renderBrainStateMarkdown(state({
-        current_status: [{ id: 'st-1', type: 'status', significance: 'high', scope: 'project.eml', title: 's',
+        current_status: [{ id: 'st-1', type: 'status', significance: 'high', scope: 'mission.eml', title: 's',
           content: 'y'.repeat(400), properties: { state: 'v0.10.4-shipped', next_step: 'do v0.10.5' } }],
       }) as any)
       expect(md).toContain('[v0.10.4-shipped]')
@@ -710,7 +710,7 @@ describe('EML v0.2', () => {
   // ============================================================
   describe('recall (FTS search)', () => {
     it('finds engrams by content search', () => {
-      writes(eml).store(validStatus({ content: 'Turso migration is planned for Q2', scope: 'project.eml', properties: { state: 'planned' } }))
+      writes(eml).store(validStatus({ content: 'Turso migration is planned for Q2', scope: 'mission.eml', properties: { state: 'planned' } }))
       writes(eml).store(validProfile({ content: 'Assistant is a digital moth', scope: 'agent.assistant' }))
 
       const results = eml.engrams.query({ search: 'turso migration', limit: 10 })
@@ -726,19 +726,19 @@ describe('EML v0.2', () => {
     it('stores task with minimal fields (content + title) — v0.8: default status=planned; v0.19: a created entry', () => {
       const engram = writes(eml).store(validTask({
         content: 'Extend SETUP.md with section 3.3',
-        scope: 'project.eml',
+        scope: 'mission.eml',
       }))
       expect(engram.type).toBe('task')
       // v0.8 C1: TYPE_DEFAULT_STATUS — task defaults to 'planned' (workflow lifecycle).
       expect(engram.status).toBe('planned')
       expect(eml.engrams.entries(engram.id).map(e => [e.kind, e.text])).toEqual([['change', 'created (planned)']])
-      expect(() => writes(eml).store({ type: 'task', scope: 'project.eml', content: 'untitled' })).toThrow(/a task needs a title/)
+      expect(() => writes(eml).store({ type: 'task', scope: 'mission.eml', content: 'untitled' })).toThrow(/a task needs a title/)
     })
 
     it('stores task with full properties', () => {
       const engram = writes(eml).store(validTask({
         content: 'Deploy EML v0.3 to the VPS',
-        scope: 'project.eml',
+        scope: 'mission.eml',
         status: 'planned',
         properties: {
           due_date: '2026-05-01',
@@ -760,7 +760,7 @@ describe('EML v0.2', () => {
     it('task status transitions (planned → active → resolved) through trackTask', () => {
       const engram = writes(eml).store(validTask({
         content: 'Carry out the schema migration',
-        scope: 'project.eml',
+        scope: 'mission.eml',
         status: 'planned',
       }))
       let updated = writes(eml).trackTask(engram.id, { status: 'active' })
@@ -773,7 +773,7 @@ describe('EML v0.2', () => {
     it('task without assignee is allowed (unassigned)', () => {
       const engram = writes(eml).store(validTask({
         content: 'Someone should clean up the docs',
-        scope: 'project.eml',
+        scope: 'mission.eml',
       }))
       expect(engram.properties).toEqual({ mode: 'with_you' })
     })
@@ -786,7 +786,7 @@ describe('EML v0.2', () => {
     it('stores event with required properties; v0.19 drops previous_state / new_state / triggered_by', () => {
       const engram = writes(eml).store(validEvent({
         content: 'EML API v0.3 deployed',
-        scope: 'project.eml',
+        scope: 'mission.eml',
         properties: {
           occurred_at: '2026-04-20T12:00:00Z',
           change_type: 'deployed',
@@ -803,7 +803,7 @@ describe('EML v0.2', () => {
         writes(eml).store({
           content: 'broken event', title: 'broken',
           type: 'event',
-          scope: 'project.eml',
+          scope: 'mission.eml',
           properties: { change_type: 'deployed' },
         })
       }).toThrow(/occurred_at/)
@@ -814,7 +814,7 @@ describe('EML v0.2', () => {
         writes(eml).store({
           content: 'broken event', title: 'broken',
           type: 'event',
-          scope: 'project.eml',
+          scope: 'mission.eml',
           properties: { occurred_at: '2026-04-20T12:00:00Z' },
         })
       }).toThrow(/change_type/)
@@ -829,7 +829,7 @@ describe('EML v0.2', () => {
   describe('v0.3: event immutability (v0.19: correctable, never superseded)', () => {
     const deployed = () => writes(eml).store(validEvent({
       content: 'API deployed',
-      scope: 'project.eml',
+      scope: 'mission.eml',
       properties: { occurred_at: '2026-04-20T12:00:00Z', change_type: 'deployed' },
     }))
 
@@ -861,7 +861,7 @@ describe('EML v0.2', () => {
     it('update() on non-event types still works (regression)', () => {
       const engram = writes(eml).store(validDecision({
         content: 'Original Decision',
-        scope: 'project.eml',
+        scope: 'mission.eml',
       }))
       const updated = writes(eml).update(engram.id, { content: 'Updated Decision' })
       expect(updated?.content).toBe('Updated Decision')
@@ -876,9 +876,9 @@ describe('EML v0.2', () => {
       expect(() => writes(eml).store({
         content: 'Session with Alice today on the v0.3 design', title: 'session-x',
         type: 'log',
-        scope: 'project.eml',
+        scope: 'mission.eml',
       })).toThrow(/a log needs what/)
-      const engram = writes(eml).store(validLog({ content: 'Session with Alice today on the v0.3 design', scope: 'project.eml' }))
+      const engram = writes(eml).store(validLog({ content: 'Session with Alice today on the v0.3 design', scope: 'mission.eml' }))
       expect(engram.type).toBe('log')
       expect(engram.content).toMatch(/^## START HERE\n\*\*WHAT:\*\* test what/)
       expect(engram.content).toMatch(/Session with Alice today on the v0.3 design$/)
@@ -886,7 +886,7 @@ describe('EML v0.2', () => {
 
     it('the session comes from the write env (not the input); old keys go to detail', () => {
       const engram = writes(eml).store(validLog({
-        scope: 'project.eml',
+        scope: 'mission.eml',
         title: 'v0.3-proposal',
         properties: { detail: 'occurred_at: 2026-04-20T11:30:00Z' },
       }), eml.env({ handle: 'assistant', session_id: '2026-04-20-v03-design-a7c3b2' }))
@@ -896,7 +896,7 @@ describe('EML v0.2', () => {
     })
 
     it('log is not immutable — update() corrects the content', () => {
-      const engram = writes(eml).store(validLog({ content: 'First note', scope: 'project.eml' }))
+      const engram = writes(eml).store(validLog({ content: 'First note', scope: 'mission.eml' }))
       const updated = writes(eml).update(engram.id, { content: 'Corrected note' })
       expect(updated?.content).toMatch(/Corrected note$/)
     })
@@ -940,12 +940,12 @@ describe('EML v0.2', () => {
     it('stores a blocks relation between two tasks', () => {
       const blocker = writes(eml).store(validTask({
         content: 'Migration must go through',
-        scope: 'project.eml',
+        scope: 'mission.eml',
         status: 'active',
       }))
       const blocked = writes(eml).store(validTask({
         content: 'Deploy feature X',
-        scope: 'project.eml',
+        scope: 'mission.eml',
         status: 'planned',
       }))
       writes(eml).relate({
@@ -968,7 +968,7 @@ describe('EML v0.2', () => {
     it('store({status: planned}) lands as planned in the DB; v0.19: only a task takes a status', () => {
       const engram = writes(eml).store(validTask({
         content: 'Planned Task',
-        scope: 'project.eml',
+        scope: 'mission.eml',
         status: 'planned',
       }))
       expect(engram.status).toBe('planned')
@@ -1052,7 +1052,7 @@ describe('EML v0.2', () => {
 
     it('prevents direct self-cycle', () => {
       expect(() => writes(eml).missions.create({ id: 'eml', name: 'EML', parent_mission: 'eml' }))
-        .toThrow(/cannot be its own parent/)
+        .toThrow(/parent_mission cannot be the mission itself/)
     })
 
     it('prevents indirect cycle via update', () => {
@@ -1068,15 +1068,15 @@ describe('EML v0.2', () => {
     it('store with unknown project scope throws', () => {
       expect(() => writes(eml).store(validTask({
         content: 'task for unknown project',
-        scope: 'project.nonexistent',
-      }))).toThrow(/unknown project "nonexistent"/)
+        scope: 'mission.nonexistent',
+      }))).toThrow(/unknown mission "nonexistent"/)
     })
 
     it('store with known project scope succeeds', () => {
       // 'eml' is already registered via seedScopeFixtures
       const engram = writes(eml).store(validTask({
         content: 'task for known project',
-        scope: 'project.eml',
+        scope: 'mission.eml',
       }))
       expect(engram).toBeDefined()
     })
@@ -1103,8 +1103,8 @@ describe('EML v0.2', () => {
       const engram = writes(eml).store(validDecision({
         content: 'x', scope: 'global',
       }))
-      expect(() => writes(eml).update(engram.id, { scope: 'project.unknown' }))
-        .toThrow(/unknown project "unknown"/)
+      expect(() => writes(eml).update(engram.id, { scope: 'mission.unknown' }))
+        .toThrow(/unknown mission "unknown"/)
     })
   })
 
@@ -1116,17 +1116,17 @@ describe('EML v0.2', () => {
     })
 
     it('aggregates status, tasks, decisions, logs, relations', () => {
-      writes(eml).store(validStatus({ content: 'API running', scope: 'project.eml', properties: { state: 'live' } }))
-      writes(eml).store(validTask({ content: 'Write tests', scope: 'project.eml', status: 'planned', properties: { priority: 'high' } }))
-      writes(eml).store(validTask({ content: 'Deploy v0.4', scope: 'project.eml', status: 'active', properties: { priority: 'urgent' } }))
-      closedTask(eml, { content: 'Resolved task', scope: 'project.eml' })
-      writes(eml).store(validDecision({ content: 'Use SQLite', scope: 'project.eml' }))
-      writes(eml).store(validDecision({ content: 'Normal decision', scope: 'project.eml' }))
-      writes(eml).store(validLog({ content: 'Session with alice', scope: 'project.eml' }))
+      writes(eml).store(validStatus({ content: 'API running', scope: 'mission.eml', properties: { state: 'live' } }))
+      writes(eml).store(validTask({ content: 'Write tests', scope: 'mission.eml', status: 'planned', properties: { priority: 'high' } }))
+      writes(eml).store(validTask({ content: 'Deploy v0.4', scope: 'mission.eml', status: 'active', properties: { priority: 'urgent' } }))
+      closedTask(eml, { content: 'Resolved task', scope: 'mission.eml' })
+      writes(eml).store(validDecision({ content: 'Use SQLite', scope: 'mission.eml' }))
+      writes(eml).store(validDecision({ content: 'Normal decision', scope: 'mission.eml' }))
+      writes(eml).store(validLog({ content: 'Session with alice', scope: 'mission.eml' }))
 
       const state = eml.missions.getBrainState('eml')
       expect(state).not.toBeNull()
-      expect(state!.project.id).toBe('eml')
+      expect(state!.mission.id).toBe('eml')
       expect(state!.current_status.length).toBe(1)
       expect(state!.open_tasks.length).toBe(2)
       expect(state!.recent_decisions.length).toBe(2)
@@ -1134,9 +1134,9 @@ describe('EML v0.2', () => {
     })
 
     it('open_tasks sorted by priority (urgent > high > normal > low)', () => {
-      writes(eml).store(validTask({ content: 'low', scope: 'project.eml', status: 'planned', properties: { priority: 'low' } }))
-      writes(eml).store(validTask({ content: 'urgent', scope: 'project.eml', status: 'planned', properties: { priority: 'urgent' } }))
-      writes(eml).store(validTask({ content: 'high', scope: 'project.eml', status: 'active', properties: { priority: 'high' } }))
+      writes(eml).store(validTask({ content: 'low', scope: 'mission.eml', status: 'planned', properties: { priority: 'low' } }))
+      writes(eml).store(validTask({ content: 'urgent', scope: 'mission.eml', status: 'planned', properties: { priority: 'urgent' } }))
+      writes(eml).store(validTask({ content: 'high', scope: 'mission.eml', status: 'active', properties: { priority: 'high' } }))
       const state = eml.missions.getBrainState('eml')!
       expect(state.open_tasks.map(t => t.content)).toEqual(['urgent', 'high', 'low'])
     })
@@ -1144,7 +1144,7 @@ describe('EML v0.2', () => {
     it('open_tasks of one priority: last activity first (task update or journal entry)', () => {
       const raw = (eml as any).db
       const task = (content: string, updatedAt: string) => {
-        const t = writes(eml).store(validTask({ content, scope: 'project.eml', status: 'active', properties: { priority: 'normal' } }))
+        const t = writes(eml).store(validTask({ content, scope: 'mission.eml', status: 'active', properties: { priority: 'normal' } }))
         raw.prepare('UPDATE engrams SET updated_at = ?, created_at = ? WHERE id = ?').run(updatedAt, updatedAt, t.id)
         // the created entry carries the real time; move it back with the task
         raw.prepare('UPDATE entries SET at = ? WHERE engram_id = ?').run(updatedAt, t.id)
@@ -1164,11 +1164,11 @@ describe('EML v0.2', () => {
     it('recent_decisions newest first, whatever significance an older brain holds', () => {
       const raw = (eml as any).db
       const at = (id: string, iso: string) => raw.prepare('UPDATE engrams SET created_at = ? WHERE id = ?').run(iso, id)
-      const old = writes(eml).store(validDecision({ content: 'old critical', scope: 'project.eml' }))
+      const old = writes(eml).store(validDecision({ content: 'old critical', scope: 'mission.eml' }))
       plantSignificance(eml, old.id, 'critical')
       at(old.id, '2026-01-01T00:00:00.000Z')
-      at(writes(eml).store(validDecision({ content: 'newer', scope: 'project.eml' })).id, '2026-03-01T00:00:00.000Z')
-      at(writes(eml).store(validDecision({ content: 'newest', scope: 'project.eml' })).id, '2026-05-01T00:00:00.000Z')
+      at(writes(eml).store(validDecision({ content: 'newer', scope: 'mission.eml' })).id, '2026-03-01T00:00:00.000Z')
+      at(writes(eml).store(validDecision({ content: 'newest', scope: 'mission.eml' })).id, '2026-05-01T00:00:00.000Z')
       const state = eml.missions.getBrainState('eml')!
       expect(state.recent_decisions.map(d => d.content)).toEqual(['newest', 'newer', 'old critical'])
     })
@@ -1363,7 +1363,7 @@ describe('EML v0.2', () => {
       const e = writes(eml).store({
         content: 'Mem0 — vector-based memory layer for agents',
         type: 'reference',
-        scope: 'project.eml',
+        scope: 'mission.eml',
         title: 'competitor-mem0',
         properties: {
           source: 'https://mem0.ai/docs',
@@ -1382,7 +1382,7 @@ describe('EML v0.2', () => {
     it('a reference needs a source (v0.19: no source, no reference)', () => {
       expect(() => writes(eml).store({
         content: 'just a pointer', type: 'reference',
-        scope: 'project.eml', title: 'rfc-9999',
+        scope: 'mission.eml', title: 'rfc-9999',
       })).toThrow(/a reference needs source/)
     })
 
@@ -1407,10 +1407,10 @@ describe('EML v0.2', () => {
     let aId: string, bId: string
     beforeEach(() => {
       const a = writes(eml).store(validDecision({
-        content: 'A', scope: 'project.eml',
+        content: 'A', scope: 'mission.eml',
       }))
       const b = writes(eml).store(validDecision({
-        content: 'B', scope: 'project.eml',
+        content: 'B', scope: 'mission.eml',
       }))
       aId = a.id
       bId = b.id
@@ -1620,14 +1620,14 @@ describe('EML v0.2', () => {
     it('auto-supersede: the old active status gets superseded', () => {
       const s1 = writes(eml).store({
         content: 'EML v0.6 deployed', type: 'status',
-        scope: 'project.eml',
+        scope: 'mission.eml',
         properties: { state: 'v0.6 live' },
       })
       expect(s1.status).toBe('active')
 
       const s2 = writes(eml).store({
         content: 'EML v0.7 deployed', type: 'status',
-        scope: 'project.eml',
+        scope: 'mission.eml',
         properties: { state: 'v0.7 live' },
       })
       expect(s2.status).toBe('active')
@@ -1647,10 +1647,10 @@ describe('EML v0.2', () => {
 
     it('auto-supersede applies ONLY to the status type, not to decision', () => {
       const d1 = writes(eml).store(validDecision({
-        content: 'Decision A', scope: 'project.eml', title: 'arch',
+        content: 'Decision A', scope: 'mission.eml', title: 'arch',
       }))
       const d2 = writes(eml).store(validDecision({
-        content: 'Decision B', scope: 'project.eml', title: 'arch',
+        content: 'Decision B', scope: 'mission.eml', title: 'arch',
       }))
       // d1 stays active — no auto-supersede for decisions
       expect(eml.engrams.get(d1.id)!.status).toBe('active')
@@ -1660,12 +1660,12 @@ describe('EML v0.2', () => {
     it('auto-supersede is scope-isolated — another scope stays untouched', () => {
       const sA = writes(eml).store({
         content: 'A', type: 'status',
-        scope: 'project.eml',
+        scope: 'mission.eml',
         properties: { state: 'a' },
       })
       const sB = writes(eml).store({
         content: 'B', type: 'status',
-        scope: 'project.frank',
+        scope: 'mission.frank',
         properties: { state: 'b' },
       })
       expect(eml.engrams.get(sA.id)!.status).toBe('active')
@@ -1676,12 +1676,12 @@ describe('EML v0.2', () => {
       // 'eml' comes from seedScopeFixtures
       const sOld = writes(eml).store({
         content: 'Old status', type: 'status',
-        scope: 'project.eml',
+        scope: 'mission.eml',
         properties: { state: 'v0.5' },
       })
       const sNew = writes(eml).store({
         content: 'New status', type: 'status',
-        scope: 'project.eml',
+        scope: 'mission.eml',
         properties: { state: 'v0.7' },
       })
       const state = eml.missions.getBrainState('eml')!

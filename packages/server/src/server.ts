@@ -13,7 +13,7 @@
  *
  * Endpoints:
  *   POST /boot              { agent?: string, budget?: number }      → Boot identity load (budget = max chars)
- *   POST /project-block     { scope: project.<id>, budget?: number } → Mission block for a session (404: no such project)
+ *   POST /mission-block     { scope: mission.<id>, budget?: number } → Mission block for a session (404: no such mission)
  *   POST /recall            { query: string, limit? }                → Recall
  *   POST /engram/:type      { content, scope, title?, <type fields> } → Create an engram (v0.19; core enforces the type's fields)
  *   POST /task/:id/track    { text?, status?, outcome?, keep?, base_rev?, … } → Everything about an existing task (v0.19)
@@ -25,15 +25,15 @@
  *   GET  /list              ?type=&scope=&limit=&search=&tag=&review_due=&subject=&binding=&task_id=&origin=&session_id= → List engrams
  *   GET  /engram/:id        ?with_relations=                         → Get single engram (v0.7; v0.19 with its entries)
  *   GET  /relations         ?engram=<id>                             → The relations with that id at either end (v0.21: also a cross-brain reference to an engram of another brain)
- *   GET  /object/:object    ?id=&status=&kind=&latest=               → Objects of a kind (project · entity · tag · subject · user · agent · run), or one (v0.19; kind: entities; v0.23: run, latest=true the newest run of each task)
+ *   GET  /object/:object    ?id=&status=&kind=&latest=               → Objects of a kind (mission · workspace · entity · tag · subject · user · agent · run), or one (v0.19; kind: entities; v0.23: run, latest=true the newest run of each task)
  *   GET  /object/:object/:id                                         → One object (the path form of ?id=)
  *   POST /object/:object    { name, … }                              → Create an object (v0.19)
  *   PUT  /object/:object/:id { … }                                   → Update an object (v0.19)
- *   GET  /projects          ?status=                                 → List projects (v0.4)
+ *   GET  /missions          ?status=                                 → List missions (v0.28; /projects before)
  *   GET  /tags                                                       → List registered tags (v0.12)
  *   GET  /subjects            ?status=                                 → List subjects with status + member count (v0.14)
- *   GET  /project/:id                                                → Curated brain state (v0.4)
- *   GET  /project/:id/engrams  ?type=&status=&limit=&offset=         → Paginated engram list (v0.4, v0.7 caller-aware)
+ *   GET  /mission/:id                                                → Curated brain state (v0.4)
+ *   GET  /mission/:id/engrams  ?type=&status=&limit=&offset=         → Paginated engram list (v0.4, v0.7 caller-aware)
  *   GET  /users                                                      → List users (v0.5)
  *   GET  /user/:id                                                   → Get user (v0.5)
  *   GET  /agents                                                     → List agents (v0.5)
@@ -86,6 +86,8 @@ import {
   runForwardMigrations,
   checkBrainIds,
   boot,
+  aliasObject,
+  aliasScope,
   missionBlock,
   ALL_RULES,
   BOOT_PARTS,
@@ -698,7 +700,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       const body = await readBody(req)
       const moveCtx = { controlDb, pool, syncs, dataDir: DATA_DIR, backupDir: BACKUP_DIR, deadlineMs: MOVE_DEADLINE_MS }
       if (url === '/move/plan') return json(res, 200, planMoveRoute(moveCtx, { brainId: routingResult.ctx.brainId, db: routingResult.ctx.brainDb }, body))
-      if (sync !== undefined) return json(res, 409, { error: 'move refused: a project moves out of a private brain only. Nothing was moved.', code: 'MOVE_REFUSED' })
+      if (sync !== undefined) return json(res, 409, { error: 'move refused: a mission moves out of a private brain only. Nothing was moved.', code: 'MOVE_REFUSED' })
       return json(res, 200, await moveRoute(moveCtx, { brainId: routingResult.ctx.brainId, brainFile: routingResult.ctx.brainFile }, body, env))
     }
 
@@ -893,10 +895,11 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       return json(res, 200, { engram })
     }
 
-    // === v0.19: objects (project · entity · tag · subject) ===
+    // === v0.19: objects (mission · workspace · entity · tag · subject · user · agent · run) ===
     const objectMatch = /^\/object\/([a-z]+)(?:\/([^/]+))?$/.exec(url)
     if (objectMatch) {
-      const object = objectMatch[1]
+      // v0.28: object project is object mission (aliases.ts)
+      const object = aliasObject(objectMatch[1])
       const id = objectMatch[2] !== undefined ? decodeURIComponent(objectMatch[2]) : undefined
       if (method === 'GET') {
         const q = parseQuery(req.url)
@@ -969,30 +972,30 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       return json(res, 200, { count: subjects.length, subjects })
     }
 
-    // === v0.4: Projects (First-Class Entity) ===
+    // === v0.28: Missions (the projects of v0.4) ===
 
-    // GET /projects — list projects
-    if (url === '/projects' && method === 'GET') {
+    // GET /missions — list missions
+    if (url === '/missions' && method === 'GET') {
       const q = parseQuery(req.url)
-      const projects = eml.missions.list({ status: q.status as MissionStatus | undefined })
-      return json(res, 200, { count: projects.length, projects })
+      const missions = eml.missions.list({ status: q.status as MissionStatus | undefined })
+      return json(res, 200, { count: missions.length, missions })
     }
 
-    // GET /project/:id  (+ optional suffix /engrams)
-    if (url.startsWith('/project/') && method === 'GET') {
-      const rest = url.slice('/project/'.length)
+    // GET /mission/:id  (+ optional suffix /engrams, /relations)
+    if (url.startsWith('/mission/') && method === 'GET') {
+      const rest = url.slice('/mission/'.length)
       const [id, suffix] = rest.split('/')
-      if (!id) return json(res, 400, { error: 'project id required' })
+      if (!id) return json(res, 400, { error: 'mission id required' })
       const q = parseQuery(req.url)
 
       if (suffix === 'engrams') {
         if (rejectUnknownParams(res, q, ALLOWED_PROJECT_ENGRAMS_PARAMS)) return
         const reviewDue = reviewDueParam(q)
         if (reviewDue instanceof Error) return json(res, 400, { error: reviewDue.message })
-        return await read('project-engrams', { id, q, reviewDue })
+        return await read('mission-engrams', { id, q, reviewDue })
       }
 
-      if (suffix === 'relations') return await read('project-relations', { id })
+      if (suffix === 'relations') return await read('mission-relations', { id })
 
       if (suffix && suffix !== '') {
         return json(res, 404, { error: 'Not found' })
@@ -1000,7 +1003,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
 
       // Brain state — v0.9.1 Cluster 1: no namespace param anymore.
       const state = eml.missions.getBrainState(id)
-      if (!state) return json(res, 404, { error: `project "${id}" not found` })
+      if (!state) return json(res, 404, { error: `mission "${id}" not found` })
       return json(res, 200, state)
     }
 
@@ -1058,7 +1061,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     }
 
     // GET /brain-state?scope=<scope> — generic BrainState (v0.9 Cluster 4).
-    // Works for any scope pattern: global / project.X / entity.X /
+    // Works for any scope pattern: global / mission.X / entity.X /
     // agent.X / user.X. Returns a curated snapshot (status/tasks/decisions/logs/relations).
     // Used by the `eml_show(scope)` tool.
     if (url.startsWith('/brain-state') && method === 'GET') {
@@ -1068,17 +1071,18 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       return await read('brain-state', { scope: q.scope })
     }
 
-    // POST /project-block — the project context a host injects into a session
-    // that works in one project (core/project-block.ts). budget: the caller's
-    // hard cap for the markdown, in characters, as for /boot.
+    // POST /mission-block — the mission context a host injects into a session
+    // that works on one mission (core/mission-block.ts). budget: the caller's
+    // hard cap for the markdown, in characters, as for /boot. A session started
+    // before schema 28 may still name project.<id> (aliases.ts).
     if (url === '/mission-block' && method === 'POST') {
       const body = await readBody(req)
-      const scope = typeof body.scope === 'string' ? body.scope : ''
-      if (!scope.startsWith('project.')) return json(res, 400, { error: 'scope project.<id> required' })
+      const scope = aliasScope(typeof body.scope === 'string' ? body.scope : '')
+      if (!scope.startsWith('mission.')) return json(res, 400, { error: 'scope mission.<id> required' })
       const budget = typeof body.budget === 'number' && Number.isFinite(body.budget) && body.budget > 0
         ? Math.floor(body.budget) : undefined
-      const result = missionBlock(eml, scope.slice('project.'.length), budget !== undefined ? { budget } : {})
-      if (!result) return json(res, 404, { error: `project "${scope}" not found` })
+      const result = missionBlock(eml, scope.slice('mission.'.length), budget !== undefined ? { budget } : {})
+      if (!result) return json(res, 404, { error: `mission "${scope}" not found` })
       return json(res, 200, result)
     }
 

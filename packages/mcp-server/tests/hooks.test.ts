@@ -90,8 +90,8 @@ describe('hook user-prompt-submit', () => {
     expect(userPromptSubmit(ctx(), { session_id: '../escape' }).output).toBe('')
   })
 
-  it('names the project from cwd, but not for the home dir', () => {
-    expect(reminderFor('/work/eml', '/home/u')).toMatch(/eml_show project\.eml/)
+  it('names the mission from cwd, but not for the home dir', () => {
+    expect(reminderFor('/work/eml', '/home/u')).toMatch(/eml_show mission\.eml/)
     expect(reminderFor('/home/u', '/home/u')).toBe(REMINDER_TEXT)
   })
 

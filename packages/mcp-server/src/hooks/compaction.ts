@@ -153,7 +153,7 @@ export function compactionNote(input: CompactionInput): string {
 /**
  * What a resumed session gets instead of the boot: the boot is already in its
  * history (a compaction brings its own), and every resume would otherwise add it
- * to the context again. The project block still comes, as it does on every source.
+ * to the context again. The mission block still comes, as it does on every source.
  */
 export const RESUME_NOTE = '[EML] Session resumed: the boot from earlier in this session still applies. eml_boot loads it fresh if you need that.'
 

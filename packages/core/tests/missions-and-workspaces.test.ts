@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { EML, CommandError, aliasScope, aliasCommandInput, legacyNamesIn, readObject, repoUrlProblem } from '../src'
+import { EML, CommandError, aliasScope, aliasCommandInput, legacyNamesIn, readObject, renderBrainStateMarkdown, repoUrlProblem } from '../src'
 import { validNote, validTask, writes } from './fixtures'
 
 // Schema 28 (decision missions-replace-projects-with-workspaces): the mission
@@ -87,6 +87,13 @@ describe('workspaces', () => {
     expect(update(eml, 'workspace', 'website', { missions: ['outreach'] }).missions).toEqual(['outreach'])
     expect(eml.missions.get('code')!.workspaces).toEqual(['repo'])
     expect(eml.workspaces.list({ mission: 'outreach' }).map(w => w.id)).toEqual(['website'])
+  })
+
+  it('eml_show of a mission names its goal, KPI, mode, intent and active workspaces', () => {
+    update(eml, 'mission', 'code', { kpi: { label: 'Tests', value: 900, target: 1000 }, intent: 'the brain behind every agent' })
+    create(eml, 'workspace', { name: 'Repo', kind: 'repo', repo_url: 'https://github.com/example/repo', missions: ['code'] })
+    const md = renderBrainStateMarkdown(eml.engrams.buildBrainState('mission.code'))
+    expect(md).toContain('## Mission\n- Goal: g\n- KPI: Tests 900 / 1000 · mode grows · active\n- Intent: the brain behind every agent\n- Workspaces: Repo (https://github.com/example/repo)')
   })
 
   it('a repo URL carries no credentials and is held by one workspace — a second device finds the first one', () => {
