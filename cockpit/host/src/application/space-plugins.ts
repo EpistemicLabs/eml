@@ -132,6 +132,11 @@ export class SpacePluginService {
     return true
   }
 
+  /** The servers the projects of a space define in their own .mcp.json now. */
+  foundProjectServers(spaceId: string): FoundProjectServer[] {
+    return this.projectServers(spaceId)
+  }
+
   /** Switch a project's server on or off in a space; its next session starts with it. */
   async setProjectServer(spaceId: string, key: ProjectServerKey, on: boolean): Promise<void> {
     await this.store.updateSpaces((state) => setProjectServer(state, spaceId, key, on))

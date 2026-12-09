@@ -310,12 +310,12 @@ export function repairOutsideOn(state: SpacePlugins, spaces: string[], known: Re
  * that load in one space on that folder: a project's go to the spaces on the folder that work in it (`projectsOf`:
  * space → its project paths), a project no space there works in to every space on the folder (`onFolder`).
  */
-export function localServersOf(
+export function localServersOf<T = OutsideOn>(
   spaceId: string,
-  local: Record<string, OutsideOn[]>,
+  local: Record<string, NoInfer<T>[]>,
   projectsOf: Record<string, string[]>,
   onFolder: string[],
-): OutsideOn[] {
+): T[] {
   if (!onFolder.includes(spaceId)) return []
   return Object.entries(local).flatMap(([projectPath, servers]) => {
     const working = onFolder.filter((id) => projectsOf[id]?.includes(projectPath))

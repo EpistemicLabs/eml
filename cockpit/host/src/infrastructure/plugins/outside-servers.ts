@@ -139,6 +139,9 @@ export function readInstalledPlugins(configDir: string): Record<string, { versio
   }))
 }
 
+/** What the catalogue asks of one Claude folder's reader. */
+export type OutsideFolder = Pick<OutsideServers, 'peek' | 'known' | 'forget' | 'checkedAt' | 'checking' | 'signIns' | 'installed'>
+
 const TTL_MS = 10 * 60_000
 /** How long `claude mcp list` may take before its answer counts as unknown. */
 const TIMEOUT_MS = 20_000
@@ -159,6 +162,11 @@ export class OutsideServers {
   /** Claude Code's own sign-in state per server name, read fresh each time (two small files). */
   signIns(): Promise<Record<string, OutsideSignIn>> {
     return readOutsideSignIns(this.options.configDir)
+  }
+
+  /** The Claude Code plugins its folder installed (readInstalledPlugins), read fresh each time. */
+  installed(): ReturnType<typeof readInstalledPlugins> {
+    return readInstalledPlugins(this.options.configDir)
   }
 
   /** The servers its .claude.json keeps per project (readLocalServers), read fresh each time. */

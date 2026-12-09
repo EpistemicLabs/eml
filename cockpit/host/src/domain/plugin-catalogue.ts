@@ -107,6 +107,9 @@ export interface CatalogueInput {
 
 const BRAIN = 'brain'
 
+/** Whether a plugin cannot be switched off: the brain, which the cockpit keeps whatever the pane's view does. */
+export const isLockedPlugin = (pluginId: string): boolean => pluginId === BRAIN
+
 /** What an MCP part runs or reaches: a URL's origin, or a command without its arguments (a bundled server by its file's name). */
 export function mcpTargetOf(mcp: McpPart): string {
   if (mcp.transport !== 'stdio') return typeof mcp.url === 'string' ? new URL(mcp.url).origin : 'a URL kept as a secret'
@@ -148,7 +151,7 @@ function pluginEntries(input: CatalogueInput): CatalogueEntry[] {
     origin: manifest.tier,
     parts: partsOf(manifest),
     scope: { kind: 'space' as const },
-    locked: manifest.id === BRAIN,
+    locked: isLockedPlugin(manifest.id),
     imported: input.state.imported.includes(manifest.id),
     addedBy: input.state.addedBy[manifest.id] ?? null,
     removable: manifest.tier === 'custom',
