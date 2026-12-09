@@ -131,3 +131,25 @@ describe('sharing the chats of an old folder', () => {
     }
   })
 })
+
+describe('linking a chat back into an old folder (linkChat, for the undo)', () => {
+  const chats = () => join(home, 'chats', 'claude')
+  it('a file: the same inode; a session folder: file by file; what is there stays', () => {
+    write(join(chats(), 'projects', 'p', 's1.jsonl'), 'one\n')
+    write(join(chats(), 'projects', 'p', 's1', 'subagents', 'a.jsonl'), 'a')
+    write(join(chats(), 'projects', 'p', 's1', 'subagents', 'b.jsonl'), 'b')
+    const old = join(home, 'agents', 'ada', 'claude-config')
+    write(join(old, 'projects', 'p', 's1', 'subagents', 'b.jsonl'), 'mine')
+    const folders = subscriptionFolders(home)
+    folders.linkChat(join(chats(), 'projects', 'p', 's1.jsonl'), chats(), old)
+    folders.linkChat(join(chats(), 'projects', 'p', 's1'), chats(), old)
+    expect(fs.statSync(join(old, 'projects', 'p', 's1.jsonl')).ino).toBe(fs.statSync(join(chats(), 'projects', 'p', 's1.jsonl')).ino)
+    expect(read(join(old, 'projects', 'p', 's1', 'subagents', 'a.jsonl'))).toBe('a')
+    expect(read(join(old, 'projects', 'p', 's1', 'subagents', 'b.jsonl'))).toBe('mine')
+  })
+
+  it('refuses a file outside the folder it is said to be in', () => {
+    write(join(home, 'elsewhere', 'x.jsonl'), 'x')
+    expect(() => subscriptionFolders(home).linkChat(join(home, 'elsewhere', 'x.jsonl'), chats(), join(home, 'old'))).toThrow(/is not in/)
+  })
+})

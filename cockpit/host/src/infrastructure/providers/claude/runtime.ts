@@ -64,26 +64,29 @@ const source: RuntimeSource = {
 
   reportedVersion: (stdout) => stdout.trim().split(/\s+/)[0],
 
-  /**
-   * The newest Claude Code the agents' folders have already run — written by Claude Code itself into each folder's
-   * .claude.json (never the user's): every agent's main folder and account folders. The floor for the first install:
-   * no automatic downgrade below it.
-   */
-  floorVersion() {
-    return maxVersion(agentClaudeFolders().flatMap((dir) => {
-      try {
-        const cfg = JSON.parse(fs.readFileSync(path.join(dir, '.claude.json'), 'utf8')) as Record<string, unknown>
-        return [cfg.lastOnboardingVersion, cfg.lastReleaseNotesSeen, cfg.firstStartVersion] as string[]
-      } catch {
-        return []
-      }
-    }))
-  },
+  // The floor for the first install (claudeFloorVersion).
+  floorVersion: () => claudeFloorVersion(),
 }
 
 /** Sessions need Claude Code, so a home without one installs it on host start. */
 /** The Claude Code config folder the version check runs in (selfTestEnv), inside the runtime's folder. */
 const SELF_TEST_CONFIG = path.join(CLAUDE_RUNTIME_DIR, 'self-test-config')
+
+/**
+ * The newest Claude Code the home's folders have already run — written by Claude Code itself into each folder's
+ * .claude.json (never the user's), in every Claude Code folder. The floor for the first install: no automatic
+ * downgrade below it.
+ */
+export function claudeFloorVersion(): string | null {
+  return maxVersion(agentClaudeFolders().flatMap((dir) => {
+    try {
+      const cfg = JSON.parse(fs.readFileSync(path.join(dir, '.claude.json'), 'utf8')) as Record<string, unknown>
+      return [cfg.lastOnboardingVersion, cfg.lastReleaseNotesSeen, cfg.firstStartVersion] as string[]
+    } catch {
+      return []
+    }
+  }))
+}
 
 /**
  * Every Claude Code folder: agents/<id>/claude-config, alpha.1's agents/<id>/accounts/<sub>/claude-config and the

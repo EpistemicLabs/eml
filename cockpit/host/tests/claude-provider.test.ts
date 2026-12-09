@@ -501,8 +501,23 @@ describe('Claude Code on a subscription folder', () => {
     expect(files).toEqual({ mcpConfig: join(home, 'hooks', 'spaces', 'space-9', 'mcp.json'), settings: join(home, 'hooks', 'spaces', 'space-9', 'settings.json'), emlConfig: join(home, 'eml', 'spaces', 'space-9', 'config') })
     expect(existsSync(files.mcpConfig)).toBe(true)
     expect(readdirSync(dir).sort()).toEqual(['.claude.json', 'file-history', 'projects', 'skills'])
+    expect(readdirSync(join(dir, 'skills'))).toEqual(expect.arrayContaining(['consolidate', 'checkpoint', 'getting-started', 'schedule', 'task-run']))
     // The agent's own skill list is not enforced there: its skills are shared by every agent on the subscription.
     expect(existsSync(join(dir, 'skills', 'mine'))).toBe(false)
+  })
+
+  it('prepareRuntime gives a folder made after the boot the managed skills and the first-run state; a missing one stays missing', async () => {
+    const { createClaudeProvider } = await import('../src/infrastructure/providers/claude/index.js')
+    const { subscriptionFolders } = await import('../src/infrastructure/subscription-folders.js')
+    const provider = createClaudeProvider()
+    provider.prepare({ hookUrl: 'http://127.0.0.1:60001/api/hook', hookToken: '0123456789abcdef', mcpUrl: host.mcpUrl, cockpitMcpUrl: `${host.mcpUrl}/cockpit`, writableDirs: [] }, [])
+    const dir = subscriptionFolders(home).ensureSubscriptionFolder('sub-later0000001', 'claude')
+    provider.prepareRuntime?.(runtimeIn('ada', dir))
+    expect(readdirSync(join(dir, 'skills'))).toContain('consolidate')
+    expect(JSON.parse(readFileSync(join(dir, '.claude.json'), 'utf8')).hasCompletedOnboarding).toBe(true)
+    const missing = join(home, 'subscriptions', 'sub-missing00001', 'claude-config')
+    provider.prepareRuntime?.(runtimeIn('ada', missing))
+    expect(existsSync(missing)).toBe(false)
   })
 
   it('resumes a chat after its space moved from subscription A to B', async () => {

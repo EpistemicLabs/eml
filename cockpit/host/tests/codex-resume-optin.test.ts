@@ -1,0 +1,77 @@
+import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import { spawn } from 'node:child_process'
+import * as fs from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+// Opt-in, with the real Codex (not a CI gate): a thread started in one subscription's Codex home resumes in another
+// through the shared sessions folder, and its history reads there (codex/chat-runtime.ts readTurns). It needs:
+//   EML_OPTIN_CODEX_RUNTIME  the cockpit's Codex runtime folder (<cockpit home>/codex), only run from
+//   EML_OPTIN_CODEX_AUTH     an auth.json signed in to ChatGPT, copied into two temp homes and deleted with them
+// Run it with an environment free of COCKPIT_*, CLAUDE* and EML_* otherwise, so no hook reaches a running cockpit.
+
+const runtime = process.env.EML_OPTIN_CODEX_RUNTIME
+const auth = process.env.EML_OPTIN_CODEX_AUTH
+
+describe.runIf(Boolean(runtime && auth))('Codex resumes a thread of another subscription folder (opt-in)', () => {
+  let home: string
+  let codex: typeof import('../src/infrastructure/providers/codex/runtime.js')['codexRuntime']
+  let client: typeof import('../src/infrastructure/providers/codex/app-server-client.js')['AppServerClient']
+
+  beforeAll(async () => {
+    home = fs.mkdtempSync(join(tmpdir(), 'cockpit-codex-optin-'))
+    // The binary as the provider finds it, under this home: its runtime folder linked in, never written.
+    fs.symlinkSync(runtime!, join(home, 'codex'))
+    process.env.EML_COCKPIT_HOME = home
+    codex = (await import('../src/infrastructure/providers/codex/runtime.js')).codexRuntime
+    client = (await import('../src/infrastructure/providers/codex/app-server-client.js')).AppServerClient
+  })
+  afterAll(() => fs.rmSync(home, { recursive: true, force: true }))
+
+  const server = (codexHome: string) => {
+    const app = new client(() => spawn(codex.bin, ['app-server', '--config', 'features.memories=false'], {
+      cwd: home, env: { HOME: process.env.HOME ?? home, PATH: process.env.PATH ?? '', CODEX_HOME: codexHome }, stdio: ['pipe', 'pipe', 'pipe'],
+    }))
+    return app
+  }
+  const opened = async (app: InstanceType<typeof client>) => {
+    await app.request('initialize', { clientInfo: { name: 'eml_cockpit_optin', title: 'EML Cockpit opt-in', version: '1' } })
+    app.notify('initialized')
+    return app
+  }
+  const turn = (app: InstanceType<typeof client>, threadId: string, text: string) => new Promise<string>((resolve, reject) => {
+    let answer = ''
+    app.onNotification((method, params) => {
+      const p = params as { threadId?: string; item?: { type?: string; text?: string }; turn?: { status?: string } }
+      if (method === 'item/completed' && p.item?.type === 'agentMessage') answer = p.item.text ?? ''
+      if (method === 'turn/completed' && p.threadId === threadId) resolve(answer)
+    })
+    app.request('turn/start', { threadId, input: [{ type: 'text', text, text_elements: [] }] }).catch(reject)
+  })
+
+  it('starts in A, resumes in B with its context, and B shows its history', async () => {
+    const { subscriptionFolders } = await import('../src/infrastructure/subscription-folders.js')
+    const { createCodexChatRuntimes } = await import('../src/infrastructure/providers/codex/chat-runtime.js')
+    const folders = subscriptionFolders(home)
+    const a = folders.ensureSubscriptionFolder('sub-optinaaaaaaa', 'codex')
+    const b = folders.ensureSubscriptionFolder('sub-optinbbbbbbb', 'codex')
+    for (const dir of [a, b]) { fs.copyFileSync(auth!, join(dir, 'auth.json')); fs.chmodSync(join(dir, 'auth.json'), 0o600) }
+
+    const inA = await opened(server(a))
+    const started = await inA.request('thread/start', { cwd: home, approvalPolicy: 'never', sandbox: 'read-only' }) as { thread: { id: string } }
+    const threadId = started.thread.id
+    await turn(inA, threadId, 'Reply with the single word: pong')
+    await inA.close()
+
+    // The history as the cockpit reads it in B, which never ran the thread.
+    const runtimeOn = (dir: string) => ({ id: 'ada', configDirs: { codex: dir }, tempDir: '', chrome: false, problem: () => null, setProblem: () => {} })
+    const history = await createCodexChatRuntimes().history({ sessionId: 's', providerSessionId: threadId, projectPath: null, greeted: null, runtime: runtimeOn(b) })
+    expect(history.filter((event) => event.kind === 'user_message')).toHaveLength(1)
+
+    const inB = await opened(server(b))
+    const resumed = await inB.request('thread/resume', { threadId, cwd: home, approvalPolicy: 'never', sandbox: 'read-only', excludeTurns: true }) as { thread: { id: string } }
+    expect(resumed.thread.id).toBe(threadId)
+    expect((await turn(inB, threadId, 'What single word did you reply last time? Answer with it only.')).toLowerCase()).toContain('pong')
+    await inB.close()
+  }, 300_000)
+})
