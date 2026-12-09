@@ -53,6 +53,7 @@ const listed: string[] = []
 const checks: Array<[string, string | null]> = []
 const feedback: Array<[string, unknown]> = []
 const held: Array<[string, unknown]> = []
+const linked: Array<[string, unknown]> = []
 /** The session's task has a next run from its schedule (application/turn-wake.ts settle). */
 let taskHasNextRun = false
 /** The sessions a message sent back would reach, as their providers say (index.ts receives). */
@@ -91,6 +92,7 @@ beforeAll(async () => {
     deliver: async (request) => { delivered.push(request); return 'resumed' },
     timeZone: () => ZONE,
     taskHold: async (sessionId, request) => { held.push([sessionId, request]); return null },
+    linkFolder: async (sessionId, request) => { linked.push([sessionId, request]); return null },
     sendFeedback: async (sessionId, f) => {
       if (f.text === 'fail') return { sent: false, why: 'The account service cannot be reached right now.', unsure: true }
       feedback.push([sessionId, f])
@@ -226,7 +228,7 @@ describe('cockpit MCP endpoint access', () => {
 })
 
 describe('the tools a terminal session gets', () => {
-  it('lists exactly the eight session tools, as the shared definitions describe them, under the server name cockpit', async () => {
+  it('lists exactly the nine session tools, as the shared definitions describe them, under the server name cockpit', async () => {
     const { client } = await connect('term-1')
     expect(client.getServerVersion()?.name).toBe('cockpit')
     const { tools } = await client.listTools()
@@ -240,8 +242,9 @@ describe('the tools a terminal session gets', () => {
       [T.listSessions.name, T.listSessions.description()],
       [T.sendFeedback.name, T.sendFeedback.description()],
       [T.taskHold.name, T.taskHold.description()],
+      [T.linkFolder.name, T.linkFolder.description()],
     ])
-    expect(tools.map((t) => t.name)).toEqual(['end_turn', 'schedule', 'thread_read', 'read_tree', 'send_message', 'list_sessions', 'send_feedback', 'task_hold'])
+    expect(tools.map((t) => t.name)).toEqual(['end_turn', 'schedule', 'thread_read', 'read_tree', 'send_message', 'list_sessions', 'send_feedback', 'task_hold', 'link_folder'])
     expect(Object.keys(tools[4].inputSchema.properties ?? {})).toEqual(['to', 'text'])
     await client.close()
   })
@@ -304,6 +307,13 @@ describe('the tools a terminal session gets', () => {
     const { client } = await connect('term-2')
     expect(await call(client, 'task_hold', { action: 'park', task_id: 't1' })).toEqual({ text: 'The task is parked with no date.', isError: false })
     expect(held).toEqual([['term-2', { kind: 'park', taskId: 't1', until: 'open' }]])
+    await client.close()
+  })
+
+  it('hands link_folder to the host as the calling session, the mission without its scope prefix', async () => {
+    const { client } = await connect('term-2')
+    expect(await call(client, 'link_folder', { mission: 'project.acme', path: '/work/acme' })).toEqual({ text: 'Linked: the mission\'s new sessions start in /work/acme.', isError: false })
+    expect(linked).toEqual([['term-2', { mission: 'acme', path: '/work/acme' }]])
     await client.close()
   })
 

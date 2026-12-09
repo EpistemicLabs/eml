@@ -13,7 +13,7 @@ import { CLAUDE_BIN } from './runtime.js'
 import { readRewindPoint } from './rewind-point.js'
 import { transcriptPathFor } from './session-summary.js'
 import { SESSION_TOOLS } from '../../../domain/session-tools.js'
-import { endTurn, schedule, sendFeedback, taskHold, type ToolAnswer } from '../../../application/session-tools.js'
+import { endTurn, linkFolder, schedule, sendFeedback, taskHold, type ToolAnswer } from '../../../application/session-tools.js'
 import { newestRunDir, watchWorkflowJournal, workflowsDir, type JournalWatch, type JournalWatcher } from './workflow-journal.js'
 
 // Where these were first; their definitions are domain/session-tools.ts.
@@ -603,7 +603,7 @@ export async function endTurnReply(worker: Pick<NonNullable<SessionRuntimeStart[
 }
 
 /** end_turn, the schedule tool and the check before a turn ends, in this process: no extra server per session. */
-function workerOptions(worker: NonNullable<SessionRuntimeStart['worker']>, jobs: SessionRuntimeStart['jobs'], zone?: string, readThread?: SessionRuntimeStart['readThread'], readTree?: SessionRuntimeStart['readTree'], send?: SessionRuntimeStart['sendFeedback'], hold?: SessionRuntimeStart['taskHold']) {
+function workerOptions(worker: NonNullable<SessionRuntimeStart['worker']>, jobs: SessionRuntimeStart['jobs'], zone?: string, readThread?: SessionRuntimeStart['readThread'], readTree?: SessionRuntimeStart['readTree'], send?: SessionRuntimeStart['sendFeedback'], hold?: SessionRuntimeStart['taskHold'], link?: SessionRuntimeStart['linkFolder']) {
   const said = (text: string) => ({ content: [{ type: 'text' as const, text }] })
   const answered = ({ text, isError }: ToolAnswer) => (isError ? { ...said(text), isError: true } : said(text))
   const T = SESSION_TOOLS
@@ -617,7 +617,8 @@ function workerOptions(worker: NonNullable<SessionRuntimeStart['worker']>, jobs:
   const treeRead = readTree && tool(T.readTree.name, T.readTree.description(), T.readTree.input, async () => answered(await readTree()))
   const feedbackTool = send && tool(T.sendFeedback.name, T.sendFeedback.description(), T.sendFeedback.input, async (input) => answered(await sendFeedback({ send }, input)))
   const holdTool = hold && tool(T.taskHold.name, T.taskHold.description(), T.taskHold.input, async (input) => answered(await taskHold({ hold }, input)))
-  const tools = [endTurnTool, offerSplit, proposeSort, ...(scheduleTool ? [scheduleTool] : []), ...(threadRead ? [threadRead] : []), ...(treeRead ? [treeRead] : []), ...(feedbackTool ? [feedbackTool] : []), ...(holdTool ? [holdTool] : [])]
+  const linkTool = link && tool(T.linkFolder.name, T.linkFolder.description(), T.linkFolder.input, async (input) => answered(await linkFolder({ link }, input)))
+  const tools = [endTurnTool, offerSplit, proposeSort, ...(scheduleTool ? [scheduleTool] : []), ...(threadRead ? [threadRead] : []), ...(treeRead ? [treeRead] : []), ...(feedbackTool ? [feedbackTool] : []), ...(holdTool ? [holdTool] : []), ...(linkTool ? [linkTool] : [])]
   const server = createSdkMcpServer({ name: 'cockpit', tools })
   return {
     mcpServers: { cockpit: server },
@@ -699,7 +700,7 @@ class ClaudeSdkRuntime implements SessionRuntime {
         // Every change of a file can go back (rewindFiles), from any start on.
         enableFileCheckpointing: true,
         canUseTool: (toolName, input, options) => this.canUseTool(toolName, input, options),
-        ...(request.worker ? workerOptions(request.worker, request.jobs, request.timeZone, request.readThread, request.readTree, request.sendFeedback, request.taskHold) : {}),
+        ...(request.worker ? workerOptions(request.worker, request.jobs, request.timeZone, request.readThread, request.readTree, request.sendFeedback, request.taskHold, request.linkFolder) : {}),
         ...(start.deniedTools.length ? { disallowedTools: start.deniedTools } : {}),
         // Our own spawn: the only way to know when the process has really exited.
         spawnClaudeCodeProcess: (options) => {
