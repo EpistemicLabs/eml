@@ -176,7 +176,7 @@ describe('the layout run', () => {
     expect(w.paths.has(`${dir}/settings.json`)).toBe(true)
     expect(w.paths.has(`${H}/chats/claude/projects/p/c1.jsonl`)).toBe(true)
     expect(w.uses.get('m')).toEqual({ claude: sub, codex: null, qwen: null })
-    expect(report.subscriptions).toEqual([{ subscription: sub, name: expect.any(String), cli: 'claude', dir, signInNeeded: false }])
+    expect(report.subscriptions).toEqual([{ subscription: sub, name: expect.any(String), cli: 'claude', dir, agent: 'ada', signInNeeded: false }])
     expect(w.oldFolder()).toEqual(before)
     // A second start plans nothing more.
     await w.service().atStart()

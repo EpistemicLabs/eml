@@ -216,6 +216,8 @@ export interface SubscriptionFolderNeed {
   name: string
   cli: ProviderId
   dir: string
+  /** The agent of the first space on it: the one its sign-in runs for (the page's sign-in names an agent); null: no space. */
+  agent: string | null
   /**
    * Whether it is to be signed in once: a browser sign-in with no credential to carry, or Claude Code on macOS (its
    * keychain entry is keyed by the folder's path).
@@ -433,6 +435,9 @@ export function planSubscriptionFolders(
   }
   /** The folders a space given a choice now ran in: shared again. */
   const left = new Set<string>()
+  /** The agent of the first space on each subscription. */
+  const agentOn = new Map<string, string>()
+  const chosenBy = (sub: string, agent: string) => { if (!agentOn.has(sub)) agentOn.set(sub, agent) }
   const loginFolder = (cli: ProviderId, dir: string) => home.logins.some((login) => login.configDirs[cli] === dir)
   const subscriptionFor = (cli: BrowserProvider, folder: string, account: MigrationAccount | undefined): Subscription => {
     const email = account?.email?.toLowerCase() ?? null
@@ -469,7 +474,9 @@ export function planSubscriptionFolders(
       if (space.use) {
         for (const cli of PROVIDER_IDS) {
           const sub = space.use[cli]
-          if (sub && known.get(sub)?.cli === cli) addSource(sub, record.accounts?.[cli]?.[sub]?.configDir ?? record.harnesses[cli]?.configDir)
+          if (!sub || known.get(sub)?.cli !== cli) continue
+          addSource(sub, record.accounts?.[cli]?.[sub]?.configDir ?? record.harnesses[cli]?.configDir)
+          chosenBy(sub, id)
         }
         continue
       }
@@ -500,7 +507,7 @@ export function planSubscriptionFolders(
         const was = sourceOf(space, cli)
         if (was) { before[cli] = was; left.add(sharedKey(cli, was)) }
         const sub = use[cli]
-        if (sub) after[cli] = subscriptionFolderOf(cockpitHome, sub, cli)
+        if (sub) { after[cli] = subscriptionFolderOf(cockpitHome, sub, cli); chosenBy(sub, id) }
       }
       push({ op: 'space-use', space: space.id, use, before, after })
     }
@@ -516,7 +523,7 @@ export function planSubscriptionFolders(
       ? freshestCredential(configFrom.flatMap((folder) => { const found = facts(sub.cli, folder); return found ? [{ folder, facts: found }] : [] }))
       : null
     push({ op: 'subscription-folder', subscription: id, provider: sub.cli, dir, signInFrom, configFrom })
-    needs.push({ subscription: id, name: sub.name, cli: sub.cli, dir, signInNeeded: sub.kind === 'signin' && (signInFrom === null || (sub.cli === 'claude' && home.os === 'darwin')) })
+    needs.push({ subscription: id, name: sub.name, cli: sub.cli, dir, agent: agentOn.get(id) ?? null, signInNeeded: sub.kind === 'signin' && (signInFrom === null || (sub.cli === 'claude' && home.os === 'darwin')) })
   }
 
   // Every old folder: the logins', each agent's main and account folders, and account folders found on disk.

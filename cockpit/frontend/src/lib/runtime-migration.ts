@@ -1,6 +1,6 @@
 // The move of the agents into environments of their own (host: GET /api/runtime-migration): its state, what it did
-// per agent, the spaces it held for a choice (split or merge), the memory notes it imported and its problems. The
-// migration banner reports it and asks for the held choices; Settings › Agents undoes it.
+// per agent, the spaces it held for a choice (split or merge), the subscription folders it made, the memory notes it
+// imported and its problems. The migration banner reports it.
 import { useQuery } from '@tanstack/react-query';
 
 import { errorText } from '@/lib/team';
@@ -40,12 +40,25 @@ export interface MovedAccount {
   signInNeeded: boolean;
 }
 
+/** A subscription's folder the move to one folder per subscription made. */
+export interface SubscriptionFolder {
+  subscription: string;
+  name: string;
+  cli: string;
+  dir: string;
+  /** The agent its sign-in runs for (the agent of its first space); never shown. Null: no space runs on it. */
+  agent: string | null;
+  /** Predicted: a browser sign-in with nothing to carry over, or Claude Code on macOS. */
+  signInNeeded: boolean;
+}
+
 export interface RuntimeMigration {
   state: MigrationState;
   at?: string;
   agents: MigratedAgent[];
   held: HeldSpace[];
   accounts: MovedAccount[];
+  subscriptions: SubscriptionFolder[];
   memoryNotes: number;
   unmatched: string[];
   problems: string[];
@@ -72,6 +85,7 @@ export function useRuntimeMigration() {
         agents: Array.isArray(body?.agents) ? body.agents : [],
         held: Array.isArray(body?.held) ? body.held : [],
         accounts: Array.isArray(body?.accounts) ? body.accounts : [],
+        subscriptions: Array.isArray(body?.subscriptions) ? body.subscriptions : [],
         memoryNotes: typeof body?.memoryNotes === 'number' ? body.memoryNotes : 0,
         unmatched: Array.isArray(body?.unmatched) ? body.unmatched : [],
         problems: Array.isArray(body?.problems) ? body.problems : [],

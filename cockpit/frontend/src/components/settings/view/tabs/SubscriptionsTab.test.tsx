@@ -696,17 +696,16 @@ describe('Settings › Subscriptions & APIs › a sign-in missing', () => {
     await waitFor(async () => expect((await lines('Lasse rpvibat')).map((l) => l.textContent)).toEqual(["Kevin, Ebisu and Main can't start until you sign in to Lasse rpvibat.Sign in"]));
   });
 
-  it('gives each agent\'s spaces a line and a Sign in of their own, each signing in that agent', async () => {
+  it('gives the spaces of every agent on a subscription one line and one Sign in: the subscription is signed in once', async () => {
     spacesNow = [on('a', 'Kevin', 'atlas', { claude: 'sub-rp' }), on('b', 'Research', 'vera', { claude: 'sub-rp' }), on('c', 'Ebisu', 'atlas', { claude: 'sub-rp' })];
     await renderTab();
     await waitFor(async () => expect((await lines('Lasse rpvibat')).map((l) => l.textContent)).toEqual([
-      "Kevin and Ebisu can't start until you sign in to Lasse rpvibat.Sign in",
-      "Research can't start until you sign in to Lasse rpvibat.Sign in",
+      "Kevin, Research and Ebisu can't start until you sign in to Lasse rpvibat.Sign in",
     ]));
-    const second = (await lines('Lasse rpvibat'))[1];
-    await act(async () => { fireEvent.click(within(second).getByRole('button', { name: 'Sign in to Lasse rpvibat' })); });
-    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.url === '/api/providers/claude/sign-in?agent=vera&subscription=sub-rp')).toBe(true));
-    expect(calls.some((c) => c.method === 'POST' && c.url.includes('agent=atlas'))).toBe(false);
+    const [line] = await lines('Lasse rpvibat');
+    await act(async () => { fireEvent.click(within(line).getByRole('button', { name: 'Sign in to Lasse rpvibat' })); });
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.url === '/api/providers/claude/sign-in?agent=atlas&subscription=sub-rp')).toBe(true));
+    expect(calls.some((c) => c.method === 'POST' && c.url.includes('agent=vera'))).toBe(false);
   });
 });
 

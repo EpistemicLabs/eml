@@ -1,7 +1,7 @@
-// The spaces on a browser sign-in whose agent is not signed in there: they can't start until it is. One sign-in per
-// agent and subscription, so the spaces of one agent share it. Settings › Subscriptions & APIs says so under the
-// subscription's chips; the Settings nav marks the section while any is left (useSettingsMarkers). It asks the same
-// queries as useBrowserSubscriptionSignIn, so both read one answer.
+// The spaces on a browser sign-in that is not signed in on this computer: they can't start until it is. One sign-in
+// per subscription (its one folder serves every agent and space on it), so all its spaces share it. Settings ›
+// Subscriptions & APIs says so under the subscription's chips; the Settings nav marks the section while any is left
+// (useSettingsMarkers). It asks the same queries as useBrowserSubscriptionSignIn, so both read one answer.
 import { useQueries } from '@tanstack/react-query';
 
 import { spaceRuns, useSpaces, type SpaceInfo } from '@/stores/useSpaceStore';
@@ -9,13 +9,13 @@ import { browserSignInQuery, useSubscriptions, type Subscription } from './subsc
 
 export type SignInNeed = {
   subscription: Pick<Subscription, 'id' | 'name' | 'cli'>;
-  /** The agent to sign in; never shown. */
+  /** The agent the sign-in runs for (that of its first space); never shown. */
   agent: string;
   /** Its spaces on the subscription, in the spaces' order. */
   spaces: SpaceInfo[];
 };
 
-/** Per browser sign-in and agent, the spaces on it that can't start for the missing sign-in. */
+/** Per browser sign-in, the spaces on it that can't start for the missing sign-in. */
 export function useSignInNeeds(): SignInNeed[] {
   const { data: subs } = useSubscriptions();
   const spaces = useSpaces();
@@ -24,7 +24,7 @@ export function useSignInNeeds(): SignInNeed[] {
     if (sub.kind !== 'signin' || sub.cli === 'qwen') continue;
     for (const space of spaces) {
       if (space.use?.[sub.cli] !== sub.id || !space.agent || !spaceRuns(space)) continue;
-      const group = groups.find((item) => item.subscription.id === sub.id && item.agent === space.agent);
+      const group = groups.find((item) => item.subscription.id === sub.id);
       if (group) group.spaces.push(space);
       else groups.push({ subscription: sub as Subscription & { cli: 'claude' | 'codex' }, agent: space.agent, spaces: [space] });
     }

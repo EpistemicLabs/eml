@@ -74,8 +74,9 @@ function SpaceChip({ sub, space, agent, unsigned, busy, onTakeOff }: { sub: Subs
 }
 
 /**
- * Who can't start for a missing sign-in: one line per agent (its spaces share its sign-in), with the sign-in for that
- * agent, which the page never names. Codex names itself; Claude Code is the plain form.
+ * Who can't start for a missing sign-in: one line per subscription (its one folder serves all its spaces), with its
+ * sign-in, which runs for the agent of its first space; the page never names an agent. Codex names itself; Claude Code
+ * is the plain form.
  */
 function SignInNeeded({ need }: { need: SignInNeed }) {
   const qc = useQueryClient();
@@ -229,7 +230,7 @@ function SubscriptionRow({ sub, subs, spaces, agents, needs }: { sub: Subscripti
             </Button>
           )}
         </div>
-        {needs.map((need) => <SignInNeeded key={need.agent} need={need} />)}
+        {needs.map((need) => <SignInNeeded key={need.subscription.id} need={need} />)}
         {takeOffProblem && <Problem>{takeOffProblem}</Problem>}
         {kept.length > 0 && <p role="status" className="text-ui leading-4.5 text-muted-foreground">{keptNote(kept)}</p>}
         {adding && <AddSpaces sub={sub} onClose={() => setAdding(false)} onKept={setKept} />}

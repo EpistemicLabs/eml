@@ -160,4 +160,43 @@ describe('RuntimeMigrationBanner', () => {
       expect(screen.queryByText(/Undo the move/)).toBeNull();
     });
   });
+
+  describe('after the move to one folder per subscription', () => {
+    const folder = (subscription: string, name: string, cli: string, signInNeeded: boolean, agent: string | null = 'juno') =>
+      ({ subscription, name, cli, dir: `~/.eml-cockpit/subscriptions/${subscription}/${cli}-config`, agent, signInNeeded });
+    const LAYOUT = {
+      ...NONE, state: 'applied', at: '2026-12-09T12:00:00.000Z', accounts: [],
+      subscriptions: [
+        folder('sub-max', 'Claude Max · me@example.com', 'claude', true),
+        folder('sub-pro', 'Claude Pro · pro@example.com', 'claude', true, 'nova'),
+        folder('sub-gpt', 'ChatGPT Plus', 'codex', false),
+        folder('sub-token', 'Work Max', 'claude', false, null),
+      ],
+    };
+
+    it('says what changed in one sentence, and one line per subscription that needs a sign-in now, never naming an agent', async () => {
+      answer = LAYOUT;
+      signedIn = new Set(['/api/providers/claude/sign-in?agent=nova&subscription=sub-pro']);
+      await show();
+      expect(await screen.findByText('Each subscription now has one folder on this computer, shared by every space on it. A space keeps its chats when it switches subscription.')).toBeTruthy();
+      expect(await screen.findByText('Sign in once more to Claude Max · me@example.com')).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Sign in to Claude Max · me@example.com' })).toBeTruthy();
+      // Signed in already, not predicted, or no space on it: no line.
+      expect(screen.queryByText(/Claude Pro/)).toBeNull();
+      expect(screen.queryByText(/ChatGPT Plus/)).toBeNull();
+      expect(screen.queryByText(/Work Max/)).toBeNull();
+      expect(document.body.textContent).not.toMatch(/Juno|Nova|agent/i);
+      expect(calls.some((c) => c.url.includes('subscription=sub-gpt') || c.url.includes('subscription=sub-token'))).toBe(false);
+    });
+
+    it('lists every subscription folder in its report, and is dismissed once', async () => {
+      answer = LAYOUT;
+      await show();
+      fireEvent.click(await screen.findByRole('button', { name: 'Show report' }));
+      expect(screen.getByText('~/.eml-cockpit/subscriptions/sub-gpt/codex-config')).toBeTruthy();
+      expect(document.body.textContent).toContain('Work Max, Claude Code');
+      fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+      expect(screen.queryByText(/Each subscription now has one folder/)).toBeNull();
+    });
+  });
 });

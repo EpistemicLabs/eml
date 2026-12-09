@@ -224,7 +224,7 @@ describe('the layout run: one folder per subscription', () => {
     const codex = ada.harnesses.codex!.configDir
     const state = home({ os: 'darwin', agents: [agent(ada)], spaces: [space('m', 'ada', { main: true })], existing: withChats(claude, codex) })
     const plan = planSubscriptionFolders(state, [], probeOf({ [claude]: 'ada@example.com', [codex]: 'ada@example.org' }), factsOf({ [codex]: 1 }), SINCE)
-    expect(plan.subscriptions?.map((s) => [s.cli, s.signInNeeded])).toEqual([['claude', true], ['codex', false]])
+    expect(plan.subscriptions?.map((s) => [s.cli, s.agent, s.signInNeeded])).toEqual([['claude', 'ada', true], ['codex', 'ada', false]])
   })
 
   it('a subscription that is gone: its old folder is still shared, it gets no folder', () => {
