@@ -3,11 +3,11 @@ import type { ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 
 /** A group on the plugin page: its heading, then its lines between hairlines, flat like every settings group. */
-export default function SettingsPanel({ title, description, children, className }: { title: ReactNode; description?: ReactNode; children: ReactNode; className?: string }) {
+export default function SettingsPanel({ title, description, children, className }: { title: string; description?: ReactNode; children: ReactNode; className?: string }) {
   return (
     <section className={cn('flex min-w-0 flex-col', className)}>
       <div className="mb-1.5">
-        <h3 className="flex items-center gap-2 text-ui font-semibold text-(--color-v2-faint)">{title}</h3>
+        <h3 className="text-ui font-semibold text-(--color-v2-faint)">{title}</h3>
         {description && <p className="mt-0.5 text-ui leading-4.5 text-(--color-v2-faint)">{description}</p>}
       </div>
       <div className="flex flex-col border-t border-border *:border-b *:border-border">{children}</div>

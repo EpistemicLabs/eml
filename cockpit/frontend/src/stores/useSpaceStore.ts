@@ -6,7 +6,6 @@
 // useSyncExternalStore pattern as the other stores.
 import { useSyncExternalStore } from 'react';
 import * as paneStore from './usePaneStore';
-import type { SpaceUse } from '@/lib/subscriptions';
 import { errorText, removeSpace as removeOnHost } from '@/lib/team';
 
 export interface SpaceInfo {
@@ -21,26 +20,18 @@ export interface SpaceInfo {
   shared: boolean | null;
   /** The name its sessions go by: its agent's, null while none is bound. Never the space's own name. */
   agentName?: string | null;
-  use?: SpaceUse;
+  /** Its sessions use the bound agent's own login and tools, not the cockpit's. */
+  ownRuntime?: boolean;
   /** What tells it apart: a name from the palette (lib/space-color.ts). */
   color?: string;
-  /** Why it starts no session at all (no agent with a runtime of its own); absent or null when it can. */
-  problem?: string | null;
-  /**
-   * Per agent CLI whether Claude in Chrome and the claude.ai connectors can work on what it runs on now (host:
-   * chromeWorksOn): not on a setup-token or an API. Missing from an older host.
-   */
-  chrome?: Record<'claude' | 'codex' | 'qwen', boolean>;
+  /** The login its sessions run on; null when its agent has a runtime of its own. Missing from an older host. */
+  login?: { id: string; label: string } | null;
 }
 
-/** Whether a space's sessions can start at all: its agent has a runtime of its own (no problem). */
-export const spaceRuns = (space: Pick<SpaceInfo, 'problem'>): boolean => !space.problem;
-
-const spaceChrome = (value: unknown): SpaceInfo['chrome'] => {
-  const chrome = value as Partial<Record<'claude' | 'codex' | 'qwen', unknown>> | null | undefined;
-  return chrome && typeof chrome === 'object' && typeof chrome.claude === 'boolean'
-    ? { claude: chrome.claude, codex: chrome.codex === true, qwen: chrome.qwen === true }
-    : undefined;
+const spaceLogin = (value: unknown): SpaceInfo['login'] => {
+  if (value === null) return null;
+  const login = value as { id?: unknown; label?: unknown } | undefined;
+  return typeof login?.id === 'string' && typeof login.label === 'string' ? { id: login.id, label: login.label } : undefined;
 };
 
 let spaces: SpaceInfo[] = [];
@@ -73,10 +64,9 @@ export async function loadSpaces(): Promise<SpaceInfo[]> {
         upgrade: s.upgrade && typeof s.upgrade === 'object' ? s.upgrade : null,
         shared: typeof s.shared === 'boolean' ? s.shared : null,
         agentName: typeof s.agentName === 'string' ? s.agentName : null,
-        ...(s.use ? { use: s.use } : {}),
+        ownRuntime: s.ownRuntime === true,
         ...(typeof s.color === 'string' ? { color: s.color } : {}),
-        ...(typeof s.problem === 'string' ? { problem: s.problem } : {}),
-        ...(spaceChrome(s.chrome) ? { chrome: spaceChrome(s.chrome) } : {}),
+        ...(spaceLogin(s.login) !== undefined ? { login: spaceLogin(s.login) } : {}),
       }));
     // A persisted active space the host no longer knows → back to main.
     const active = paneStore.getActiveSpaceId();

@@ -7,9 +7,10 @@ import { historyEvents } from '../src/infrastructure/providers/codex/event-mappe
 import type { Turn } from '../src/infrastructure/providers/codex/protocol.js'
 import { codexRuntime } from '../src/infrastructure/providers/codex/runtime.js'
 import { codexSettings } from '../src/infrastructure/providers/codex/settings.js'
+import { CODEX_CONFIG_DIR, loginById } from '../src/paths.js'
+import type { SessionLogin } from '../src/domain/login.js'
 import type { SessionAgentRuntime } from '../src/domain/agent-provider.js'
 import { FakeAppServer, RefusedRequest, fakeSpawn, recorded } from './helpers/fake-app-server.js'
-import { fakeOwnRuntime } from './helpers/space-runtime.js'
 
 /**
  * The Codex chat runtime against an app-server that is none (helpers/fake-app-server.ts):
@@ -20,10 +21,7 @@ import { fakeOwnRuntime } from './helpers/space-runtime.js'
 const flush = async () => { for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setImmediate(resolve)) }
 
 const ENV = { CODEX_HOME: '/codex-home', COCKPIT_SESSION_ID: 's1', PATH: '/bin' }
-// The runtimes a session's conversation can be kept in: each agent's own Codex folder.
-const MAIN_HOME = '/agents/atlas/codex-config'
-const MAIN = fakeOwnRuntime({ id: 'atlas', configDirs: { codex: MAIN_HOME } })
-const WORK = fakeOwnRuntime({ id: 'work', configDirs: { codex: '/agents/work/codex-config' } })
+const WORK: SessionLogin = { id: 'work', label: 'Work', configDirs: { claude: '/logins/work/claude-config', codex: '/logins/work/codex-config', qwen: '/logins/work/qwen-config' } }
 
 interface Started {
   runtime: SessionRuntime
@@ -39,7 +37,7 @@ function start(over: Partial<SessionRuntimeStart> = {}, configure: (server: Fake
   const runtime = createCodexChatRuntimes(spawn, host).start({
     sessionId: 's1', resume: false, conversationId: null, mode: null, model: null, cwd: '/work', env: ENV, address: 'session-address', attachmentsDir: '/chat-files/s',
     launch: { bin: 'codex', args: [], env: {} },
-    space: { id: 'space', mcpToken: 't', runtime: WORK, files: { mcpConfig: '/m.json', settings: '/s.json', emlConfig: '/e' } },
+    space: { id: 'space', mcpToken: 't', login: WORK, files: { mcpConfig: '/m.json', settings: '/s.json', emlConfig: '/e' } },
     onEvent: (event) => events.push(event),
     onSpawn: (pid) => spawned.push(pid),
     ...over,
@@ -63,7 +61,7 @@ describe('the Codex chat runtime, a start', () => {
 
   it('runs an agent on an API with its provider as overrides, and its deployment as the one model', async () => {
     const runtime: SessionAgentRuntime = { id: 'agent', configDirs: { codex: '/codex-home' }, tempDir: '', chrome: false, problem: () => null, setProblem: () => {}, credential: () => ({ kind: 'api', service: 'azure', baseUrl: 'https://res.openai.azure.com/openai/v1', model: 'my-deploy', apiKey: 'az-key-123' }) }
-    const { runtime: chat, events, server } = start({ space: { id: 'space', mcpToken: 't', files: { mcpConfig: '/m.json', settings: '/s.json', emlConfig: '/e' }, runtime } })
+    const { runtime: chat, events, server } = start({ space: { id: 'space', mcpToken: 't', login: WORK, files: { mcpConfig: '/m.json', settings: '/s.json', emlConfig: '/e' }, runtime } })
     await flush()
     expect(server.spawned?.args.slice(0, 3)).toEqual(['app-server', '--config', 'features.memories=false'])
     expect(server.spawned?.args).toContain('model_provider="eml_api"')
@@ -166,7 +164,7 @@ describe('the Codex chat runtime, a start', () => {
   })
 
   it('says once when Codex skips the cockpit\'s hooks because the user has not trusted them, and nothing when they are trusted', async () => {
-    // The hooks.json of the Codex home the session runs in (its runtime's, launch).
+    // The hooks.json of the Codex home the session runs in (its login's, launch).
     const own = join(ENV.CODEX_HOME, 'hooks.json')
     const hook = (trustStatus: string, sourcePath = own) => ({ key: `${sourcePath}:stop:0:0`, eventName: 'stop', sourcePath, enabled: true, trustStatus })
     const untrusted = start({}, (server) => { server.answer('hooks/list', () => ({ data: [{ cwd: '/work', hooks: [hook('trusted'), hook('untrusted'), hook('modified')] }] })) })
@@ -175,9 +173,9 @@ describe('the Codex chat runtime, a start', () => {
     expect(untrusted.events.filter((event) => event.kind === 'notice')).toEqual([{ kind: 'notice', text: HOOKS_UNTRUSTED }])
     await untrusted.runtime.close()
     // Trusted, or someone else's hooks (a project's own): nothing to say. Nor when the server cannot tell.
-    // Another runtime's hooks are not this session's.
+    // Another login's hooks are not this session's.
     for (const answer of [
-      () => ({ data: [{ cwd: '/work', hooks: [hook('trusted'), hook('untrusted', '/work/.codex/hooks.json'), hook('untrusted', join(MAIN_HOME, 'hooks.json'))] }] }),
+      () => ({ data: [{ cwd: '/work', hooks: [hook('trusted'), hook('untrusted', '/work/.codex/hooks.json'), hook('untrusted', join(CODEX_CONFIG_DIR, 'hooks.json'))] }] }),
       () => { throw new RefusedRequest(-32601, 'unknown method hooks/list') },
     ]) {
       const quiet = start({}, (server) => { server.answer('hooks/list', answer) })
@@ -781,7 +779,7 @@ describe('the Codex chat runtime, reasoning effort', () => {
 describe('the Codex chat runtime, per agent', () => {
   it('starts with its agent\'s reasoning effort and sandbox network, not the cockpit-wide ones', async () => {
     const runtime = { id: 'nova', configDirs: {}, tempDir: '/t', chrome: false, ask: true, codex: { sandboxNetwork: true, reasoningEffort: 'high' }, problem: () => null, setProblem: () => {} }
-    const set = start({ space: { id: 'space', mcpToken: 't', runtime, files: { mcpConfig: '/m.json', settings: '/s.json', emlConfig: '/e' } } })
+    const set = start({ space: { id: 'space', mcpToken: 't', login: WORK, runtime, files: { mcpConfig: '/m.json', settings: '/s.json', emlConfig: '/e' } } })
     await flush()
     expect(set.server.requestsOf('thread/start')[0]).toMatchObject({ config: { model_reasoning_effort: 'high', 'sandbox_workspace_write.network_access': true } })
     await set.runtime.close()
@@ -915,7 +913,7 @@ describe('the Codex chat runtime, tool servers', () => {
 describe('the Codex chat runtime, a stored conversation', () => {
   // Recorded newest first; the runtime asks for the oldest first.
   const turns = [...(recorded('history.jsonl').find((line) => line.dir === 'in')?.msg.result as { data: Turn[] }).data].reverse()
-  const ref = { sessionId: 's1', providerSessionId: 'thread-9', projectPath: '/work', greeted: null, runtime: MAIN }
+  const ref = { sessionId: 's1', providerSessionId: 'thread-9', projectPath: '/work', greeted: null, login: loginById('home') }
 
   it('reads every page with a process of its own, oldest turn first, and ends that process', async () => {
     const { spawn, servers } = fakeSpawn((server) => {
@@ -932,24 +930,21 @@ describe('the Codex chat runtime, a stored conversation', () => {
       { threadId: 'thread-9', itemsView: 'full', sortDirection: 'asc', limit: 50 },
       { threadId: 'thread-9', itemsView: 'full', sortDirection: 'asc', limit: 50, cursor: 'page-2' },
     ])
-    expect(server.spawned).toMatchObject({ bin: codexRuntime.bin, args: ['app-server'], env: { CODEX_HOME: MAIN.configDirs.codex } })
+    expect(server.spawned).toMatchObject({ bin: codexRuntime.bin, args: ['app-server'], env: { CODEX_HOME: CODEX_CONFIG_DIR } })
     // No session's environment: it only reads files.
     expect(Object.keys(server.spawned?.env ?? {}).sort()).toEqual(['CODEX_HOME', 'HOME', 'PATH'].filter((key) => key !== 'HOME' || process.env.HOME).sort())
     expect(server.exited).toBe(true)
   })
 
-  it('reads a session\'s conversation only in the Codex home of its runtime, and none without one', async () => {
+  it('reads a session\'s conversation in the Codex home of the login it started on', async () => {
     const { spawn, servers } = fakeSpawn((server) => {
       server.answer('thread/turns/list', () => ({ data: turns, nextCursor: null, backwardsCursor: null }))
     })
     const runtimes = createCodexChatRuntimes(spawn)
-    await runtimes.history({ ...ref, runtime: WORK })
+    await runtimes.history({ ...ref, login: WORK })
     await runtimes.history(ref)
-    expect(servers.map((server) => server.spawned?.env.CODEX_HOME)).toEqual([WORK.configDirs.codex, MAIN.configDirs.codex])
-    expect(servers.map((server) => server.spawned?.cwd)).toEqual([WORK.configDirs.codex, MAIN.configDirs.codex])
-    // Without a runtime nothing is read: no process starts in any folder.
-    expect(await runtimes.history({ ...ref, runtime: null })).toEqual([{ kind: 'history_end' }])
-    expect(servers).toHaveLength(2)
+    expect(servers.map((server) => server.spawned?.env.CODEX_HOME)).toEqual([WORK.configDirs.codex, CODEX_CONFIG_DIR])
+    expect(servers.map((server) => server.spawned?.cwd)).toEqual([WORK.configDirs.codex, CODEX_CONFIG_DIR])
   })
 
   it('is empty for a thread the server does not know, and starts no process for a session without one', async () => {

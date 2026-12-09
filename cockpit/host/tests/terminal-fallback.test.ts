@@ -88,10 +88,9 @@ describe('the PTY bridge with the fallback off', () => {
   })
 })
 
-describe('the PTY bridge and the space\'s runtime', () => {
-  const UNBOUND = 'Bind an agent with its own runtime in Settings › Spaces.'
-  /** `own`: the space's agent runs in its own runtime, with that problem; absent: the space has none (unbound). `loginId`: what an old ledger entry still names. */
-  const harness = (opts: { loginId?: string; own?: { problem: string | null } }) => {
+describe('the PTY bridge and logins', () => {
+  const homeLogin = { id: 'home', label: 'My login', configDirs: { claude: '/h/claude', codex: '/h/codex', qwen: '/h/qwen' } }
+  const harness = (opts: { loginId?: string; loginProblem?: string | null }) => {
     const launches: string[] = []
     const provider = {
       id: 'claude', label: 'Claude Code',
@@ -101,21 +100,19 @@ describe('the PTY bridge and the space\'s runtime', () => {
       launch: (req: { sessionId: string }) => { launches.push(req.sessionId); throw new Error('no spawn in this test') },
       auth: { invalidate: () => {} },
     }
-    const own = opts.own ? { id: 'nova', configDirs: { claude: '/a/claude' }, tempDir: '/a/tmp', chrome: false, record: null, problem: () => opts.own?.problem ?? null } : null
     const space = withRuntime({
-      id: 'main', ledgerKey: null, agent: own ? 'nova' : null,
+      id: 'main', ledgerKey: null, login: homeLogin, loginProblem: opts.loginProblem ?? null,
       files: { mcpConfig: '/m.json', settings: '/s.json', emlConfig: '/e' },
       registry: { get: () => ({ projectId: 'p1', path: home }) },
       projects: { cached: () => [] },
-    }, own)
+    })
     const entry = opts.loginId === undefined ? undefined : { provider: 'claude', spaceId: null, loginId: opts.loginId, runtime: 'terminal' }
     const ledger = {
       has: (id: string) => id === 'session-1' && entry !== undefined,
       get: (id: string) => (id === 'session-1' ? entry : undefined),
-      ref: (sessionId: string, _projectPath: string | null, runtime: object | null = null) => ({ sessionId, providerSessionId: null, projectPath: null, greeted: null, runtime }),
+      ref: (sessionId: string) => ({ sessionId, providerSessionId: null, projectPath: null, greeted: null, login: homeLogin }),
       touch: () => {},
       recordSpawn: () => {},
-      expectsOwn: () => false,
     }
     const ctx = {
       terminalFallback: () => true,
@@ -126,28 +123,18 @@ describe('the PTY bridge and the space\'s runtime', () => {
     const ws = new FakeSocket()
     bridge(ctx as never).attach(ws as unknown as WebSocket, true)
     ws.frame({ type: 'init', sessionId: 'session-1', paneId: 'pane-1', projectId: 'p1', cols: 80, rows: 24 })
-    return { ws, launches, said: () => ws.json().map((frame) => frame.data).join('') }
+    return { ws, launches }
   }
 
-  // Decided (subscription per space, question 10): a space without an agent of its own no longer starts sessions.
-  it.each<[string, { loginId?: string }]>([
-    ['a new session', {}],
-    ['a session that started on another login', { loginId: 'work' }],
-  ])('starts nothing in a space without an agent of its own (%s), and says what to do', (_name, opts) => {
-    const { said, launches } = harness(opts)
-    expect(said()).toContain(UNBOUND)
+  it('does not resume a session that started on another login than its space runs on', () => {
+    const { ws, launches } = harness({ loginId: 'work' })
+    expect(ws.json().map((frame) => frame.data).join('')).toContain('This chat ran on another login than the one its space uses now')
     expect(launches).toEqual([])
   })
 
-  it('starts nothing when the agent\'s own runtime has a problem, and says it', () => {
-    const { said, launches } = harness({ own: { problem: 'Agent "nova": its config folder /a/claude is missing.' } })
-    expect(said()).toContain('its config folder /a/claude is missing')
+  it('starts nothing in a space whose login is gone, and says why', () => {
+    const { ws, launches } = harness({ loginProblem: 'This space\'s login "gone" is gone; pick one in Settings › Spaces.' })
+    expect(ws.json().map((frame) => frame.data).join('')).toContain('This space\'s login "gone" is gone')
     expect(launches).toEqual([])
-  })
-
-  it('launches in the agent\'s own runtime, whatever login the session started on', () => {
-    const { said, launches } = harness({ loginId: 'work', own: { problem: null } })
-    expect(launches).toEqual(['session-1'])
-    expect(said()).not.toContain('another login')
   })
 })

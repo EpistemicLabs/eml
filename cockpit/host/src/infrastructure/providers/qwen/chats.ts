@@ -1,11 +1,12 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+import { QWEN_CONFIG_DIR } from '../../../paths.js'
 
 /**
  * Where Qwen Code keeps a conversation: QWEN_HOME/projects/<project dir>/chats/<id>.jsonl,
  * one JSON record per line, the same file for a terminal session and one in the chat.
  */
-export function findChat(providerSessionId: string, qwenHome: string): string | null {
+export function findChat(providerSessionId: string, qwenHome: string = QWEN_CONFIG_DIR): string | null {
   const projects = path.join(qwenHome, 'projects')
   let dirs: string[]
   try { dirs = fs.readdirSync(projects) } catch { return null }

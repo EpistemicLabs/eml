@@ -1,8 +1,9 @@
 import type { ProjectLead } from './domain/project-lead.js'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { COCKPIT_HOME } from './paths.js'
+import { COCKPIT_HOME, loginById } from './paths.js'
 import { PROVIDER_IDS, type ProviderId, type SessionAgentRuntime, type SessionRef } from './domain/agent-provider.js'
+import { isLoginId, startedOn } from './domain/login.js'
 import type { SessionRuntimeKind } from './domain/session-runtime.js'
 import type { WorkerStatus } from './domain/session-attention.js'
 import type { ToolProfile } from './domain/tool-profile.js'
@@ -62,8 +63,8 @@ export interface LedgerEntry {
   /** The brain space the session runs in (brain-space.ts); null = the main space (pre-spaces entries). */
   spaceId: string | null
   /**
-   * The login of 0.26/0.27 whose folders kept its conversation; only the runtime migration reads and writes it
-   * (it moves the chat, then clears it). Absent: in its space's runtime, as every session this version starts.
+   * The login it started on (domain/login.ts), whose folders keep its conversation: it resumes on that one only.
+   * Absent = the home login (an entry from before logins), or a space whose agent has a runtime of its own.
    */
   loginId?: string
   /**
@@ -174,8 +175,8 @@ function load(): LedgerFile {
           ...(entry.taskAuto === true ? { taskAuto: true as const } : {}),
           ...(entry.leadOf && typeof entry.leadOf.projectId === 'string' && typeof entry.leadOf.day === 'string' ? { leadOf: { projectId: entry.leadOf.projectId, day: entry.leadOf.day } } : {}),
           spaceId: typeof entry.spaceId === 'string' && entry.spaceId ? entry.spaceId : null,
-          // Only a login's id: the migration makes the ledger's loginId a folder path.
-          ...(typeof entry.loginId === 'string' && LEDGER_LOGIN.test(entry.loginId) ? { loginId: entry.loginId } : {}),
+          // Only a login's id: the ledger's loginId becomes a folder path (paths.ts loginConfigDirs).
+          ...(isLoginId(entry.loginId) ? { loginId: entry.loginId } : {}),
           ...(entry.ownTemp === true ? { ownTemp: true as const } : {}),
           // keepRunning (Remote Control, gone) is dropped from older entries.
           runtime: entry.runtime === 'sdk' ? 'sdk' : 'terminal',
@@ -228,8 +229,7 @@ function pendingRewindOf(value: unknown): { pendingRewind?: PendingRewind } {
   }
 }
 
-/** A login's id of 0.26/0.27, as the ledger kept it. */
-const LEDGER_LOGIN = /^[a-z0-9][a-z0-9-]{0,62}$/
+const loginIdOf = (loginId: string | null | undefined): { loginId?: string } => (loginId ? { loginId } : {})
 
 export class SessionLedger {
   private data: LedgerFile = load()
@@ -238,6 +238,8 @@ export class SessionLedger {
   private expectedTaskParents = new Map<string, string>()
   /** Sessions split off another one (expectOwn): recorded as the user's own even though they start with a prompt. */
   private expectedOwn = new Set<string>()
+  /** The login a new session of this space (its ledger key) starts on; null for one whose agent has its own runtime. */
+  loginAt: (spaceId: string | null) => string | null = () => null
   /** Whether a new session keeps its temp files in a folder of its own (agent-temp.json); asked at its first spawn only. */
   ownTemp: () => boolean = () => false
 
@@ -250,16 +252,20 @@ export class SessionLedger {
   }
 
   /** What a provider needs to find this session's conversation. */
-  ref(sessionId: string, projectPath: string | null, runtime: SessionAgentRuntime | null = null): SessionRef {
+  ref(sessionId: string, projectPath: string | null, runtime?: SessionAgentRuntime | null): SessionRef {
     const entry = this.data.sessions[sessionId]
-    // Its space's runtime is all a provider needs to find the conversation; without one it reads none.
-    return { sessionId, providerSessionId: entry?.providerSessionId ?? null, projectPath, greeted: entry?.greeted ?? null, runtime }
+    return {
+      sessionId, providerSessionId: entry?.providerSessionId ?? null, projectPath, greeted: entry?.greeted ?? null,
+      ...(runtime ? { runtime } : {}),
+      // Its folders are all a provider needs to find the conversation; the name is the id, so one that is gone reads too.
+      login: loginById(startedOn(entry?.loginId)),
+    }
   }
 
   /**
    * Record a spawn (new or resumed) for `sessionId` bound to `paneId` in
    * `projectId` of `spaceId` (null = main). `provider`, `greeted`, the
-   * its own temp folder (ownTemp) apply to a session's first spawn only.
+   * login of the space (loginAt) and its own temp folder (ownTemp) apply to a session's first spawn only.
    */
   recordSpawn(
     sessionId: string,
@@ -290,7 +296,7 @@ export class SessionLedger {
       ...(prev?.taskAuto && (taskId === null || taskId === prev.taskId) ? { taskAuto: true as const } : {}),
       ...(prev?.leadOf ? { leadOf: prev.leadOf } : {}),
       spaceId: spaceId ?? prev?.spaceId ?? null,
-      ...(prev?.loginId ? { loginId: prev.loginId } : {}),
+      ...loginIdOf(prev ? prev.loginId : this.loginAt(spaceId)),
       ...((prev ? prev.ownTemp : this.ownTemp()) ? { ownTemp: true as const } : {}),
       // A new session runs in the chat; the terminal fallback records 'terminal' itself (pty-bridge.ts).
       runtime: prev?.runtime ?? 'sdk',

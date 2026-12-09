@@ -311,15 +311,6 @@ describe('plugins per space', () => {
     expect((await (await fetch(`${base}/api/plugins`)).json()).importNotice).toBeNull()
   })
 
-  it('tells which servers the repair switched on in which space until the notice is done', async () => {
-    expect((await (await fetch(`${base}/api/plugins`)).json()).repairNotice).toBeNull()
-    await pluginsModule.pluginStore.updateSpaces((state) => ({ ...state, repaired: { 'space-a': ['claude.ai Slack', 'plugin:stripe:stripe'] } }))
-    expect((await (await fetch(`${base}/api/plugins`)).json()).repairNotice).toEqual({ spaces: [{ id: 'space-a', servers: ['claude.ai Slack', 'plugin:stripe:stripe'] }] })
-    expect((await fetch(`${base}/api/plugins/repair-notice`, { method: 'DELETE' })).status).toBe(200)
-    expect((await (await fetch(`${base}/api/plugins`)).json()).repairNotice).toBeNull()
-    expect((await pluginsModule.pluginStore.spaces()).repaired).toEqual({})
-  })
-
   it('switches a part off for every space and on again', async () => {
     const parts = (enabled: boolean) => fetch(`${base}/api/plugins/parts`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: 'gmail', part: 'mcp', enabled }) })
     expect((await (await parts(false)).json()).plugins.find((p: { id: string }) => p.id === 'gmail').partsOff).toEqual(['mcp'])

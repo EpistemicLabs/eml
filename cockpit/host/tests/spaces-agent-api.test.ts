@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net'
 import type { Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import type { SessionLogin } from '../src/domain/login.js'
 import { openAccountGate } from './helpers/account-gate.js'
 import { withRuntime } from './helpers/space-runtime.js'
 
@@ -26,9 +27,11 @@ vi.mock('../src/brain-info.js', async (importOriginal) => ({
 }))
 
 const ORIGIN = 'http://cockpit.test'
+const homeLogin: SessionLogin = { id: 'home', label: 'My login', configDirs: { claude: '/h/claude', codex: '/h/codex', qwen: '/h/qwen' } }
+
 const fakeSpace = (id: string, agent: string, main = false) => withRuntime({
   id, name: id, main, agent, upgrade: null, shared: false, color: 'slate', token: `token-${id}`,
-  ledgerKey: main ? null : id, url: 'http://127.0.0.1:1',
+  ledgerKey: main ? null : id, url: 'http://127.0.0.1:1', login: homeLogin, loginProblem: null,
   files: { mcpConfig: '/m.json', settings: '/s.json', emlConfig: '/e' },
 })
 
@@ -49,7 +52,7 @@ describe('a space and its agent over HTTP', () => {
     const spaces = new BrainSpaces(fakeSpace('main', 'juno', true) as never)
     spaces.add(fakeSpace('life', 'juno') as never)
     const admin = {
-      details: async () => ({ ownRuntime: false, chrome: null, skills: null, signedIn: null, problem: null }),
+      details: async () => ({ ownRuntime: false, login: null, chrome: null, skills: null, signedIn: null, problem: null }),
       createAgent: async (input: { name: unknown; login: unknown }) => {
         calls.push(['create', input])
         if (input.name === 'Juno') throw new AgentError('AGENT_EXISTS', 'There is already an agent or a person named "juno".')
@@ -63,11 +66,13 @@ describe('a space and its agent over HTTP', () => {
         const space = spaces.get(spaceId)
         if (space) space.agent = agentId
       },
+      setAgentLogin: async () => {},
       setAgentSwitches: async () => {},
     }
     spaces.add(fakeSpace('busy', 'juno') as never)
     const deps = {
       spaces,
+      logins: { catalog: async () => ({ logins: [homeLogin], defaultId: 'home' }), list: async () => ({ logins: [], defaultId: 'home' }) },
       turns: new TurnTracker(),
       providers: { all: () => [], get: () => undefined, default: () => undefined, forSession: () => undefined },
       bridge: { ledger: new SessionLedger(), sessionState: () => 'ended', processes: () => [], isRunning: () => false },
@@ -123,7 +128,7 @@ describe('a space and its agent over HTTP', () => {
     expect(provisioned.map(([name]) => name)).not.toContain('Ghost town')
   })
 
-  it('makes the agent a new space asks for, then binds the space to it; a bad name makes no agent, a login it names is ignored', async () => {
+  it('makes the agent a new space asks for, then binds the space to it; a bad name makes no agent', async () => {
     const before = calls.length
     const unnamed = await call('POST', '/api/spaces', { name: '', newAgent: { name: 'Nova', login: 'home' } })
     expect([unnamed.status, unnamed.body?.error.code]).toEqual([400, 'NAME_REQUIRED'])
@@ -135,8 +140,7 @@ describe('a space and its agent over HTTP', () => {
     const made = await call('POST', '/api/spaces', { name: 'Garden', newAgent: { name: 'Nova', login: 'home' } })
     expect(made.status).toBe(201)
     expect(made.body?.space).toMatchObject({ name: 'Garden', agent: 'nova' })
-    // Agents no longer run on logins (subscription per space): the login the body names never reaches the agent.
-    expect(calls.at(-1)).toEqual(['create', { name: 'Nova' }])
+    expect(calls.at(-1)).toEqual(['create', { name: 'Nova', login: 'home' }])
     expect(provisioned.at(-1)).toEqual(['Garden', 'nova'])
   })
 

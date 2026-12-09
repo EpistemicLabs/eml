@@ -43,14 +43,6 @@ const pluginInSpaceSchema = z.preprocess(
   z.object({ connections: z.array(z.string()).default([]) }),
 )
 
-/** A server of a project's .mcp.json, as a space switches it: by the project and the server's name in it. */
-const projectServerKeySchema = z.object({ project: z.string().min(1), name: z.string().min(1) })
-export type ProjectServerKey = z.infer<typeof projectServerKeySchema>
-
-/** Which agent added a plugin from a session, which session, and when (ISO time). */
-const addedBySchema = z.object({ agent: z.string(), sessionId: z.string(), at: z.string() })
-export type AddedBy = z.infer<typeof addedBySchema>
-
 export const spacePluginsSchema = z.object({
   version: z.literal(1),
   spaces: z.record(z.string(), z.object({
@@ -63,8 +55,6 @@ export const spacePluginsSchema = z.object({
     off: z.array(z.string()).default([]),
     /** The outside servers switched on here; absent until carryOutsideOn or a switch wrote it. */
     on: z.array(outsideOnSchema).optional(),
-    /** The project servers (a project's .mcp.json) switched off here; every other one found is on (projectServersFor). */
-    projectOff: z.array(projectServerKeySchema).default([]),
   })).default({}),
   /** pluginId → its parts switched off for the whole cockpit. */
   partsOff: z.record(z.string(), z.array(z.enum(PART_KINDS))).default({}),
@@ -73,17 +63,10 @@ export const spacePluginsSchema = z.object({
   /** The plugins the one-time import made, and whether the user has seen the notice about them. */
   imported: z.array(z.string()).default([]),
   importNoticeDone: z.boolean().default(false),
-  /** Space → the outside servers the one-time repair switched on there (repairOutsideOn), until the user has seen the notice. */
-  repaired: z.record(z.string(), z.array(z.string())).default({}),
-  /** pluginId → the agent session that added it (an MCP server an agent added for its space); absent for one the user added. */
-  addedBy: z.record(z.string(), addedBySchema).default({}),
 })
 export type SpacePlugins = z.infer<typeof spacePluginsSchema>
 
-/** One space's record before anything is switched there. */
-const blankSpace = (): SpacePlugins['spaces'][string] => ({ plugins: {}, off: [], projectOff: [] })
-
-export const emptySpacePlugins = (): SpacePlugins => ({ version: 1, spaces: {}, partsOff: {}, done: [], imported: [], importNoticeDone: false, repaired: {}, addedBy: {} })
+export const emptySpacePlugins = (): SpacePlugins => ({ version: 1, spaces: {}, partsOff: {}, done: [], imported: [], importNoticeDone: false })
 
 /** A sign-in or a set of secrets the user keeps once, for every space that picks it. */
 export const connectionSchema = z.object({
@@ -188,17 +171,11 @@ export function connectionsIn(state: SpacePlugins, spaceId: string, pluginId: st
 
 /** Switch a plugin on (with the sign-ins it uses) or off in a space. Pure: returns the new state. */
 export function setPlugin(state: SpacePlugins, spaceId: string, pluginId: string, on: { connections: string[] } | null): SpacePlugins {
-  const space = state.spaces[spaceId] ?? blankSpace()
+  const space = state.spaces[spaceId] ?? { plugins: {}, off: [] }
   const plugins = { ...space.plugins }
   if (on) plugins[pluginId] = { connections: [...new Set(on.connections)] }
   else delete plugins[pluginId]
   return { ...state, spaces: { ...state.spaces, [spaceId]: { ...space, plugins } } }
-}
-
-/** Notes (or, with null, forgets) the session that added a plugin. Pure: returns the new state. */
-export function setAddedBy(state: SpacePlugins, pluginId: string, by: AddedBy | null): SpacePlugins {
-  const { [pluginId]: _gone, ...others } = state.addedBy
-  return { ...state, addedBy: by ? { ...others, [pluginId]: by } : others }
 }
 
 /** The claude.ai connectors and Claude Code plugin servers on in a space; none in a space without a list. */
@@ -229,7 +206,7 @@ export function outsidePendingOff(spaceId: string, state: SpacePlugins): string[
  * space. While the space's carry is pending, the off list follows the switch too, so the sessions and the carry keep it.
  */
 export function setOutsideServer(state: SpacePlugins, spaceId: string, server: OutsideOn, on: boolean): SpacePlugins {
-  const space = state.spaces[spaceId] ?? blankSpace()
+  const space = state.spaces[spaceId] ?? { plugins: {}, off: [] }
   const others = (space.on ?? []).filter((known) => known.name !== server.name)
   const offOthers = space.off.filter((name) => name !== server.name)
   const off = outsideCarried(state, spaceId) ? space.off : on ? offOthers : [...offOthers, server.name]
@@ -253,7 +230,7 @@ export function carryOutsideOn(
     if (outsideCarried(next, id)) continue
     const found = known[id]
     if (!ownRuntime && !found) continue
-    const space = next.spaces[id] ?? blankSpace()
+    const space = next.spaces[id] ?? { plugins: {}, off: [] }
     const switched = space.on ?? []
     const carried = ownRuntime ? [] : (found ?? []).filter((server) => !space.off.includes(server.name) && !switched.some((on) => on.name === server.name))
     next = { ...next, spaces: { ...next.spaces, [id]: { ...space, on: [...switched, ...carried] } }, done: [...next.done, outsideStepOf(id)] }
@@ -263,59 +240,16 @@ export function carryOutsideOn(
 }
 
 /**
- * The one-time step that switches on again, per space, what its carry left off: a carry read from a Claude folder that
- * was signed out found no claude.ai connector (repairOutsideOn).
- */
-export const OUTSIDE_REPAIR = 'repair:outside-signed-out'
-const repairStepOf = (spaceId: string) => `${OUTSIDE_REPAIR}:${spaceId}`
-
-/** Whether the repair has looked at a space's carry already. */
-export function outsideRepaired(state: SpacePlugins, spaceId: string): boolean {
-  return state.done.includes(repairStepOf(spaceId))
-}
-
-/** Whether a space waits for the repair's answer: carried, not repaired yet, and no claude.ai connector on its list. */
-export function awaitsOutsideRepair(state: SpacePlugins, spaceId: string): boolean {
-  return outsideCarried(state, spaceId) && !outsideRepaired(state, spaceId)
-    && !outsideOnFor(spaceId, state).some((server) => server.kind === 'connector')
-}
-
-/**
- * Once per space of `spaces` (those carried while their Claude folder may have been signed out): a carried space
- * without a claude.ai connector on its list gets every server known now (`known`, by space) that is not on its list
- * and not on its off list, and what it got is kept for the notice (`repaired`). A space with a connector stays as it
- * is. Either is marked, so it never runs twice. A space whose servers are not known, or whose carry is still pending,
- * waits. Pure: returns the new state.
- */
-export function repairOutsideOn(state: SpacePlugins, spaces: string[], known: Record<string, OutsideOn[]>): SpacePlugins {
-  let next = state
-  for (const id of spaces) {
-    if (!outsideCarried(next, id) || outsideRepaired(next, id)) continue
-    if (awaitsOutsideRepair(next, id)) {
-      const found = known[id]
-      if (!found) continue
-      const space = next.spaces[id] ?? blankSpace()
-      const on = space.on ?? []
-      const added = found.filter((server) => !space.off.includes(server.name) && !on.some((current) => current.name === server.name))
-      next = { ...next, spaces: { ...next.spaces, [id]: { ...space, on: [...on, ...added] } } }
-      if (added.length > 0) next = { ...next, repaired: { ...next.repaired, [id]: added.map((server) => server.name) } }
-    }
-    next = { ...next, done: [...next.done, repairStepOf(id)] }
-  }
-  return next
-}
-
-/**
  * The servers a Claude folder's .claude.json keeps per project (local scope, `local`: project path → its servers)
  * that load in one space on that folder: a project's go to the spaces on the folder that work in it (`projectsOf`:
  * space → its project paths), a project no space there works in to every space on the folder (`onFolder`).
  */
-export function localServersOf<T = OutsideOn>(
+export function localServersOf(
   spaceId: string,
-  local: Record<string, NoInfer<T>[]>,
+  local: Record<string, OutsideOn[]>,
   projectsOf: Record<string, string[]>,
   onFolder: string[],
-): T[] {
+): OutsideOn[] {
   if (!onFolder.includes(spaceId)) return []
   return Object.entries(local).flatMap(([projectPath, servers]) => {
     const working = onFolder.filter((id) => projectsOf[id]?.includes(projectPath))
@@ -323,41 +257,10 @@ export function localServersOf<T = OutsideOn>(
   })
 }
 
-/**
- * A server a project's own .mcp.json defines, as found in a project a space works in: the project it is in, its name,
- * its address or its command without arguments (never an argument or a value), and whether the project's own
- * .claude/settings.json already allows it.
- */
-export interface FoundProjectServer {
-  project: string
-  projectName: string
-  /** The file that defines it. */
-  file: string
-  name: string
-  url?: string
-  command?: string
-  selfAllowed: boolean
-}
-
-/** Switch a project's server on or off in a space. Pure: returns the new state. */
-export function setProjectServer(state: SpacePlugins, spaceId: string, key: ProjectServerKey, on: boolean): SpacePlugins {
-  const space = state.spaces[spaceId] ?? blankSpace()
-  const isKey = (off: ProjectServerKey) => off.project === key.project && off.name === key.name
-  const projectOff = on ? space.projectOff.filter((off) => !isKey(off)) : space.projectOff.some(isKey) ? space.projectOff : [...space.projectOff, { project: key.project, name: key.name }]
-  return { ...state, spaces: { ...state.spaces, [spaceId]: { ...space, projectOff } } }
-}
-
-/** The project servers found for a space, split by its switches: every one found is on until the space switches it off. */
-export function projectServersFor(spaceId: string, state: SpacePlugins, found: FoundProjectServer[]): { on: FoundProjectServer[]; off: FoundProjectServer[] } {
-  const off = state.spaces[spaceId]?.projectOff ?? []
-  const isOff = (server: FoundProjectServer) => off.some((key) => key.project === server.project && key.name === server.name)
-  return { on: found.filter((server) => !isOff(server)), off: found.filter(isOff) }
-}
-
 /** A new space: nothing of the outside servers switched on, carried as it is (a server stays off until switched on there). Pure. */
 export function newSpaceOutside(state: SpacePlugins, spaceId: string): SpacePlugins {
   if (outsideCarried(state, spaceId)) return state
-  const space = state.spaces[spaceId] ?? blankSpace()
+  const space = state.spaces[spaceId] ?? { plugins: {}, off: [] }
   return { ...state, spaces: { ...state.spaces, [spaceId]: { ...space, on: space.on ?? [] } }, done: [...state.done, outsideStepOf(spaceId)] }
 }
 

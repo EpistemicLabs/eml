@@ -1,9 +1,9 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { isAbsolute, join } from 'node:path'
-import { AGENTS_DIR } from '../src/paths.js'
-import { agentSignInTarget, openSpaceRuntime } from '../src/agent-runtime.js'
-import { agentRecordFile, allowedMcpServers, foldersOf, newAgentRecord, parseAgentRecord, type AgentRecordV1, type AgentRecordV2 } from '../src/domain/agent-runtime.js'
+import { join } from 'node:path'
+import { AGENTS_DIR, LOGINS_DIR } from '../src/paths.js'
+import { openSpaceRuntime } from '../src/agent-runtime.js'
+import { allowedMcpServers, newAgentRecord, type AgentRecordV1, type AgentRecordV2 } from '../src/domain/agent-runtime.js'
 import { readAgentMcpDefinitions, readAgentRuntime, writeAgentMcpDefinitions, writeAgentRuntime } from '../src/infrastructure/agent-records.js'
 import { fileSubscriptionStore } from '../src/infrastructure/subscription-store.js'
 
@@ -21,7 +21,7 @@ const valid = () => ({ agentId: AGENT, mcpServers: ['alpha'], skills: ['mine'], 
 const choices = () => ({ use: { claude: 'own', codex: 'own', qwen: null }, start: 'claude' as const, ask: true, codex: { sandboxNetwork: false, reasoningEffort: 'default' } })
 const validRead = (chrome = false): AgentRecordV1 => ({ version: 1, ...valid(), login: null, chrome, ...choices() })
 const v2 = (): AgentRecordV2 => ({
-  version: 2, agentId: AGENT, login: 'home', ...choices(), skills: 'all', chrome: true, tempDir: join(dir, 'tmp'),
+  version: 2, agentId: AGENT, login: 'work', ...choices(), skills: 'all', chrome: true, tempDir: join(dir, 'tmp'),
   harnesses: { claude: { configDir }, codex: { configDir: join(dir, 'codex-config') }, qwen: { configDir: join(dir, 'qwen-config') } },
 })
 const writeRecord = (record: unknown) => {
@@ -165,52 +165,31 @@ describe('what a v2 record runs on', () => {
   })
 
   it('makes a new record on the choices given', () => {
-    const made = newAgentRecord({ agentId: AGENT, folder: dir, skills: 'all', use: { claude: 'sub-abcdef', codex: 'own', qwen: null }, start: 'codex', ask: false, codex: { sandboxNetwork: true, reasoningEffort: 'low' } })
+    const made = newAgentRecord({ agentId: AGENT, login: 'work', folder: dir, skills: 'all', use: { claude: 'sub-abcdef', codex: 'own', qwen: null }, start: 'codex', ask: false, codex: { sandboxNetwork: true, reasoningEffort: 'low' } })
     expect(made).toMatchObject({ use: { claude: 'sub-abcdef', codex: 'own', qwen: null }, start: 'codex', ask: false, codex: { sandboxNetwork: true, reasoningEffort: 'low' } })
-    expect(() => newAgentRecord({ agentId: AGENT, folder: dir, skills: 'all', use: { claude: 'own', codex: 'own', qwen: 'own' } })).toThrow('use.qwen')
-  })
-})
-
-describe('the folders of a record', () => {
-  it('gives the folder set its record names, a folder per CLI it runs with', () => {
-    expect(foldersOf(v2())).toEqual([{ configDirs: { claude: configDir, codex: join(dir, 'codex-config'), qwen: join(dir, 'qwen-config') } }])
-    expect(foldersOf(validRead())).toEqual([{ configDirs: { claude: configDir } }])
+    expect(() => newAgentRecord({ agentId: AGENT, login: 'work', folder: dir, skills: 'all', use: { claude: 'own', codex: 'own', qwen: 'own' } })).toThrow('use.qwen')
   })
 })
 
 describe('a new agent record', () => {
   it('names a config folder per agent CLI and a temp folder inside the agent\'s folder, chrome on', () => {
-    expect(newAgentRecord({ agentId: AGENT, folder: dir, skills: 'all' })).toEqual(v2())
+    expect(newAgentRecord({ agentId: AGENT, login: 'work', folder: dir, skills: 'all' })).toEqual(v2())
   })
 
   it('takes a skill list and chrome off', () => {
-    expect(newAgentRecord({ agentId: AGENT, folder: dir, skills: ['mine'], chrome: false })).toMatchObject({ login: 'home', skills: ['mine'], chrome: false })
-  })
-
-  it('is written so that 0.27 reads it: version 2, login "home", the fields 0.27 checks', () => {
-    // The checks of 0.27's parseAgentRecord for a v2 record, as that version shipped them.
-    const file = agentRecordFile(newAgentRecord({ agentId: AGENT, folder: dir, skills: 'all' }))
-    expect(file.version).toBe(2)
-    expect(file.agentId).toBe(AGENT)
-    expect(file.login).toBe('home')
-    expect(file.skills).toBe('all')
-    expect(typeof file.chrome).toBe('boolean')
-    expect(typeof file.tempDir === 'string' && isAbsolute(file.tempDir)).toBe(true)
-    const harnesses = file.harnesses as Record<string, { configDir: string }>
-    expect(Object.values(harnesses).every((h) => isAbsolute(h.configDir))).toBe(true)
-    expect(file).toHaveProperty('use')
-    expect(parseAgentRecord(JSON.parse(JSON.stringify(file)), AGENT, recordFile)).toEqual({ record: v2() })
+    expect(newAgentRecord({ agentId: AGENT, login: 'home', folder: dir, skills: ['mine'], chrome: false })).toMatchObject({ login: 'home', skills: ['mine'], chrome: false })
   })
 
   it('reads back as it was written', () => {
-    writeAgentRuntime(newAgentRecord({ agentId: AGENT, folder: dir, skills: ['mine'] }))
+    writeAgentRuntime(newAgentRecord({ agentId: AGENT, login: 'work', folder: dir, skills: ['mine'] }))
     expect(readAgentRuntime(AGENT)).toEqual({ ...v2(), skills: ['mine'] })
   })
 
   it.each<[string, Parameters<typeof newAgentRecord>[0], string]>([
-    ['an agent id that is not one', { agentId: 'Kira', folder: dir, skills: 'all' }, 'agent id "Kira" is not valid'],
-    ['a relative folder', { agentId: AGENT, folder: 'agents/kira', skills: 'all' }, 'the agent\'s folder must be an absolute path'],
-    ['a skill without a name', { agentId: AGENT, folder: dir, skills: [''] }, 'skills must be "all" or a list of names'],
+    ['an agent id that is not one', { agentId: 'Kira', login: 'work', folder: dir, skills: 'all' }, 'agent id "Kira" is not valid'],
+    ['a login that is not a login\'s id', { agentId: AGENT, login: '../work', folder: dir, skills: 'all' }, 'login "../work" is not a login\'s id'],
+    ['a relative folder', { agentId: AGENT, login: 'work', folder: 'agents/kira', skills: 'all' }, 'the agent\'s folder must be an absolute path'],
+    ['a skill without a name', { agentId: AGENT, login: 'work', folder: dir, skills: [''] }, 'skills must be "all" or a list of names'],
   ])('refuses %s', (_name, input, message) => {
     expect(() => newAgentRecord(input)).toThrow(new Error(message))
   })
@@ -277,17 +256,6 @@ describe('a space\'s runtime', () => {
     expect(runtime.problem('claude')).toBe(stop(`its generated MCP file ${generated('claude', configDir)} is missing; restart the cockpit to write it`))
   })
 
-  it('starts no Qwen Code on a v1 record, which names no API: it runs on an API only', () => {
-    const qwenDir = join(dir, 'qwen-config')
-    writeRecord({ ...valid(), harnesses: { claude: { configDir }, qwen: { configDir: qwenDir } } })
-    mkdirSync(qwenDir, { recursive: true })
-    writeFileSync(mcpFile, JSON.stringify({ mcpServers: {} }))
-    writeFileSync(generated('qwen', qwenDir), '{}')
-    const runtime = openSpaceRuntime(AGENT, generated)
-    expect(runtime.problem('qwen')).toBe(stop('Qwen Code runs on an API only; pick one for this space in Settings › Subscriptions & APIs'))
-    expect(runtime.credential?.('qwen')).toEqual({ kind: 'own' })
-  })
-
   it('without a readable record: no folders, and the record\'s problem for every CLI', () => {
     const runtime = openSpaceRuntime(AGENT, generated)
     expect(runtime).toMatchObject({ kind: 'own', record: null, configDirs: {}, tempDir: '', chrome: false })
@@ -302,11 +270,11 @@ describe('a space\'s runtime', () => {
     expect(runtime.problem('claude')).toBe(stop('the listed skills mine are not in its folder'))
   })
 
-  it('stops a v2 record\'s sessions for a CLI it names nothing for, or a subscription that is gone; the login its file names is not read', () => {
+  it('stops a v2 record\'s sessions for a CLI it names nothing for, or a subscription that is gone; its login does not matter', () => {
+    rmSync(join(LOGINS_DIR, 'work'), { recursive: true, force: true })
     const store = fileSubscriptionStore(join(dir, '..', 'subscriptions.json'))
     const kept = store.add({ cli: 'claude', kind: 'token', name: 'Max', label: null, who: null }, { token: 'sk-ant-oat01-x' })
-    // A login with no folder anywhere: the file keeps the field for 0.27, nothing reads it.
-    writeRecord({ ...v2(), login: 'work', use: { claude: kept.id, codex: 'own', qwen: null } })
+    writeRecord({ ...v2(), use: { claude: kept.id, codex: 'own', qwen: null } })
     mkdirSync(join(configDir, 'spaces', 'space-1'), { recursive: true })
     writeFileSync(generated('claude', configDir), '{}')
     const runtime = openSpaceRuntime(AGENT, generated, store)
@@ -327,25 +295,6 @@ describe('a space\'s runtime', () => {
     expect(runtime.credential?.('claude')).toBeNull()
   })
 
-  it('signs in with what `use` names, asked at every call; without it, with what its record names', () => {
-    const store = fileSubscriptionStore(join(dir, '..', 'subscriptions.json'))
-    const kept = store.add({ cli: 'claude', kind: 'token', name: 'Max', label: null, who: null }, { token: 'sk-ant-oat01-x' })
-    writeRecord({ ...v2(), use: { claude: 'own', codex: 'own', qwen: null } })
-    mkdirSync(join(configDir, 'spaces', 'space-1'), { recursive: true })
-    writeFileSync(generated('claude', configDir), '{}')
-    let use: { claude: string | null; codex: string | null; qwen: string | null } | null = { claude: kept.id, codex: 'own', qwen: null }
-    const runtime = openSpaceRuntime(AGENT, generated, store, () => use)
-    expect(runtime.credential?.('claude')).toEqual({ kind: 'token', token: 'sk-ant-oat01-x' })
-    use = { claude: null, codex: 'own', qwen: null }
-    expect(runtime.credential?.('claude')).toBeNull()
-    expect(runtime.problem('claude')).toBe(stop('it has no Claude Code subscription; pick one in Settings › Agents'))
-    // Nothing named: its own folders' sign-ins, as a v1 record.
-    use = null
-    expect(runtime.credential?.('claude')).toEqual({ kind: 'own' })
-    expect(runtime.problem('claude')).toBeNull()
-    expect(openSpaceRuntime(AGENT, generated, store).credential?.('claude')).toEqual({ kind: 'own' })
-  })
-
   it('hands a v2 record\'s start, ask and API to its sessions', () => {
     const store = fileSubscriptionStore(join(dir, '..', 'subscriptions.json'))
     const api = store.add({ cli: 'qwen', kind: 'api', name: 'm · h', label: 'm', who: 'h', endpoint: { baseUrl: 'https://h/v1', model: 'm' } }, { apiKey: 'k' })
@@ -362,6 +311,7 @@ describe('a space\'s runtime', () => {
   })
 
   it('opens a v2 record with a folder per CLI it names; its tools are the space\'s plugins, so it needs no MCP file', () => {
+    mkdirSync(join(LOGINS_DIR, 'work'), { recursive: true })
     writeRecord(v2())
     mkdirSync(join(configDir, 'spaces', 'space-1'), { recursive: true })
     writeFileSync(generated('claude', configDir), '{}')
@@ -384,48 +334,4 @@ describe('a space\'s runtime', () => {
       expect(runtime.problem(cli)).toBeNull()
     }
   })
-})
-
-it('resolves two spaces bound to the same agent to their own selected sign-in folders', () => {
-  const store = fileSubscriptionStore(join(dir, 'subscriptions.json'))
-  const personal = store.add({ cli: 'claude', kind: 'signin', name: 'Personal', who: null, label: null }, {})
-  const work = store.add({ cli: 'claude', kind: 'signin', name: 'Work', who: null, label: null }, {})
-  const workFolder = join(dir, 'work-claude-config')
-  writeAgentRuntime({ ...v2(), accounts: { claude: {
-    [personal.id]: { configDir },
-    [work.id]: { configDir: workFolder },
-  } } })
-  for (const folder of [configDir, workFolder]) {
-    mkdirSync(folder, { recursive: true })
-    writeFileSync(join(folder, 'mcp.json'), '{}')
-  }
-  const generated = (_provider: string, folder: string) => join(folder, 'mcp.json')
-  const main = openSpaceRuntime(AGENT, generated, store, undefined, { claude: personal.id, codex: null, qwen: null })
-  const extra = openSpaceRuntime(AGENT, generated, store, undefined, { claude: work.id, codex: null, qwen: null })
-
-  expect(main.configDirs.claude).toBe(configDir)
-  expect(extra.configDirs.claude).toBe(workFolder)
-  expect(extra.credential?.('claude')).toEqual({ kind: 'own' })
-  expect(extra.problem('claude')).toBeNull()
-})
-
-it('allocates a browser account folder once without touching the agent’s main sign-in folder', () => {
-  writeAgentRuntime(v2())
-  const account = { provider: 'claude' as const, id: 'sub-aaaaaa' }
-  expect(agentSignInTarget(AGENT, { ...account, create: false }).runtime?.configDirs.claude).toBeUndefined()
-  const target = agentSignInTarget(AGENT, { ...account, create: true }).runtime
-  const expected = join(dir, 'accounts', account.id, 'claude-config')
-  expect(target?.configDirs).toEqual({ claude: expected })
-  expect(existsSync(expected)).toBe(true)
-  expect(agentSignInTarget(AGENT, { ...account, create: false }).runtime?.configDirs.claude).toBe(expected)
-  expect(agentSignInTarget(AGENT).runtime?.configDirs.claude).toBe(configDir)
-  expect(existsSync(configDir)).toBe(false)
-})
-
-it('refuses a start on a browser sign-in the agent has no folder for yet with the sign-in to do, unwrapped', () => {
-  const store = fileSubscriptionStore(join(dir, 'subscriptions.json'))
-  const rp = store.add({ cli: 'claude', kind: 'signin', name: 'Lasse rpvibat', who: null, label: null }, {})
-  writeAgentRuntime(v2())
-  const runtime = openSpaceRuntime(AGENT, (_p, folder) => join(folder, 'mcp.json'), store, undefined, { claude: rp.id, codex: null, qwen: null })
-  expect(runtime.problem('claude')).toBe('Sign in to Lasse rpvibat for this space in Settings › Subscriptions & APIs.')
 })

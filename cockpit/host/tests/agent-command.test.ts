@@ -38,8 +38,8 @@ describe('agent create', () => {
   })
 
   it('makes a new agent with its own runtime, its brain and the space, with no cockpit running', async () => {
-    const text = await said(() => run(['agent', 'create', 'Kira', '--space', 'Life'], core))()
-    expect(text).toContain('agent kira: created with its own folders for claude, codex, qwen\n')
+    const text = await said(() => run(['agent', 'create', 'Kira', '--login', 'home', '--space', 'Life'], core))()
+    expect(text).toContain('agent kira: created with its own folders for claude, codex, qwen on login home')
     expect(text).toContain('space Life: was bound to juno, now runs as kira')
     const config = await read()
     expect(config?.agents?.map((a) => [a.id, a.runtime])).toEqual([['juno', true], ['kira', true]])
@@ -75,7 +75,7 @@ describe('agent create', () => {
     const before = JSON.stringify(await read())
     await expect(run(['agent', 'create', 'Juno'], core)).rejects.toThrow(/already an agent or a person named "juno"/)
     await expect(run(['agent', 'create', 'Zed', '--mcp', 'alpha', '--mcp-from', join(home, 'servers.json')], core)).rejects.toThrow(/--mcp needs --space/)
-    await expect(run(['agent', 'create', 'Zed', '--login', 'gone'], core)).rejects.toThrow(/Choose subscriptions in Settings › Subscriptions & APIs/)
+    await expect(run(['agent', 'create', 'Zed', '--login', 'gone'], core)).rejects.toThrow(/no such login/)
     expect(JSON.stringify(await read())).toBe(before)
     expect(existsSync(join(home, 'agents', 'zed'))).toBe(false)
   })
@@ -84,7 +84,7 @@ describe('agent create', () => {
     const orla = join(home, 'agents', 'orla')
     mkdirSync(join(orla, 'tmp'), { recursive: true, mode: 0o755 })
     writeFileSync(join(orla, 'tmp', 'scratch.txt'), 'a session\'s temp file')
-    const text = await said(() => run(['agent', 'create', 'Orla'], core))()
+    const text = await said(() => run(['agent', 'create', 'Orla', '--login', 'home'], core))()
     expect(text).toContain('agent orla: created with its own folders')
     expect(readFileSync(join(orla, 'tmp', 'scratch.txt'), 'utf8')).toBe('a session\'s temp file')
     if (process.platform !== 'win32') expect(statSync(join(orla, 'tmp')).mode & 0o777).toBe(0o700)
@@ -94,7 +94,7 @@ describe('agent create', () => {
     const pia = join(home, 'agents', 'pia')
     mkdirSync(join(pia, 'tmp'), { recursive: true })
     writeFileSync(join(pia, 'notes.txt'), 'something of the user\'s')
-    await expect(run(['agent', 'create', 'Pia'], core)).rejects.toThrow(/already an agent or a person named "pia"/)
+    await expect(run(['agent', 'create', 'Pia', '--login', 'home'], core)).rejects.toThrow(/already an agent or a person named "pia"/)
     expect(readFileSync(join(pia, 'notes.txt'), 'utf8')).toBe('something of the user\'s')
   })
 
@@ -117,7 +117,7 @@ describe('agent create', () => {
     const before = process.env.COCKPIT_PORT
     process.env.COCKPIT_PORT = String(port)
     try {
-      const text = await said(() => run(['agent', 'create', 'Luna', '--space', 'Life'], core))()
+      const text = await said(() => run(['agent', 'create', 'Luna', '--login', 'work', '--space', 'Life'], core))()
       expect(text).toContain('agent luna: created in the running cockpit')
       expect(text).toContain('space Life: now runs as luna')
     } finally {
@@ -126,7 +126,7 @@ describe('agent create', () => {
     }
     expect(seen.map((r) => [r.method, r.url, r.body])).toEqual([
       ['GET', '/api/spaces', null],
-      ['POST', '/api/agents', { name: 'Luna' }],
+      ['POST', '/api/agents', { name: 'Luna', login: 'work' }],
       ['PATCH', '/api/spaces/brain-life', { agent: 'luna' }],
     ])
     expect(seen.every((r) => r.origin === `http://127.0.0.1:${port}`)).toBe(true)
@@ -140,32 +140,15 @@ describe('agent create', () => {
     expect(text).not.toContain('  brain:')
   })
 
-  it('status and sync-skills of a v2 record: no login model, its tools from the plugins, skills "all" with no list to copy', async () => {
+  it('status and sync-skills of a v2 record: its login, its tools from the plugins, skills "all" with no list to copy', async () => {
     const { newAgentRecord } = await import('../src/domain/agent-runtime.js')
     const { writeAgentRuntime } = await import('../src/infrastructure/agent-records.js')
-    // A record from 0.26/0.27 still names a login in its file; the status does not read it.
-    writeAgentRuntime({ ...newAgentRecord({ agentId: 'nova', folder: join(home, 'agents', 'nova'), skills: 'all' }), login: 'work' })
+    writeAgentRuntime(newAgentRecord({ agentId: 'nova', login: 'work', folder: join(home, 'agents', 'nova'), skills: 'all' }))
     const text = await said(() => run(['agent', 'status', 'nova']))()
-    expect(text).not.toContain('login: work')
-    // What it does say about Claude Code is the sign-in its own folder holds.
-    expect(text).toContain('  login: none, run /login in a session of this space\n')
+    expect(text).toContain('  login: work\n')
     expect(text).toContain('  MCP: the plugins on in each of its spaces\n')
     expect(text).toContain('  skill list: all\n')
     expect(text).not.toContain('MCP file')
     await expect(run(['agent', 'sync-skills', 'nova'])).rejects.toThrow('agent sync-skills: nova keeps the skills its folder has; it has no list to copy')
-  })
-
-  it('sync-skills copies from the main space\'s agent\'s own Claude folder by default, never the home\'s old one', async () => {
-    const { newAgentRecord } = await import('../src/domain/agent-runtime.js')
-    const { readAgentRuntime, writeAgentRuntime } = await import('../src/infrastructure/agent-records.js')
-    const juno = readAgentRuntime('juno').harnesses.claude!.configDir
-    mkdirSync(join(juno, 'skills', 'review'), { recursive: true })
-    writeFileSync(join(juno, 'skills', 'review', 'SKILL.md'), '# review')
-    const vela = newAgentRecord({ agentId: 'vela', folder: join(home, 'agents', 'vela'), skills: ['review'] })
-    mkdirSync(vela.harnesses.claude!.configDir, { recursive: true })
-    writeAgentRuntime(vela)
-    await said(() => run(['agent', 'sync-skills', 'vela']))()
-    expect(readFileSync(join(vela.harnesses.claude!.configDir, 'skills', 'review', 'SKILL.md'), 'utf8')).toBe('# review')
-    expect(existsSync(join(home, 'claude-config', 'skills'))).toBe(false)
   })
 })

@@ -4,7 +4,7 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
-import { APP_DIR, BACKUPS_DIR, CONFIG_FILE, HOST_ROOT } from './paths.js'
+import { APP_DIR, HOST_ROOT } from './paths.js'
 import { AccountApiError, fetchWithLogin } from './account.js'
 import { platform } from './infrastructure/platform/index.js'
 import { SERVICE_ENV } from './domain/autostart.js'
@@ -372,16 +372,15 @@ function serviceManaged(): boolean {
 
 // --- public API -----------------------------------------------------------------
 
-export function readAppUpdateStatus(guard?: MigrationRollbackGuard): AppUpdateStatus {
+export function readAppUpdateStatus(): AppUpdateStatus {
   const state = readState()
   const current = ownVersion()
   const managed = isManaged()
   // A check that was still running when the user switched to stable may have stored an alpha build.
   const latest = state.channel === 'stable' && state.latest && isPrerelease(state.latest.version) ? null : state.latest
   const previousInstalled = !!state.previous && fs.existsSync(path.join(VERSIONS_DIR, state.previous, 'node_modules', 'eml-cockpit'))
-  // What a guard would refuse is said before the click, before the schema: it names the way back there is.
-  let rollbackBlocked: string | null = previousInstalled && state.previous ? rollbackRefusal(state.previous, guard) : null
-  if (!rollbackBlocked && previousInstalled && state.previous && minorOf(state.previous) !== minorOf(current) && compareVersions(state.previous, current) < 0) {
+  let rollbackBlocked: string | null = null
+  if (previousInstalled && state.previous && minorOf(state.previous) !== minorOf(current) && compareVersions(state.previous, current) < 0) {
     rollbackBlocked = `v${state.previous} uses an older brain schema — going back needs the brain backup from before the update.`
   }
   return {
@@ -459,75 +458,36 @@ export interface MigrationRollbackGuard {
   /** clean: nothing of it is in force; applied: it is; unfinished: a run or an undo was cut off. */
   state(): 'clean' | 'applied' | 'unfinished'
   undo(): Promise<unknown>
-  hasSpaceSubscriptions?(): boolean
 }
 
-/** The first minor with the agents' own runtimes, and the first with the account folders of subscriptions per space. */
-const RUNTIME_MINOR = 26
-const ACCOUNT_FOLDERS_MINOR = 28
-const NO_WAY_BACK = 'There is no way back below 0.26; restore the home from a backup made before the update.'
-
-const minorNumber = (version: string): number => {
-  const match = /^(\d+)\.(\d+)\./.exec(version)
-  if (!match) return Infinity
-  return Number(match[1]) > 0 ? Infinity : Number(match[2])
+/** Whether installed v<version> knows the agents' own runtimes: it ships the runtime migration. */
+export function knowsAgentRuntimes(version: string): boolean {
+  return fs.existsSync(path.join(VERSIONS_DIR, version, 'node_modules', 'eml-cockpit', 'dist', 'domain', 'runtime-migration.js'))
 }
 
 /**
- * Whether the home was set up on a version with the account folders: its main space picks per space (mainUse) and no
- * run of the runtime migration was ever made in it (backups/agent-runtime/<stamp>/plan.json), so there is nothing to
- * undo. A home that ran the migration and undid its step is not one, whatever choices its spaces made since keep.
- */
-function setUpOnThisVersion(): boolean {
-  try {
-    const config = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8')) as { mainUse?: unknown }
-    if (!config.mainUse) return false
-  } catch {
-    return false
-  }
-  const runs = path.join(BACKUPS_DIR, 'agent-runtime')
-  let entries: string[] = []
-  try { entries = fs.readdirSync(runs) } catch { /* none */ }
-  return !entries.some((entry) => fs.existsSync(path.join(runs, entry, 'plan.json')))
-}
-
-/**
- * Why going back to v<previous> is refused on this home before anything is tried; null when it may go (after the
- * step's undo, for 0.26/0.27). Below 0.26 there is no way back at all. 0.26/0.27 do not know the account folders: the
- * step is undone first, which cannot happen while a run is cut off, and a home set up on this version (it picks per
- * space, and no migration ever ran: nothing to undo) cannot be taken back.
- */
-export function rollbackRefusal(previous: string, guard: MigrationRollbackGuard | undefined): string | null {
-  const minor = minorNumber(previous)
-  if (minor >= ACCOUNT_FOLDERS_MINOR) return null
-  if (minor < RUNTIME_MINOR) return NO_WAY_BACK
-  if (guard?.state() === 'unfinished') return `v${previous} does not know the account folders, and the runtime migration is in the middle of a run; start the cockpit once so it finishes, then go back.`
-  if (setUpOnThisVersion()) {
-    return `v${previous} does not know the account folders this home was set up with, and there is nothing to undo; restore the home from a backup made before the update.`
-  }
-  return null
-}
-
-/**
- * Before going back to v<previous>: a version without the account folders would run the spaces on folders that are
- * gone. The step to subscriptions per space is undone first (for the way back: the next start of a version with the
- * model applies it again); anything rollbackRefusal names refuses.
+ * Before going back to v<previous>: a version without the runtime model would run the agents on login folders that
+ * are gone. It may run only on a home the migration left clean: an applied migration is undone first (for the way
+ * back: the next start of a version that knows the model applies it again), one cut off mid-run refuses.
  */
 export async function beforeRollback(previous: string, guard: MigrationRollbackGuard | undefined): Promise<void> {
-  const refusal = rollbackRefusal(previous, guard)
-  if (refusal) throw new Error(refusal)
-  if (minorNumber(previous) >= ACCOUNT_FOLDERS_MINOR || !guard?.hasSpaceSubscriptions?.()) return
+  if (knowsAgentRuntimes(previous)) return
+  const refusal = `v${previous} does not know the agents' own runtimes`
+  if (!guard) throw new Error(`${refusal}; undo the runtime migration first.`)
+  const state = guard.state()
+  if (state === 'clean') return
+  if (state === 'unfinished') throw new Error(`${refusal}, and the runtime migration is in the middle of a run; start the cockpit once so it finishes, then go back.`)
   try {
     await guard.undo()
   } catch (err) {
-    throw new Error(`v${previous} does not know the account folders, and subscriptions per space could not be undone: ${(err as Error).message}`)
+    throw new Error(`${refusal}, and the runtime migration could not be undone: ${(err as Error).message}`)
   }
-  if (guard.hasSpaceSubscriptions()) throw new Error('The subscription migration could not be undone completely; start the cockpit once, then try again.')
+  if (guard.state() !== 'clean') throw new Error(`${refusal}, and the runtime migration could not be undone completely; start the cockpit once, then try again.`)
 }
 
 /** Switch back to the previous version (same schema minor only) and restart; the runtime migration is undone first where it must be. */
 export async function rollbackUpdate(guard?: MigrationRollbackGuard): Promise<{ restarting: boolean; status: AppUpdateStatus }> {
-  const status = readAppUpdateStatus(guard)
+  const status = readAppUpdateStatus()
   if (!status.managed) throw new Error('This cockpit runs from source — nothing to roll back.')
   if (!status.previous) throw new Error('No previous version to go back to.')
   if (status.rollbackBlocked) throw new Error(status.rollbackBlocked)

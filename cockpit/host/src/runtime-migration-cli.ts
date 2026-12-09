@@ -26,7 +26,7 @@ export function renderMigrationReport(report: MigrationReport): string {
   for (const agent of report.agents) {
     lines.push(`  ${agent.kind}  ${agent.name} (${agent.id}): ${agent.from} → ${agent.to}${agent.signInNeeded.length ? `; sign in once: ${agent.signInNeeded.join(', ')}` : ''}`)
   }
-  for (const held of report.held) lines.push(`  held: ${held.spaceName} (${held.space}), logins ${held.logins.join(' / ')}: the cockpit will recheck sign-ins on restart`)
+  for (const held of report.held) lines.push(`  held: ${held.spaceName} (${held.space}), logins ${held.logins.join(' / ')}: answer split or merge in Settings`)
   lines.push(`memory notes: ${report.memoryNotes}`)
   for (const file of report.unmatched) lines.push(`  no space for: ${file}`)
   for (const problem of report.problems) lines.push(`  ${problem}`)
@@ -37,7 +37,7 @@ export async function runMigrateRuntimesCommand(argv: string[]): Promise<boolean
   if (argv[0] !== 'migrate-runtimes') return false
   const dry = argv.includes('--dry-run')
   const undo = argv.includes('--undo')
-  if (!dry && await portResponds(PORT)) throw new Error(`the cockpit host answers on port ${PORT} — stop it first (the migration changes folders used by sessions)`)
+  if (!dry && await portResponds(PORT)) throw new Error(`the cockpit host answers on port ${PORT} — stop it first (the migration renames the folders its sessions run in)`)
   const migration = hostRuntimeMigration({ ledger: new SessionLedger(), log: (line) => process.stderr.write(`${line}\n`), running: () => false })
   const report = dry ? await migration.dryRun() : undo ? await migration.undo() : await migration.apply()
   process.stdout.write(`${renderMigrationReport(report)}\n${dry ? '(dry run — the home is unchanged; run without --dry-run to apply)\n' : `runs, snapshots and journals: ${RUNTIME_MIGRATION_DIR}\n`}`)

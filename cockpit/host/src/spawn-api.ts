@@ -18,8 +18,7 @@ import type { LeaseRefusal, RouteDeps } from './application/task-lease.js'
  *   POST /api/spawns/<id>/claim  from the cockpit page (same-origin guarded in
  *                                http.ts); the first tab wins and opens the pane,
  *                                with the request id as the session id.
- *                                A chat session starts here; the answer's `runtime` says so.
- *                                While its space switches subscriptions: 409 SWITCHING, it stays queued.
+ *                                A chat session starts here; the answer's `runtime` says so
  * plus the `spawns` / `spawn` / `claimed` / `revoked` events on /api/events.
  *
  *   POST /api/sessions/<target>/message  a message for a session, by id or address; with the
@@ -171,12 +170,6 @@ export async function handleSpawnApi(
     if (waiting && stale) {
       deps.spawns.revoke(waiting.id, stale)
       json(res, 409, { error: { code: 'REVOKED', message: `No longer needed: ${stale}`, retry: false } })
-      return true
-    }
-    // A space switching subscriptions starts nothing (launchProblem): the request waits for a later claim, the
-    // worker starter's next round, instead of being taken and lost.
-    if (waiting && deps.spaces.resolve(waiting.spaceId ?? null).switching === true) {
-      json(res, 409, { error: { code: 'SWITCHING', message: 'Its space is switching subscriptions; it starts once that is done', retry: true } })
       return true
     }
     const place = waiting && unattended(waiting) ? deps.place(waiting) : null

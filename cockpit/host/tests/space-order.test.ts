@@ -16,6 +16,8 @@ const fakeSpace = (id: string, main = false) => withRuntime({
   name: id,
   main,
   agent: null,
+  login: { id: 'home', label: 'My login', configDirs: { claude: '/c', codex: '/x', qwen: '/q' } },
+  loginProblem: null,
   ledgerKey: main ? null : id,
   token: `token-${id}`,
 })
