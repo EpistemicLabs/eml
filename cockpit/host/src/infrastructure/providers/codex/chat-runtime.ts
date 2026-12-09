@@ -687,7 +687,7 @@ export function createCodexChatRuntimes(spawnProcess: SpawnAppServer = spawnAppS
     // they may not be: its own turns say when the session works.
     reportsTurns: true,
     start: (request) => new CodexChatRuntime(request, spawnProcess, host),
-    // A session keeps its conversation in the Codex home of the login it started on (index.ts launch).
+    // A session's thread is in the shared sessions folder, read through the Codex home its space runs in now.
     async history(session: SessionRef) {
       const codexHome = folderFor(session, 'codex')
       if (!session.providerSessionId || !codexHome) return [{ kind: 'history_end' }]

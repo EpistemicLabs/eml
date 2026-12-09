@@ -496,6 +496,41 @@ describe('Codex provider', () => {
       writeCodexPluginServers({})
       expect(ownConfig(novaHome)).not.toContain('[mcp_servers.notes]')
     })
+
+    it('on one subscription: its folder holds the servers of every space on it, switched off; a session switches on its own only', async () => {
+      const { writeCodexPluginServers } = await import('../src/infrastructure/providers/codex/index.js')
+      const { subscriptionFolders } = await import('../src/infrastructure/subscription-folders.js')
+      const stdio = (command: string) => ({ type: 'stdio' as const, command, args: [], env: {} })
+      const folder = subscriptionFolders(home).ensureSubscriptionFolder('sub-codex0000001', 'codex')
+      const onIt = (id: string) => ({ ...ownRuntime(id, ['codex']), configDirs: { codex: folder } })
+      const ada = onIt('ada')
+      const bo = onIt('bo')
+      provider.prepareRuntime?.(ada)
+      writeCodexPluginServers(
+        { 'space-ada': { alpha: stdio('alpha-mcp') }, 'space-bo': { beta: stdio('beta-mcp') }, 'space-1': { lookup: stdio('lookup-mcp') } },
+        { 'space-ada': ada, 'space-bo': bo, 'space-1': MAIN },
+      )
+      const text = ownConfig(folder)
+      expect(text).toContain('[mcp_servers.alpha]\ncommand = "alpha-mcp"')
+      expect(text).toContain('[mcp_servers.beta]\ncommand = "beta-mcp"')
+      expect(text).not.toContain('[mcp_servers.lookup]')
+      expect(text.split('enabled = false').length - 1).toBe(2)
+      const args = launch({ ...space, id: 'space-ada', runtime: ada, tempDir: ada.tempDir }).args.join(' ')
+      expect(args).toContain('--config mcp_servers.alpha.enabled=true')
+      expect(args).not.toContain('mcp_servers.beta.enabled=true')
+      writeCodexPluginServers({})
+    })
+
+    it('resumes a chat after its space moved from subscription A to B: the rollout is in the shared sessions folder', async () => {
+      const { subscriptionFolders } = await import('../src/infrastructure/subscription-folders.js')
+      const folders = subscriptionFolders(home)
+      const a = folders.ensureSubscriptionFolder('sub-codexaaaaaaa', 'codex')
+      const b = folders.ensureSubscriptionFolder('sub-codexbbbbbbb', 'codex')
+      mkdirSync(join(a, 'sessions', '2026', '12', '09'), { recursive: true })
+      writeFileSync(join(a, 'sessions', '2026', '12', '09', 'rollout-2026-12-09T10-00-00-thread-moved.jsonl'), '{}\n')
+      const session = { sessionId: 'c-moved', providerSessionId: 'thread-moved', projectPath: null, greeted: null, runtime: { ...ownRuntime('ada', ['codex']), configDirs: { codex: b } } }
+      expect(provider.canResume(session)).toBe(true)
+    })
   })
 })
 

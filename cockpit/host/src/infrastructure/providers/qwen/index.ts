@@ -27,16 +27,19 @@ import type { McpServerConfig } from '../../../domain/space-plugins.js'
  * Qwen Code as an agent provider, for open and own models behind an
  * OpenAI-compatible endpoint (decision open-models-via-qwen-code-provider).
  *
- * Shaped like the Codex adapter: the app's own Qwen environment is the Qwen
- * folder of the space's agent, the one its record names (agent-runtime.ts,
- * prepareRuntime): QWEN_HOME — settings.json, the chats and Qwen Code's own
- * state live there, fully separate from the user's ~/.qwen. Sessions run in the
+ * Shaped like the Codex adapter: the app's own Qwen environment is the folder a
+ * space runs Qwen Code in: the folder of the API it names for Qwen Code, shared by
+ * every agent and space on it (subscriptions/<sub>/qwen-config), else its agent's
+ * record's Qwen folder (agent-runtime.ts, prepareRuntime): QWEN_HOME —
+ * settings.json and Qwen Code's own state live there, fully separate from the
+ * user's ~/.qwen; its projects/ (the chats) is a link to the one every Qwen home
+ * shares (chats/qwen/projects, infrastructure/subscription-folders.ts). Sessions run in the
  * user's real projects (cwd = project path) on the API their space runs on. A
  * space without an agent of its own runtime, or whose agent has no Qwen folder,
  * runs no Qwen Code.
  *
  * Every Qwen home gets the same files below, and one Qwen home serves every
- * brain space of its agent, so nothing written here names a brain. A session gets its space through its environment: the space's
+ * brain space on it, so nothing written here names a brain. A session gets its space through its environment: the space's
  * per-boot MCP token (COCKPIT_MCP_TOKEN) and its session id, which Qwen Code
  * puts into the headers to the host's MCP endpoints (settings.json
  * expands ${VAR} from the session's env), and EML_HOOK_CONFIG, the path of the
@@ -123,8 +126,8 @@ let pluginServerNames: Record<string, string[]> = {}
 
 /**
  * Writes the spaces' plugin servers into the settings.json of the Qwen homes; a session starts only its own space's
- * (plugin-servers.ts, --allowed-mcp-server-names). An agent's home gets its own spaces' only (`runtimes`: the runtime
- * of each space that has one), never another agent's. Called at boot once the spaces are open and after every change
+ * (plugin-servers.ts, --allowed-mcp-server-names). A home gets the servers of the spaces that run in it only
+ * (`runtimes`: the runtime of each space that has one): a subscription's, of every space on that subscription. Called at boot once the spaces are open and after every change
  * of a space's plugins.
  */
 export function writeQwenPluginServers(bySpace: Record<string, Record<string, McpServerConfig>>, runtimes: Record<string, FolderSet> = {}): void {

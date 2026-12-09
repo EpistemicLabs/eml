@@ -424,6 +424,38 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')('Q
       writeQwenPluginServers({})
       expect(names(novaHome)).toEqual(['cockpit', 'eml_brain'])
     })
+
+    it('on one subscription: its folder holds the servers of every space on it; a session allows its own only', async () => {
+      const { writeQwenPluginServers } = await import('../src/infrastructure/providers/qwen/index.js')
+      const { subscriptionFolders } = await import('../src/infrastructure/subscription-folders.js')
+      const stdio = (command: string) => ({ type: 'stdio' as const, command, args: [], env: {} })
+      const folder = subscriptionFolders(home).ensureSubscriptionFolder('sub-qwen00000001', 'qwen')
+      const onIt = (id: string) => ({ ...ownRuntime(id, ['qwen']), configDirs: { qwen: folder } })
+      const ada = onIt('ada')
+      const bo = onIt('bo')
+      provider.prepareRuntime?.(ada)
+      writeQwenPluginServers(
+        { 'space-ada': { alpha: stdio('alpha-mcp') }, 'space-bo': { beta: stdio('beta-mcp') }, 'space-1': { lookup: stdio('lookup-mcp') } },
+        { 'space-ada': ada, 'space-bo': bo, 'space-1': ATLAS },
+      )
+      expect(Object.keys(ownSettings(folder).mcpServers).sort()).toEqual(['alpha', 'beta', 'cockpit', 'eml_brain'])
+      const args = launchIn({ ...space, id: 'space-ada', runtime: ada, tempDir: ada.tempDir }).args
+      const allowed = args.slice(args.indexOf('--allowed-mcp-server-names') + 1)
+      expect(allowed).toEqual(expect.arrayContaining(['eml_brain', 'cockpit', 'alpha']))
+      expect(allowed).not.toContain('beta')
+      writeQwenPluginServers({})
+    })
+
+    it('resumes a chat after its space moved from subscription A to B: the chat is in the shared projects folder', async () => {
+      const { subscriptionFolders } = await import('../src/infrastructure/subscription-folders.js')
+      const folders = subscriptionFolders(home)
+      const a = folders.ensureSubscriptionFolder('sub-qwenaaaaaaaa', 'qwen')
+      const b = folders.ensureSubscriptionFolder('sub-qwenbbbbbbbb', 'qwen')
+      mkdirSync(join(a, 'projects', '-work', 'chats'), { recursive: true })
+      writeFileSync(join(a, 'projects', '-work', 'chats', 'q-moved.jsonl'), '{}\n')
+      const session = { sessionId: 'q-moved', providerSessionId: 'q-moved', projectPath: null, greeted: null, runtime: { ...ownRuntime('ada', ['qwen']), configDirs: { qwen: b } } }
+      expect(provider.canResume(session)).toBe(true)
+    })
   })
 
   it('maps hooks to turn signals', () => {

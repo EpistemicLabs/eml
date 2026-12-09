@@ -29,15 +29,19 @@ import type { McpServerConfig } from '../../../domain/space-plugins.js'
 /**
  * Codex CLI as an agent provider (ARCHITECTURE.md, "Spike findings").
  *
- * The app's own Codex environment is a folder of the space's agent: CODEX_HOME =
- * the agent's Codex folder its space runs on (an account folder, or its main
- * one; agent-runtime.ts, prepareRuntime): sign-in, config.toml, hooks.json and
- * the sessions live there, fully separate from the user's ~/.codex. Sessions
- * run in the user's real projects (cwd = project path). A space without an
- * agent of its own runtime, or whose agent has no Codex folder, runs no Codex.
+ * The app's own Codex environment is the folder a space runs Codex in: CODEX_HOME =
+ * the folder of the subscription the space names for Codex, shared by every
+ * agent and space on it (subscriptions/<sub>/codex-config), else its agent's
+ * record's Codex folder (agent-runtime.ts, prepareRuntime): sign-in, config.toml,
+ * hooks.json and Codex's own state live there, fully separate from the user's
+ * ~/.codex; its sessions/ is a link to the chats every Codex home shares
+ * (chats/codex/sessions, infrastructure/subscription-folders.ts), so a space that
+ * switches subscription resumes its threads. Sessions run in the user's real
+ * projects (cwd = project path). A space without an agent of its own runtime, or
+ * whose agent has no Codex folder, runs no Codex.
  *
  * Every Codex home gets the same files below, and one Codex home serves every
- * brain space of its agent on it, so nothing written here names a brain. A session gets its space through its environment instead: the
+ * brain space on it, so nothing written here names a brain. A session gets its space through its environment instead: the
  * space's per-boot MCP token (COCKPIT_MCP_TOKEN) and its session id, which
  * Codex sends as headers to the host's MCP endpoints (`env_http_headers`
  * in config.toml; brain-mcp.ts, cockpit-mcp.ts), and EML_HOOK_CONFIG, the path of the space's
@@ -125,8 +129,8 @@ let pluginServerNames: Record<string, string[]> = {}
 
 /**
  * Writes the spaces' plugin servers into the config.toml of the Codex homes, each off until a session of its space
- * switches it on (plugin-servers.ts). An agent's home gets its own spaces' only (`runtimes`: the runtime of each space
- * that has one), never another agent's. Called at boot once the spaces are open and after every change of a space's
+ * switches it on (plugin-servers.ts). A home gets the servers of the spaces that run in it only (`runtimes`: the
+ * runtime of each space that has one): a subscription's, of every space on that subscription. Called at boot once the spaces are open and after every change of a space's
  * plugins.
  */
 export function writeCodexPluginServers(bySpace: Record<string, Record<string, McpServerConfig>>, runtimes: Record<string, FolderSet> = {}): void {
