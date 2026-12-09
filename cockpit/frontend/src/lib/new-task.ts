@@ -202,6 +202,12 @@ export interface Draft {
   dependsOn: string[];
 }
 
+/**
+ * The Mission pick for a task that serves no mission: it belongs to the space (scope global, decision
+ * space-level-tasks-allowed). The host's registry id of the space's own folder, where its sessions run.
+ */
+export const NO_MISSION = 'space';
+
 /** What is still missing before the window can send; null when nothing is. */
 export function missing(kind: Kind, draft: Pick<Draft, 'text' | 'goal' | 'projectId' | 'mode'>, existingGoal?: string): string | null {
   if (kind !== 'existing' && !draft.text.trim()) return kind === 'split' ? 'Give it a title.' : 'Say what should happen.';

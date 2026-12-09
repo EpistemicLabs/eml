@@ -485,7 +485,7 @@ describe('the task board', () => {
         step('next'),
         step('busy'),
         step('held'),
-        step('nowhere', {}, { scope: 'global' }),
+        step('nowhere', {}, { scope: 'entity.acme' }),
         mine('parked', {}, 'planned'),
         step('in-parked', {}, { parent_id: 'parked' }),
         step('in-closed', {}, { parent_id: 'closed-parent' }),

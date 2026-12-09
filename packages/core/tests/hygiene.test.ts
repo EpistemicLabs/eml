@@ -37,9 +37,11 @@ describe('hygieneCheck()', () => {
     expect(check('task-without-display-title').findings).toEqual([])
   })
 
-  it('task-without-owner-or-project: finds open tasks without a person as owner or outside a project, not closed or complete ones', () => {
+  it('task-without-owner-or-project: finds open tasks without a person as owner or outside a project and the space, not closed or complete ones', () => {
     const none = writes(eml).store({ type: 'task', scope: 'project.demo', title: 'no-owner', content: 'Nobody owns it.' })
-    const global = writes(eml).store({ type: 'task', scope: 'global', title: 'no-project', content: 'Lost.', properties: { assignee_ids: ['lara'] } })
+    // a task of the space (scope global) is in place (decision space-level-tasks-allowed); one about the agent is not
+    writes(eml).store({ type: 'task', scope: 'global', title: 'space-task', content: 'Of the space.', properties: { assignee_ids: ['lara'] } })
+    const elsewhere = writes(eml).store({ type: 'task', scope: 'agent.assistant', title: 'no-project', content: 'Lost.', properties: { assignee_ids: ['lara'] } })
     const agentOwned = writes(eml).store({ type: 'task', scope: 'project.demo', title: 'agent-owned', content: 'Mine.', properties: { assignee_ids: ['assistant'] } })
     writes(eml).store({ type: 'task', scope: 'project.demo', title: 'complete', content: 'All set.', properties: { assignee_ids: ['lara', 'assistant'] } })
     const closed = writes(eml).store({ type: 'task', scope: 'global', title: 'old-lost', content: 'Old.' })
@@ -48,7 +50,7 @@ describe('hygieneCheck()', () => {
     expect(c).toMatchObject({ kind: 'review', decides: 'user' })
     expect(Object.fromEntries(c.findings.map(f => [f.id, f.reason]))).toEqual({
       [none.id]: 'an open task with no owner.',
-      [global.id]: 'an open task with no project (scope global).',
+      [elsewhere.id]: 'an open task with no project (scope agent.assistant).',
       [agentOwned.id]: 'an open task with only an agent as owner (assistant).',
     })
   })

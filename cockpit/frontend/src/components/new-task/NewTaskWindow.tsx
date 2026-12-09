@@ -14,7 +14,7 @@ import { choiceValue, entryOf, parseChoice } from '@/components/agent-picker/age
 import { tellStartProblem } from '@/components/command-palette/openTask';
 import {
   actionLabel, CHECKPOINTS, createBody, type Checkpoint, doneText, type Draft, existingMode, fieldsFor, kindOf, missing,
-  modeLine, modesFor, NEW_TASK_EVENT, type NewTaskMode, type NewTaskPrefill, type Picked, PRIORITIES, type Priority, RELATION_WORD,
+  modeLine, modesFor, NEW_TASK_EVENT, NO_MISSION, type NewTaskMode, type NewTaskPrefill, type Picked, PRIORITIES, type Priority, RELATION_WORD,
   type Relation, repeating, scheduleOf, shortName, summaryLine, TITLES, type When,
 } from '@/lib/new-task';
 import { projectIdOfBrain } from '@/lib/project-lead';
@@ -160,9 +160,9 @@ function NewTaskForm({ prefill, onClose, say }: { prefill: NewTaskPrefill; onClo
   useEffect(() => {
     if (!missions || !sid) return;
     // Kept when it is in the list, or when there is no list to pick from (the host will say if it is wrong).
-    if (missions.some((p) => p.projectId === projectId) || (missions.length === 0 && projectId)) return;
+    if (projectId === NO_MISSION || missions.some((p) => p.projectId === projectId) || (missions.length === 0 && projectId)) return;
     const last = readLast(sid);
-    setProjectId(missions.some((p) => p.projectId === last) ? last ?? '' : missions[0]?.projectId ?? '');
+    setProjectId(missions.some((p) => p.projectId === last) || last === NO_MISSION ? last ?? '' : missions[0]?.projectId ?? NO_MISSION);
     // Only a new list (another space) picks again; a pick by hand stays.
   }, [missions, sid]);
   const mission = missions?.find((p) => p.projectId === projectId);
@@ -409,7 +409,8 @@ function NewTaskForm({ prefill, onClose, say }: { prefill: NewTaskPrefill; onClo
   // ── choices ──
   const splitProjects = context?.projects ?? [];
   const modelEntry = entryOf(agentChoice.groups, agentChoice.choice);
-  const missionLabel = kind === 'split' ? splitProjects.find((p) => p.id === projectId)?.name ?? mission?.displayName ?? null : mission?.displayName ?? null;
+  const missionLabel = kind === 'split' ? splitProjects.find((p) => p.id === projectId)?.name ?? mission?.displayName ?? null
+    : projectId === NO_MISSION ? (space?.name ?? null) : mission?.displayName ?? null;
   const existingMission = existing?.project ? board?.projects.find((p) => p.id === existing.project)?.name ?? existing.project : 'none';
   const whenOptions: ReadonlyArray<[When, string]> = [
     ['now', 'Now'],
@@ -545,10 +546,14 @@ function NewTaskForm({ prefill, onClose, say }: { prefill: NewTaskPrefill; onClo
         </Row>
         {kind === 'new' ? (
           <Row label="Mission" id="nt-mission">
-            <Select id="nt-mission" value={projectId} disabled={!missions?.length} className="w-full" onChange={(e) => setProjectId(e.target.value)}>
-              {missions === null ? <option value={projectId}>Loading…</option>
-                : missions.length === 0 ? <option value={projectId}>none</option>
-                  : missions.map((p) => <option key={p.projectId} value={p.projectId}>{p.displayName}</option>)}
+            <Select id="nt-mission" value={projectId} disabled={missions === null} className="w-full" onChange={(e) => setProjectId(e.target.value)}>
+              {missions === null ? <option value={projectId}>Loading…</option> : (
+                <>
+                  {missions.map((p) => <option key={p.projectId} value={p.projectId}>{p.displayName}</option>)}
+                  {/* A task that serves no mission belongs to the space. */}
+                  <option value={NO_MISSION}>No mission</option>
+                </>
+              )}
             </Select>
           </Row>
         ) : kind === 'split' && !onto && splitProjects.length > 0 ? (

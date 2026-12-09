@@ -22,7 +22,7 @@ import { taskParked, waitsOf } from '../domain/task-waits.js'
 import type { WakeOutcome } from '../domain/job-contract.js'
 import type { NotificationInput, NotificationKind } from '../notifications.js'
 import type { JobStore } from '../job-store.js'
-import { projectIdForBrain } from '../project-registry.js'
+import { taskProjectId } from '../project-registry.js'
 import { endRunCount, endTaskRecord } from './end-task-record.js'
 import type { ScheduleEdit, ScheduleWriteOptions } from './task-schedule-write.js'
 import { stepPrompt } from './task-runner.js'
@@ -72,12 +72,11 @@ export const SIGN_IN_MISSING = 'no working sign-in for'
  */
 
 /**
- * Where a new session of a task starts: the record's project, else the task's own (the project of its scope); null
- * when it has none, so no session can start for it.
+ * Where a new session of a task starts: the record's project, else the task's own (the project of its scope), else
+ * for a task of the space (scope global) the space's own folder; null when it has none, so no session can start for it.
  */
 export function runProjectOf(record: Pick<Job, 'projectId'>, task: { scope?: string | null }): string | null {
-  const brainProject = task.scope?.startsWith('project.') ? task.scope.slice('project.'.length) : null
-  return record.projectId ?? (brainProject ? projectIdForBrain(brainProject) : null)
+  return record.projectId ?? taskProjectId(task.scope)
 }
 
 /** What came of trying to start a run. gone: its task is closed or gone. skipped: what fired does not run now, and the history says why. */
