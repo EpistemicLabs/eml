@@ -97,7 +97,28 @@ describe("carrying the user's config", () => {
     expect(JSON.parse(read(join(dir('newq'), 'settings.json')))).toEqual({ model: { name: 'q' } })
   })
 
-  it('a file there already stays', () => {
+  it("merges the user's part into the main config file the cockpit wrote there already, its own tables and keys kept", () => {
+    write(join(dir('a'), 'config.toml'), 'model = "gpt-x"\n\n[profiles.fast]\nmodel = "mini"\n\n[mcp_servers.old]\ncommand = "old"\n')
+    write(join(dir('new'), 'config.toml'), 'check_for_update_on_startup = false\n\n[mcp_servers.eml_brain]\nurl = "http://127.0.0.1:1/mcp"\n')
+    write(join(dir('q'), 'settings.json'), JSON.stringify({ model: { name: 'q' }, mcpServers: { a: {} }, ui: { theme: 'dark' } }))
+    write(join(dir('newq'), 'settings.json'), JSON.stringify({ mcpServers: { eml_brain: { url: 'u' } }, telemetry: { enabled: false } }))
+    write(join(dir('c'), '.claude.json'), JSON.stringify({ projects: { '/work': { hasTrustDialogAccepted: true } }, theme: 'light', oauthAccount: { emailAddress: 'a@example.com' } }))
+    write(join(dir('newc'), '.claude.json'), JSON.stringify({ hasCompletedOnboarding: true, theme: 'auto', projects: {} }))
+    const folders = subscriptionFolders(home)
+    folders.carryConfig('codex', [dir('a')], dir('new'))
+    folders.carryConfig('qwen', [dir('q')], dir('newq'))
+    folders.carryConfig('claude', [dir('c')], dir('newc'))
+    const toml = read(join(dir('new'), 'config.toml'))
+    expect(toml).toContain('model = "gpt-x"')
+    expect(toml).toContain('check_for_update_on_startup = false')
+    expect(toml).toContain('[profiles.fast]\nmodel = "mini"')
+    expect(toml).toContain('[mcp_servers.eml_brain]\nurl = "http://127.0.0.1:1/mcp"')
+    expect(toml).not.toContain('mcp_servers.old')
+    expect(JSON.parse(read(join(dir('newq'), 'settings.json')))).toEqual({ mcpServers: { eml_brain: { url: 'u' } }, telemetry: { enabled: false }, model: { name: 'q' }, ui: { theme: 'dark' } })
+    expect(JSON.parse(read(join(dir('newc'), '.claude.json')))).toEqual({ hasCompletedOnboarding: true, theme: 'light', projects: { '/work': { hasTrustDialogAccepted: true } } })
+  })
+
+  it('a file the user keeps there already stays', () => {
     write(join(dir('a'), 'CLAUDE.md'), 'old')
     write(join(dir('new'), 'CLAUDE.md'), 'kept')
     expect(subscriptionFolders(home).carryConfig('claude', [dir('a')], dir('new'))).toEqual([])

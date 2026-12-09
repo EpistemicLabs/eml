@@ -4,6 +4,7 @@ import * as path from 'node:path'
 import type { ProviderId } from '../domain/agent-provider.js'
 import { SHARED_CHAT_DIRS, chatCollision, chatsDirOf, subscriptionFolderOf, type CredentialFacts } from '../domain/subscription-folders.js'
 import { platform } from './platform/index.js'
+import { setTopLevelKey, tableHeaders, tableLines, upsertTables } from './providers/codex/toml.js'
 
 /**
  * The subscription folders on disk (domain/subscription-folders.ts):
@@ -36,6 +37,27 @@ export const USER_CONFIG: Record<ProviderId, { files: string[]; dirs: string[] }
 const CLAUDE_JSON_ACCOUNT = ['oauthAccount', 'primaryApiKey', 'customApiKeyResponses', 'userID']
 /** Keys of Qwen Code's settings.json that are a sign-in or the cockpit's, left out of the copy. */
 const QWEN_NOT_USER = ['security', 'mcpServers', 'env']
+/**
+ * The main config file of each CLI, which the cockpit writes its own part into (prepare): the user's part is merged
+ * into one there already, the cockpit's tables and keys kept.
+ */
+const MERGED: Record<ProviderId, string[]> = { claude: ['settings.json', '.claude.json'], codex: ['config.toml'], qwen: ['settings.json'] }
+
+/** The user's part merged into a main config file the cockpit wrote: the user's keys and tables, then the cockpit's over them. */
+function mergeConfig(name: string, written: string, user: string): string {
+  if (name.endsWith('.json')) {
+    const parsed = (text: string) => { const value: unknown = JSON.parse(text); return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {} }
+    return JSON.stringify({ ...parsed(written), ...parsed(user) }, null, 2)
+  }
+  let merged = upsertTables(user, tableHeaders(written).map((header) => ({ header, lines: tableLines(written, header) ?? [] })))
+  for (const line of written.split('\n')) {
+    if (/^\s*\[/.test(line)) break
+    const key = /^\s*([A-Za-z0-9_.-]+)\s*=\s*(.+?)\s*$/.exec(line)
+    if (key) merged = setTopLevelKey(merged, key[1], key[2])
+  }
+  return merged
+}
+
 /** Files the CLI writes with its own state: carried when free, never named as a clash. */
 const CLI_STATE = new Set(['.claude.json'])
 
@@ -280,6 +302,10 @@ export function subscriptionFolders(home: string, options: SubscriptionFolderOpt
             carried.set(name, text)
             const target = path.join(to, name)
             if (!lstatOf(target)) fs.writeFileSync(target, text, { mode: 0o600 })
+            else if (MERGED[cli].includes(name)) {
+              // The cockpit wrote its part there already (an earlier boot): the user's goes in beside it.
+              try { fs.writeFileSync(target, mergeConfig(name, fs.readFileSync(target, 'utf8'), text), { mode: 0o600 }) } catch { /* a file that can't be read stays as it is */ }
+            }
           } else if (first !== text && !CLI_STATE.has(name) && !clashes.includes(name)) {
             clashes.push(name)
           }
