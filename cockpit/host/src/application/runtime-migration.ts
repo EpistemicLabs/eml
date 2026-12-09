@@ -151,6 +151,15 @@ export interface MigrationEffects {
   writeRecord(record: AgentRecordV2): void
   /** agent.json back as the snapshot had it; null: removed. */
   restoreRecord(agentId: string, raw: string | null): void
+  /** The agent's v2 record as it is now; null without one. */
+  readRecord?(agentId: string): AgentRecordV2 | null
+  /**
+   * A fresh main folder at `dir`, owner-only, after its sign-in moved to `account`: for Claude Code the real skills
+   * folder goes back into it from the account folder by rename. Again: nothing more.
+   */
+  freshMainFolder?(provider: ProviderId, dir: string, account: string): void
+  /** Its undo: the account folder's skills link removed and the real folder renamed back; the fresh folder set aside. */
+  restoreMainFolder?(provider: ProviderId, dir: string, account: string, run: MigrationRun): void
   /** A login in the book, with its folders; nothing when it is there. */
   addLogin(id: string, label: string): Promise<void>
   /** Out of the book, its folders moved aside. */
@@ -187,6 +196,8 @@ export interface RuntimeMigrationDeps {
    */
   home: (options?: { carry: boolean }) => Promise<MigrationHome>
   spaceSubscriptions?: (held: HeldSpace[]) => Promise<MigrationPlan>
+  /** Settles what the agents' records name from before `use` (legacy choices); at every start, before anything returns early. */
+  settleChoices?: () => Promise<void>
   memory: MemoryPorts | null
   appVersion: string
   now: () => Date
@@ -280,6 +291,13 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
       case 'subscription': effects.putSubscription!(op.subscription); return
       case 'space-use': await effects.setSpaceUse!(op.space, op.use); return
       case 'ledger': effects.ledger.setLogin(op.sessionId, op.loginId); return
+      case 'account-folder':
+        // At its target already: renamed before a restart cut off the journal line (a fresh main may be at `from`).
+        if (effects.exists(op.to)) return
+        if (!effects.exists(op.from)) throw new Error(`${op.from} is gone`)
+        effects.rename(op.from, op.to)
+        return
+      case 'main-folder': effects.freshMainFolder!(op.provider, op.dir, op.account); return
     }
   }
 
@@ -310,7 +328,7 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
         if (effects.exists(op.to) && !effects.exists(op.from)) effects.rename(op.to, op.from)
         return []
       case 'fresh-folder': if (effects.exists(op.dir) && !holdsChats(op.dir)) effects.moveAside(op.dir, run); return []
-      case 'record': effects.restoreRecord(op.record.agentId, snapshot.record(op.record.agentId)); return []
+      case 'record': undoRecord(op.record, run, snapshot); return []
       case 'login': await effects.removeLogin(op.id, run); return []
       case 'provision': await effects.forget(op.agent); return []
       case 'bind': {
@@ -322,7 +340,30 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
       case 'subscription': await effects.removeSubscription!(op.subscription.id); return []
       case 'space-use': await effects.setSpaceUse!(op.space, snapshot.spaceUse?.(op.space)); return []
       case 'ledger': effects.ledger.setLogin(op.sessionId, snapshot.sessionLogin(op.sessionId) ?? null); return []
+      case 'account-folder':
+        if (effects.exists(op.to) && !effects.exists(op.from)) effects.rename(op.to, op.from)
+        return []
+      case 'main-folder': effects.restoreMainFolder!(op.provider, op.dir, op.account, run); return []
     }
+  }
+
+  /**
+   * A record the step wrote goes back by what it changed only: the account entries this run added go, its folders are
+   * the snapshot's again; accounts added since stay. A record of the base migration goes back as the snapshot had it.
+   */
+  function undoRecord(written: AgentRecordV2, run: MigrationRun, snapshot: MigrationSnapshot): void {
+    const raw = snapshot.record(written.agentId)
+    const now = run.file.kind === 'space-subscriptions' ? effects.readRecord?.(written.agentId) ?? null : null
+    if (!now || !raw) { effects.restoreRecord(written.agentId, raw); return }
+    const was = JSON.parse(raw) as AgentRecordV2
+    const accounts: NonNullable<AgentRecordV2['accounts']> = {}
+    for (const cli of Object.keys({ ...now.accounts }) as ProviderId[]) {
+      const kept = Object.entries(now.accounts?.[cli] ?? {}).filter(([sub]) => was.accounts?.[cli]?.[sub] || !written.accounts?.[cli]?.[sub])
+      const restored = kept.map(([sub, entry]): [string, { configDir: string }] => [sub, was.accounts?.[cli]?.[sub] ?? entry])
+      if (restored.length > 0) accounts[cli] = Object.fromEntries(restored)
+    }
+    const { accounts: _now, ...rest } = now
+    effects.restoreRecord(written.agentId, JSON.stringify({ ...rest, harnesses: was.harnesses, ...(Object.keys(accounts).length > 0 ? { accounts } : {}) }, null, 2) + '\n')
   }
 
   const spaceSessionOf = (s: HomeSession): SpaceSession => ({ sessionId: s.sessionId, provider: s.provider, providerSessionId: s.providerSessionId, loginId: s.loginId })
@@ -441,37 +482,69 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
     mark(run, { mark: 'applied' })
   }
 
-  /** Take back every run in force, newest first, each marked undoing before the first is touched. */
-  async function undoChain(kind: 'user' | 'rollback'): Promise<string[]> {
-    const inForce = chain()
-    const subscriptions = inForce.filter((run) => run.file.kind === 'space-subscriptions')
-    const runsToUndo = subscriptions.length ? subscriptions : inForce
-    if (runsToUndo.length === 0) return []
-    for (const run of runsToUndo) if (stageOf(run) !== 'undoing') mark(run, { mark: 'undoing', for: kind })
-    const kept = rehome(runsToUndo.flatMap((run) => doneOps(run).map((i) => run.file.plan.ops[i])), runs.snapshot(runsToUndo[0]))
-    for (const run of [...subscriptions].reverse()) {
-      const snapshot = runs.snapshot(run)
-      const pending = doneOps(run)
-      const sessions = effects.ledger.sessions().filter((session) => snapshot.sessionLogin(session.sessionId) === undefined)
-      for (const i of pending) {
-        const op = run.file.plan.ops[i]
-        if (op.op !== 'space-use') continue
-        for (const session of sessions.filter((item) => (item.spaceId ?? run.file.mainSpace) === op.space)) {
-          const from = op.after?.[session.provider]
-          const to = op.before?.[session.provider]
-          if (!from || !to || from === to) continue
-          const files = effects.transcripts.find(spaceSessionOf(session), from)
-          for (const file of files) effects.transcripts.move(file, from, to)
-          if (files.length) kept.push(session.sessionId)
+  /**
+   * Before the step's ops are taken back: every chat of a moved agent's spaces goes to the folder its space will run in
+   * after the undo, read from where the chats are now (the fresh main folder, any account folder, also one added
+   * since), so chats a later switch moved are found too. A space the run chose for goes to the folder it ran in before
+   * (through the account folder that is renamed back); any other space of the agent to its main folder's account.
+   * Returns the chats started since the run that it moved.
+   */
+  async function rehomeAccounts(run: MigrationRun): Promise<string[]> {
+    const ops = doneOps(run).map((i) => run.file.plan.ops[i])
+    const moves = ops.filter((op): op is Extract<MigrationOp, { op: 'account-folder' }> => op.op === 'account-folder')
+    if (moves.length === 0) return []
+    const snapshot = runs.snapshot(run)
+    const home = await deps.home()
+    const sessions = effects.ledger.sessions()
+    const kept = new Set<string>()
+    const mainSpace = run.file.mainSpace
+    for (const agentId of new Set(moves.map((m) => m.agent))) {
+      const record = effects.readRecord?.(agentId) ?? null
+      const was = (() => { const raw = snapshot.record(agentId); return raw ? JSON.parse(raw) as AgentRecordV2 : null })()
+      const spaces = new Set(home.spaces.filter((space) => space.agent === agentId).map((space) => space.id))
+      for (const cli of new Set(moves.filter((m) => m.agent === agentId).map((m) => m.provider))) {
+        const mine = moves.filter((m) => m.agent === agentId && m.provider === cli)
+        const mainMove = mine.find((m) => m.from === was?.harnesses[cli]?.configDir) ?? mine[0]
+        const folders = new Set([
+          ...ops.flatMap((op) => (op.op === 'main-folder' && op.agent === agentId && op.provider === cli ? [op.dir] : [])),
+          ...(record?.harnesses[cli] ? [record.harnesses[cli].configDir] : []),
+          ...Object.values(record?.accounts?.[cli] ?? {}).map((entry) => entry.configDir),
+          ...mine.map((m) => m.to),
+        ])
+        for (const session of sessions.filter((item) => item.provider === cli && spaces.has(item.spaceId ?? mainSpace ?? ''))) {
+          const chose = ops.find((op): op is Extract<MigrationOp, { op: 'space-use' }> => op.op === 'space-use' && op.space === (session.spaceId ?? mainSpace))
+          const before = chose?.before?.[cli]
+          const dest = before ? mine.find((m) => m.from === before)?.to ?? before : mainMove.to
+          for (const folder of folders) {
+            if (folder === dest) continue
+            const files = effects.transcripts.find(spaceSessionOf(session), folder)
+            for (const file of files) effects.transcripts.move(file, folder, dest)
+            if (files.length > 0 && snapshot.sessionLogin(session.sessionId) === undefined) kept.add(session.sessionId)
+          }
         }
       }
     }
+    return [...kept]
+  }
+
+  /**
+   * Take back the runs in force, newest first, each marked undoing before the first is touched: the step runs alone
+   * while there are any (the base migration stays), else the base migration's runs.
+   */
+  async function undoChain(kind: 'user' | 'rollback'): Promise<string[]> {
+    const inForce = chain()
+    const steps = inForce.filter((run) => run.file.kind === 'space-subscriptions')
+    const runsToUndo = steps.length > 0 ? steps : inForce
+    if (runsToUndo.length === 0) return []
+    for (const run of runsToUndo) if (stageOf(run) !== 'undoing') mark(run, { mark: 'undoing', for: kind })
+    const kept: string[] = steps.length > 0 ? [] : rehome(runsToUndo.flatMap((run) => doneOps(run).map((i) => run.file.plan.ops[i])), runs.snapshot(runsToUndo[0]))
     for (const run of [...runsToUndo].reverse()) {
+      if (steps.length > 0) kept.push(...await rehomeAccounts(run))
       kept.push(...await takeBack(run))
       mark(run, { mark: 'undone', for: kind })
     }
     const all = [...new Set([...kept, ...runsToUndo.flatMap(keptOf)])]
-    if (all.length > 0) deps.log(`runtime migration undone; chats started since are kept: ${all.join(', ')}`)
+    if (all.length > 0) deps.log(`runtime migration undone; ${all.length} chat(s) started since are kept`)
     return all
   }
 
@@ -596,6 +669,7 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
    * bridges that would say so are not up yet); asked from Settings, it waits while one runs.
    */
   async function migrateSubscriptions(again: boolean, atBoot: boolean): Promise<void> {
+    await deps.settleChoices?.()
     if (!deps.spaceSubscriptions) return
     const last = runs.list().filter((run) => run.file.kind === 'space-subscriptions').at(-1)
     if (!again && last && stageOf(last) === 'undone' && markLine(last)?.for === 'user') return
@@ -724,5 +798,7 @@ function describe(op: MigrationOp): string {
     case 'subscription': return `registering subscription ${op.subscription.id}`
     case 'space-use': return `setting subscriptions of space ${op.space}`
     case 'ledger': return `the login of chat ${op.sessionId}`
+    case 'account-folder': return `moving the sign-in of ${op.agent} into ${op.to}`
+    case 'main-folder': return `making the main folder ${op.dir}`
   }
 }

@@ -25,7 +25,7 @@ describe('migrate-runtimes', () => {
     const report: MigrationReport = {
       state: 'held', at: '2026-12-06T10:00:00.000Z',
       agents: [{ id: 'ada', name: 'Ada', kind: 'A', from: 'login "My login"', to: '/h/agents/ada', signInNeeded: [] }, { id: 'juno', name: 'Juno', kind: 'B', from: 'login "My login"', to: '/h/agents/juno', signInNeeded: ['claude'] }],
-      held: [{ space: 'w', spaceName: 'Work', logins: ['home', 'work'] }], memoryNotes: 2, unmatched: ['/h/x.md'], problems: ['One chat whose space is gone stays where it is, with the main agent: c1.'],
+      held: [{ space: 'w', spaceName: 'Work', logins: ['home', 'work'] }], accounts: [], memoryNotes: 2, unmatched: ['/h/x.md'], problems: ['One chat whose space is gone stays where it is, with the main agent: c1.'],
     }
     expect(renderMigrationReport(report)).toBe([
       'state: held (2026-12-06T10:00:00.000Z)',

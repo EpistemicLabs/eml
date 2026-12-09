@@ -8,7 +8,7 @@ import type { MigrationReport } from '../src/domain/runtime-migration.js'
 // The runtime migration over HTTP (runtime-migration-api.ts): the report, an answer for a held space, the undo, and
 // each refusal as { error: { code, message } } with its status.
 
-const report = (state: MigrationReport['state']): MigrationReport => ({ state, agents: [], held: [], memoryNotes: 0, unmatched: [], problems: [] })
+const report = (state: MigrationReport['state']): MigrationReport => ({ state, agents: [], held: [], accounts: [], memoryNotes: 0, unmatched: [], problems: [] })
 const changed: string[] = []
 const logged: string[] = []
 let reloadFails = false
@@ -61,7 +61,7 @@ const call = async (method: string, path: string, body?: unknown) => {
 describe('the runtime migration routes', () => {
   it('GET reports the state', async () => {
     const res = await call('GET', '/api/runtime-migration')
-    expect(res).toEqual({ status: 200, body: { state: 'held', agents: [], held: [{ space: 'w', spaceName: 'Work', logins: ['home', 'work'] }], memoryNotes: 0, unmatched: [], problems: [] } })
+    expect(res).toEqual({ status: 200, body: { state: 'held', agents: [], held: [{ space: 'w', spaceName: 'Work', logins: ['home', 'work'] }], accounts: [], memoryNotes: 0, unmatched: [], problems: [] } })
   })
 
   it('retires the split and merge endpoint', async () => {

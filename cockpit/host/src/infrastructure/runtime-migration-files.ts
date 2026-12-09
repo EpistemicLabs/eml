@@ -6,7 +6,7 @@ import type { ProviderId } from '../domain/agent-provider.js'
 import { agentRecordFile } from '../domain/agent-runtime.js'
 import type { MemoryProject, MigrationOp, SpaceFolder } from '../domain/runtime-migration.js'
 import { agentDirTaken } from './agent-folders.js'
-import { agentRuntimeFile } from './agent-records.js'
+import { agentRuntimeFile, readAgentRuntime } from './agent-records.js'
 import { diskTranscripts } from './session-transcripts.js'
 
 /**
@@ -81,6 +81,9 @@ function copyTree(from: string, to: string): void {
   }
 }
 
+const isLink = (file: string) => { try { return fs.lstatSync(file).isSymbolicLink() } catch { return false } }
+const isRealFolder = (file: string) => { try { return fs.lstatSync(file).isDirectory() } catch { return false } }
+
 /** The nearest folder above `file` (or itself) that exists: where a new folder would be made. */
 function existingAncestor(file: string): string {
   let at = file
@@ -98,8 +101,14 @@ export interface DiskEffectsOptions {
 }
 
 /** The file part of the effects: folders, copies, renames and records. */
-export function diskMigrationFiles(options: DiskEffectsOptions = {}): Pick<MigrationEffects, 'preflight' | 'exists' | 'mkdir' | 'rename' | 'copyConfig' | 'moveAside' | 'removeEmpty' | 'transcripts' | 'writeRecord' | 'restoreRecord'> {
+export function diskMigrationFiles(options: DiskEffectsOptions = {}): Pick<MigrationEffects, 'preflight' | 'exists' | 'mkdir' | 'rename' | 'copyConfig' | 'moveAside' | 'removeEmpty' | 'transcripts' | 'writeRecord' | 'restoreRecord' | 'readRecord' | 'freshMainFolder' | 'restoreMainFolder'> {
   const deviceOf = options.deviceOf ?? ((file: string) => fs.statSync(file).dev)
+  const moveAside = (dir: string, run: MigrationRun) => {
+    const target = path.join(run.dir, 'aside', dir.replace(/^[/\\]+/, '').replace(/[:\\]/g, '_'))
+    fs.mkdirSync(path.dirname(target), { recursive: true, mode: OWNER_ONLY })
+    const free = fs.existsSync(target) ? `${target}-${Date.now()}` : target
+    fs.renameSync(dir, free)
+  }
   return {
     preflight(ops: MigrationOp[]) {
       const problems: string[] = []
@@ -115,10 +124,13 @@ export function diskMigrationFiles(options: DiskEffectsOptions = {}): Pick<Migra
           problems.push(`The folder of agent "${op.agent}" holds more than its temp folder; the migration renames into a free place only.`)
         }
       }
+      const renamedAway = new Set(ops.flatMap((op) => (op.op === 'account-folder' || op.op === 'rename' ? [op.from] : [])))
       for (const op of ops) {
-        if (op.op === 'rename') {
+        if (op.op === 'rename' || op.op === 'account-folder') {
           if (fs.existsSync(op.to)) problems.push(`${op.to} is there already; the migration renames into a free place only.`)
           across(op.from, op.to)
+        } else if (op.op === 'main-folder') {
+          if (!renamedAway.has(op.dir) && fs.existsSync(op.dir) && fs.readdirSync(op.dir).length > 0) problems.push(`${op.dir} is there already and not empty.`)
         } else if (op.op === 'move-session') {
           across(op.from, op.to)
         } else if (op.op === 'mkdir' && fs.existsSync(op.dir) && fs.readdirSync(op.dir).length > 0) {
@@ -153,12 +165,7 @@ export function diskMigrationFiles(options: DiskEffectsOptions = {}): Pick<Migra
         if (fs.existsSync(source) && fs.statSync(source).isDirectory()) copyTree(source, path.join(to, name))
       }
     },
-    moveAside(dir, run) {
-      const target = path.join(run.dir, 'aside', dir.replace(/^[/\\]+/, '').replace(/[:\\]/g, '_'))
-      fs.mkdirSync(path.dirname(target), { recursive: true, mode: OWNER_ONLY })
-      const free = fs.existsSync(target) ? `${target}-${Date.now()}` : target
-      fs.renameSync(dir, free)
-    },
+    moveAside,
     removeEmpty(dir, stop) {
       const within = (d: string) => { const rel = path.relative(stop, d); return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel) }
       for (let at = dir; within(at); at = path.dirname(at)) {
@@ -171,6 +178,32 @@ export function diskMigrationFiles(options: DiskEffectsOptions = {}): Pick<Migra
       fs.mkdirSync(path.dirname(file), { recursive: true, mode: OWNER_ONLY })
       fs.writeFileSync(file, JSON.stringify(agentRecordFile(record), null, 2) + '\n', { mode: 0o600 })
       fs.chmodSync(file, 0o600)
+    },
+    readRecord(agentId) {
+      try {
+        const record = readAgentRuntime(agentId)
+        return record.version === 2 ? record : null
+      } catch {
+        return null
+      }
+    },
+    freshMainFolder(provider, dir, account) {
+      fs.mkdirSync(dir, { recursive: true, mode: OWNER_ONLY })
+      fs.chmodSync(dir, OWNER_ONLY)
+      if (provider !== 'claude') return
+      // The agent's skills live in its main folder; its account folders link to them (claude/isolation.ts linkAgentSkills).
+      const skills = path.join(account, 'skills')
+      const home = path.join(dir, 'skills')
+      if (!fs.existsSync(home) && isRealFolder(skills)) fs.renameSync(skills, home)
+    },
+    restoreMainFolder(provider, dir, account, run) {
+      if (provider === 'claude') {
+        const skills = path.join(account, 'skills')
+        const home = path.join(dir, 'skills')
+        if (isLink(skills)) fs.rmSync(skills, { force: true })
+        if (!fs.existsSync(skills) && isRealFolder(home)) fs.renameSync(home, skills)
+      }
+      if (fs.existsSync(dir)) moveAside(dir, run)
     },
     restoreRecord(agentId, raw) {
       const file = agentRuntimeFile(agentId)

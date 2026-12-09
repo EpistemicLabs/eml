@@ -214,9 +214,11 @@ export function hostRuntimeMigration(deps: HostMigrationDeps): RuntimeMigration 
     runs,
     effects,
     home: (options) => readMigrationHome(deps.ledger, options),
-    async spaceSubscriptions(held) {
+    async settleChoices() {
       const initial = await readMigrationHome(deps.ledger, { carry: true })
       if (initial.choices) settleAtBoot(initial.agents.map((agent) => agent.id), () => initial.choices!, deps.log)
+    },
+    async spaceSubscriptions(held) {
       const home = { ...await readMigrationHome(deps.ledger), held }
       const cache = new Map<string, MigrationAccount | null | undefined>()
       const needed = new Map<string, { cli: 'claude' | 'codex'; folder: string }>()
