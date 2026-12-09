@@ -1,4 +1,4 @@
-import { registerWorkspace } from './workspace-registration.js'
+import { registerWorkspace, registerWorkspaces } from './workspace-registration.js'
 import * as http from 'node:http'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
@@ -1615,6 +1615,10 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
       const target = deps.spaces.get(typeof body.target === 'string' ? body.target : '')
       if (!target) { json(res, 404, { error: { code: 'NO_SUCH_SPACE', message: 'No such brain space' } }); return true }
       const answer = await moveProject(space, target, brainProjectOf(id), typeof body.plan_hash === 'string' ? body.plan_hash : '')
+      // Brain schema 28: the moved missions' folders become workspaces in the target's brain (tried again at the next start when it fails)
+      if (answer.status === 200) {
+        await registerWorkspaces(target).catch((err: Error) => console.log(`[move] workspaces not registered in ${target.name}: ${err.message}`))
+      }
       json(res, answer.status, answer.body)
       return true
     }
