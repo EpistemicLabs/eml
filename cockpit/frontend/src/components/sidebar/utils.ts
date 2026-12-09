@@ -20,8 +20,8 @@ function writeStorage(key: string, value: string): void {
   }
 }
 
-/** Whether the sidebar is kept open (else a rail that opens on hover). */
-export const readPinnedOpen = (): boolean => readStorage(PINNED_OPEN_KEY) === '1';
+/** Whether the sidebar is kept open (else a rail that opens on hover). Open until someone folds it: a new user sees the menu. */
+export const readPinnedOpen = (): boolean => readStorage(PINNED_OPEN_KEY) !== '0';
 
 export const writePinnedOpen = (pinned: boolean): void => writeStorage(PINNED_OPEN_KEY, pinned ? '1' : '0');
 

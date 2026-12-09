@@ -10,11 +10,11 @@
     <meta name="apple-mobile-web-app-title" content="Cockpit" />
     <script>
       // Apply the saved theme before first paint (ThemeContext owns it afterwards):
-      // 'light' | 'dark' | 'system' in localStorage.themeMode, default system.
+      // 'light' | 'dark' | 'system' in localStorage.themeMode, default light.
       (function () {
         var mode = null;
         try { mode = localStorage.getItem('themeMode'); } catch (e) {}
-        var dark = mode === 'dark' || (mode !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+        var dark = mode === 'dark' || (mode === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
         // The redesigned UI's tokens, light and dark (html.ui-v2, html.ui-v2.dark in index.css).
         var v2 = true;
         document.documentElement.classList.toggle('dark', dark);

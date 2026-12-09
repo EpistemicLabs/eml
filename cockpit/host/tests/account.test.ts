@@ -204,7 +204,7 @@ describe('account', () => {
   it('serves the referral and feedback routes, and maps the service\'s refusals to UI errors', async () => {
     const sent: Array<{ status: number, payload: unknown }> = []
     const json = (_res: unknown, status: number, payload: unknown) => { sent.push({ status, payload }) }
-    const gate = { locked: () => false, check: vi.fn(async () => false), signedIn: vi.fn(), signedOut: vi.fn() }
+    const gate = { locked: () => false, required: () => true, check: vi.fn(async () => false), signedIn: vi.fn(), signedOut: vi.fn() }
     const route = (path: string, method: string, body: Record<string, unknown> = {}) =>
       mod.handleAccountApi({} as never, {} as never, new URL(`http://localhost${path}`), method, json, async () => body, gate)
     expect(await route('/api/account/referral', 'GET')).toBe(true)
@@ -236,7 +236,7 @@ describe('account', () => {
     const sent: Array<{ status: number, payload: unknown }> = []
     const json = (_res: unknown, status: number, payload: unknown) => { sent.push({ status, payload }) }
     let locked = true
-    const gate = { locked: () => locked, check: vi.fn(async () => locked), signedIn: vi.fn(() => { locked = false }), signedOut: vi.fn(() => { locked = true }) }
+    const gate = { locked: () => locked, required: () => true, check: vi.fn(async () => locked), signedIn: vi.fn(() => { locked = false }), signedOut: vi.fn(() => { locked = true }) }
     const route = (path: string, method: string, body: Record<string, unknown> = {}) =>
       mod.handleAccountApi({} as never, {} as never, new URL(`http://localhost${path}`), method, json, async () => body, gate)
     expect(await route('/api/account/other', 'GET')).toBe(false)

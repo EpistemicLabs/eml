@@ -31,6 +31,14 @@ describe('AccountGate', () => {
     expect(screen.getByPlaceholderText('you@example.com')).toBeTruthy();
   });
 
+  it('on a fresh home the sign-in is the first of three steps', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ needed: true, account: true }))));
+    mockAccount({ signedIn: false, url: 'https://account.test', locked: true });
+    render(<AccountGate><div>the cockpit</div></AccountGate>);
+    expect(await screen.findByText('Step 1 of 3')).toBeTruthy();
+    vi.unstubAllGlobals();
+  });
+
   it('shows the cockpit once the login is confirmed', () => {
     mockAccount({ signedIn: true, url: 'https://account.test', email: 'a@example.com', service: 'ok', account: 'x', beta: true, brains: [], locked: false });
     render(<AccountGate><div>the cockpit</div></AccountGate>);
