@@ -25,7 +25,8 @@ export interface OutsideServer {
  */
 const LINE = /^(plugin:[^:\s]+:[^:\s]+|[^:]+): (.+?)(?: \((?:HTTP|SSE)\))? - [✓✔✘✗!⚠]/u
 
-const kindOf = (name: string): OutsideServer['kind'] => (name.startsWith('plugin:') ? 'claude-plugin' : name.startsWith('claude.ai ') ? 'connector' : 'claude-server')
+/** The kind of a server by its name: a plugin's has `plugin:`, a claude.ai connector `claude.ai `, any other is one `claude mcp add` made. */
+export const kindOf = (name: string): OutsideServer['kind'] => (name.startsWith('plugin:') ? 'claude-plugin' : name.startsWith('claude.ai ') ? 'connector' : 'claude-server')
 
 /** The servers `claude mcp list` names, each with its address or command: connectors, plugins' servers, `claude mcp add` ones. */
 export function parseMcpList(output: string): OutsideServer[] {

@@ -13,7 +13,7 @@ import { McpRelay, RELAY_PATH, stringValues } from './infrastructure/plugins/mcp
 import { SharedMcpHost, sharedLaunchOf } from './infrastructure/plugins/shared-mcp.js'
 import { PluginKeys } from './infrastructure/plugins/plugin-keys.js'
 import { CallerSigner } from './infrastructure/plugins/caller-assertion.js'
-import { asOutsideOn, type OutsideFolder, type OutsideServer, type OutsideSignIn } from './infrastructure/plugins/outside-servers.js'
+import { asOutsideOn, kindOf as outsideKindOf, type OutsideFolder, type OutsideServer, type OutsideSignIn } from './infrastructure/plugins/outside-servers.js'
 import { SpacePluginService } from './application/space-plugins.js'
 import { isLockedPlugin, mcpTargetOf, type ClaudeSide, type OutsideReading } from './domain/plugin-catalogue.js'
 import { connectionHealth, connectionSchema, isOn, needsCockpitSignIn, PART_KINDS, partOn, pluginTargetId, spacesOf, type Connection, type SpacePlugins } from './domain/space-plugins.js'
@@ -581,7 +581,7 @@ export async function handlePluginsApi(
           if (!server) return refuse(422, 'SERVER_UNKNOWN', serverUnknown(id))
           await service.setOutside(target.id, server, true)
         } else {
-          await service.setOutside(target.id, { name: id, kind: id.startsWith('plugin:') ? 'claude-plugin' : id.startsWith('claude.ai ') ? 'connector' : 'claude-server' }, false)
+          await service.setOutside(target.id, { name: id, kind: outsideKindOf(id) }, false)
         }
       } else if (kind === 'project') {
         const [project, ...named] = rest
