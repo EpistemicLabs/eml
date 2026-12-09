@@ -1,10 +1,11 @@
 import { assertObject, checkFields, diffOf } from '../objects'
 import { slugifyTag } from '../tags'
-import { updateProject, updateEntity, updateTag, updateSubject, updateUser, updateAgent, updateRunRow, type RunPatch } from '../write/objects'
+import { updateMission, updateWorkspace, updateEntity, updateTag, updateSubject, updateUser, updateAgent, updateRunRow, type RunPatch } from '../write/objects'
 import type { Run } from '../runs'
 import { appendTaskChange } from '../write/task-binding'
 import { isoTimestamp } from '../fields'
 import { HANDLE } from '../contract/values'
+import { checkMissionRefs, checkWorkspace } from './object-create'
 import { CALL_KEYS, keyList, unknownFieldsText, unknownKeys } from '../contract/calls'
 import { CommandError, inputObject, requireText, type CommandContext, type CommandModule } from './types'
 
@@ -42,15 +43,32 @@ function updateObject(ctx: CommandContext, object: unknown, id: string, patch: R
   assertObject(object)
   checkFields(object, patch, 'update')
   switch (object) {
-    case 'project': {
-      const before = ctx.eml.projects.get(id)
+    case 'mission': {
+      const before = ctx.eml.missions.get(id)
       if (!before) return null
-      // archiving sets ended_at; leaving archived clears it
-      const ended = patch.status === 'archived' && before.status !== 'archived' ? ctx.stamp.at.slice(0, 10)
-        : patch.status !== undefined && patch.status !== 'archived' && before.status === 'archived' ? null : undefined
-      const after = updateProject(ctx, id, {
+      checkMissionRefs(ctx, id, patch)
+      const status = (patch.status as string | undefined) ?? before.status
+      const mode = (patch.mode as string | undefined) ?? before.mode
+      if (status === 'done' && mode !== 'ends') {
+        throw new Error('Invalid object: only a mission with mode ends is done — a growing mission moves on with its next milestone (or is archived).')
+      }
+      // done or archived sets ended_at; leaving them clears it
+      const isEnd = (s: string) => s === 'archived' || s === 'done'
+      const ended = isEnd(status) && !isEnd(before.status) ? ctx.stamp.at.slice(0, 10)
+        : !isEnd(status) && isEnd(before.status) ? null : undefined
+      const after = updateMission(ctx, id, {
         ...(patch as object),
         ...(ended !== undefined ? { ended_at: ended as string } : {}),
+      } as never)!
+      return { object: after, diff: diffOf(before as never, after as never) }
+    }
+    case 'workspace': {
+      const before = ctx.eml.workspaces.get(id)
+      if (!before) return null
+      checkWorkspace(ctx, id, patch)
+      const after = updateWorkspace(ctx, id, {
+        ...(patch as object),
+        ...(typeof patch.repo_url === 'string' ? { repo_url: patch.repo_url.trim() } : {}),
       } as never)!
       return { object: after, diff: diffOf(before as never, after as never) }
     }

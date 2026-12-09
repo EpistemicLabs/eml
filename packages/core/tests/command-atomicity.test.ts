@@ -12,7 +12,7 @@ describe('a command failing mid-way leaves nothing behind', () => {
 
   beforeEach(() => {
     eml = new EML({ dbPath: ':memory:', namespace: 'test' })
-    writes(eml).projects.create({ id: 'eml', name: 'EML' })
+    writes(eml).missions.create({ id: 'eml', name: 'EML' })
     writes(eml).tags.create({ name: 'ops' })
   })
 
@@ -23,9 +23,9 @@ describe('a command failing mid-way leaves nothing behind', () => {
   const dump = () => Object.fromEntries(TABLES.map(t => [t, rawDb().prepare(`SELECT * FROM ${t} ORDER BY rowid`).all()]))
 
   it('engram.create: a parent that is no task fails after the row and the supersede are written', () => {
-    const old = writes(eml).store(validTask({ scope: 'project.eml', title: 'old-task' }))
-    const bound = writes(eml).store(validNote({ scope: 'project.eml', title: 'old-plan', task_id: old.id, properties: { binding: 'task' } }))
-    const notATask = writes(eml).store(validNote({ scope: 'project.eml', title: 'not-a-task' }))
+    const old = writes(eml).store(validTask({ scope: 'mission.eml', title: 'old-task' }))
+    const bound = writes(eml).store(validNote({ scope: 'mission.eml', title: 'old-plan', task_id: old.id, properties: { binding: 'task' } }))
+    const notATask = writes(eml).store(validNote({ scope: 'mission.eml', title: 'not-a-task' }))
     const before = dump()
     const revBefore = eml.engrams.getRaw(old.id)!.rev
 
@@ -33,7 +33,7 @@ describe('a command failing mid-way leaves nothing behind', () => {
     // its search entry, its created entry and the supersede of the old task
     // (status flip, rev, journal entries, the bound note moved over).
     expect(() => writes(eml).store(validTask({
-      scope: 'project.eml', title: 'new-task', tags: ['ops'],
+      scope: 'mission.eml', title: 'new-task', tags: ['ops'],
       supersedes: [old.id], parent_id: notATask.id,
     }))).toThrow(/part_of needs two tasks/)
 

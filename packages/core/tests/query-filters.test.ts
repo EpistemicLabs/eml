@@ -13,7 +13,7 @@ describe('query property-filters apply before LIMIT (audit C0)', () => {
 
   beforeEach(() => {
     eml = new EML({ dbPath: ':memory:', namespace: 'test' })
-    writes(eml).projects.create({ id: 'eml', name: 'EML' })
+    writes(eml).missions.create({ id: 'eml', name: 'EML' })
     writes(eml).agents.store({ id: 'alice', name: 'Alice' })
     writes(eml).agents.store({ id: 'bob', name: 'Bob' })
 
@@ -21,13 +21,13 @@ describe('query property-filters apply before LIMIT (audit C0)', () => {
     // them behind the 20 bob tasks — exactly the "late-sorted match" the bug drops).
     for (let i = 0; i < 30; i++) {
       writes(eml).store({
-        type: 'task', scope: 'project.eml', title: `alice-task-${i}`,
+        type: 'task', scope: 'mission.eml', title: `alice-task-${i}`,
         content: `Alice task ${i}`, properties: { assignee_ids: ['alice'] },
       })
     }
     for (let i = 0; i < 20; i++) {
       writes(eml).store({
-        type: 'task', scope: 'project.eml', title: `bob-task-${i}`,
+        type: 'task', scope: 'mission.eml', title: `bob-task-${i}`,
         content: `Bob task ${i}`, properties: { assignee_ids: ['bob'] },
       })
     }
@@ -51,21 +51,21 @@ describe('query property-filters apply before LIMIT (audit C0)', () => {
 
   it('a task with several assignees is one of each one\'s tasks; each handle is stored once, an empty list as none', () => {
     const both = writes(eml).store({
-      type: 'task', scope: 'project.eml', title: 'pair-task',
+      type: 'task', scope: 'mission.eml', title: 'pair-task',
       content: 'Pair task', properties: { assignee_ids: ['alice', 'bob', 'alice'] },
     })
     expect(both.properties?.assignee_ids).toEqual(['alice', 'bob'])
     for (const who of ['alice', 'bob']) {
       expect(eml.engrams.query({ type: 'task', assignee: who, limit: 100 }).map(r => r.id)).toContain(both.id)
     }
-    const none = writes(eml).store({ type: 'task', scope: 'project.eml', title: 'nobody-task', content: 'Nobody', properties: { assignee_ids: [] } })
+    const none = writes(eml).store({ type: 'task', scope: 'mission.eml', title: 'nobody-task', content: 'Nobody', properties: { assignee_ids: [] } })
     expect(none.properties?.assignee_ids).toBeUndefined()
-    expect(() => writes(eml).store({ type: 'task', scope: 'project.eml', title: 'old-form', content: 'Old', properties: { assignee_ids: 'alice' } as never })).toThrow(/assignee_ids must be a list of text/)
+    expect(() => writes(eml).store({ type: 'task', scope: 'mission.eml', title: 'old-form', content: 'Old', properties: { assignee_ids: 'alice' } as never })).toThrow(/assignee_ids must be a list of text/)
   })
 
   it('priority filter is a SQL predicate', () => {
     writes(eml).store({
-      type: 'task', scope: 'project.eml', title: 'urgent-one',
+      type: 'task', scope: 'mission.eml', title: 'urgent-one',
       content: 'urgent', properties: { priority: 'urgent' },
     })
     const results = eml.engrams.query({ type: 'task', priority: 'urgent', limit: 5 })
@@ -75,11 +75,11 @@ describe('query property-filters apply before LIMIT (audit C0)', () => {
 
   it('due_before filter is a SQL predicate (strict <)', () => {
     writes(eml).store({
-      type: 'task', scope: 'project.eml', title: 'due-early',
+      type: 'task', scope: 'mission.eml', title: 'due-early',
       content: 'soon', properties: { due_date: '2026-01-01' },
     })
     writes(eml).store({
-      type: 'task', scope: 'project.eml', title: 'due-late',
+      type: 'task', scope: 'mission.eml', title: 'due-late',
       content: 'later', properties: { due_date: '2026-12-01' },
     })
     const results = eml.engrams.query({ type: 'task', due_before: '2026-06-01', limit: 50 })
@@ -89,11 +89,11 @@ describe('query property-filters apply before LIMIT (audit C0)', () => {
 
   it('change_type filter is a SQL predicate', () => {
     writes(eml).store({
-      type: 'event', scope: 'project.eml', title: 'deploy-evt',
+      type: 'event', scope: 'mission.eml', title: 'deploy-evt',
       content: 'deployed v1', properties: { occurred_at: '2026-06-01T00:00:00Z', change_type: 'deployed' },
     })
     writes(eml).store({
-      type: 'event', scope: 'project.eml', title: 'fail-evt',
+      type: 'event', scope: 'mission.eml', title: 'fail-evt',
       content: 'failed run', properties: { occurred_at: '2026-06-01T00:00:00Z', change_type: 'failed' },
     })
     const results = eml.engrams.query({ change_type: 'deployed', limit: 50 })

@@ -1,7 +1,8 @@
 import type Database from 'better-sqlite3'
 import type { Stamp } from '../env'
 import type { EngramStore } from '../engrams'
-import type { ProjectStore } from '../projects'
+import type { MissionStore } from '../missions'
+import type { WorkspaceStore } from '../workspaces'
 import type { UserStore } from '../users'
 import type { AgentStore } from '../agents'
 import type { EntityStore } from '../entities'
@@ -20,7 +21,8 @@ export interface WriteContext {
   db: Database.Database
   stamp: Stamp
   store: EngramStore
-  projects: ProjectStore
+  missions: MissionStore
+  workspaces: WorkspaceStore
   users: UserStore
   agents: AgentStore
   entities: EntityStore

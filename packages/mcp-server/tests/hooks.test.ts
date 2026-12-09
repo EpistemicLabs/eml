@@ -122,6 +122,6 @@ describe('hook output format', () => {
       hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: '[EML Reminder]\n- x' },
     })
     expect(JSON.parse(formatHookOutput('session-start', '# EML Boot', true)).hookSpecificOutput.hookEventName).toBe('SessionStart')
-    expect(JSON.parse(formatHookOutput('project-block', '# Project', true)).hookSpecificOutput.hookEventName).toBe('SessionStart')
+    expect(JSON.parse(formatHookOutput('mission-block', '# Project', true)).hookSpecificOutput.hookEventName).toBe('SessionStart')
   })
 })

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { EML, boot, hygieneCheck, projectBlock, TASK_INACTIVITY_DAYS } from '../src'
+import { EML, boot, hygieneCheck, missionBlock, TASK_INACTIVITY_DAYS } from '../src'
 import {
   validDecision, validTask, validRule, validNote, writes,
 } from './fixtures'
@@ -18,12 +18,12 @@ describe('review_due on every read path', () => {
     rawDb().prepare(`UPDATE entries SET at = ? WHERE engram_id = ?`).run(new Date(Date.now() - days * 86400_000).toISOString(), id)
   }
   const pastReview = { review_due_at: '2020-01-01T00:00:00.000Z' }
-  const scope = 'project.app'
+  const scope = 'mission.app'
 
   beforeEach(() => {
     eml = new EML({ dbPath: ':memory:', namespace: 'assistant' })
     writes(eml).agents.store({ id: 'assistant', name: 'Assistant' })
-    writes(eml).projects.create({ id: 'app', name: 'App' })
+    writes(eml).missions.create({ id: 'app', name: 'App' })
     const openTask = writes(eml).store(validTask({ scope, title: 'open-task', status: 'active' }))
     const idle = writes(eml).store(validTask({ scope, title: 'idle-task', status: 'active' }))
     age(idle.id, TASK_INACTIVITY_DAYS + 5)
@@ -83,13 +83,13 @@ describe('review_due on every read path', () => {
   })
 
   it('project brain state', () => {
-    const state = eml.projects.getBrainState('app')!
+    const state = eml.missions.getBrainState('app')!
     check([...state.open_tasks, ...state.recent_decisions])
     expect(state.open_tasks.find(e => e.id === due.task)!.review_due).toBe(true)
   })
 
   it('project block: the count', () => {
-    expect(projectBlock(eml, 'app')!.pending_reviews).toBe(dueIds().length)
+    expect(missionBlock(eml, 'app')!.pending_reviews).toBe(dueIds().length)
   })
 
   it('boot: overdue_review counts the dated types', () => {

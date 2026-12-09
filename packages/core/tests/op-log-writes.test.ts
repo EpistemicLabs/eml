@@ -54,16 +54,16 @@ describe('writes through the op log', () => {
       used.add(name)
       return result
     }
-    write('object.create', { object: 'project', fields: { id: 'p', name: 'P' } })
+    write('object.create', { object: 'mission', fields: { goal: 'g', kpi: { due: '2027-06-30' }, mode: 'grows', id: 'p', name: 'P' } })
     write('object.create', { object: 'tag', fields: { name: 'ops' } })
     write('object.create', { object: 'agent', fields: { id: 'juno', name: 'Juno' } })
-    write('object.update', { object: 'project', id: 'p', patch: { goal: 'ship' } })
-    const t = write<{ id: string }>('engram.create', validTask({ scope: 'project.p', title: 'hub', status: 'active', tags: ['ops'] }))
+    write('object.update', { object: 'mission', id: 'p', patch: { goal: 'ship' } })
+    const t = write<{ id: string }>('engram.create', validTask({ scope: 'mission.p', title: 'hub', status: 'active', tags: ['ops'] }))
     write('task.track', { id: t.id, text: 'progress' })
-    const d = write<{ id: string }>('engram.create', validDecision({ scope: 'project.p', title: 'pick' }))
+    const d = write<{ id: string }>('engram.create', validDecision({ scope: 'mission.p', title: 'pick' }))
     write('engram.update', { id: d.id, patch: { content: 'picked again' } })
-    write('object.create', { object: 'project', fields: { id: 'q', name: 'Q' } })
-    write('engram.rescope', { ids: [d.id], scope: 'project.q' })
+    write('object.create', { object: 'mission', fields: { goal: 'g', kpi: { due: '2027-06-30' }, mode: 'grows', id: 'q', name: 'Q' } })
+    write('engram.rescope', { ids: [d.id], scope: 'mission.q' })
     write('engram.retag', { ids: [d.id], add: ['ops'] })
     write('engram.confirm_review', { id: d.id, text: 'still holds' })
     write('relation.create', { source_id: d.id, target_id: t.id, relation: 'supports', detection_method: 'manual' })
@@ -87,8 +87,8 @@ describe('writes through the op log', () => {
 
   it('the ids a write draws are uuidv5(op_id, n), and its rows carry the entry\'s time', () => {
     const { eml } = brain()
-    eml.apply({ name: 'object.create', input: { object: 'project', fields: { id: 'p', name: 'P' } } })
-    const task = eml.apply({ name: 'engram.create', input: validTask({ scope: 'project.p', title: 'hub', status: 'active' }) })
+    eml.apply({ name: 'object.create', input: { object: 'mission', fields: { goal: 'g', kpi: { due: '2027-06-30' }, mode: 'grows', id: 'p', name: 'P' } } })
+    const task = eml.apply({ name: 'engram.create', input: validTask({ scope: 'mission.p', title: 'hub', status: 'active' }) })
     const entry = last(eml)
     const derived = new Set(Array.from({ length: 32 }, (_, n) => uuidv5(entry.op_id, String(n))))
     expect(derived.has(task.id)).toBe(true)
@@ -162,7 +162,7 @@ describe('writes through the op log', () => {
     // the replay: the entry's payload and time applied to a brain at the same state
     const entry = last(a.eml)
     const e = b.eml
-    const stores = { eml: e, db: raw(e), store: e.engrams, projects: e.projects, users: e.users, agents: e.agents, entities: e.entities, tags: e.tags, subjects: e.subjects }
+    const stores = { eml: e, db: raw(e), store: e.engrams, missions: e.missions, users: e.users, agents: e.agents, entities: e.entities, tags: e.tags, subjects: e.subjects }
     raw(e).transaction(() => applyOp(stores, payloadOf(entry), entry.at, null))()
     expect(row(b.eml)).toEqual(row(a.eml))
     a.eml.close(); b.eml.close()
@@ -173,7 +173,7 @@ describe('writes through the op log', () => {
     a.eml.apply({ name: 'engram.create', input: validNote({ title: 'p' }) })
     const op = payloadOf(last(a.eml))
     const e = brain().eml
-    const stores = { eml: e, db: raw(e), store: e.engrams, projects: e.projects, users: e.users, agents: e.agents, entities: e.entities, tags: e.tags, subjects: e.subjects }
+    const stores = { eml: e, db: raw(e), store: e.engrams, missions: e.missions, users: e.users, agents: e.agents, entities: e.entities, tags: e.tags, subjects: e.subjects }
     const run = (provenance: unknown) => () => applyOp(stores, { ...op, provenance } as OpEnvelope, START, null)
     expect(run({ ...op.provenance, ingestion_method: 'relay' })).toThrow(/ingestion_method "relay" is not one of hook, direct, bulk, mcp, other/)
     expect(run({ ...op.provenance, device: 'x' })).toThrow(/provenance has the fields/)

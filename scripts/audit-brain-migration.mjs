@@ -55,16 +55,20 @@ const FORMAT = `CASE
 function stats(file) {
   const db = new Database(file, { readonly: true })
   const has = (t) => !!db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`).get(t)
+  // schema 28 renames projects to missions: the same rows, read under the name the brain has
+  const tableOf = (t) => (t === 'projects' && !has('projects') ? 'missions' : t)
   try {
     const formats = {}
     for (const [table, cols] of Object.entries(TIME_COLUMNS)) {
       for (const col of cols) {
-        formats[`${table}.${col}`] = Object.fromEntries(db.prepare(`SELECT ${FORMAT} AS f, COUNT(*) AS n FROM (SELECT ${col} AS v FROM ${table}) GROUP BY f ORDER BY f`).all().map(r => [r.f, r.n]))
+        formats[`${table}.${col}`] = Object.fromEntries(db.prepare(`SELECT ${FORMAT} AS f, COUNT(*) AS n FROM (SELECT ${col} AS v FROM ${tableOf(table)}) GROUP BY f ORDER BY f`).all().map(r => [r.f, r.n]))
       }
     }
     return {
       schema: db.prepare('SELECT MAX(version) AS v FROM _eml_migrations').get().v,
-      rows: Object.fromEntries(ROW_TABLES.map(t => [t, db.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get().n])),
+      rows: Object.fromEntries(ROW_TABLES.map(t => [t, db.prepare(`SELECT COUNT(*) AS n FROM ${tableOf(t)}`).get().n])),
+      // schema 28: project.<id> scopes become mission.<id>, one for one
+      scopes: db.prepare(`SELECT SUM(substr(scope, 1, 8) = 'project.') AS project, SUM(substr(scope, 1, 8) = 'mission.') AS mission FROM engrams`).get(),
       labels: has('labels') ? { labels: db.prepare('SELECT COUNT(*) AS n FROM labels').get().n, engram_labels: db.prepare('SELECT COUNT(*) AS n FROM engram_labels').get().n } : null,
       byTypeStatus: Object.fromEntries(db.prepare(`SELECT type || ' · ' || status AS k, COUNT(*) AS n FROM engrams GROUP BY k ORDER BY k`).all().map(r => [r.k, r.n])),
       expired: db.prepare(`SELECT COUNT(*) AS n FROM engrams WHERE status = 'expired'`).get().n,
@@ -177,6 +181,11 @@ try {
   const problems = []
   for (const t of ROW_TABLES) if (before.rows[t] !== after.rows[t]) problems.push(`${t}: ${before.rows[t]} rows before, ${after.rows[t]} after`)
   if (after.schema !== CURRENT_BRAIN_SCHEMA_VERSION) problems.push(`schema ${after.schema}, expected ${CURRENT_BRAIN_SCHEMA_VERSION}`)
+  if (after.schema >= 28) {
+    if ((after.scopes.project ?? 0) > 0) problems.push(`${after.scopes.project} engrams still in a project.<id> scope`)
+    const want = (before.scopes.project ?? 0) + (before.scopes.mission ?? 0)
+    if ((after.scopes.mission ?? 0) !== want) problems.push(`${after.scopes.mission ?? 0} engrams in a mission scope, expected ${want}`)
+  }
   if (after.labels) problems.push('labels tables still there')
   if (after.expired > 0) problems.push(`${after.expired} engrams still expired`)
   if (after.expiresAt > 0) problems.push(`${after.expiresAt} engrams still carry expires_at`)

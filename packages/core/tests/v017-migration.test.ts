@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, readFileSync, mkdirSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import Database from 'better-sqlite3'
-import { EML, CURRENT_BRAIN_SCHEMA_VERSION } from '../src'
+import { EML, CURRENT_BRAIN_SCHEMA_VERSION, aliasScope } from '../src'
 import { initControlDatabase } from '../src/control'
 import { runForwardMigrations } from '../src/forward-migrations'
 
@@ -70,9 +70,9 @@ function read(file: string) {
 function expectMigrated(file: string): void {
   expect(read(file)).toEqual({
     engrams: [
-      { id: 'd-1', type: 'decision', scope: 'project.x', title: 'pick-db', content: 'we chose sqlite', created_at: '2026-10-01T10:00:00.000Z', updated_at: '2026-10-02T10:00:00.000Z' },
-      { id: 'n-1', type: 'note', scope: 'project.x', title: null, content: 'a loose thought about sqlite', created_at: '2026-10-01T10:00:00.000Z', updated_at: '2026-10-02T10:00:00.000Z' },
-      { id: 't-1', type: 'task', scope: 'project.x', title: 'release-checklist', content: 'ship the release', created_at: '2026-10-01T10:00:00.000Z', updated_at: '2026-10-02T10:00:00.000Z' },
+      { id: 'd-1', type: 'decision', scope: 'mission.x', title: 'pick-db', content: 'we chose sqlite', created_at: '2026-10-01T10:00:00.000Z', updated_at: '2026-10-02T10:00:00.000Z' },
+      { id: 'n-1', type: 'note', scope: 'mission.x', title: null, content: 'a loose thought about sqlite', created_at: '2026-10-01T10:00:00.000Z', updated_at: '2026-10-02T10:00:00.000Z' },
+      { id: 't-1', type: 'task', scope: 'mission.x', title: 'release-checklist', content: 'ship the release', created_at: '2026-10-01T10:00:00.000Z', updated_at: '2026-10-02T10:00:00.000Z' },
     ],
     subjects: [{ id: 'release-0-14', name: 'release 0.14', description: 'the 0.14 release', status: 'active' }],
     members: [{ engram_id: 'd-1', subject_id: 'release-0-14' }, { engram_id: 't-1', subject_id: 'release-0-14' }],
@@ -123,7 +123,7 @@ describe('v0.17 migration — subject → title, themes → subjects on a seeded
         `INSERT INTO brains (id, name, owner_id, brain_file, schema_version) VALUES ('3b241101-e2bb-4255-8caf-4136c566a962', 'test', 'u1', 'brains/b1.db', 16)`,
       ).run()
       const report = runForwardMigrations({ control, dataDir })
-      expect(report.outcomes[0]).toMatchObject({ status: 'migrated', kind: 'migrated', appliedVersions: [17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27] })
+      expect(report.outcomes[0]).toMatchObject({ status: 'migrated', kind: 'migrated', appliedVersions: [17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28] })
     } finally { control.close() }
 
     expectMigrated(brainFile)

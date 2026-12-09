@@ -65,9 +65,15 @@ export const CURRENT_CONTROL_SCHEMA_VERSION = 1
  *   delegation; setting autonomous makes the task ready for it in the same write
  *   (task-state.ts settleTaskMode). The migration rewrites every task. No state
  *   table changes.
+ * v0.28: missions and workspaces — the mission replaces the project (table
+ *   missions, scope mission.<id>, with mode, intent, kpi, milestones, agent,
+ *   autonomy, follows); workspaces and mission_workspaces hold the repos and
+ *   folders missions work in (their paths stay with each device's cockpit).
+ *   A new mission needs a goal (≤ 100 characters) and a KPI. A closed task
+ *   waits on nobody. The migration renames every project and its scope.
  * The brain migration runner (Phase A.5) brings brain files up to it.
  */
-export const CURRENT_BRAIN_SCHEMA_VERSION = 27
+export const CURRENT_BRAIN_SCHEMA_VERSION = 28
 
 /**
  * The oldest brain schema this release can migrate forward: brains at 12 or

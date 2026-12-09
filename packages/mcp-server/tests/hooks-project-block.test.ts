@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { projectBlockHook, trimSummary, PROJECT_BLOCK_BUDGET_CHARS } from '../src/hooks/project-block'
+import { projectBlockHook, trimSummary, PROJECT_BLOCK_BUDGET_CHARS } from '../src/hooks/mission-block'
 
 const CFG = { EML_URL: 'http://brain.test', EML_API_TOKEN: 't' }
 const ENV = { EML_PROJECT_SCOPE: 'project.demo' }
@@ -12,17 +12,17 @@ function fakeBrain(status = 200, seen: Array<{ url: string; body: unknown }> = [
   return (async (url: string | URL, init?: RequestInit) => {
     seen.push({ url: String(url), body: JSON.parse(String(init?.body ?? '{}')) })
     if (status !== 200) return new Response(JSON.stringify({ error: 'x' }), { status })
-    return new Response(JSON.stringify({ markdown: '# Project — project.demo (Demo)', open_tasks: 3, pending_reviews: 1, legacy: 0, budget: BUDGET }), { status: 200 })
+    return new Response(JSON.stringify({ markdown: '# Mission — project.demo (Demo)', open_tasks: 3, pending_reviews: 1, legacy: 0, budget: BUDGET }), { status: 200 })
   }) as typeof fetch
 }
 
-describe('hook project-block', () => {
+describe('hook mission-block', () => {
   it('delivers the block for EML_PROJECT_SCOPE within the Claude Code budget', async () => {
     const seen: Array<{ url: string; body: unknown }> = []
     const r = await projectBlockHook(CFG, { source: 'startup' }, ENV, fakeBrain(200, seen))
-    expect(r.output).toBe('# Project — project.demo (Demo)')
+    expect(r.output).toBe('# Mission — project.demo (Demo)')
     expect(r.log).toMatch(/OK project\.demo startup chars=\d+ trim=none tasks=3 reviews=1 legacy=0/)
-    expect(seen[0]).toEqual({ url: 'http://brain.test/project-block', body: { scope: 'project.demo', budget: PROJECT_BLOCK_BUDGET_CHARS } })
+    expect(seen[0]).toEqual({ url: 'http://brain.test/mission-block', body: { scope: 'project.demo', budget: PROJECT_BLOCK_BUDGET_CHARS } })
     // The block plus the newline runHook prints stays within Claude Code's 10,000.
     expect(PROJECT_BLOCK_BUDGET_CHARS + 1).toBe(10_000)
   })

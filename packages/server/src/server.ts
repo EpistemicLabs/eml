@@ -13,7 +13,7 @@
  *
  * Endpoints:
  *   POST /boot              { agent?: string, budget?: number }      → Boot identity load (budget = max chars)
- *   POST /project-block     { scope: project.<id>, budget?: number } → Project block for a session (404: no such project)
+ *   POST /project-block     { scope: project.<id>, budget?: number } → Mission block for a session (404: no such project)
  *   POST /recall            { query: string, limit? }                → Recall
  *   POST /engram/:type      { content, scope, title?, <type fields> } → Create an engram (v0.19; core enforces the type's fields)
  *   POST /task/:id/track    { text?, status?, outcome?, keep?, base_rev?, … } → Everything about an existing task (v0.19)
@@ -86,7 +86,7 @@ import {
   runForwardMigrations,
   checkBrainIds,
   boot,
-  projectBlock,
+  missionBlock,
   ALL_RULES,
   BOOT_PARTS,
   type BootPart,
@@ -100,7 +100,7 @@ import {
   SEED_ORIGIN,
   type EngramType,
   type EntityKind,
-  type ProjectStatus,
+  type MissionStatus,
   type SubjectStatus,
   type EngramInput,
 } from '@engramprotocol/core'
@@ -974,7 +974,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     // GET /projects — list projects
     if (url === '/projects' && method === 'GET') {
       const q = parseQuery(req.url)
-      const projects = eml.projects.list({ status: q.status as ProjectStatus | undefined })
+      const projects = eml.missions.list({ status: q.status as MissionStatus | undefined })
       return json(res, 200, { count: projects.length, projects })
     }
 
@@ -999,7 +999,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       }
 
       // Brain state — v0.9.1 Cluster 1: no namespace param anymore.
-      const state = eml.projects.getBrainState(id)
+      const state = eml.missions.getBrainState(id)
       if (!state) return json(res, 404, { error: `project "${id}" not found` })
       return json(res, 200, state)
     }
@@ -1071,13 +1071,13 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     // POST /project-block — the project context a host injects into a session
     // that works in one project (core/project-block.ts). budget: the caller's
     // hard cap for the markdown, in characters, as for /boot.
-    if (url === '/project-block' && method === 'POST') {
+    if (url === '/mission-block' && method === 'POST') {
       const body = await readBody(req)
       const scope = typeof body.scope === 'string' ? body.scope : ''
       if (!scope.startsWith('project.')) return json(res, 400, { error: 'scope project.<id> required' })
       const budget = typeof body.budget === 'number' && Number.isFinite(body.budget) && body.budget > 0
         ? Math.floor(body.budget) : undefined
-      const result = projectBlock(eml, scope.slice('project.'.length), budget !== undefined ? { budget } : {})
+      const result = missionBlock(eml, scope.slice('project.'.length), budget !== undefined ? { budget } : {})
       if (!result) return json(res, 404, { error: `project "${scope}" not found` })
       return json(res, 200, result)
     }

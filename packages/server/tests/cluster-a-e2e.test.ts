@@ -237,21 +237,21 @@ describe('Cluster-A E2E — Token-Bound Routing + Cross-Brain-Isolation', () => 
 
     it('POST /project-block → block within the budget, parents\' rules inherited; 404 / 400 otherwise', async () => {
       expect((await post('/object/project', { id: 'pb-base', name: 'Base' })).status).toBe(201)
-      expect((await post('/object/project', { id: 'pb-app', name: 'App', parent_project: 'pb-base' })).status).toBe(201)
+      expect((await post('/object/project', { id: 'pb-app', name: 'App', parent_mission: 'pb-base' })).status).toBe(201)
       const rule = await create(provA.tokenPlaintext, validRule({ scope: 'project.pb-base', title: 'base-rule', content: 'Test before merge.' }))
       expect(rule.status).toBe(201)
 
-      const r = await post('/project-block', { scope: 'project.pb-app', budget: 10_000 })
+      const r = await post('/mission-block', { scope: 'project.pb-app', budget: 10_000 })
       expect(r.status).toBe(200)
-      expect(r.body.markdown).toContain('# Project — project.pb-app (App)')
+      expect(r.body.markdown).toContain('# Mission — project.pb-app (App)')
       expect(r.body.markdown).toContain('- **base-rule** (inherited from project.pb-base) Test before merge.')
       expect(r.body.budget).toMatchObject({ limit: 10_000, fits: true })
 
       const show = await request('GET', `${baseUrl}/brain-state?scope=project.pb-app`, auth())
       expect(show.body.markdown).toContain('- **base-rule** (inherited from project.pb-base) — Test before merge.')
 
-      expect((await post('/project-block', { scope: 'project.no-such' })).status).toBe(404)
-      expect((await post('/project-block', { scope: 'global' })).status).toBe(400)
+      expect((await post('/mission-block', { scope: 'project.no-such' })).status).toBe(404)
+      expect((await post('/mission-block', { scope: 'global' })).status).toBe(400)
     })
   })
 

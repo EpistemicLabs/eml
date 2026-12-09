@@ -25,8 +25,8 @@ beforeAll(() => {
   file = join(dir, 'brain.db')
   eml = new EML({ dbPath: file, namespace: 'test' })
   writes(eml).agents.store({ id: 'assistant', name: 'Assistant' })
-  writes(eml).projects.create({ id: 'demo', name: 'Demo' })
-  writes(eml).projects.create({ id: 'empty', name: 'Empty' })
+  writes(eml).missions.create({ id: 'demo', name: 'Demo' })
+  writes(eml).missions.create({ id: 'empty', name: 'Empty' })
   const parent = writes(eml).store(validTask({ scope: 'project.demo', title: 'parent-task', status: 'active' }))
   task = writes(eml).store(validTask({ scope: 'project.demo', title: 'child-task', parent_id: parent.id }))
   writes(eml).trackTask(task.id, { text: 'half way there' })
@@ -75,7 +75,7 @@ describe('the reads, on a brain file', () => {
   it('stats: the counts by type and scope', () => {
     const { status, body } = read('stats', undefined)
     expect(status).toBe(200)
-    expect(body).toMatchObject({ total_engrams: 5, by_type: { task: 2, note: 2, decision: 1 }, by_scope: { 'project.demo': 4, global: 1 }, agents: 1, projects: 2 })
+    expect(body).toMatchObject({ total_engrams: 5, by_type: { task: 2, note: 2, decision: 1 }, by_scope: { 'project.demo': 4, global: 1 }, agents: 1, missions: 2 })
   })
 
   it('project-engrams: a project\'s engrams, and a 404 for a project that is not there', () => {

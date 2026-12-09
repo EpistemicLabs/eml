@@ -146,14 +146,14 @@ function stats(eml: EML): ReadAnswer {
     by_type: types,
     by_scope: scopes,
     agents: eml.agents.list().length,
-    projects: eml.projects.list().length,
+    missions: eml.missions.list().length,
     users: eml.users.list().length,
   })
 }
 
 /** GET /project/:id/engrams: the query checked by the route, review_due already read from it. */
 function projectEngrams(eml: EML, { id, q, reviewDue }: { id: string, q: Query, reviewDue: boolean | undefined }): ReadAnswer {
-  if (!eml.projects.get(id)) return answer(404, { error: `project "${id}" not found` })
+  if (!eml.missions.get(id)) return answer(404, { error: `project "${id}" not found` })
   const engrams = eml.engrams.query({
     scope: `project.${id}`,
     type: q.type as EngramType | undefined,
@@ -174,7 +174,7 @@ function projectEngrams(eml: EML, { id, q, reviewDue }: { id: string, q: Query, 
 
 /** GET /project/:id/relations. */
 function projectRelations(eml: EML, { id }: { id: string }): ReadAnswer {
-  if (!eml.projects.get(id)) return answer(404, { error: `project "${id}" not found` })
+  if (!eml.missions.get(id)) return answer(404, { error: `project "${id}" not found` })
   const relations = eml.engrams.relationsInScope(`project.${id}`)
   return answer(200, { count: relations.length, relations })
 }

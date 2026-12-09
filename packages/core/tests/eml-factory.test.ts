@@ -112,19 +112,19 @@ describe('EML.fromConnection', () => {
     }
   })
 
-  // Regression: ProjectStore.rowToEngram must expose ingested_by in lockstep with
+  // Regression: MissionStore.rowToEngram must expose ingested_by in lockstep with
   // EngramStore.rowToEngram — else authorship is silently dropped on the project
   // brain-state read path (getBrainState → eml_show), the actual team-brain scope.
   it('project brain-state surfaces ingested_by (both row-mappers in lockstep)', () => {
     const db = initDatabase(join(dir, 'projstate.db'))
     try {
       const eml = EML.fromConnection(db, 'tenant-proj')
-      writes(eml).projects.create({ id: 'teamco', name: 'TeamCo' })
+      writes(eml).missions.create({ id: 'teamco', name: 'TeamCo' })
       writes(eml).store(
-        validStatus({ scope: 'project.teamco', content: 'v1 live', properties: { state: 'live' } }),
+        validStatus({ scope: 'mission.teamco', content: 'v1 live', properties: { state: 'live' } }),
         eml.env({ handle: 'carol' }),
       )
-      const state = eml.projects.getBrainState('teamco')
+      const state = eml.missions.getBrainState('teamco')
       expect(state?.current_status[0]?.ingested_by).toBe('carol')
     } finally {
       db.close()

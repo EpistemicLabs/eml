@@ -64,7 +64,7 @@ describe('moving a project into a team brain', () => {
     // the source: project top with sub-project child, a task with a journal in
     // top, a note in child linked to a note in project elsewhere (a crossing link)
     const t = own.tokenPlaintext
-    for (const fields of [{ id: 'top', name: 'Top' }, { id: 'child', name: 'Child', parent_project: 'top' }, { id: 'elsewhere', name: 'Elsewhere' }]) {
+    for (const fields of [{ id: 'top', name: 'Top' }, { id: 'child', name: 'Child', parent_mission: 'top' }, { id: 'elsewhere', name: 'Elsewhere' }]) {
       expect((await post(t, '/object/project', fields)).status).toBe(201)
     }
     const task = flat(validTask({ scope: 'project.top', title: 'hub', status: 'active' }))
@@ -96,7 +96,7 @@ describe('moving a project into a team brain', () => {
       project: 'top', source: own.brainId, target: BRAIN,
       tree: [{ id: 'top', engrams: 1 }, { id: 'child', engrams: 1 }],
       moved: { engrams: 2, entries: 2, relations: 0 },
-      created: { projects: ['top', 'child'], entities: [], users: [], agents: [], tags: [], subjects: [] },
+      created: { missions: ['top', 'child'], entities: [], users: [], agents: [], tags: [], subjects: [] },
       legacy: { engrams: 0, entries: 0, agents: [] },
       collisions: [],
     })
@@ -171,7 +171,7 @@ describe('moving a project into a team brain', () => {
     expect(r.body).toMatchObject({
       project: 'top', tree: plan.tree, archived: ['top', 'child'], moved: plan.moved, resumed: true,
       import: { seq: imports[0].seq, op_id: imports[0].opId },
-      created: { projects: [], entities: [], users: [], agents: [], tags: [], subjects: [] },
+      created: { missions: [], entities: [], users: [], agents: [], tags: [], subjects: [] },
       dropped_relations: plan.crossing.map((c: { id: string }) => c.id),
     })
     ids.import = r.body.import.op_id
@@ -189,7 +189,7 @@ describe('moving a project into a team brain', () => {
     expect(task.body).toMatchObject({ scope: 'project.top', title: 'hub', ingested_by: ids.author })
     expect(ids.author).not.toBe('juno')
     expect(task.body.entries.map((e: { text: string }) => e.text)).toContain('progress')
-    expect((await get(tokens[BRAIN], '/project/child')).body.project.parent_project).toBe('top')
+    expect((await get(tokens[BRAIN], '/project/child')).body.project.parent_mission).toBe('top')
     // gone from the source; its projects archived and pointing at the team brain; the crossing link dropped
     expect((await get(own.tokenPlaintext, `/engram/${ids.task}`)).status).toBe(404)
     const top = (await get(own.tokenPlaintext, '/project/top')).body.project

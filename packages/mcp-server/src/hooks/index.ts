@@ -3,7 +3,7 @@ import * as path from 'path'
 import { EML_CONFIG, HOME_DIR, readConfig, type EmlConfig } from '../config'
 import { notesUpdate } from './notes'
 import { compactionNote, RESUME_NOTE, resumed, stopHook, type CompactionInput } from './compaction'
-import { projectBlockHook } from './project-block'
+import { projectBlockHook } from './mission-block'
 
 /**
  * Claude Code hooks as CLI commands (no bash/curl/jq needed, so they run
@@ -240,7 +240,7 @@ async function readStdin(): Promise<string> {
   return Buffer.concat(chunks).toString('utf8')
 }
 
-const HOOK_EVENT = { 'session-start': 'SessionStart', 'user-prompt-submit': 'UserPromptSubmit', 'project-block': 'SessionStart' } as const
+const HOOK_EVENT = { 'session-start': 'SessionStart', 'user-prompt-submit': 'UserPromptSubmit', 'mission-block': 'SessionStart' } as const
 
 /** What a hook prints: the context as it is, or wrapped in the hook JSON envelope. */
 export function formatHookOutput(hook: keyof typeof HOOK_EVENT, output: string, json: boolean): string {
@@ -281,7 +281,7 @@ export async function runHook(argv: string[]): Promise<void> {
       const notes = await notesUpdate(readConfig(configPath), ctx.stateDir, input)
       logLine(ctx, name, notes.log)
       if (notes.output) result = { ...result, output: [result.output, notes.output].filter(Boolean).join('\n\n') }
-    } else if (name === 'project-block') {
+    } else if (name === 'mission-block') {
       // The project's context on every session start (hooks/project-block.ts).
       result = await projectBlockHook(readConfig(configPath), input)
     } else if (name === 'stop') {

@@ -15,7 +15,7 @@ import { unknownKeys } from './contract/calls'
 // (supersedes, task_id, parent_id, from_learning, keep, review_note, …), which
 // the write paths take as their own parameters.
 
-export type FieldKind = 'text' | 'text[]' | 'enum' | 'bool' | 'date' | 'map' | 'map[]'
+export type FieldKind = 'text' | 'text[]' | 'enum' | 'bool' | 'date' | 'number' | 'map' | 'map[]'
 
 export interface FieldSpec {
   kind: FieldKind
@@ -37,6 +37,7 @@ export interface FieldSpec {
   /**
    * v0.24 text[]: the list has between min and max entries, none of them blank
    * and none twice (both read without the white space around an entry).
+   * v0.28 map[]: the list has between min and max entries.
    */
   entries?: { min: number, max: number }
 }
@@ -293,6 +294,9 @@ export function fieldProblem(name: string, spec: FieldSpec, value: unknown): str
     case 'date':
       if (typeof value !== 'string' || !isIsoDate(value)) return `${name} must be an ISO date (YYYY-MM-DD or a full timestamp).`
       return null
+    case 'number':
+      if (typeof value !== 'number' || !Number.isFinite(value)) return `${name} must be a number.`
+      return null
     case 'map':
       if (spec.keys) return entryProblem(name, spec.keys, value)
       if (!value || typeof value !== 'object' || Array.isArray(value)
@@ -302,6 +306,9 @@ export function fieldProblem(name: string, spec: FieldSpec, value: unknown): str
       return null
     case 'map[]': {
       if (!Array.isArray(value)) return `${name} must be a list of entries.`
+      if (spec.entries && (value.length < spec.entries.min || value.length > spec.entries.max)) {
+        return `${name} takes ${spec.entries.min} to ${spec.entries.max} entries (got ${value.length}).`
+      }
       for (let i = 0; i < value.length; i++) {
         const p = entryProblem(`${name}[${i}]`, spec.keys ?? {}, value[i])
         if (p) return p

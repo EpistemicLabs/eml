@@ -14,7 +14,7 @@ describe('the command set', () => {
   beforeEach(() => {
     eml = new EML({ dbPath: ':memory:', namespace: 'juno' })
     eml.apply({ name: 'object.create', input: { object: 'agent', fields: { id: 'juno', name: 'Juno' } } })
-    eml.apply({ name: 'object.create', input: { object: 'project', fields: { id: 'p', name: 'P' } } })
+    eml.apply({ name: 'object.create', input: { object: 'mission', fields: { goal: 'g', kpi: { due: '2027-06-30' }, mode: 'grows', id: 'p', name: 'P' } } })
   })
   afterEach(() => eml.close())
 
@@ -39,7 +39,7 @@ describe('the command set', () => {
       return [...names]
     }
     const writes: string[] = []
-    for (const store of ['engrams', 'projects', 'entities', 'users', 'agents', 'tags', 'subjects'] as const) {
+    for (const store of ['engrams', 'missions', 'workspaces', 'entities', 'users', 'agents', 'tags', 'subjects'] as const) {
       for (const m of methods((eml as any)[store])) if (WRITE.test(m)) writes.push(`${store}.${m}`)
     }
     expect(writes.sort()).toEqual([])
@@ -63,14 +63,14 @@ describe('the command set', () => {
     expect(reject(() => eml.apply({ name: 'engram.update', input: { id: 'ghost', patch: { content: 'x' } } })).code).toBe('NOT_FOUND')
     expect(reject(() => eml.apply({ name: 'task.track', input: { id: 'ghost', text: 'x' } })).code).toBe('NOT_FOUND')
     expect(reject(() => eml.apply({ name: 'engram.confirm_review', input: { id: 'ghost', text: 'x' } })).code).toBe('NOT_FOUND')
-    expect(reject(() => eml.apply({ name: 'object.update', input: { object: 'project', id: 'ghost', patch: { goal: 'x' } } })).message).toBe('project "ghost" not found')
+    expect(reject(() => eml.apply({ name: 'object.update', input: { object: 'mission', id: 'ghost', patch: { goal: 'x' } } })).message).toBe('mission "ghost" not found')
   })
 
   it('every command writes in one transaction: a failing apply leaves nothing behind', () => {
-    const task = eml.apply({ name: 'engram.create', input: validTask({ scope: 'project.p', title: 'hub', status: 'active' }) })
+    const task = eml.apply({ name: 'engram.create', input: validTask({ scope: 'mission.p', title: 'hub', status: 'active' }) })
     const entries = count('entries')
     // the close is refused after the bound-item check, before any row changes
-    eml.apply({ name: 'engram.create', input: validNote({ scope: 'project.p', title: 'bound', task_id: task.id, properties: { binding: 'task' } }) })
+    eml.apply({ name: 'engram.create', input: validNote({ scope: 'mission.p', title: 'bound', task_id: task.id, properties: { binding: 'task' } }) })
     const afterBound = count('entries')
     expect(afterBound).toBeGreaterThan(entries)
     expect(reject(() => eml.apply({ name: 'task.track', input: { id: task.id, status: 'resolved', outcome: 'done', text: 'done' } })).message).toMatch(/bound to this task/)

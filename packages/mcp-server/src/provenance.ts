@@ -111,7 +111,7 @@ export class Provenance {
     const id = this.env.CLAUDE_CODE_SESSION_ID
     if (!id) return null
     const configDir = this.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude')
-    const file = path.join(configDir, 'projects', process.cwd().replace(/[^a-zA-Z0-9]/g, '-'), `${id}.jsonl`)
+    const file = path.join(configDir, 'missions', process.cwd().replace(/[^a-zA-Z0-9]/g, '-'), `${id}.jsonl`)
     return lastModelIn(file)
   }
 }

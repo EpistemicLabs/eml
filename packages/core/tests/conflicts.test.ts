@@ -80,7 +80,7 @@ describe('conflict guardrail — store() integration', () => {
 
   beforeEach(() => {
     eml = new EML({ dbPath: ':memory:', namespace: 'test' })
-    writes(eml).projects.create({ id: 'eml', name: 'EML' })
+    writes(eml).missions.create({ id: 'eml', name: 'EML' })
   })
 
   afterEach(() => {
@@ -89,13 +89,13 @@ describe('conflict guardrail — store() integration', () => {
 
   it('FIRES: a different-title re-decide that repeats the vocabulary surfaces the candidate (coverage ≥ 0.5)', () => {
     const seed = writes(eml).store(validDecision({
-      scope: 'project.eml',
+      scope: 'mission.eml',
       title: 'brand-and-domain',
       content: 'Brand name is Engram Protocol, domain engramprotocol.io is the canonical naming choice.',
     }))
 
     const res = writes(eml).store(validDecision({
-      scope: 'project.eml',
+      scope: 'mission.eml',
       title: 'brand-rename',
       content: 'Engram Protocol brand naming and domain choice canonical.',
     }))
@@ -111,13 +111,13 @@ describe('conflict guardrail — store() integration', () => {
 
   it('SILENT: a paraphrase without shared vocabulary stays empty (the accepted FTS/coverage miss)', () => {
     writes(eml).store(validDecision({
-      scope: 'project.eml',
+      scope: 'mission.eml',
       title: 'brand-and-domain',
       content: 'Brand name is Engram Protocol, domain engramprotocol.io is the canonical naming choice.',
     }))
 
     const res = writes(eml).store(validDecision({
-      scope: 'project.eml',
+      scope: 'mission.eml',
       title: 'product-public-identity',
       content: 'What we call the offering publicly, its market label and customer-facing handle.',
     }))
@@ -127,7 +127,7 @@ describe('conflict guardrail — store() integration', () => {
 
   it('SILENT: a clean novel write in an empty scope surfaces nothing', () => {
     const res = writes(eml).store(validDecision({
-      scope: 'project.eml',
+      scope: 'mission.eml',
       title: 'pick-ci-runner',
       content: 'Use GitHub Actions for continuous integration pipelines on pushes.',
     }))
@@ -136,13 +136,13 @@ describe('conflict guardrail — store() integration', () => {
 
   it('LINEAGE: a same-title write without an edge is a candidate, flagged lineage (the concurrent-writer case)', () => {
     const seed = writes(eml).store(validDecision({
-      scope: 'project.eml',
+      scope: 'mission.eml',
       title: 'persistence-sqlite',
       content: 'We use SQLite for persistence — single-file local database, deterministic.',
     }))
 
     const res = writes(eml).store(validDecision({
-      scope: 'project.eml',
+      scope: 'mission.eml',
       title: 'persistence-sqlite', // SAME title, no edge between the pair
       content: 'SQLite persistence single-file local database deterministic choice.',
     }))
@@ -155,7 +155,7 @@ describe('conflict guardrail — store() integration', () => {
 
   it('EXCLUDES a pair with an edge: a wikilink-drawn related_to is a prior verdict about the pair', () => {
     writes(eml).store(validDecision({
-      scope: 'project.eml',
+      scope: 'mission.eml',
       title: 'brand-and-domain',
       content: 'Brand name is Engram Protocol, domain engramprotocol.io is the canonical naming choice.',
     }))
@@ -163,7 +163,7 @@ describe('conflict guardrail — store() integration', () => {
     // The [[wikilink]] materializes a related_to edge to the seed at write time,
     // so the seed is no longer a candidate of this write.
     const res = writes(eml).store(validDecision({
-      scope: 'project.eml',
+      scope: 'mission.eml',
       title: 'brand-rename',
       content: 'Engram Protocol brand naming and domain choice canonical — see [[brand-and-domain]].',
     }))
@@ -173,13 +173,13 @@ describe('conflict guardrail — store() integration', () => {
 
   it('EXCLUDES the same-task thread: task-bound siblings with overlapping vocabulary are not flagged; same-title inside the task still is', () => {
     const task = writes(eml).store(validTask({
-      scope: 'project.eml',
+      scope: 'mission.eml',
       title: 'conflict-detection',
       status: 'active',
       content: 'the conflict detection work thread',
     }))
     const first = writes(eml).store(validDecision({
-      scope: 'project.eml',
+      scope: 'mission.eml',
       title: 'dec-conflict-plan',
       task_id: task.id,
       properties: { binding: 'task' },
@@ -187,7 +187,7 @@ describe('conflict guardrail — store() integration', () => {
     }))
 
     const res = writes(eml).store(validDecision({
-      scope: 'project.eml',
+      scope: 'mission.eml',
       title: 'dec-conflict-plan-two',
       task_id: task.id,
       properties: { binding: 'task' },
@@ -199,7 +199,7 @@ describe('conflict guardrail — store() integration', () => {
 
     // Same title inside the task is the duplicate marker and stays, flagged lineage.
     const lineage = writes(eml).store(validDecision({
-      scope: 'project.eml',
+      scope: 'mission.eml',
       title: 'dec-conflict-plan',
       task_id: task.id,
       properties: { binding: 'task' },
@@ -212,13 +212,13 @@ describe('conflict guardrail — store() integration', () => {
 
   it('EXCLUDES log/event candidates: a heavily-overlapping log is never a supersede/merge target', () => {
     writes(eml).store(validLog({
-      scope: 'project.eml',
+      scope: 'mission.eml',
       title: 'session-brand-work',
       content: 'Brand name Engram Protocol, domain engramprotocol.io, canonical naming choice discussed.',
     }))
 
     const res = writes(eml).store(validDecision({
-      scope: 'project.eml',
+      scope: 'mission.eml',
       title: 'brand-rename',
       content: 'Engram Protocol brand naming and domain choice canonical.',
     }))
@@ -229,14 +229,14 @@ describe('conflict guardrail — store() integration', () => {
   it('CAPS at N=3 survivors even when more candidates clear the gate', () => {
     for (let i = 0; i < 5; i++) {
       writes(eml).store(validDecision({
-        scope: 'project.eml',
+        scope: 'mission.eml',
         title: `brand-variant-${i}`,
         content: 'Brand naming Engram Protocol domain canonical choice variant.',
       }))
     }
 
     const res = writes(eml).store(validDecision({
-      scope: 'project.eml',
+      scope: 'mission.eml',
       title: 'brand-rename',
       content: 'Brand naming Engram Protocol domain canonical choice.',
     }))
@@ -251,7 +251,7 @@ describe('conflict guardrail — store() integration', () => {
     // retrieved alongside the true duplicate.
     for (let i = 0; i < 4; i++) {
       writes(eml).store(validDecision({
-        scope: 'project.eml',
+        scope: 'mission.eml',
         title: `infra-note-${i}`,
         content: 'Brand naming Engram Protocol domain canonical filler.',
       }))
@@ -260,13 +260,13 @@ describe('conflict guardrail — store() integration', () => {
     // 'rename' → strictly highest coverage. If the cap trimmed in retrieval order
     // instead of coverage order, this could be dropped past rank 3.
     const dup = writes(eml).store(validDecision({
-      scope: 'project.eml',
+      scope: 'mission.eml',
       title: 'brand-and-domain',
       content: 'Brand naming Engram Protocol domain canonical rebrand decision.',
     }))
 
     const res = writes(eml).store(validDecision({
-      scope: 'project.eml',
+      scope: 'mission.eml',
       title: 'brand-rename',
       content: 'Brand naming Engram Protocol domain canonical rebrand decision.',
     }))
@@ -284,12 +284,12 @@ describe('conflict guardrail — store() integration', () => {
 
   it('does not scan log/event WRITES (no potential_conflicts field for append-only types)', () => {
     writes(eml).store(validDecision({
-      scope: 'project.eml',
+      scope: 'mission.eml',
       title: 'brand-and-domain',
       content: 'Brand name Engram Protocol domain canonical naming choice.',
     }))
     const res = writes(eml).store(validLog({
-      scope: 'project.eml',
+      scope: 'mission.eml',
       title: 'session-recap',
       content: 'Brand Engram Protocol domain canonical naming choice recap.',
     }))

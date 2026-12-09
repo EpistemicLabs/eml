@@ -26,7 +26,7 @@ type Stores = Omit<CommandContext, 'stamp'>
 export function commandStores(eml: EML, db: Database.Database): Stores {
   return {
     eml, db, store: eml.engrams,
-    projects: eml.projects, users: eml.users, agents: eml.agents, entities: eml.entities,
+    missions: eml.missions, workspaces: eml.workspaces, users: eml.users, agents: eml.agents, entities: eml.entities,
     tags: eml.tags, subjects: eml.subjects,
   }
 }

@@ -9,7 +9,7 @@ describe('engram.retag', () => {
   let eml: EML
   beforeEach(() => {
     eml = new EML({ dbPath: ':memory:', namespace: 'juno' })
-    eml.apply({ name: 'object.create', input: { object: 'project', fields: { id: 'p', name: 'P' } } })
+    eml.apply({ name: 'object.create', input: { object: 'mission', fields: { goal: 'g', kpi: { due: '2027-06-30' }, mode: 'grows', id: 'p', name: 'P' } } })
     for (const name of ['old', 'area', 'other']) eml.apply({ name: 'object.create', input: { object: 'tag', fields: { name } } })
   })
   afterEach(() => eml.close())
@@ -25,7 +25,7 @@ describe('engram.retag', () => {
   }
 
   it('swaps tags on one engram: the tags change and rev goes up, nothing else', () => {
-    const d = create(validDecision({ scope: 'project.p', tags: ['old'] }))
+    const d = create(validDecision({ scope: 'mission.p', tags: ['old'] }))
     const before = row(d.id)
     expect(retag([d.id], ['area'], ['old'])).toEqual({ changed: 1, unchanged: 0 })
     expect(tags(d.id)).toEqual(['area'])
@@ -33,9 +33,9 @@ describe('engram.retag', () => {
   })
 
   it('retags many of any type and status, closed tasks and old statuses included', () => {
-    const closed = closedTask(eml, { scope: 'project.p', tags: ['old'] })
-    const old = create(validStatus({ scope: 'project.p', tags: ['old'] }))
-    create(validStatus({ scope: 'project.p' }))
+    const closed = closedTask(eml, { scope: 'mission.p', tags: ['old'] })
+    const old = create(validStatus({ scope: 'mission.p', tags: ['old'] }))
+    create(validStatus({ scope: 'mission.p' }))
     expect(row(old.id).status).toBe('superseded')
     expect(retag([closed.id, old.id], ['area'], ['old'])).toEqual({ changed: 2, unchanged: 0 })
     expect(tags(closed.id)).toEqual(['area'])
@@ -44,7 +44,7 @@ describe('engram.retag', () => {
   })
 
   it('takes an archived tag off, but does not assign one anew', () => {
-    const d = create(validDecision({ scope: 'project.p', tags: ['old'] }))
+    const d = create(validDecision({ scope: 'mission.p', tags: ['old'] }))
     archive('old')
     expect(retag([d.id], [], ['old'])).toEqual({ changed: 1, unchanged: 0 })
     expect(tags(d.id)).toEqual([])
@@ -52,8 +52,8 @@ describe('engram.retag', () => {
   })
 
   it('leaves other tags alone and can be repeated', () => {
-    const a = create(validDecision({ scope: 'project.p', tags: ['old', 'other'] }))
-    const b = create(validNote({ scope: 'project.p', tags: ['area'] }))
+    const a = create(validDecision({ scope: 'mission.p', tags: ['old', 'other'] }))
+    const b = create(validNote({ scope: 'mission.p', tags: ['area'] }))
     expect(retag([a.id, b.id], ['area'], ['old'])).toEqual({ changed: 1, unchanged: 1 })
     expect(tags(a.id)).toEqual(['area', 'other'])
     const rev = row(a.id).rev
@@ -62,7 +62,7 @@ describe('engram.retag', () => {
   })
 
   it('changes nothing when one id or tag is unknown', () => {
-    const d = create(validDecision({ scope: 'project.p', tags: ['old'] }))
+    const d = create(validDecision({ scope: 'mission.p', tags: ['old'] }))
     expect(reject(() => retag([d.id, 'ghost'], ['area'])).code).toBe('NOT_FOUND')
     expect(reject(() => retag([d.id], ['nope'])).code).toBe('INVALID')
     expect(reject(() => retag([d.id], [], ['nope'])).code).toBe('INVALID')
@@ -70,7 +70,7 @@ describe('engram.retag', () => {
   })
 
   it('refuses a malformed input', () => {
-    const d = create(validDecision({ scope: 'project.p' }))
+    const d = create(validDecision({ scope: 'mission.p' }))
     expect(reject(() => retag([d.id])).code).toBe('INVALID')
     expect(reject(() => retag([], ['area'])).code).toBe('INVALID')
     expect(reject(() => retag([d.id, d.id], ['area'])).code).toBe('INVALID')

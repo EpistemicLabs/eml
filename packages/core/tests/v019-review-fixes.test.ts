@@ -18,8 +18,8 @@ describe('v0.19 review fixes', () => {
     eml = new EML({ dbPath: ':memory:', namespace: 'juno' })
     writes(eml).agents.store({ id: 'juno', name: 'Juno' })
     writes(eml).users.create({ id: 'ada', name: 'Ada' })
-    writes(eml).projects.create({ id: 'p', name: 'P' })
-    writes(eml).projects.create({ id: 'q', name: 'Q' })
+    writes(eml).missions.create({ id: 'p', name: 'P' })
+    writes(eml).missions.create({ id: 'q', name: 'Q' })
   })
   afterEach(() => { eml.close() })
 
@@ -40,8 +40,8 @@ describe('v0.19 review fixes', () => {
     })
 
     it('a status is superseded only by the next set_status', () => {
-      const s = writes(eml).store(validStatus({ scope: 'project.p' }))
-      const note = writes(eml).store(validNote({ scope: 'project.p' }))
+      const s = writes(eml).store(validStatus({ scope: 'mission.p' }))
+      const note = writes(eml).store(validNote({ scope: 'mission.p' }))
       expect(() => writes(eml).update(note.id, { supersedes: [s.id] })).toThrow(/is a status — a status is superseded by the next eml_set_status/)
       expect(statusOf(s.id)).toBe('active')
     })
@@ -105,7 +105,7 @@ describe('v0.19 review fixes', () => {
       const p = writes(eml).store(validProfile({ scope: 'user.ada', title: 'legacy' }))
       rawDb().prepare(`UPDATE engrams SET scope = 'global' WHERE id = ?`).run(p.id)
       expect(writes(eml).update(p.id, { review_note: 'still me' }, ctx())!.scope).toBe('global')
-      expect(() => writes(eml).update(p.id, { scope: 'project.p' })).toThrow(/a profile is about someone/)
+      expect(() => writes(eml).update(p.id, { scope: 'mission.p' })).toThrow(/a profile is about someone/)
       expect(writes(eml).update(p.id, { status: 'invalidated' })!.status).toBe('invalidated')
     })
 
@@ -139,7 +139,7 @@ describe('v0.19 review fixes', () => {
     })
 
     it('an unknown scope points to eml_create_object, or to the cockpit for users and agents', () => {
-      expect(() => writes(eml).store(validNote({ scope: 'project.nope' }))).toThrow('Create it first with eml_create_object(object=project, name=…, id=nope).')
+      expect(() => writes(eml).store(validNote({ scope: 'mission.nope' }))).toThrow('Create it first with eml_create_object(object=mission, name=…, id=nope, goal=…, kpi=…, mode=ends|grows).')
       expect(() => writes(eml).store(validNote({ scope: 'user.nope' }))).toThrow('Users and agents are set up by the cockpit')
     })
 
@@ -198,12 +198,12 @@ describe('v0.19 review fixes', () => {
 
   describe('design questions (block 5)', () => {
     it('a task moves to another scope through track_task, with a change entry and the search index updated', () => {
-      const t = writes(eml).store(validTask({ scope: 'project.p', title: 'movable', content: 'find me by scope' }), ctx())
-      const r = writes(eml).trackTask(t.id, { scope: 'project.q' }, ctx())!
-      expect(r.scope).toBe('project.q')
-      expect(journal(t.id).at(-1)).toBe('change:scope project.p → project.q')
-      expect(eml.engrams.query({ scope: 'project.q', search: 'find' }).map(e => e.id)).toEqual([t.id])
-      expect(() => writes(eml).trackTask(t.id, { scope: 'project.nope' })).toThrow(/unknown project/)
+      const t = writes(eml).store(validTask({ scope: 'mission.p', title: 'movable', content: 'find me by scope' }), ctx())
+      const r = writes(eml).trackTask(t.id, { scope: 'mission.q' }, ctx())!
+      expect(r.scope).toBe('mission.q')
+      expect(journal(t.id).at(-1)).toBe('change:scope mission.p → mission.q')
+      expect(eml.engrams.query({ scope: 'mission.q', search: 'find' }).map(e => e.id)).toEqual([t.id])
+      expect(() => writes(eml).trackTask(t.id, { scope: 'mission.nope' })).toThrow(/unknown mission/)
     })
 
     it('a closed task is not closed again — reopen, then close', () => {
@@ -311,7 +311,7 @@ describe('v0.19 review fixes', () => {
     it('B7: a task without priority sorts as normal', () => {
       const raw = rawDb()
       const mk = (title: string, priority?: string, at = '2026-01-01T00:00:00.000Z') => {
-        const t = writes(eml).store(validTask({ title, scope: 'project.p', properties: priority ? { priority } : {} }))
+        const t = writes(eml).store(validTask({ title, scope: 'mission.p', properties: priority ? { priority } : {} }))
         if (!priority) raw.prepare(`UPDATE engrams SET properties = json_remove(properties, '$.priority') WHERE id = ?`).run(t.id)
         raw.prepare('UPDATE engrams SET updated_at = ? WHERE id = ?').run(at, t.id)
         raw.prepare('UPDATE entries SET at = ? WHERE engram_id = ?').run(at, t.id)
@@ -322,7 +322,7 @@ describe('v0.19 review fixes', () => {
       mk('low-one', 'low', ago(1))
       mk('none-one', undefined, ago(3))
       mk('normal-one', 'normal', ago(2))
-      const order = eml.engrams.buildBrainState('project.p').open_tasks.map(t => t.title)
+      const order = eml.engrams.buildBrainState('mission.p').open_tasks.map(t => t.title)
       expect(order).toEqual(['normal-one', 'none-one', 'low-one'])
     })
   })
@@ -333,37 +333,37 @@ describe('v0.19 review fixes', () => {
     const long = 'Build the intent driven test suite for the cockpit with one test file per user facing area: sessions, panes, desks, windows, sidebar, spaces and providers.'
 
     it('eml_show counts every open task and names the rest after the first ten', () => {
-      for (let i = 0; i < 12; i++) writes(eml).store(validTask({ title: `t${i}`, scope: 'project.p' }))
-      const state = eml.engrams.buildBrainState('project.p')
+      for (let i = 0; i < 12; i++) writes(eml).store(validTask({ title: `t${i}`, scope: 'mission.p' }))
+      const state = eml.engrams.buildBrainState('mission.p')
       expect(state.open_tasks).toHaveLength(10)
       expect(state.open_tasks_total).toBe(12)
       const md = renderBrainStateMarkdown(state)
       expect(md).toContain('## Open tasks (12)')
-      expect(md).toContain('- 2 more open tasks — eml_list type=task scope=project.p status=planned (or active)')
-      const few = renderBrainStateMarkdown(eml.engrams.buildBrainState('project.q'))
+      expect(md).toContain('- 2 more open tasks — eml_list type=task scope=mission.p status=planned (or active)')
+      const few = renderBrainStateMarkdown(eml.engrams.buildBrainState('mission.q'))
       expect(few).toContain('## Open tasks (0)')
       expect(few).not.toContain('more open tasks')
     })
 
     it('the conflict check skips what the write is tied to: its parent and its bound task', () => {
-      const parent = writes(eml).store(validTask({ title: 'suite', scope: 'project.p', content: long }))
-      const child = writes(eml).store(validTask({ title: 'suite-sessions', scope: 'project.p', parent_id: parent.id, content: long }))
+      const parent = writes(eml).store(validTask({ title: 'suite', scope: 'mission.p', content: long }))
+      const child = writes(eml).store(validTask({ title: 'suite-sessions', scope: 'mission.p', parent_id: parent.id, content: long }))
       expect(conflictIds(child)).not.toContain(parent.id)
-      const bound = writes(eml).store(validDecision({ scope: 'project.p', task_id: child.id, properties: { binding: 'task' }, content: long }))
+      const bound = writes(eml).store(validDecision({ scope: 'mission.p', task_id: child.id, properties: { binding: 'task' }, content: long }))
       expect(conflictIds(bound)).not.toContain(child.id)
       // an unrelated task with the same words is still reported
       expect(conflictIds(bound)).toContain(parent.id)
     })
 
     it('a short write needs three shared terms, not just a high share', () => {
-      writes(eml).store(validNote({ title: 'intent-suite-notes', scope: 'project.p', content: long }))
+      writes(eml).store(validNote({ title: 'intent-suite-notes', scope: 'mission.p', content: long }))
       // two shared words of three: 67 %, but no real overlap
-      const short = writes(eml).store(validNote({ title: 'x', scope: 'project.p', content: 'Cockpit sessions.' }))
+      const short = writes(eml).store(validNote({ title: 'x', scope: 'mission.p', content: 'Cockpit sessions.' }))
       expect(conflictIds(short)).toEqual([])
       // three shared words are enough, however short the write
-      const three = writes(eml).store(validNote({ title: 'z', scope: 'project.p', content: 'Cockpit intent suite.' }))
+      const three = writes(eml).store(validNote({ title: 'z', scope: 'mission.p', content: 'Cockpit intent suite.' }))
       expect(conflictIds(three)).toHaveLength(1)
-      const longer = writes(eml).store(validNote({ title: 'y', scope: 'project.p', content: 'Cockpit intent suite: sessions, panes and sidebar get a test file.' }))
+      const longer = writes(eml).store(validNote({ title: 'y', scope: 'mission.p', content: 'Cockpit intent suite: sessions, panes and sidebar get a test file.' }))
       expect(conflictIds(longer)).toHaveLength(1)
     })
   })

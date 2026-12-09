@@ -24,7 +24,7 @@ function raw(eml: EML, sql: string, ...params: unknown[]): void {
 function seedScopeFixtures(eml: EML): void {
   // Projects
   for (const id of ['eml', 'frank', 'ecp', 'acme-app']) {
-    if (!eml.projects.exists(id)) writes(eml).projects.create({ id, name: id })
+    if (!eml.missions.exists(id)) writes(eml).missions.create({ id, name: id })
   }
   // Agents
   for (const id of ['assistant', 'scout-btc', 'btc-scout', 'frank']) {
@@ -45,7 +45,7 @@ function seedScopeFixtures(eml: EML): void {
 // The API has no DELETE (no-delete-by-design), so raw SQL.
 function resetEntities(eml: EML): void {
   const db = (eml as unknown as { db: { exec(sql: string): void } }).db
-  db.exec("DELETE FROM projects; DELETE FROM agents; DELETE FROM users; DELETE FROM entities;")
+  db.exec("DELETE FROM missions; DELETE FROM agents; DELETE FROM users; DELETE FROM entities;")
 }
 
 describe('EML v0.2', () => {
@@ -987,17 +987,17 @@ describe('EML v0.2', () => {
   // ============================================================
   // v0.4: Projects (First-Class Entity)
   // ============================================================
-  describe('v0.4: ProjectStore CRUD', () => {
+  describe('v0.4: MissionStore CRUD', () => {
     beforeEach(() => resetEntities(eml))
     it('create stores project with required fields', () => {
-      const project = writes(eml).projects.create({ id: 'eml', name: 'EML' })
+      const project = writes(eml).missions.create({ id: 'eml', name: 'EML' })
       expect(project.id).toBe('eml')
       expect(project.name).toBe('EML')
       expect(project.status).toBe('active')
     })
 
     it('create accepts all optional fields', () => {
-      const project = writes(eml).projects.create({
+      const project = writes(eml).missions.create({
         id: 'acme-app',
         name: 'Acme App',
         goal: 'Source reliability',
@@ -1014,51 +1014,51 @@ describe('EML v0.2', () => {
     })
 
     it('get returns null for unknown id', () => {
-      expect(eml.projects.get('missing')).toBeNull()
+      expect(eml.missions.get('missing')).toBeNull()
     })
 
     it('exists check', () => {
-      writes(eml).projects.create({ id: 'eml', name: 'EML' })
-      expect(eml.projects.exists('eml')).toBe(true)
-      expect(eml.projects.exists('missing')).toBe(false)
+      writes(eml).missions.create({ id: 'eml', name: 'EML' })
+      expect(eml.missions.exists('eml')).toBe(true)
+      expect(eml.missions.exists('missing')).toBe(false)
     })
 
     it('list filters by status', () => {
-      writes(eml).projects.create({ id: 'a', name: 'A', status: 'active' })
-      writes(eml).projects.create({ id: 'b', name: 'B' })
-      writes(eml).projects.update('b', { status: 'archived' })
-      expect(eml.projects.list().length).toBe(2)
-      expect(eml.projects.list({ status: 'archived' }).length).toBe(1)
-      expect(eml.projects.list({ status: 'archived' })[0].id).toBe('b')
+      writes(eml).missions.create({ id: 'a', name: 'A', status: 'active' })
+      writes(eml).missions.create({ id: 'b', name: 'B' })
+      writes(eml).missions.update('b', { status: 'archived' })
+      expect(eml.missions.list().length).toBe(2)
+      expect(eml.missions.list({ status: 'archived' }).length).toBe(1)
+      expect(eml.missions.list({ status: 'archived' })[0].id).toBe('b')
     })
 
     it('update partial patches', () => {
-      writes(eml).projects.create({ id: 'eml', name: 'EML', goal: 'initial' })
-      const updated = writes(eml).projects.update('eml', { goal: 'updated', status: 'paused' })
+      writes(eml).missions.create({ id: 'eml', name: 'EML', goal: 'initial' })
+      const updated = writes(eml).missions.update('eml', { goal: 'updated', status: 'paused' })
       expect(updated?.goal).toBe('updated')
       expect(updated?.status).toBe('paused')
       expect(updated?.name).toBe('EML')
     })
 
     it('update returns null for unknown id', () => {
-      expect(writes(eml).projects.update('missing', { name: 'x' })).toBeNull()
+      expect(writes(eml).missions.update('missing', { name: 'x' })).toBeNull()
     })
 
     it('create enforces parent FK when parent exists', () => {
-      writes(eml).projects.create({ id: 'parent', name: 'Parent' })
-      const child = writes(eml).projects.create({ id: 'child', name: 'Child', parent_project: 'parent' })
-      expect(child.parent_project).toBe('parent')
+      writes(eml).missions.create({ id: 'parent', name: 'Parent' })
+      const child = writes(eml).missions.create({ id: 'child', name: 'Child', parent_mission: 'parent' })
+      expect(child.parent_mission).toBe('parent')
     })
 
     it('prevents direct self-cycle', () => {
-      expect(() => writes(eml).projects.create({ id: 'eml', name: 'EML', parent_project: 'eml' }))
+      expect(() => writes(eml).missions.create({ id: 'eml', name: 'EML', parent_mission: 'eml' }))
         .toThrow(/cannot be its own parent/)
     })
 
     it('prevents indirect cycle via update', () => {
-      writes(eml).projects.create({ id: 'a', name: 'A' })
-      writes(eml).projects.create({ id: 'b', name: 'B', parent_project: 'a' })
-      expect(() => writes(eml).projects.update('a', { parent_project: 'b' }))
+      writes(eml).missions.create({ id: 'a', name: 'A' })
+      writes(eml).missions.create({ id: 'b', name: 'B', parent_mission: 'a' })
+      expect(() => writes(eml).missions.update('a', { parent_mission: 'b' }))
         .toThrow(/cycle/)
     })
   })
@@ -1108,11 +1108,11 @@ describe('EML v0.2', () => {
     })
   })
 
-  describe('v0.4: ProjectBrainState aggregation', () => {
+  describe('v0.4: MissionBrainState aggregation', () => {
     // 'eml' already comes from seedScopeFixtures — no extra create().
 
     it('returns null for unknown project', () => {
-      expect(eml.projects.getBrainState('missing', 'test')).toBeNull()
+      expect(eml.missions.getBrainState('missing', 'test')).toBeNull()
     })
 
     it('aggregates status, tasks, decisions, logs, relations', () => {
@@ -1124,7 +1124,7 @@ describe('EML v0.2', () => {
       writes(eml).store(validDecision({ content: 'Normal decision', scope: 'project.eml' }))
       writes(eml).store(validLog({ content: 'Session with alice', scope: 'project.eml' }))
 
-      const state = eml.projects.getBrainState('eml')
+      const state = eml.missions.getBrainState('eml')
       expect(state).not.toBeNull()
       expect(state!.project.id).toBe('eml')
       expect(state!.current_status.length).toBe(1)
@@ -1137,7 +1137,7 @@ describe('EML v0.2', () => {
       writes(eml).store(validTask({ content: 'low', scope: 'project.eml', status: 'planned', properties: { priority: 'low' } }))
       writes(eml).store(validTask({ content: 'urgent', scope: 'project.eml', status: 'planned', properties: { priority: 'urgent' } }))
       writes(eml).store(validTask({ content: 'high', scope: 'project.eml', status: 'active', properties: { priority: 'high' } }))
-      const state = eml.projects.getBrainState('eml')!
+      const state = eml.missions.getBrainState('eml')!
       expect(state.open_tasks.map(t => t.content)).toEqual(['urgent', 'high', 'low'])
     })
 
@@ -1157,7 +1157,7 @@ describe('EML v0.2', () => {
       task('touched in february', ago(20))
       // a journal entry alone (the task row untouched) counts as activity
       raw.prepare(`INSERT INTO entries (id, engram_id, kind, at, text, ord) VALUES ('e-today', ?, 'note', ?, 'worked on it', (SELECT COALESCE(MAX(ord), 0) + 1 FROM entries))`).run(old.id, new Date().toISOString())
-      const state = eml.projects.getBrainState('eml')!
+      const state = eml.missions.getBrainState('eml')!
       expect(state.open_tasks.map(t => t.content)).toEqual(['old, but a journal entry today', 'touched in march', 'touched in february'])
     })
 
@@ -1169,7 +1169,7 @@ describe('EML v0.2', () => {
       at(old.id, '2026-01-01T00:00:00.000Z')
       at(writes(eml).store(validDecision({ content: 'newer', scope: 'project.eml' })).id, '2026-03-01T00:00:00.000Z')
       at(writes(eml).store(validDecision({ content: 'newest', scope: 'project.eml' })).id, '2026-05-01T00:00:00.000Z')
-      const state = eml.projects.getBrainState('eml')!
+      const state = eml.missions.getBrainState('eml')!
       expect(state.recent_decisions.map(d => d.content)).toEqual(['newest', 'newer', 'old critical'])
     })
 
@@ -1684,7 +1684,7 @@ describe('EML v0.2', () => {
         scope: 'project.eml',
         properties: { state: 'v0.7' },
       })
-      const state = eml.projects.getBrainState('eml')!
+      const state = eml.missions.getBrainState('eml')!
       // Only sNew is active; sOld was superseded by auto-supersede
       expect(state.current_status.length).toBe(1)
       expect(state.current_status[0].id).toBe(sNew.id)

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { EML, projectBlock, projectScopeChain, inheritedRules, renderBrainStateMarkdown } from '../src'
+import { EML, missionBlock, missionScopeChain, inheritedRules, renderBrainStateMarkdown } from '../src'
 import {
   validDecision, validTask, validRule, validLog, writes,
 } from './fixtures'
@@ -10,7 +10,7 @@ function makeLegacy(eml: EML, id: string, content: string): void {
   ;(eml as any).db.prepare('UPDATE engrams SET content = ? WHERE id = ?').run(content, id)
 }
 
-describe('projectBlock()', () => {
+describe('missionBlock()', () => {
   let eml: EML
 
   const rule = (scope: string, title: string, applies: 'always' | 'situational', content = `${title} body`) =>
@@ -19,33 +19,52 @@ describe('projectBlock()', () => {
       properties: { applies, ...(applies === 'situational' && { trigger: `${title} situation` }) },
     }))
   const task = (title: string, priority = 'normal', content = `${title} work`) =>
-    writes(eml).store(validTask({ scope: 'project.app', title, content, properties: { priority } }))
+    writes(eml).store(validTask({ scope: 'mission.app', title, content, properties: { priority } }))
 
   beforeEach(() => {
     eml = new EML({ dbPath: ':memory:', namespace: 'assistant' })
-    writes(eml).projects.create({ id: 'base', name: 'Base' })
-    writes(eml).projects.create({ id: 'app', name: 'App', parent_project: 'base' })
+    writes(eml).missions.create({ id: 'base', name: 'Base' })
+    writes(eml).missions.create({ id: 'app', name: 'App', parent_mission: 'base' })
   })
   afterEach(() => eml.close())
 
   it('returns null for a project the brain does not know', () => {
-    expect(projectBlock(eml, 'nope')).toBeNull()
+    expect(missionBlock(eml, 'nope')).toBeNull()
   })
 
-  it('renders an empty project as header alone', () => {
-    expect(projectBlock(eml, 'app')!.markdown).toBe(
-      '# Project — project.app (App)\nThe rules below are binding while you work in this project.')
+  it('renders an empty mission as header alone: its goal, KPI and mode', () => {
+    expect(missionBlock(eml, 'app')!.markdown).toBe(
+      '# Mission — mission.app (App)\nThe rules below are binding while you work in this mission.\n' +
+      '- Goal: the test goal is reached\n- KPI: due 2027-06-30 · mode grows')
+  })
+
+  it('names the KPI as a number with its target, and the workspaces the mission works in', () => {
+    writes(eml).missions.update('app', { kpi: { label: 'Active users', value: 270, target: 1000, unit: 'users', due: '2027-03-31' }, mode: 'ends' })
+    writes(eml).workspaces.create({ id: 'app-repo', name: 'App repo', kind: 'repo', repo_url: 'https://github.com/example/app', missions: ['app'] })
+    writes(eml).workspaces.create({ id: 'old', name: 'Old', kind: 'folder', missions: ['app'], status: 'archived' })
+    const md = missionBlock(eml, 'app')!.markdown
+    expect(md).toContain('- KPI: Active users 270 / 1000 users · due 2027-03-31 · mode ends')
+    expect(md).toContain('- Workspaces: App repo (https://github.com/example/app)')
+    expect(md).not.toContain('Old')
+  })
+
+  it('says a migrated mission without a goal or KPI waits for its owner', () => {
+    const db = (eml as any).db
+    db.prepare('UPDATE missions SET goal = NULL, kpi = NULL WHERE id = ?').run('app')
+    const md = missionBlock(eml, 'app')!.markdown
+    expect(md).toContain('- Goal: none yet — brain hygiene asks its owner')
+    expect(md).toContain('- KPI: none yet — brain hygiene asks its owner · mode grows')
   })
 
   it('renders status, tasks, latest session, situational and always rules — in that order, no decisions', () => {
-    writes(eml).store({ type: 'status', scope: 'project.app', content: 'v1 shipped', properties: { state: 'live', next_step: 'v2' } })
+    writes(eml).store({ type: 'status', scope: 'mission.app', content: 'v1 shipped', properties: { state: 'live', next_step: 'v2' } })
     task('build-thing', 'high')
-    writes(eml).store(validLog({ scope: 'project.app', title: 'session-1', content: 'did things' }))
-    rule('project.app', 'when-deploying', 'situational')
-    rule('project.app', 'always-test', 'always')
-    writes(eml).store(validDecision({ scope: 'project.app', title: 'chose-x' }))
+    writes(eml).store(validLog({ scope: 'mission.app', title: 'session-1', content: 'did things' }))
+    rule('mission.app', 'when-deploying', 'situational')
+    rule('mission.app', 'always-test', 'always')
+    writes(eml).store(validDecision({ scope: 'mission.app', title: 'chose-x' }))
 
-    const md = projectBlock(eml, 'app')!.markdown
+    const md = missionBlock(eml, 'app')!.markdown
     const order = ['## Status', '- [live] v1 shipped · next: v2', '## Open tasks (1)', '- [high·planned] build-thing — build-thing work',
       '## Latest session', '- session-1 ·', '## Rules (situational', '- **when-deploying** when: when-deploying situation ·',
       '## Rules (always)', '- **always-test** always-test body']
@@ -63,48 +82,48 @@ describe('projectBlock()', () => {
     task('plain-task')
     // long enough that dropping the preview outweighs the hint line it adds
     const intent = `users see X ${'w'.repeat(120)}`
-    const t = writes(eml).store(validTask({ scope: 'project.app', title: 'why-task', content: 'do it', properties: { intent } }))
-    const md = projectBlock(eml, 'app')!.markdown
+    const t = writes(eml).store(validTask({ scope: 'mission.app', title: 'why-task', content: 'do it', properties: { intent } }))
+    const md = missionBlock(eml, 'app')!.markdown
     expect(md).toContain('why-task — do it · intent: users see X w')
     expect(md).toContain(`… · ${t.id}`)
     expect(md).toMatch(/plain-task — plain-task work · [0-9a-f-]+$/m)
     // the last task (the one with the intent) is the first to go title-only
     let limit = md.length + 200
-    let r = projectBlock(eml, 'app', { budget: limit })!
-    while (r.budget!.tasks_title_only === 0 && r.budget!.tasks_left_out === 0) r = projectBlock(eml, 'app', { budget: --limit })!
+    let r = missionBlock(eml, 'app', { budget: limit })!
+    while (r.budget!.tasks_title_only === 0 && r.budget!.tasks_left_out === 0) r = missionBlock(eml, 'app', { budget: --limit })!
     expect(r.budget!.tasks_title_only).toBeGreaterThan(0)
     expect(r.markdown).toContain(`- [normal·planned] why-task · ${t.id}`)
     expect(r.markdown).not.toContain('intent:')
   })
 
   it('carries the rules of parent projects, marked inherited', () => {
-    rule('project.base', 'base-always', 'always')
-    rule('project.base', 'base-when', 'situational')
-    rule('project.app', 'own-always', 'always')
-    const md = projectBlock(eml, 'app')!.markdown
+    rule('mission.base', 'base-always', 'always')
+    rule('mission.base', 'base-when', 'situational')
+    rule('mission.app', 'own-always', 'always')
+    const md = missionBlock(eml, 'app')!.markdown
     expect(md).toContain('- **own-always** own-always body')
-    expect(md).toContain('- **base-always** (inherited from project.base) base-always body')
-    expect(md).toContain('- **base-when** (inherited from project.base) when: base-when situation')
+    expect(md).toContain('- **base-always** (inherited from mission.base) base-always body')
+    expect(md).toContain('- **base-when** (inherited from mission.base) when: base-when situation')
     expect(md.indexOf('own-always')).toBeLessThan(md.indexOf('base-always'))
     // The parent's own block has no inherited marker.
-    expect(projectBlock(eml, 'base')!.markdown).not.toContain('inherited')
+    expect(missionBlock(eml, 'base')!.markdown).not.toContain('inherited')
   })
 
   it('lists the first 10 tasks by priority, the rest as a count', () => {
     for (let i = 0; i < 12; i++) task(`t${String(i).padStart(2, '0')}`, i === 11 ? 'urgent' : 'normal', 'x'.repeat(150))
-    const r = projectBlock(eml, 'app')!
+    const r = missionBlock(eml, 'app')!
     expect(r.open_tasks).toBe(12)
     expect(r.markdown).toContain('## Open tasks (12)')
     // urgent first; then the most recently moved (ms timestamps since v0.20 — t10 is the newest normal one)
     expect(r.markdown.indexOf('t11')).toBeLessThan(r.markdown.indexOf('t10'))
     expect(r.markdown).toContain(`— ${'x'.repeat(100)}…`)
-    expect(r.markdown).toContain('- 2 more open tasks — eml_list type=task scope=project.app')
+    expect(r.markdown).toContain('- 2 more open tasks — eml_list type=task scope=mission.app')
   })
 
   it('shows legacy rules by title only and counts them in the hints', () => {
-    const r = rule('project.app', 'old-rule', 'always')
+    const r = rule('mission.app', 'old-rule', 'always')
     makeLegacy(eml, r.id, 'x'.repeat(400))
-    const block = projectBlock(eml, 'app')!
+    const block = missionBlock(eml, 'app')!
     expect(block.legacy).toBe(1)
     expect(block.markdown).toContain(`- old-rule · ${r.id}`)
     expect(block.markdown).not.toContain('x'.repeat(400))
@@ -112,34 +131,34 @@ describe('projectBlock()', () => {
   })
 
   it('counts the engrams due for review', () => {
-    writes(eml).store(validDecision({ scope: 'project.app', title: 'stale', properties: { review_due_at: '2020-01-01T00:00:00.000Z' } }))
-    const r = projectBlock(eml, 'app')!
+    writes(eml).store(validDecision({ scope: 'mission.app', title: 'stale', properties: { review_due_at: '2020-01-01T00:00:00.000Z' } }))
+    const r = missionBlock(eml, 'app')!
     expect(r.pending_reviews).toBe(1)
-    expect(r.markdown).toContain('- 1 engrams in this project are due for review.')
+    expect(r.markdown).toContain('- 1 engrams in this mission are due for review.')
   })
 
   describe('size budget', () => {
     beforeEach(() => {
-      writes(eml).store({ type: 'status', scope: 'project.app', content: 'state of things', properties: { state: 'ok' } })
+      writes(eml).store({ type: 'status', scope: 'mission.app', content: 'state of things', properties: { state: 'ok' } })
       for (let i = 0; i < 10; i++) task(`task-${i}`, 'normal', 'y'.repeat(200))
-      writes(eml).store(validLog({ scope: 'project.app', title: 'session-log', content: 'log' }))
-      for (let i = 0; i < 3; i++) rule('project.app', `sit-${i}`, 'situational')
-      for (let i = 0; i < 3; i++) rule('project.app', `alw-${i}`, 'always', `${'z'.repeat(150 + i)}`)
+      writes(eml).store(validLog({ scope: 'mission.app', title: 'session-log', content: 'log' }))
+      for (let i = 0; i < 3; i++) rule('mission.app', `sit-${i}`, 'situational')
+      for (let i = 0; i < 3; i++) rule('mission.app', `alw-${i}`, 'always', `${'z'.repeat(150 + i)}`)
     })
 
     it('reports an untouched block within budget', () => {
-      const r = projectBlock(eml, 'app', { budget: 100_000 })!
+      const r = missionBlock(eml, 'app', { budget: 100_000 })!
       expect(r.budget).toMatchObject({ fits: true, tasks_title_only: 0, tasks_left_out: 0, log_left_out: false, situational_title_only: 0, always_title_only: 0, rules_left_out: 0 })
       expect(r.markdown).not.toContain('## Hints')
     })
 
     it('gives way in order: task previews, tasks, log, triggers, always-rules — never mid-text', () => {
-      const full = projectBlock(eml, 'app')!.markdown.length
+      const full = missionBlock(eml, 'app')!.markdown.length
       let last = { tasks_title_only: 0, tasks_left_out: 0, log: 0, situational: 0, always: 0 }
       let sawAlways = false
       let sawLeftOut = false
       for (let limit = full; limit > 300; limit -= 40) {
-        const r = projectBlock(eml, 'app', { budget: limit })!
+        const r = missionBlock(eml, 'app', { budget: limit })!
         const b = r.budget!
         // Header, status and hints are the floor; below it the block reports fits=false.
         if (!b.fits) break
@@ -165,36 +184,36 @@ describe('projectBlock()', () => {
     })
 
     it('says in the hints that entries gave way', () => {
-      const r = projectBlock(eml, 'app', { budget: 2000 })!
-      expect(r.markdown).toMatch(/- \d+ entries shortened or left out to fit the block's size budget — eml_show project\.app/)
+      const r = missionBlock(eml, 'app', { budget: 2000 })!
+      expect(r.markdown).toMatch(/- \d+ entries shortened or left out to fit the block's size budget — eml_show mission\.app/)
     })
   })
 })
 
-describe('project parents', () => {
+describe('mission parents', () => {
   let eml: EML
   beforeEach(() => {
     eml = new EML({ dbPath: ':memory:', namespace: 'assistant' })
-    writes(eml).projects.create({ id: 'root', name: 'Root' })
-    writes(eml).projects.create({ id: 'mid', name: 'Mid', parent_project: 'root' })
-    writes(eml).projects.create({ id: 'leaf', name: 'Leaf', parent_project: 'mid' })
+    writes(eml).missions.create({ id: 'root', name: 'Root' })
+    writes(eml).missions.create({ id: 'mid', name: 'Mid', parent_mission: 'root' })
+    writes(eml).missions.create({ id: 'leaf', name: 'Leaf', parent_mission: 'mid' })
   })
   afterEach(() => eml.close())
 
   it('walks the chain nearest first', () => {
-    expect(projectScopeChain(eml, 'leaf')).toEqual(['project.leaf', 'project.mid', 'project.root'])
-    expect(projectScopeChain(eml, 'nope')).toEqual([])
+    expect(missionScopeChain(eml, 'leaf')).toEqual(['mission.leaf', 'mission.mid', 'mission.root'])
+    expect(missionScopeChain(eml, 'nope')).toEqual([])
   })
 
   it('gives eml_show the parents\' rules, marked inherited', () => {
-    writes(eml).store(validRule({ scope: 'project.root', title: 'root-rule', content: 'root body' }))
-    writes(eml).store(validRule({ scope: 'project.leaf', title: 'leaf-rule', content: 'leaf body' }))
-    expect(inheritedRules(eml, 'project.leaf').map(r => r.title)).toEqual(['root-rule'])
+    writes(eml).store(validRule({ scope: 'mission.root', title: 'root-rule', content: 'root body' }))
+    writes(eml).store(validRule({ scope: 'mission.leaf', title: 'leaf-rule', content: 'leaf body' }))
+    expect(inheritedRules(eml, 'mission.leaf').map(r => r.title)).toEqual(['root-rule'])
     expect(inheritedRules(eml, 'global')).toEqual([])
-    const state = eml.engrams.buildBrainState('project.leaf')
-    state.rules = [...(state.rules ?? []), ...inheritedRules(eml, 'project.leaf')]
+    const state = eml.engrams.buildBrainState('mission.leaf')
+    state.rules = [...(state.rules ?? []), ...inheritedRules(eml, 'mission.leaf')]
     const md = renderBrainStateMarkdown(state)
     expect(md).toContain('- **leaf-rule** — leaf body')
-    expect(md).toContain('- **root-rule** (inherited from project.root) — root body')
+    expect(md).toContain('- **root-rule** (inherited from mission.root) — root body')
   })
 })

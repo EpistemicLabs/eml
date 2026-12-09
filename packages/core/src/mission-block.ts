@@ -1,18 +1,20 @@
 import type { EML } from './index'
-import type { Engram } from './types'
+import type { Engram, MissionKpi, Workspace } from './types'
 import { assigneesOf, previewText, SHOW_PREVIEW_CHARS } from './render'
 import { isLegacyFormat } from './validate'
 import { backlogLine } from './open-tasks'
 
-// --- The project block ---------------------------------------------------------
+// --- The mission block ---------------------------------------------------------
 //
 // Model: note rule-delivery-model-draft (points 1, 2, 5, 7). The boot carries
-// what holds in every session (global, agent.<self>, user.<self>); the project
-// block carries one project: its state, its open work and ALL its rules —
-// including the rules of its parent projects, marked inherited. A host that
-// knows the session's project (the EML cockpit) injects it on the first prompt
-// of a session and again after a compaction (mcp-server hooks/project-block.ts).
+// what holds in every session (global, agent.<self>, user.<self>); the mission
+// block carries one mission (v0.28; the project before): what it is for, its
+// state, its open work and ALL its rules — including the rules of its parent
+// missions, marked inherited. A host that knows the session's mission (the EML
+// cockpit) injects it on the first prompt of a session and again after a
+// compaction (mcp-server hooks/project-block.ts).
 //
+//   Mission       — goal, KPI and mode; the workspaces it works in (v0.28).
 //   Status        — the active status: state, preview, next step.
 //   Open tasks    — the first TASKS_SHOWN by priority, title + preview; the rest
 //                   as a count, the backlog (open-tasks.ts) as a count of its own.
@@ -47,7 +49,7 @@ const fields = {
   nextStep: (s: Row) => s.properties?.next_step as string | undefined,
 }
 
-export interface ProjectBlockOptions {
+export interface MissionBlockOptions {
   /**
    * Hard cap for `markdown`, in characters (string length) — the limit of the
    * harness and output form the caller serves, as for the boot (boot.ts, "Size
@@ -56,7 +58,7 @@ export interface ProjectBlockOptions {
   budget?: number
 }
 
-export interface ProjectBlockBudgetReport {
+export interface MissionBlockBudgetReport {
   limit: number
   chars: number
   /** Shown tasks listed by title only (preview dropped). */
@@ -75,48 +77,59 @@ export interface ProjectBlockBudgetReport {
   fits: boolean
 }
 
-export interface ProjectBlockResult {
+export interface MissionBlockResult {
   scope: string
   markdown: string
-  /** All open tasks of the project (shown or counted). */
+  /** All open tasks of the mission (shown or counted). */
   open_tasks: number
   pending_reviews: number
-  /** Rules of the project and its parents in the old long format (shown by title only). */
+  /** Rules of the mission and its parents in the old long format (shown by title only). */
   legacy: number
-  budget?: ProjectBlockBudgetReport
+  budget?: MissionBlockBudgetReport
 }
 
 /**
- * The project and its parents, nearest first: ['project.app', 'project.eml'].
+ * The mission and its parents, nearest first: ['mission.app', 'mission.eml'].
  * Stops at an unknown parent, a cycle or MAX_PARENT_DEPTH parents.
  */
-export function projectScopeChain(eml: EML, projectId: string): string[] {
+export function missionScopeChain(eml: EML, missionId: string): string[] {
   const chain: string[] = []
-  let id: string | null = projectId
-  while (id && !chain.includes(`project.${id}`) && chain.length <= MAX_PARENT_DEPTH) {
-    const project = eml.projects.get(id)
-    if (!project) break
-    chain.push(`project.${id}`)
-    id = project.parent_project
+  let id: string | null = missionId
+  while (id && !chain.includes(`mission.${id}`) && chain.length <= MAX_PARENT_DEPTH) {
+    const mission = eml.missions.get(id)
+    if (!mission) break
+    chain.push(`mission.${id}`)
+    id = mission.parent_mission
   }
   return chain
 }
 
-/** The active rules of a project's parents (nearest parent first, by title within one). */
+/** The active rules of a mission's parents (nearest parent first, by title within one). */
 export function inheritedRules(eml: EML, scope: string): Engram[] {
-  if (!scope.startsWith('project.')) return []
-  return projectScopeChain(eml, scope.slice('project.'.length)).slice(1).flatMap(rulesOf(eml))
+  if (!scope.startsWith('mission.')) return []
+  return missionScopeChain(eml, scope.slice('mission.'.length)).slice(1).flatMap(rulesOf(eml))
+}
+
+/** A KPI in one line: "Active users 270 / 1000 users · due 2027-03-31". */
+export function kpiLine(kpi: MissionKpi | null): string | null {
+  if (!kpi) return null
+  const unit = kpi.unit ? ` ${kpi.unit}` : ''
+  const measure = kpi.target !== undefined
+    ? `${kpi.label ? `${kpi.label} ` : ''}${kpi.value !== undefined ? `${kpi.value} / ` : ''}${kpi.target}${unit}`
+    : kpi.label ?? null
+  const due = kpi.due ? `due ${kpi.due.slice(0, 10)}` : null
+  return [measure, due].filter(Boolean).join(' · ') || null
 }
 
 const rulesOf = (eml: EML) => (scope: string): Row[] =>
   (eml.engrams.query({ type: 'rule', scope, status: 'active', limit: 1000 }) as Row[])
     .sort((a, b) => (a.title ?? '').localeCompare(b.title ?? ''))
 
-/** The project block for project.<id>, or null when no such project exists. */
-export function projectBlock(eml: EML, projectId: string, opts: ProjectBlockOptions = {}): ProjectBlockResult | null {
-  const project = eml.projects.get(projectId)
-  if (!project) return null
-  const scope = `project.${projectId}`
+/** The mission block for mission.<id>, or null when no such mission exists. */
+export function missionBlock(eml: EML, missionId: string, opts: MissionBlockOptions = {}): MissionBlockResult | null {
+  const mission = eml.missions.get(missionId)
+  if (!mission) return null
+  const scope = `mission.${missionId}`
   const state = eml.engrams.buildBrainState(scope)
 
   const openTasks = state.open_tasks_total ?? 0
@@ -125,7 +138,7 @@ export function projectBlock(eml: EML, projectId: string, opts: ProjectBlockOpti
   const log = state.recent_logs[0] as Row | undefined
   const pendingReviews = eml.engrams.query({ scope, review_due: true, limit: 10000 }).length
 
-  const rules = projectScopeChain(eml, projectId).flatMap(rulesOf(eml))
+  const rules = missionScopeChain(eml, missionId).flatMap(rulesOf(eml))
   const always = rules.filter(r => fields.applies(r) === 'always')
   const situational = rules.filter(r => fields.applies(r) !== 'always')
   const legacy = (r: Row) => isLegacyFormat('rule', r.content, r.properties)
@@ -142,7 +155,16 @@ export function projectBlock(eml: EML, projectId: string, opts: ProjectBlockOpti
   // the intent goes with the preview: a title-only task line shows neither
   const taskIntent = (t: Row) => fields.intent(t) ? ` · intent: ${previewText(fields.intent(t)!, TASK_PREVIEW_CHARS)}` : ''
 
-  const header: string[] = [`# Project — ${scope} (${project.name})`, 'The rules below are binding while you work in this project.', '']
+  const header: string[] = [`# Mission — ${scope} (${mission.name})`, 'The rules below are binding while you work in this mission.']
+  // v0.28: what the mission is for, and where its work lies
+  const kpi = kpiLine(mission.kpi)
+  header.push(
+    `- Goal: ${mission.goal ?? 'none yet — brain hygiene asks its owner'}`,
+    `- KPI: ${kpi ?? 'none yet — brain hygiene asks its owner'} · mode ${mission.mode}${mission.status !== 'active' ? ` · ${mission.status}` : ''}`,
+  )
+  const workspaces = mission.workspaces.map(id => eml.workspaces.get(id)).filter((w): w is Workspace => w !== null && w.status === 'active')
+  if (workspaces.length > 0) header.push(`- Workspaces: ${workspaces.map(w => `${w.name}${w.repo_url ? ` (${w.repo_url})` : ''}`).join(' · ')}`)
+  header.push('')
   const statusLines = (state.current_status as Row[]).map(s => {
     const st = fields.state(s) ? `[${fields.state(s)}] ` : ''
     const next = fields.nextStep(s) ? ` · next: ${fields.nextStep(s)}` : ''
@@ -190,7 +212,7 @@ export function projectBlock(eml: EML, projectId: string, opts: ProjectBlockOpti
     }
 
     const hints: string[] = []
-    if (pendingReviews > 0) hints.push(`- ${pendingReviews} engrams in this project are due for review.`)
+    if (pendingReviews > 0) hints.push(`- ${pendingReviews} engrams in this mission are due for review.`)
     const legacyShown = [...sitShown, ...alwaysShown].filter(legacy).length
     if (legacyShown > 0) {
       hints.push(`- ${legacyShown} rules are in the old long format and listed by title only — eml_get <id> for the full text (always-rules among them stay binding).`)
@@ -210,7 +232,7 @@ export function projectBlock(eml: EML, projectId: string, opts: ProjectBlockOpti
   // first), and as a last resort rules left out in the same order.
   const k: Shrink = { tasksTitleOnly: 0, tasksLeftOut: 0, logLeftOut: false, titleOnly: new Set(), leftOut: new Set() }
   let markdown = assemble(k)
-  let report: ProjectBlockBudgetReport | undefined
+  let report: MissionBlockBudgetReport | undefined
   if (opts.budget !== undefined) {
     const limit = opts.budget
     const longestFirst = [...always].sort((a, b) => b.content.length - a.content.length)
@@ -243,7 +265,7 @@ export function projectBlock(eml: EML, projectId: string, opts: ProjectBlockOpti
     }
   }
 
-  const result: ProjectBlockResult = { scope, markdown, open_tasks: openTasks, pending_reviews: pendingReviews, legacy: legacyCount }
+  const result: MissionBlockResult = { scope, markdown, open_tasks: openTasks, pending_reviews: pendingReviews, legacy: legacyCount }
   if (report) result.budget = report
   return result
 }
