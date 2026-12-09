@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
-  agentsUsing, endpointHost, planLabel, isUseValue, nameOf, subscriptionRemovalProblem, usualChoices, useProblem, validApi, validClaudeApi, validClaudeToken, validCodexApi,
+  accountName, agentsUsing, endpointHost, KINDS, planLabel, isUseValue, nameOf, subscriptionRemovalProblem, usualChoices, useProblem, validApi, validClaudeApi,
+  validClaudeToken, validCodexApi,
   validSubscriptionName,
 } from '../src/domain/subscription.js'
 
@@ -71,6 +72,14 @@ describe('the subscriptions', () => {
     expect(endpointHost('https://maas.example.com/compatible-mode/v1')).toBe('maas.example.com')
   })
 
+  it('names a browser sign-in from the account its CLI reports, else by its CLI', () => {
+    expect(accountName('claude', { email: 'you@example.com', plan: 'max' })).toEqual({ name: 'Claude Max · you@example.com', label: 'Claude Max', who: 'you@example.com' })
+    expect(accountName('claude', { email: 'you@example.com', plan: null })).toEqual({ name: 'you@example.com', label: null, who: 'you@example.com' })
+    expect(accountName('claude', { email: null, plan: null })).toEqual({ name: 'Claude Code subscription', label: null, who: null })
+    expect(accountName('claude', null)).toEqual({ name: 'Claude Code subscription', label: null, who: null })
+    expect(accountName('codex', null).name).toBe('Codex subscription')
+  })
+
   it('takes a name the user gives, trimmed, and refuses an empty, overlong or broken one', () => {
     expect(validSubscriptionName('  Claude Max · a@example.com ')).toEqual({ name: 'Claude Max · a@example.com' })
     expect(validSubscriptionName('')).toEqual({ error: 'Give it a name, such as its plan and email.' })
@@ -118,6 +127,20 @@ describe('the subscriptions', () => {
     expect(usualChoices([], [])).toEqual({ use: { claude: 'own', codex: 'own', qwen: null }, start: 'claude' })
   })
 
+  it('names per agent CLI the kinds it runs on: one table for the shared kinds and the own sign-in', () => {
+    expect(KINDS).toEqual({ claude: ['token', 'api', 'own'], codex: ['api', 'own'], qwen: ['api'] })
+    expect(isUseValue('codex', 'sub-aaaaaa')).toBe(true)
+    expect(isUseValue('codex', 'own')).toBe(true)
+    expect(isUseValue('qwen', 'own')).toBe(false)
+    expect(isUseValue('qwen', 'sub-aaaaaa')).toBe(true)
+  })
+
+  it('counts what any users run on, with or without a start of their own', () => {
+    const subs = [{ id: 'sub-aaaaaa', cli: 'claude' as const, since: '1' }]
+    const users = [{ use: { claude: 'sub-aaaaaa', codex: null, qwen: null } }, { use: null }]
+    expect(usualChoices(subs, users)).toEqual({ use: { claude: 'sub-aaaaaa', codex: 'own', qwen: null }, start: 'claude' })
+  })
+
   it('counts the agents on their own sign-in too: an unused subscription does not beat what most agents use', () => {
     const subs = [{ id: 'sub-aaaaaa', cli: 'claude' as const, since: '1' }]
     const own = { use: { claude: 'own', codex: 'own', qwen: null }, start: 'claude' as const }
@@ -133,5 +156,15 @@ describe('the subscriptions', () => {
     expect(useProblem('claude', 'Claude Code', use, () => true)).toBeNull()
     expect(useProblem('codex', 'Codex', use, () => false)).toBeNull()
     expect(useProblem('qwen', 'Qwen Code', use, () => true)).toBe('it has no Qwen Code API; pick one in Settings › Agents')
+  })
+})
+
+describe('Claude in Chrome by what a space runs on', () => {
+  it('works on a browser sign-in (or the folder\'s own) only, never on a setup-token or an API', async () => {
+    const { chromeWorksOn } = await import('../src/domain/subscription.js')
+    expect(chromeWorksOn('signin')).toBe(true)
+    expect(chromeWorksOn('own')).toBe(true)
+    expect(chromeWorksOn('token')).toBe(false)
+    expect(chromeWorksOn('api')).toBe(false)
   })
 })

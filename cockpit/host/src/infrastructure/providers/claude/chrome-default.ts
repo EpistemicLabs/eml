@@ -1,13 +1,10 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { CONFIG_DIR } from '../../../paths.js'
 
 /**
- * Claude in Chrome as a login folder holds it today: Claude Code's own "Enabled by default" key,
+ * Claude in Chrome as a login folder of 0.26/0.27 holds it: Claude Code's own "Enabled by default" key,
  * set off with /chrome or the per-login switch the cockpit once had. Claude in Chrome is switched
- * per agent now (its record), so the cockpit only reads this key: for a space whose agent has not
- * moved to its own runtime yet, and once in the migration, which carries it into the agent's record.
- * Claude Code takes the key as off when missing, so every start that wants Chrome gets the flag.
+ * per agent now (its record), so only the migration reads this key, once, into the agent's record.
  */
 const KEY = 'claudeInChromeDefaultEnabled'
 
@@ -29,7 +26,7 @@ export function writeClaudeJson(configDir: string, data: Record<string, unknown>
 }
 
 /** No choice made is on. A file that cannot be read is off: it may hold an off. */
-export function chromeByDefault(configDir: string = CONFIG_DIR): boolean {
+export function chromeByDefault(configDir: string): boolean {
   const config = readClaudeJson(configDir)
   if (config === null) return false
   return config[KEY] === undefined || config[KEY] === true

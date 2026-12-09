@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, wr
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { readManifest, type PluginManifest } from '../src/domain/plugin-manifest.js'
-import { carryOutsideOn, connectionHealth, localServersOf, outsidePendingOff, dueForRenewal, emptySpacePlugins, bridgeAccountsFor, mcpServersFor, stdioLaunch, needsCockpitSignIn, outsideOnFor, setOutsideServer, setPlugin, SECRET_MAX_AGE_MS, spacePluginsSchema, type Connection, type OutsideOn } from '../src/domain/space-plugins.js'
+import { carryOutsideOn, connectionHealth, projectServersFor, setAddedBy, setProjectServer, type FoundProjectServer, outsideRepaired, repairOutsideOn, localServersOf, outsidePendingOff, dueForRenewal, emptySpacePlugins, bridgeAccountsFor, mcpServersFor, stdioLaunch, needsCockpitSignIn, outsideOnFor, setOutsideServer, setPlugin, SECRET_MAX_AGE_MS, spacePluginsSchema, type Connection, type OutsideOn } from '../src/domain/space-plugins.js'
 import { PluginRegistry } from '../src/infrastructure/plugins/plugin-registry.js'
 import { PluginStore } from '../src/infrastructure/plugins/plugin-store.js'
 import { importMcpServers, splitDefinition } from '../src/infrastructure/plugins/mcp-import.js'
@@ -128,6 +128,59 @@ describe('carryOutsideOn', () => {
     expect(outsideOnFor('a', carried)).toEqual([drive, slack])
     // Once carried, a switch changes the on list only.
     expect(setOutsideServer(carried, 'a', slack, false).spaces.a.off).toEqual(carried.spaces.a.off)
+  })
+})
+
+describe('repairOutsideOn', () => {
+  const slack = { name: 'claude.ai Slack', kind: 'connector' as const, url: 'https://mcp.slack.com/mcp' }
+  const drive = { name: 'claude.ai Drive', kind: 'connector' as const, url: 'https://drivemcp.googleapis.com/mcp/v1' }
+  const stripe = { name: 'plugin:stripe:stripe', kind: 'claude-plugin' as const, url: 'https://mcp.stripe.com' }
+  // A space carried from a signed-out folder: its list holds no connector, its off list what the user had switched off.
+  const carriedEmpty = () => carryOutsideOn(
+    spacePluginsSchema.parse({ version: 1, spaces: { a: { plugins: {}, off: ['claude.ai Drive'] }, b: { plugins: {}, off: [] }, c: { plugins: {}, off: [] } } }),
+    [{ id: 'a', ownRuntime: false }, { id: 'b', ownRuntime: false }, { id: 'c', ownRuntime: false }],
+    { a: [stripe], b: [slack], c: [] },
+  )
+
+  it('switches on every known server a space without a connector lacks, never one of its off list, and marks it', () => {
+    const state = repairOutsideOn(carriedEmpty(), ['a'], { a: [slack, drive, stripe] })
+    expect(outsideOnFor('a', state)).toEqual([stripe, slack])
+    expect(state.spaces.a.off).toEqual(['claude.ai Drive'])
+    expect(outsideRepaired(state, 'a')).toBe(true)
+    expect(state.done).toContain('repair:outside-signed-out:a')
+    // Kept for the notice on the Plugins page until the user has seen it.
+    expect(state.repaired).toEqual({ a: ['claude.ai Slack'] })
+  })
+
+  it('leaves a space with a connector on its list as it is, and marks it', () => {
+    const state = repairOutsideOn(carriedEmpty(), ['b'], { b: [slack, stripe] })
+    expect(outsideOnFor('b', state)).toEqual([slack])
+    expect(outsideRepaired(state, 'b')).toBe(true)
+    expect(state.repaired).toEqual({})
+  })
+
+  it('runs once per space: a repaired space keeps what the user switched afterwards', () => {
+    const first = repairOutsideOn(carriedEmpty(), ['a'], { a: [slack] })
+    const switchedOff = setOutsideServer(first, 'a', slack, false)
+    const again = repairOutsideOn(switchedOff, ['a'], { a: [slack, stripe] })
+    expect(outsideOnFor('a', again)).toEqual([stripe])
+  })
+
+  it('leaves a space whose servers are unknown waiting, and a space outside the set untouched', () => {
+    const before = carriedEmpty()
+    const state = repairOutsideOn(before, ['a'], { c: [slack] })
+    expect(outsideRepaired(state, 'a')).toBe(false)
+    expect(outsideOnFor('a', state)).toEqual([stripe])
+    expect(outsideOnFor('c', state)).toEqual([])
+    expect(outsideRepaired(state, 'c')).toBe(false)
+    expect(state.done).toEqual(before.done)
+  })
+
+  it('waits for a space whose carry is still pending', () => {
+    const partly = carryOutsideOn(emptySpacePlugins(), [{ id: 'a', ownRuntime: false }, { id: 'b', ownRuntime: false }], { a: [] })
+    const state = repairOutsideOn(partly, ['b'], { b: [slack] })
+    expect(state.spaces.b).toBeUndefined()
+    expect(outsideRepaired(state, 'b')).toBe(false)
   })
 })
 
@@ -303,7 +356,7 @@ describe('SpacePluginService.setup', () => {
       const spaces = [{ id: 'a', agent: null, ownRuntime: false }, { id: 'b', agent: null, ownRuntime: false }]
       const source = { claudeJson: join(dir, 'missing.json'), agents: [] }
       await service.setup(spaces, { time: true, note: false }, source, join(dir, 'backups'))
-      expect((await store.spaces()).spaces).toEqual({ a: { plugins: { time: { connections: [] } }, off: [] }, b: { plugins: { time: { connections: [] } }, off: [] } })
+      expect((await store.spaces()).spaces).toEqual({ a: { plugins: { time: { connections: [] } }, off: [], projectOff: [] }, b: { plugins: { time: { connections: [] } }, off: [], projectOff: [] } })
       expect((await store.spaces()).imported).toEqual([])
       await service.setPlugin('a', 'time', false)
       await service.setup(spaces, { time: true }, source, join(dir, 'backups'))
@@ -324,7 +377,7 @@ describe('SpacePluginService carries the outside servers on today over, once per
     try {
       const registry = new PluginRegistry({ officialDir: join(dir, 'official'), customFile: join(dir, 'p', 'custom.json') })
       const store = new PluginStore(join(dir, 'p'))
-      await store.updateSpaces((state) => ({ ...state, spaces: { a: { plugins: {}, off: ['claude.ai Drive'] } } }))
+      await store.updateSpaces((state) => ({ ...state, spaces: { a: { plugins: {}, off: ['claude.ai Drive'], projectOff: [] } } }))
       const service = new SpacePluginService(registry, store)
       const spaces = [{ id: 'a', agent: null, ownRuntime: false }, { id: 'b', agent: 'kira', ownRuntime: true }]
       const source = { claudeJson: join(dir, 'missing.json'), agents: [] }
@@ -393,7 +446,7 @@ describe('SpacePluginService carries the outside servers on today over, once per
     const dir = mkdtempSync(join(tmpdir(), 'cockpit-outside-pending-'))
     try {
       const store = new PluginStore(join(dir, 'p'))
-      await store.updateSpaces((state) => ({ ...state, spaces: { a: { plugins: {}, off: ['claude.ai Drive'] } } }))
+      await store.updateSpaces((state) => ({ ...state, spaces: { a: { plugins: {}, off: ['claude.ai Drive'], projectOff: [] } } }))
       const service = new SpacePluginService(new PluginRegistry({ officialDir: join(dir, 'official'), customFile: join(dir, 'p', 'custom.json') }), store)
       expect((await service.snapshot()).filesFor('a').pendingOff).toEqual(['claude.ai Drive'])
       expect(await service.carryOutside([{ id: 'a', agent: null, ownRuntime: false }], async () => [slack, drive])).toBe(true)
@@ -521,18 +574,17 @@ describe('outside servers and Codex', () => {
     expect(await failing.list()).toEqual([])
   })
 
-  it('reads them per space from the Claude folder its sessions run in: its login\'s, else its own runtime\'s', () => {
-    const login = (id: string) => ({ id, label: id, configDirs: { claude: `/logins/${id}/claude`, codex: `/logins/${id}/codex`, qwen: `/logins/${id}/qwen` } })
+  it('reads them per space from the Claude folder its runtime names, and from no folder for a space without one', () => {
     const opened: string[] = []
-    const of = outsideServersPerSpace('/home-claude', (configDir) => { opened.push(configDir); return new OutsideServers({ bin: 'claude', configDir }) })
-    const home = of({ login: login('home') })
-    const work = of({ login: login('work') })
-    expect(work).not.toBe(home)
-    expect(of({ login: login('work') })).toBe(work)
-    of({ login: login('work'), runtime: { configDirs: { claude: '/agent/claude' } } as never })
-    // A runtime without a Claude Code folder keeps reading the home login's, as before logins.
-    of({ login: login('work'), runtime: { configDirs: {} } as never })
-    expect(opened).toEqual(['/logins/home/claude', '/logins/work/claude', '/agent/claude', '/home-claude'])
+    const of = outsideServersPerSpace((configDir) => { opened.push(configDir); return new OutsideServers({ bin: 'claude', configDir }) })
+    const atlas = of({ runtime: { configDirs: { claude: '/agents/atlas/claude' } } })
+    const kira = of({ runtime: { configDirs: { claude: '/agents/kira/claude' } } })
+    expect(kira).not.toBe(atlas)
+    expect(of({ runtime: { configDirs: { claude: '/agents/kira/claude' } } })).toBe(kira)
+    // A space without a runtime, or a runtime without a Claude Code folder, reads none: there is no home folder.
+    expect(of({ runtime: null })).toBeNull()
+    expect(of({ runtime: { configDirs: {} } })).toBeNull()
+    expect(opened).toEqual(['/agents/atlas/claude', '/agents/kira/claude'])
   })
 
   it('writes each server once, off, a second entry for another fill, and switches a space on by name', () => {
@@ -942,5 +994,60 @@ describe('Claude Code\'s own sign-ins', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+})
+
+
+describe('project servers', () => {
+  const docs: FoundProjectServer = { project: 'p1', projectName: 'Shop', file: '/work/shop/.mcp.json', name: 'docs', url: 'https://docs.example.com/mcp', selfAllowed: false }
+  const tool: FoundProjectServer = { project: 'p1', projectName: 'Shop', file: '/work/shop/.mcp.json', name: 'tool', command: 'tool-mcp', selfAllowed: true }
+
+  it('are on in a space without any record, since a found server switches on without a trust step', () => {
+    expect(projectServersFor('a', emptySpacePlugins(), [docs, tool])).toEqual({ on: [docs, tool], off: [] })
+  })
+
+  it('are off in the space that switched them off, and on in another', () => {
+    const state = setProjectServer(emptySpacePlugins(), 'a', { project: 'p1', name: 'docs' }, false)
+    expect(projectServersFor('a', state, [docs, tool])).toEqual({ on: [tool], off: [docs] })
+    expect(projectServersFor('b', state, [docs, tool])).toEqual({ on: [docs, tool], off: [] })
+  })
+
+  it('switch on again by leaving the off list, and a name in another project stays as it is', () => {
+    const other = { ...docs, project: 'p2' }
+    let state = setProjectServer(emptySpacePlugins(), 'a', { project: 'p1', name: 'docs' }, false)
+    state = setProjectServer(state, 'a', { project: 'p2', name: 'docs' }, false)
+    state = setProjectServer(state, 'a', { project: 'p1', name: 'docs' }, false)
+    expect(state.spaces.a.projectOff).toEqual([{ project: 'p1', name: 'docs' }, { project: 'p2', name: 'docs' }])
+    state = setProjectServer(state, 'a', { project: 'p1', name: 'docs' }, true)
+    expect(projectServersFor('a', state, [docs, other])).toEqual({ on: [docs], off: [other] })
+  })
+
+  it('leave the plugins and outside servers of the space as they are', () => {
+    const before = setPlugin(emptySpacePlugins(), 'a', 'lookup', { connections: [] })
+    const after = setProjectServer(before, 'a', { project: 'p1', name: 'docs' }, false)
+    expect(after.spaces.a.plugins).toEqual(before.spaces.a.plugins)
+    expect(after.spaces.a.on).toBeUndefined()
+  })
+
+  it('read from a spaces.json written before them: no off list, nobody added', () => {
+    const old = spacePluginsSchema.parse({ version: 1, spaces: { a: { plugins: { lookup: { connections: [] } }, off: [] } }, partsOff: {}, done: [], imported: [], importNoticeDone: false, repaired: {} })
+    expect(old.spaces.a.projectOff).toEqual([])
+    expect(old.addedBy).toEqual({})
+    expect(projectServersFor('a', old, [docs])).toEqual({ on: [docs], off: [] })
+  })
+
+  it('keep an off list in the file and read it back', () => {
+    const state = setProjectServer(emptySpacePlugins(), 'a', { project: 'p1', name: 'docs' }, false)
+    expect(spacePluginsSchema.parse(JSON.parse(JSON.stringify(state)))).toEqual(state)
+  })
+})
+
+describe('setAddedBy', () => {
+  it('notes which agent in which session added a plugin, and when; an old file has nobody', () => {
+    const by = { agent: 'kira', sessionId: 's1', at: '2026-12-09T10:00:00.000Z' }
+    const state = setAddedBy(emptySpacePlugins(), 'lookup', by)
+    expect(state.addedBy).toEqual({ lookup: by })
+    expect(spacePluginsSchema.parse(JSON.parse(JSON.stringify(state))).addedBy).toEqual({ lookup: by })
+    expect(setAddedBy(state, 'lookup', null).addedBy).toEqual({})
   })
 })

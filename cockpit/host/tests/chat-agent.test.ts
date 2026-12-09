@@ -9,7 +9,7 @@ import type { RuntimeEvent, SessionRuntimeFactory, SessionRuntimeStart } from '.
 import type { ClaudeStartOptions } from '../src/infrastructure/providers/claude/sdk-runtime.js'
 import type { JournalWatcher, JournalWatchRequest } from '../src/infrastructure/providers/claude/workflow-journal.js'
 import { idleRuntime } from './helpers/idle-runtime.js'
-import { TEST_LOGIN } from './helpers/login.js'
+import { fakeOwnRuntime } from './helpers/space-runtime.js'
 
 // paths.ts reads the home at import time — set it before loading the modules.
 const home = mkdtempSync(join(tmpdir(), 'cockpit-chat-agent-test-'))
@@ -85,7 +85,7 @@ const flush = async () => { for (let i = 0; i < 5; i += 1) await new Promise((re
 // A start request's launch and space, as the bridge passes them on. `limited`: the session has an MCP file of its own.
 const plainLaunch: LaunchSpec = { bin: 'claude', args: [], env: {} }
 const limitedLaunch: LaunchSpec = { ...plainLaunch, settings: '/limited-settings', limits: { mcpConfig: '/m', deniedTools: [] } }
-const plainSpace: SessionSpace = { id: 'space', mcpToken: 't', login: TEST_LOGIN, files: { mcpConfig: '/m', settings: '/s', emlConfig: '/e' } }
+const plainSpace: SessionSpace = { id: 'space', mcpToken: 't', runtime: fakeOwnRuntime(), files: { mcpConfig: '/m', settings: '/s', emlConfig: '/e' } }
 
 describe('the chat view in a space with its own agent', () => {
   // Each request, and over it what Claude Code's runtime makes of its launch and space (claudeStartOptions).
@@ -117,8 +117,7 @@ describe('the chat view in a space with its own agent', () => {
     ;({ createClaudeSdkRuntimes, claudeStartOptions } = await import('../src/infrastructure/providers/claude/sdk-runtime.js'))
 
     const provider = createClaudeProvider()
-    const { loginConfigDirs } = await import('../src/paths.js')
-    provider.prepare({ hookUrl: 'http://127.0.0.1:60001/api/hook', hookToken: '0123456789abcdef', mcpUrl: 'http://127.0.0.1:60001/mcp', cockpitMcpUrl: 'http://127.0.0.1:60001/cockpit-mcp', writableDirs: [] }, [{ configDirs: loginConfigDirs('home') }])
+    provider.prepare({ hookUrl: 'http://127.0.0.1:60001/api/hook', hookToken: '0123456789abcdef', mcpUrl: 'http://127.0.0.1:60001/mcp', cockpitMcpUrl: 'http://127.0.0.1:60001/cockpit-mcp', writableDirs: [] }, [{ configDirs: { claude: configDir } }])
     Object.defineProperty(provider.runtime, 'problem', { value: () => null })
     const open = (id: string, main: boolean, agentId?: string) => openBrainSpace({
       id, name: id, agent: agentId ?? null, upgrade: null, main, url: 'http://127.0.0.1:60000', token: 'eml_testprefix_testsecret',
@@ -184,14 +183,13 @@ describe('the chat view in a space with its own agent', () => {
     expect(histories).toContainEqual(['chat-b', AGENT])
   })
 
-  it('a space without an agent keeps the shared folder, no strict MCP, and a temp folder beside its session files', async () => {
-    connect(PLAIN, 'chat-plain')
+  it('a space without an agent starts nothing in the shared folder and says what to do', async () => {
+    // Decided (subscription per space, question 10): an unbound space has no folders, and nothing to fall back on.
+    const ws = connect(PLAIN, 'chat-plain')
     await flush()
-    const start = starts.find((s) => s.sessionId === 'chat-plain')
-    expect(start?.env.CLAUDE_CONFIG_DIR).toBe(join(home, 'claude-config'))
-    expect(start?.strictMcp).toBe(false)
-    expect(start?.env).toMatchObject({ CLAUDE_CODE_MCP_ALLOWLIST_ENV: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' })
-    expect(start?.env.CLAUDE_CODE_TMPDIR).toBe(join(home, 'claude-config', 'spaces', PLAIN, 'tmp'))
+    expect(ws.errors()).toContain('Bind an agent with its own runtime in Settings › Spaces.')
+    expect(starts.find((s) => s.sessionId === 'chat-plain')).toBeUndefined()
+    expect(ledger.has('chat-plain')).toBe(false)
   })
 
   it('refuses when the agent\'s folder is missing, and creates nothing', async () => {
@@ -334,13 +332,17 @@ describe('the chat view in a space with its own agent', () => {
     const factory = createClaudeSdkRuntimes()
     const runtime = spaces.get(SPACE)?.runtime
     if (runtime?.kind !== 'own') throw new Error('the space has no runtime of its own')
-    const stored = (sessionId: string, of?: SessionRef['runtime']): SessionRef => ({ sessionId, providerSessionId: null, projectPath: '/work', greeted: null, login: { id: 'home', label: 'Home', configDirs: { claude: join(home, 'claude-config'), codex: join(home, 'codex-config'), qwen: join(home, 'qwen-config') } }, ...(of ? { runtime: of } : {}) })
+    const stored = (sessionId: string, of: SessionRef['runtime']): SessionRef => ({ sessionId, providerSessionId: null, projectPath: '/work', greeted: null, runtime: of })
+    const other = fakeOwnRuntime({ id: 'other-agent', configDirs: { claude: join(home, 'other-claude-config') } })
     await Promise.all([
       factory.history(stored('a', runtime)),
-      factory.history(stored('b')),
+      factory.history(stored('b', other)),
       factory.history(stored('c', runtime)),
     ])
-    expect(sdk.dirs).toEqual([configDir, join(home, 'claude-config'), configDir])
-    await expect(factory.history(stored('d', { ...runtime, configDirs: {} } as never))).rejects.toThrow(/no config folder/)
+    expect(sdk.dirs).toEqual([configDir, join(home, 'other-claude-config'), configDir])
+    await expect(factory.history(stored('d', fakeOwnRuntime({ configDirs: {} })))).rejects.toThrow(/no config folder/)
+    // A session without a runtime reads from no folder at all.
+    await expect(factory.history(stored('e', null))).rejects.toThrow('This space has no agent with its own runtime; bind one in Settings › Spaces.')
+    expect(sdk.dirs).toEqual([configDir, join(home, 'other-claude-config'), configDir])
   })
 })

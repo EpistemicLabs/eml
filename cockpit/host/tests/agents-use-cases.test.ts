@@ -1,13 +1,11 @@
 import { describe, it, expect, beforeEach } from 'vitest'
-import { AgentError, createAgents, recordLogins, recordSubscriptionAgents, type AgentBrainStore, type AgentRecords, type AgentSpace, type LiveAgents, type SpaceSession } from '../src/application/agents.js'
+import { AgentError, createAgents, recordSubscriptionAgents, type AgentBrainStore, type AgentRecords, type AgentSpace, type LiveAgents, type SpaceSession } from '../src/application/agents.js'
 import { DEFAULT_CODEX, type AgentRecord, type AgentRecordV1 } from '../src/domain/agent-runtime.js'
-import { HOME_LOGIN_ID, type SessionLogin } from '../src/domain/login.js'
 import type { Subscription } from '../src/domain/subscription.js'
 
 // The agents of a home as use cases (application/agents.ts): a new agent with its brain, its own folders, its v2
-// record and its config entry, opened live; its login and switches; a space moved to another agent with its chats.
-
-const loginOf = (id: string): SessionLogin => ({ id, label: id, configDirs: { claude: `/logins/${id}/claude`, codex: `/logins/${id}/codex`, qwen: `/logins/${id}/qwen` } })
+// record and its config entry, opened live; its switches and choices; a space moved to another agent with its chats.
+// What a space runs on is picked per space (application/space-use.ts), never per agent.
 
 function fakes() {
   const records = new Map<string, AgentRecord>()
@@ -55,32 +53,25 @@ function fakes() {
     reopen: async (id) => { live.reopened.push(id) },
     signedIn: async (record) => ({ claude: record.agentId === 'juno', codex: false }),
     accounts: async (record) => ({ claude: record.agentId === 'juno' ? { email: 'juno@example.test', plan: 'max' } : null }),
-    qwenEndpoint: (record) => (record.agentId === 'juno' ? { baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen3.8:9b' } : null),
   }
   const spaces = new Map<string, AgentSpace>([
-    ['life', { id: 'life', name: 'Life', agent: 'juno', ledgerKey: 'life', loginId: HOME_LOGIN_ID }],
-    ['work', { id: 'work', name: 'Work', agent: 'old', ledgerKey: 'work', loginId: 'work' }],
+    ['life', { id: 'life', name: 'Life', agent: 'juno', ledgerKey: 'life', }],
+    ['work', { id: 'work', name: 'Work', agent: 'old', ledgerKey: 'work' }],
   ])
   const running = new Set<string>()
   const bound: Array<[string, string]> = []
   let failBind = false
   const sessions: Array<SpaceSession & { space: string }> = [
-    { sessionId: 'a', provider: 'claude', providerSessionId: null, loginId: null, space: 'life' },
-    { sessionId: 'b', provider: 'claude', providerSessionId: null, loginId: 'work', space: 'work' },
+    { sessionId: 'a', provider: 'claude', providerSessionId: null, space: 'life' },
+    { sessionId: 'b', provider: 'claude', providerSessionId: null, space: 'work' },
   ]
   const moves: string[] = []
-  const setLogins: Array<[string, string | null]> = []
-  const logins = { catalog: async () => ({ logins: [loginOf(HOME_LOGIN_ID), loginOf('work')], defaultId: HOME_LOGIN_ID }) }
-  const loginAgents = recordLogins({ records: store, brains, live })
   const subscriptionAgents = recordSubscriptionAgents({ records: store, brains, live })
   // The home's subscriptions: a Claude Code one and a Qwen Code API.
   const subs: Subscription[] = [
     { id: 'sub-claude', cli: 'claude', kind: 'token', name: 'Claude Max', label: 'Claude Max', who: 'a@example.test', since: '1' },
     { id: 'sub-qwen01', cli: 'qwen', kind: 'api', name: 'qwen3', label: 'qwen3', who: 'h.example', endpoint: { baseUrl: 'https://h.example/v1', model: 'qwen3' }, since: '2' },
   ]
-  // What an agent without a runtime of its own runs on: the cockpit-wide choices (agents.json).
-  const wide: { start: 'claude' | 'codex' | 'qwen'; ask: boolean } = { start: 'qwen', ask: true }
-  const wideWrites: unknown[] = []
   const uses = createAgents({
     subscriptions: { list: () => subs, get: (id) => subs.find((s) => s.id === id) },
     records: store,
@@ -98,28 +89,16 @@ function fakes() {
     },
     sessions: {
       sessions: (key) => sessions.filter((s) => s.space === key),
-      setLogin: (id, login) => { setLogins.push([id, login]) },
       transcripts: {
         find: (session, configDir) => [`${configDir}/projects/p/${session.sessionId}.jsonl`],
         move: (file, fromDir, toDir) => { moves.push(`${file} -> ${toDir}`); return true },
       },
     },
-    logins: {
-      ...logins,
-      assignAgent: async (agentId, loginId) => {
-        const login = (await logins.catalog()).logins.find((l) => l.id === loginId)
-        if (!login) throw new AgentError('NO_SUCH_LOGIN', 'There is no such login.')
-        await loginAgents.assign(agentId, login)
-        return login
-      },
-    },
-    loginFolders: (id) => loginOf(id),
     slugify: (name) => name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''),
-    cockpitWide: { read: () => ({ ...wide }), write: (change) => { Object.assign(wide, change); wideWrites.push(change) } },
   })
-  records.set('juno', { version: 2, agentId: 'juno', login: HOME_LOGIN_ID, use: { claude: 'own', codex: 'own', qwen: 'sub-qwen01' }, start: 'claude', ask: true, codex: { sandboxNetwork: false, reasoningEffort: 'default' }, skills: 'all', chrome: true, tempDir: '/home/agents/juno/tmp', harnesses: { claude: { configDir: '/home/agents/juno/claude-config' } } })
+  records.set('juno', { version: 2, agentId: 'juno', login: 'home', use: { claude: 'own', codex: 'own', qwen: 'sub-qwen01' }, start: 'claude', ask: true, codex: { sandboxNetwork: false, reasoningEffort: 'default' }, skills: 'all', chrome: true, tempDir: '/home/agents/juno/tmp', harnesses: { claude: { configDir: '/home/agents/juno/claude-config' } } })
   return {
-    wide, wideWrites, uses, loginAgents, subscriptionAgents, subs, records, removed, log, brains, live, spaces, running, bound, moves, setLogins, sessions,
+    uses, subscriptionAgents, subs, records, removed, log, brains, live, spaces, running, bound, moves, sessions,
     failCreate: () => { failCreate = true }, failProvision: () => { failProvision = true }, failOpen: () => { failOpen = true }, failBind: () => { failBind = true },
   }
 }
@@ -134,9 +113,9 @@ describe('creating an agent', () => {
   beforeEach(() => { f = fakes() })
 
   it('makes its folders and v2 record, its brain with the runtime marked in the config, and opens it live', async () => {
-    expect(await f.uses.createAgent({ name: ' Kira ', login: 'work' })).toEqual({ id: 'kira', name: 'Kira' })
+    expect(await f.uses.createAgent({ name: ' Kira ' })).toEqual({ id: 'kira', name: 'Kira' })
     expect(f.records.get('kira')).toEqual({
-      version: 2, agentId: 'kira', login: 'work', skills: 'all', chrome: true, codex: { sandboxNetwork: false, reasoningEffort: 'default' }, tempDir: '/home/agents/kira/tmp',
+      version: 2, agentId: 'kira', login: 'home', skills: 'all', chrome: true, codex: { sandboxNetwork: false, reasoningEffort: 'default' }, tempDir: '/home/agents/kira/tmp',
       // The usual subscriptions: Claude Code's own sign-in (Juno's, over a subscription no agent uses), Codex's own
       // sign-in, the API Juno runs on.
       use: { claude: 'own', codex: 'own', qwen: 'sub-qwen01' }, start: 'claude', ask: true,
@@ -147,66 +126,46 @@ describe('creating an agent', () => {
     expect(f.live.opened).toEqual(['kira:brain-kira'])
   })
 
-  it('takes the default login when none is named: the page names none', async () => {
-    await f.uses.createAgent({ name: 'Kira' })
-    expect(f.records.get('kira')).toMatchObject({ login: HOME_LOGIN_ID })
-  })
-
   it('refuses an id an agent, the human or a folder has, and makes nothing', async () => {
-    expect(await code(f.uses.createAgent({ name: 'Juno', login: HOME_LOGIN_ID }))).toBe('AGENT_EXISTS')
-    expect(await code(f.uses.createAgent({ name: 'Alex', login: HOME_LOGIN_ID }))).toBe('AGENT_EXISTS')
+    expect(await code(f.uses.createAgent({ name: 'Juno' }))).toBe('AGENT_EXISTS')
+    expect(await code(f.uses.createAgent({ name: 'Alex' }))).toBe('AGENT_EXISTS')
     f.records.set('nova', f.records.get('juno') as AgentRecord)
-    expect(await code(f.uses.createAgent({ name: 'Nova', login: HOME_LOGIN_ID }))).toBe('AGENT_EXISTS')
+    expect(await code(f.uses.createAgent({ name: 'Nova' }))).toBe('AGENT_EXISTS')
     expect(f.log).toEqual([])
   })
 
-  it('refuses a name it cannot take and a login that is not there', async () => {
-    expect(await code(f.uses.createAgent({ name: '', login: HOME_LOGIN_ID }))).toBe('INVALID_NAME')
-    expect(await code(f.uses.createAgent({ name: '!!!', login: HOME_LOGIN_ID }))).toBe('INVALID_NAME')
-    expect(await code(f.uses.createAgent({ name: 'x'.repeat(61), login: HOME_LOGIN_ID }))).toBe('INVALID_NAME')
-    expect(await code(f.uses.createAgent({ name: 'Kira', login: 'gone' }))).toBe('NO_SUCH_LOGIN')
+  it('refuses a name it cannot take', async () => {
+    expect(await code(f.uses.createAgent({ name: '' }))).toBe('INVALID_NAME')
+    expect(await code(f.uses.createAgent({ name: '!!!' }))).toBe('INVALID_NAME')
+    expect(await code(f.uses.createAgent({ name: 'x'.repeat(61) }))).toBe('INVALID_NAME')
     expect(f.log).toEqual([])
   })
 
   it('takes its folders and record away again when the brain cannot be made', async () => {
     f.failProvision()
-    await expect(f.uses.createAgent({ name: 'Kira', login: HOME_LOGIN_ID })).rejects.toThrow('control.db locked')
+    await expect(f.uses.createAgent({ name: 'Kira' })).rejects.toThrow('control.db locked')
     expect(f.records.has('kira')).toBe(false)
     expect(f.removed).toEqual(['kira'])
   })
 
   it('takes the config entry, the folders and the record away again when it cannot be opened live', async () => {
     f.failOpen()
-    await expect(f.uses.createAgent({ name: 'Kira', login: HOME_LOGIN_ID })).rejects.toThrow('prepare failed')
+    await expect(f.uses.createAgent({ name: 'Kira' })).rejects.toThrow('prepare failed')
     expect(f.brains.forgotten).toEqual(['kira'])
     expect(f.records.has('kira')).toBe(false)
   })
 
   it('leaves nothing when its folders cannot be made', async () => {
     f.failCreate()
-    await expect(f.uses.createAgent({ name: 'Kira', login: HOME_LOGIN_ID })).rejects.toThrow('disk full')
+    await expect(f.uses.createAgent({ name: 'Kira' })).rejects.toThrow('disk full')
     expect(f.removed).toEqual(['kira'])
     expect(f.log).toEqual([])
   })
 })
 
-describe('an agent\'s login and switches', () => {
+describe('an agent\'s switches', () => {
   let f: ReturnType<typeof fakes>
   beforeEach(() => { f = fakes() })
-
-  it('gives the agent a login in its record and reopens its spaces\' runtime', async () => {
-    await f.uses.setAgentLogin('juno', 'work')
-    expect(f.records.get('juno')).toMatchObject({ login: 'work' })
-    expect(f.live.reopened).toEqual(['juno'])
-    expect(await code(f.uses.setAgentLogin('juno', 'gone'))).toBe('NO_SUCH_LOGIN')
-  })
-
-  it('lists the agents with the login their record names; none for an agent without a v2 record', async () => {
-    expect(await f.loginAgents.list()).toEqual([{ id: 'juno', name: 'Juno', login: HOME_LOGIN_ID }, { id: 'old', name: 'Old', login: null }])
-    // What its own folders report, for the logins card; nothing for an agent without a readable record.
-    expect(await f.loginAgents.accounts('juno')).toEqual({ claude: { email: 'juno@example.test', plan: 'max' } })
-    expect(await f.loginAgents.accounts('ghost')).toEqual({})
-  })
 
   it('switches chrome and the skills in the record and reopens its spaces\' runtime', async () => {
     await f.uses.setAgentSwitches('juno', { chrome: false, skills: ['mine'] })
@@ -231,7 +190,7 @@ describe('an agent\'s login and switches', () => {
 
   it('says what the UI shows of an agent: what it runs on per CLI, whether each can start, its switches and its own sign-ins', async () => {
     expect(await f.uses.details('juno')).toEqual({
-      ownRuntime: true, login: HOME_LOGIN_ID, chrome: true, skills: 'all', signedIn: { claude: true, codex: false },
+      ownRuntime: true, chrome: true, skills: 'all', signedIn: { claude: true, codex: false },
       qwenEndpoint: { baseUrl: 'https://h.example/v1', model: 'qwen3' },
       use: { claude: 'own', codex: 'own', qwen: 'sub-qwen01' }, start: 'claude', ask: true,
       codex: { sandboxNetwork: false, reasoningEffort: 'default' },
@@ -240,10 +199,10 @@ describe('an agent\'s login and switches', () => {
       accounts: { claude: { email: 'juno@example.test', plan: 'max' } },
       problem: null,
     })
-    // An agent without a runtime of its own starts and asks as the cockpit-wide choices say.
-    expect(await f.uses.details('old')).toEqual({ ownRuntime: false, login: null, chrome: null, skills: null, signedIn: null, qwenEndpoint: null, use: null, start: 'qwen', ask: true, codex: null, ready: null, accounts: null, problem: null })
+    // An agent without a runtime of its own has no choices: its spaces start nothing.
+    expect(await f.uses.details('old')).toEqual({ ownRuntime: false, chrome: null, skills: null, signedIn: null, qwenEndpoint: null, use: null, start: null, ask: null, codex: null, ready: null, accounts: null, problem: null })
     f.records.delete('juno')
-    expect(await f.uses.details('juno')).toMatchObject({ ownRuntime: true, login: null, signedIn: null, qwenEndpoint: null, use: null, problem: '/home/agents/juno/agent.json is missing' })
+    expect(await f.uses.details('juno')).toMatchObject({ ownRuntime: true, signedIn: null, qwenEndpoint: null, use: null, problem: '/home/agents/juno/agent.json is missing' })
   })
 
   it('is ready per CLI only on a subscription that is there or its own folder signed in', async () => {
@@ -259,33 +218,25 @@ describe('what an agent runs on', () => {
   let f: ReturnType<typeof fakes>
   beforeEach(() => { f = fakes() })
 
-  it('sets the cockpit-wide start and ask for an agent without a runtime of its own', async () => {
-    await f.uses.setAgentChoices('old', { start: 'codex', ask: false })
-    expect(f.wideWrites).toEqual([{ start: 'codex', ask: false }])
-    expect(await f.uses.details('old')).toMatchObject({ start: 'codex', ask: false })
-    expect(await code(f.uses.setAgentChoices('old', { start: 'gemini' }))).toBe('INVALID_INPUT')
-    expect(f.live.reopened).toEqual([])
-  })
-
-  it('puts it on a subscription per CLI, sets the CLI it starts with and whether it asks, and reopens its spaces\' runtime', async () => {
-    await f.uses.setAgentChoices('juno', { use: { claude: 'sub-claude', qwen: null } })
-    expect(f.records.get('juno')).toMatchObject({ use: { claude: 'sub-claude', codex: 'own', qwen: null }, start: 'claude', ask: true })
+  it('sets the CLI it starts with, whether it asks and its Codex settings, and reopens its spaces\' runtime; what it runs on stays', async () => {
     await f.uses.setAgentChoices('juno', { start: 'codex', ask: false })
-    expect(f.records.get('juno')).toMatchObject({ use: { claude: 'sub-claude', codex: 'own', qwen: null }, start: 'codex', ask: false })
-    await f.uses.setAgentChoices('juno', { use: { claude: 'own' } })
-    expect(f.records.get('juno')).toMatchObject({ use: { claude: 'own' } })
+    expect(f.records.get('juno')).toMatchObject({ use: { claude: 'own', codex: 'own', qwen: 'sub-qwen01' }, start: 'codex', ask: false })
     await f.uses.setAgentChoices('juno', { codex: { sandboxNetwork: true } })
     await f.uses.setAgentChoices('juno', { codex: { reasoningEffort: 'high' } })
     expect(f.records.get('juno')).toMatchObject({ codex: { sandboxNetwork: true, reasoningEffort: 'high' } })
-    expect(f.live.reopened).toEqual(['juno', 'juno', 'juno', 'juno', 'juno'])
+    expect(f.live.reopened).toEqual(['juno', 'juno', 'juno'])
   })
 
-  it('refuses what it can\'t take: a subscription of another CLI or none, Qwen Code on its own', async () => {
-    expect(await code(f.uses.setAgentChoices('juno', { use: { claude: 'sub-qwen01' } }))).toBe('NO_SUCH_SUBSCRIPTION')
-    expect(await code(f.uses.setAgentChoices('juno', { use: { claude: 'sub-nothere' } }))).toBe('NO_SUCH_SUBSCRIPTION')
-    expect(await code(f.uses.setAgentChoices('juno', { use: { codex: 'sub-claude' } }))).toBe('NO_SUCH_SUBSCRIPTION')
-    expect(await code(f.uses.setAgentChoices('juno', { use: { qwen: 'own' } }))).toBe('INVALID_INPUT')
-    expect(await code(f.uses.setAgentChoices('juno', { use: { gemini: null } }))).toBe('INVALID_INPUT')
+  it('refuses a subscription for an agent: those are picked per space', async () => {
+    for (const use of [{ claude: 'sub-claude' }, { qwen: null }, {}]) {
+      await expect(f.uses.setAgentChoices('juno', { use, start: 'codex' })).rejects.toThrow(new AgentError('INVALID_INPUT', 'Subscriptions are picked per space, in Settings › Subscriptions & APIs.'))
+    }
+    expect(f.records.get('juno')).toMatchObject({ use: { claude: 'own', codex: 'own', qwen: 'sub-qwen01' }, start: 'claude' })
+    expect(f.log).toEqual([])
+    expect(f.live.reopened).toEqual([])
+  })
+
+  it('refuses what it can\'t take: an unknown CLI to start with, a switch that is no switch, an agent without a runtime of its own', async () => {
     expect(await code(f.uses.setAgentChoices('juno', { start: 'gemini' }))).toBe('INVALID_INPUT')
     expect(await code(f.uses.setAgentChoices('juno', { ask: 'yes' }))).toBe('INVALID_INPUT')
     expect(await code(f.uses.setAgentChoices('juno', {}))).toBe('INVALID_INPUT')
@@ -293,9 +244,11 @@ describe('what an agent runs on', () => {
     expect(await code(f.uses.setAgentChoices('juno', { codex: { reasoningEffort: 'Very High' } }))).toBe('INVALID_INPUT')
     expect(await code(f.uses.setAgentChoices('juno', { codex: { other: 1 } }))).toBe('INVALID_INPUT')
     expect(await code(f.uses.setAgentChoices('juno', { codex: 'on' }))).toBe('INVALID_INPUT')
-    expect(await code(f.uses.setAgentChoices('old', { use: { claude: null } }))).toBe('NO_OWN_RUNTIME')
+    // No cockpit-wide choices to fall back to: an agent without a runtime of its own has none.
+    expect(await code(f.uses.setAgentChoices('old', { start: 'codex', ask: false }))).toBe('NO_OWN_RUNTIME')
     expect(await code(f.uses.setAgentChoices('old', { codex: { sandboxNetwork: true } }))).toBe('NO_OWN_RUNTIME')
-    expect(f.wideWrites).toEqual([])
+    expect(await code(f.uses.setAgentChoices('ghost', { start: 'codex' }))).toBe('NO_SUCH_AGENT')
+    expect(f.log).toEqual([])
     expect(f.live.reopened).toEqual([])
   })
 
@@ -311,37 +264,42 @@ describe('what an agent runs on', () => {
 
 describe('moving a space to another agent', () => {
   let f: ReturnType<typeof fakes>
-  beforeEach(() => { f = fakes() })
+  beforeEach(() => {
+    f = fakes()
+    // A second agent with a runtime of its own.
+    f.brains.list().push({ id: 'mira', name: 'Mira', ownRuntime: true })
+    f.records.set('mira', { ...(f.records.get('juno') as AgentRecord), agentId: 'mira', tempDir: '/home/agents/mira/tmp', harnesses: { claude: { configDir: '/home/agents/mira/claude-config' } } })
+  })
 
   it('is refused while sessions run in the space, and nothing moves', async () => {
     f.running.add('life')
-    expect(await code(f.uses.moveSpaceToAgent('life', 'old'))).toBe('SESSIONS_RUNNING')
+    expect(await code(f.uses.moveSpaceToAgent('life', 'mira'))).toBe('SESSIONS_RUNNING')
     expect(f.bound).toEqual([])
     expect(f.moves).toEqual([])
   })
 
-  it('moves only that space\'s transcripts, from the agent\'s folders to the other\'s login, and rebinds it', async () => {
-    await f.uses.moveSpaceToAgent('life', 'old')
-    // Life runs on the home login, which keeps old's sessions there.
-    expect(f.moves).toEqual(['/home/agents/juno/claude-config/projects/p/a.jsonl -> /logins/home/claude'])
-    expect(f.setLogins).toEqual([['a', HOME_LOGIN_ID]])
-    expect(f.bound).toEqual([['life', 'old']])
+  it('moves only that space\'s transcripts, from the agent\'s folders to the other\'s, and rebinds it', async () => {
+    await f.uses.moveSpaceToAgent('life', 'mira')
+    expect(f.moves).toEqual(['/home/agents/juno/claude-config/projects/p/a.jsonl -> /home/agents/mira/claude-config'])
+    expect(f.bound).toEqual([['life', 'mira']])
   })
 
-  it('moves a space of an agent without a runtime from each session\'s login into the agent\'s own folders', async () => {
+  it('moves nothing into or out of an agent without a runtime of its own: it names no folder, and none is fallen back to', async () => {
+    await f.uses.moveSpaceToAgent('life', 'old')
+    expect(f.moves).toEqual([])
+    expect(f.bound).toEqual([['life', 'old']])
     await f.uses.moveSpaceToAgent('work', 'juno')
-    expect(f.moves).toEqual(['/logins/work/claude/projects/p/b.jsonl -> /home/agents/juno/claude-config'])
-    expect(f.setLogins).toEqual([['b', null]])
+    expect(f.moves).toEqual([])
+    expect(f.bound).toEqual([['life', 'old'], ['work', 'juno']])
   })
 
   it('moves the transcripts back when the binding cannot be written', async () => {
     f.failBind()
-    await expect(f.uses.moveSpaceToAgent('work', 'juno')).rejects.toThrow('config unwritable')
+    await expect(f.uses.moveSpaceToAgent('life', 'mira')).rejects.toThrow('config unwritable')
     expect(f.moves).toEqual([
-      '/logins/work/claude/projects/p/b.jsonl -> /home/agents/juno/claude-config',
-      '/home/agents/juno/claude-config/projects/p/b.jsonl -> /logins/work/claude',
+      '/home/agents/juno/claude-config/projects/p/a.jsonl -> /home/agents/mira/claude-config',
+      '/home/agents/mira/claude-config/projects/p/a.jsonl -> /home/agents/juno/claude-config',
     ])
-    expect(f.setLogins).toEqual([['b', null], ['b', 'work']])
   })
 
   it('does nothing for the agent it has, and refuses an unknown space or agent', async () => {

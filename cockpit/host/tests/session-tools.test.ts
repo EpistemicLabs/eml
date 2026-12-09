@@ -21,7 +21,7 @@ const DIRECTORY = [
 describe('the tool definitions', () => {
   it('have one name each, as the agent calls them', () => {
     expect(Object.values(SESSION_TOOLS).map((tool) => tool.name))
-      .toEqual(['end_turn', 'schedule', 'offer_split', 'propose_sort', 'send_message', 'thread_read', 'read_tree', 'list_sessions', 'send_feedback', 'task_hold', 'link_folder'])
+      .toEqual(['end_turn', 'schedule', 'offer_split', 'propose_sort', 'send_message', 'thread_read', 'read_tree', 'list_sessions', 'send_feedback', 'task_hold', 'link_folder', 'add_mcp_server'])
   })
 
   it('name the user\'s time zone where a tool reads times', () => {
@@ -248,6 +248,20 @@ describe('list_sessions', () => {
     expect(directoryQueryOf({ words: '  release   notes ', state: 'stopped', project: 'EML', archived: true, limit: 1000 }))
       .toEqual({ words: ['release', 'notes'], state: 'stopped', project: 'EML', archived: true, limit: 200 })
     expect(directoryQueryOf({ words: ['release', 'notes'], state: 'archived', project: ' ', limit: 0 })).toEqual({ words: ['release', 'notes'], archived: false, limit: 10 })
+  })
+})
+
+describe('add_mcp_server', () => {
+  it('says what is on and where, that a secret is kept apart, and that only the user signs in', () => {
+    const text = SESSION_TOOLS.addMcpServer.description()
+    expect(text).toContain('on in this space at once')
+    expect(text).toContain('never in the plugin\'s file')
+    expect(text).toContain('only they can do')
+    expect(Object.keys(SESSION_TOOLS.addMcpServer.input)).toEqual(['name', 'description', 'command', 'args', 'env', 'url', 'transport', 'headers', 'secrets'])
+  })
+
+  it('takes no space: the call cannot name where the server goes', () => {
+    expect(Object.keys(SESSION_TOOLS.addMcpServer.input)).not.toContain('space')
   })
 })
 

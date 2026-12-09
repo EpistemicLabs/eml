@@ -42,19 +42,56 @@ async function setupNeeded(): Promise<boolean> {
   return (await setupStatus()).needed === true;
 }
 
+/** What the card signs in for (POST /api/setup/sign-in): the agent and its browser subscription, or nothing left to do. */
+type SignInTarget = { agent: string; subscription: string } | { signedIn: true };
+
+/**
+ * The agent and the browser subscription of its own the card signs it in for, once `active`: the host makes the
+ * subscription and the agent's account folder for it, or hands back the one an earlier try left. `retry` asks again
+ * after a refusal.
+ */
+function useSignInTarget(active: boolean): { target: SignInTarget | null; failed: string | null; retry: () => void } {
+  const [target, setTarget] = useState<SignInTarget | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
+  const [round, setRound] = useState(0);
+  useEffect(() => {
+    if (!active) return;
+    let stopped = false;
+    void (async () => {
+      try {
+        const response = await fetch("/api/setup/sign-in", { method: "POST" });
+        const body = (await response.json().catch(() => null)) as (SignInTarget & { error?: { message?: string } }) | null;
+        if (stopped) return;
+        if (!response.ok || !body) throw new Error(body?.error?.message ?? `The sign-in could not start (${response.status}).`);
+        setTarget(body);
+      } catch (err) {
+        if (!stopped) setFailed((err as Error).message || "The cockpit host is not reachable.");
+      }
+    })();
+    return () => { stopped = true; };
+  }, [active, round]);
+  return { target, failed, retry: () => { setFailed(null); setRound((n) => n + 1); } };
+}
+
 /**
  * The last step of the first run, in the real cockpit: right after the setup Claude
  * is not signed in yet (GET /api/setup → signIn). The card runs Claude Code's
- * own sign-in right here (AgentSignIn: a link, then the code the page shows). The
- * host opens the getting-started session once the sign-in is done
- * (onboarding.ts). The card
- * is the only way on: no shortcut past the onboarding (the setup-token stays
- * in Settings › Subscriptions & APIs for later).
+ * own sign-in right here (AgentSignIn: a link, then the code the page shows),
+ * for a browser subscription of the agent's own (its account folder, never its
+ * main one). The host names the subscription from the account, runs the main
+ * space on it and opens the getting-started session once the sign-in is done
+ * (onboarding.ts). The card is the only way on: no shortcut past the
+ * onboarding (the setup-token stays in Settings › Subscriptions & APIs for later).
  */
 export function FirstRunSignIn() {
   const [open, setOpen] = useState(false);
   const [account, setAccount] = useState(false);
   const { runtime, retry, failures } = useClaudeRuntime(open);
+  const ready = runtime.version !== null;
+  const signIn = useSignInTarget(open && ready);
+  const signedInAlready = signIn.target !== null && "signedIn" in signIn.target;
+
+  useEffect(() => { if (signedInAlready) setOpen(false); }, [signedInAlready]);
 
   // Asked until the host answers: right after the setup the page reloads into a host that may still be starting, and
   // one lost answer must not leave a new user without the card.
@@ -76,7 +113,7 @@ export function FirstRunSignIn() {
   }, []);
 
   if (!open) return null;
-  const ready = runtime.version !== null;
+  const target = signIn.target && "agent" in signIn.target ? signIn.target : null;
 
   return (
     <div className="animate-fade-in fixed inset-0 z-(--z-modal) flex items-center justify-center bg-(--scrim) p-4">
@@ -92,7 +129,7 @@ export function FirstRunSignIn() {
         <p className="text-ui text-muted-foreground">We recommend Claude Opus 5.5 or newer.</p>
         <p className="text-caption text-muted-foreground">
           The sign-in belongs to this cockpit only; a Claude Code you already use on this computer is not touched.
-          Codex can be added later, per agent, in Settings › Agents (beta).
+          Codex and more subscriptions can be added later in Settings › Subscriptions & APIs.
         </p>
         {!ready && (
           <p className="text-ui text-muted-foreground">
@@ -126,8 +163,19 @@ export function FirstRunSignIn() {
           >
             Try again
           </button>
+        ) : ready && signIn.failed ? (
+          <div className="space-y-2">
+            <p role="alert" className="text-ui text-stopped-ink">{signIn.failed}</p>
+            <button type="button" onClick={signIn.retry} className={cn(PRIMARY, 'w-full')}>
+              Try again
+            </button>
+          </div>
+        ) : ready && target ? (
+          <AgentSignIn provider="claude" label="Sign in to Claude" wide agent={target.agent} subscription={target.subscription} onDone={() => setOpen(false)} />
         ) : ready ? (
-          <AgentSignIn provider="claude" label="Sign in to Claude" wide onDone={() => setOpen(false)} />
+          <button type="button" disabled className={cn(PRIMARY, 'w-full')}>
+            Preparing the sign-in…
+          </button>
         ) : (
           <button type="button" disabled className={cn(PRIMARY, 'w-full')}>
             Downloading Claude Code to the cockpit…

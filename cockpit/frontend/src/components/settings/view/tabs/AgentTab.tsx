@@ -24,7 +24,7 @@ import SettingsCard, { SettingsLoading } from '../SettingsCard';
 import SettingsTabs from '../SettingsTabs';
 import SettingsRow from '../SettingsRow';
 import SettingsSection from '../SettingsSection';
-import { AgentRuntimeSection, CantStartMark, NewAgent, UndoMigration } from './AgentRuntime';
+import { AgentRuntimeSection, CantStartMark, NewAgent } from './AgentRuntime';
 
 type AgentEngrams = { persona: Engram | null; rules: Engram[]; situational: Engram[]; people: Engram[] };
 
@@ -73,8 +73,7 @@ function useAgentEngrams(agentId: string | null, handle: string | null): { data:
   return { data, failed };
 }
 
-/** `onOpenSubscriptions`: opens Settings › Subscriptions & APIs (with the Add form showAddInSettings names). */
-export default function AgentTab({ onOpenSubscriptions }: { onOpenSubscriptions?: () => void }) {
+export default function AgentTab() {
   const space = useActiveSpace();
   const { agents, handle, loaded, failed: agentsFailed, reload } = useAgents();
   // Opened for one agent (the migration banner's sign-in), else the active space's.
@@ -128,7 +127,7 @@ export default function AgentTab({ onOpenSubscriptions }: { onOpenSubscriptions?
             </SettingsCard>
           </SettingsSection>
 
-          <AgentRuntimeSection key={agent.id} agent={agent} onChanged={reload} onOpenSubscriptions={onOpenSubscriptions} />
+          <AgentRuntimeSection key={agent.id} agent={agent} onChanged={reload} />
 
           <SettingsSection title="Persona" description={`Who ${name} is. Loaded at the start of every session in the spaces it works in.`}>
             {!data ? pending(3) : (
@@ -196,7 +195,6 @@ export default function AgentTab({ onOpenSubscriptions }: { onOpenSubscriptions?
         </>
       )}
       {loaded && <NewAgent onCreated={async (id) => { await reload(); setPickedId(id); }} />}
-      <UndoMigration onUndone={reload} />
     </>
   );
 }

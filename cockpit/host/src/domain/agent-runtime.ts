@@ -1,23 +1,22 @@
 import * as path from 'node:path'
 import { PROVIDER_IDS, type ProviderId } from './agent-provider.js'
 import type { FolderSet } from './folder-set.js'
-import { isLoginId } from './login.js'
-import { OWN, isUseValue, type AgentUse } from './subscription.js'
+import { SUBSCRIPTION_ID, OWN, isUseValue, type AgentUse } from './subscription.js'
 
 /**
- * An agent's own runtime: its config folder per agent CLI, the login it signs
- * in with, its skills and its own temp folder. `agent` always means the agent
- * (identity, agent brain, agents.ts); this is where its sessions run. An agent
- * without one runs on its space's login as always (agent-runtime.ts, kind 'home').
+ * An agent's own runtime: its config folder per agent CLI, its account folders,
+ * its skills and its own temp folder. `agent` always means the agent
+ * (identity, agent brain, agents.ts); this is where its sessions run. A space
+ * whose agent has none starts nothing (agent-runtime.ts, kind 'unbound').
  *
  *   <home>/agents/<agent id>/agent.json        the record, free of any one agent CLI's format
  *   <home>/agents/<agent id>/mcp-servers.json  a v1 record's definitions of its allowed MCP servers (chmod 600)
  *   <folder the record names>                  generated files and the CLI's own state
  *
- * Two versions are read. A v1 record (no version) names its MCP allowlist and no
- * login: the CLIs keep its sign-in in its own folders. A v2 record names the
- * login profile it runs on; its tools are the allowlist of each space in the
- * plugin store, not part of the record. Only v2 is made new (newAgentRecord).
+ * Two versions are read. A v1 record (no version) names its MCP allowlist: the
+ * CLIs keep its sign-in in its own folders. A v2 record names what it runs on
+ * per CLI and its account folders; its tools are the allowlist of each space in
+ * the plugin store, not part of the record. Only v2 is made new (newAgentRecord).
  *
  * The config folder's path is stored in the record and never derived, so moving
  * it is a one-line change. That an agent has a runtime is the `runtime` of its
@@ -28,7 +27,7 @@ import { OWN, isUseValue, type AgentUse } from './subscription.js'
  * This is the runtime only: who the agent is lives in its brain (agents.ts).
  *
  * This separates context, not access: every agent runs as the same OS user, so
- * one agent's shell can read another agent's folder and login.
+ * one agent's shell can read another agent's folders.
  *
  * Domain layer: the record and its rules, no I/O. Reading and writing the files is
  * infrastructure/agent-records.ts; a space's runtime is agent-runtime.ts.
@@ -85,17 +84,37 @@ export interface AgentRecordV1 extends AgentRecordBase {
 /**
  * agent.json version 2: what it runs on per CLI (`use`), the CLI it starts with, whether it asks before risky actions,
  * and its skills. Its tools are the space's plugins, not listed here. A file from before `use` reads with the defaults
- * below; the boot settles it (infrastructure/agent-records.ts settleAgentChoices).
+ * below; the boot settles it (infrastructure/runtime-migration-legacy.ts settleAgentChoices).
  */
 export interface AgentRecordV2 extends AgentRecordBase {
   version: 2
-  /** The login profile (domain/login.ts) it was made on. Internal: kept for the migration and its undo, never shown. */
+  accounts?: Partial<Record<ProviderId, Record<string, { configDir: string }>>>
+  /** The login of 0.26/0.27 it was made on (RECORD_LOGIN); 'home' for one made by this version. Internal: kept for the migration and for 0.26/0.27, never shown. */
   login: string
   /** 'all': keep every skill the agent's folder has and refresh the managed ones; a list: these next to the managed ones. */
   skills: 'all' | string[]
 }
 
 export type AgentRecord = AgentRecordV1 | AgentRecordV2
+
+/** The folder sets an agent's sessions run in, from its record: the folder per CLI it runs with. */
+export function foldersOf(record: AgentRecord): FolderSet[] {
+  const main = { configDirs: Object.fromEntries(Object.entries(record.harnesses).map(([id, harness]) => [id, harness.configDir])) }
+  if (record.version !== 2) return [main]
+  return [main, ...PROVIDER_IDS.flatMap((id) => {
+    const folders = new Set(Object.values(record.accounts?.[id] ?? {}).map(({ configDir }) => configDir))
+    folders.delete(record.harnesses[id]?.configDir ?? '')
+    return [...folders].map((configDir) => ({ configDirs: { [id]: configDir } }))
+  })]
+}
+
+/**
+ * What a v2 record names as its login: the login of 0.26/0.27 it was made on, 'home' for a record this version makes.
+ * Kept because 0.26/0.27 refuse a record without it, and the migration reads it; never shown, never a folder.
+ */
+const RECORD_LOGIN = /^[a-z0-9][a-z0-9-]{0,62}$/
+/** The login a record this version makes names (RECORD_LOGIN). */
+export const RECORD_HOME_LOGIN = 'home'
 
 /** Also the agent's name in the brain (scope agent.<id>). */
 export const AGENT_ID = /^[a-z0-9][a-z0-9-]{0,62}$/
@@ -162,7 +181,7 @@ export function parseAgentRecord(raw: unknown, agentId: string, file: string): {
   if (parsed.agentId !== agentId) return { problem: `${file} names another agent` }
   const v2 = parsed.version === 2
   if (!v2 && !isStringList(parsed.mcpServers)) return { problem: `${file}: mcpServers must be a list of names` }
-  if (v2 && !isLoginId(parsed.login)) return { problem: `${file}: login must be a login's id` }
+  if (v2 && (typeof parsed.login !== 'string' || !RECORD_LOGIN.test(parsed.login))) return { problem: `${file}: login must be a login's id` }
   if (v2 ? !isSkills(parsed.skills) : !isStringList(parsed.skills)) return { problem: v2 ? `${file}: skills must be "all" or a list of names` : `${file}: skills must be a list of names` }
   if (typeof parsed.tempDir !== 'string' || !path.isAbsolute(parsed.tempDir)) return { problem: `${file}: tempDir must be an absolute path` }
   const harnesses = parsed.harnesses
@@ -181,9 +200,26 @@ export function parseAgentRecord(raw: unknown, agentId: string, file: string): {
     chrome: parsed.chrome === true,
     ...choices,
   }
+  const accounts = readAccounts(parsed.accounts)
   return v2
-    ? { record: { version: 2, ...base, login: parsed.login as string, skills: parsed.skills as AgentRecordV2['skills'] } }
+    ? { record: { version: 2, ...base, ...(accounts ? { accounts } : {}), login: parsed.login as string, skills: parsed.skills as AgentRecordV2['skills'] } }
     : { record: { version: 1, ...base, login: null, mcpServers: parsed.mcpServers as string[], skills: parsed.skills as string[] } }
+}
+
+function readAccounts(raw: unknown): AgentRecordV2['accounts'] {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const accounts: NonNullable<AgentRecordV2['accounts']> = {}
+  for (const provider of PROVIDER_IDS) {
+    const entries = (raw as Record<string, unknown>)[provider]
+    if (!entries || typeof entries !== 'object' || Array.isArray(entries)) continue
+    accounts[provider] = Object.fromEntries(Object.entries(entries).flatMap(([id, entry]) => {
+      const dir: unknown = entry?.configDir
+      return SUBSCRIPTION_ID.test(id) && typeof dir === 'string' && path.isAbsolute(dir)
+        ? [[id, { configDir: dir }]]
+        : []
+    }))
+  }
+  return accounts
 }
 
 /** agent.json as it is written: a v2 record as it is, a v1 record in the shape it had before versions. */
@@ -191,7 +227,7 @@ export function agentRecordFile(record: AgentRecord): Record<string, unknown> {
   if (record.version === 2) {
     return {
       version: 2, agentId: record.agentId, login: record.login, use: record.use, start: record.start, ask: record.ask, codex: record.codex,
-      skills: record.skills, chrome: record.chrome, tempDir: record.tempDir, harnesses: record.harnesses,
+      ...(record.accounts ? { accounts: record.accounts } : {}), skills: record.skills, chrome: record.chrome, tempDir: record.tempDir, harnesses: record.harnesses,
     }
   }
   return { agentId: record.agentId, mcpServers: record.mcpServers, skills: record.skills, tempDir: record.tempDir, harnesses: record.harnesses, ...(record.chrome ? { chrome: true } : {}) }
@@ -202,11 +238,10 @@ export function agentRecordFile(record: AgentRecord): Record<string, unknown> {
  * Chrome is on for a new agent unless it is asked off. Throws with what is wrong.
  */
 export function newAgentRecord(input: {
-  agentId: string; login: string; folder: string; skills: 'all' | string[]; chrome?: boolean
+  agentId: string; folder: string; skills: 'all' | string[]; chrome?: boolean
   use?: AgentUse; start?: ProviderId; ask?: boolean; codex?: CodexChoices
 }): AgentRecordV2 {
   if (!AGENT_ID.test(input.agentId)) throw new Error(`agent id "${input.agentId}" is not valid`)
-  if (!isLoginId(input.login)) throw new Error(`login "${input.login}" is not a login's id`)
   if (!path.isAbsolute(input.folder)) throw new Error('the agent\'s folder must be an absolute path')
   if (!isSkills(input.skills)) throw new Error('skills must be "all" or a list of names')
   const use = input.use ?? { ...DEFAULT_CHOICES.use }
@@ -215,7 +250,7 @@ export function newAgentRecord(input: {
   return {
     version: 2,
     agentId: input.agentId,
-    login: input.login,
+    login: RECORD_HOME_LOGIN,
     use,
     start: input.start ?? DEFAULT_CHOICES.start,
     ask: input.ask ?? DEFAULT_CHOICES.ask,
@@ -243,23 +278,4 @@ export function allowedMcpServers(allowed: string[], definitions: Record<string,
     servers[name] = definitions[name]
   }
   return servers
-}
-
-/** A space whose agent has no runtime of its own: its login's folders (agent-runtime.ts SpaceRuntime, kind 'home'). */
-export interface HomeSpaceRuntime extends FolderSet {
-  kind: 'home'
-  /** Why a session can't start on the space's login now (the one it names is gone); null when it can. */
-  problem(provider: ProviderId): string | null
-}
-
-/**
- * The runtime of a space whose agent has none of its own: the folders and the problem of the login the space runs
- * on now, read from `space` on every call, so a login given to the space later is the one its sessions use.
- */
-export function homeSpaceRuntime(space: { login: FolderSet; loginProblem: string | null }): HomeSpaceRuntime {
-  return {
-    kind: 'home',
-    get configDirs() { return space.login.configDirs },
-    problem: () => space.loginProblem,
-  }
 }

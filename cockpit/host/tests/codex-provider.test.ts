@@ -3,19 +3,18 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { sessionMessaging, type AgentProvider, type SessionAgentRuntime, type SessionSpace } from '../src/domain/agent-provider.js'
-import type { SessionLogin } from '../src/domain/login.js'
+import { fakeOwnRuntime } from './helpers/space-runtime.js'
 import { hasTable, removeTables, setTopLevelKey, tableKey, tomlString, upsertTables } from '../src/infrastructure/providers/codex/toml.js'
 import { platform } from '../src/infrastructure/platform/index.js'
 
 // paths.ts reads the home at import time — set it before loading the modules.
 const home = mkdtempSync(join(tmpdir(), 'cockpit-codex-provider-test-'))
 process.env.EML_COCKPIT_HOME = home
-const codexHome = join(home, 'codex-config')
-// The home login keeps today's folders; another login has its own under logins/ (paths.ts loginConfigDirs).
-const HOME: SessionLogin = { id: 'home', label: 'Home', configDirs: { claude: join(home, 'claude-config'), codex: codexHome, qwen: join(home, 'qwen-config') } }
-const workDir = (cli: string) => join(home, 'logins', 'work', `${cli}-config`)
-const WORK: SessionLogin = { id: 'work', label: 'Work', configDirs: { claude: workDir('claude'), codex: workDir('codex'), qwen: workDir('qwen') } }
-const workHome = WORK.configDirs.codex
+// The runtime the test space runs on: an agent's own, with a Codex folder of its own; another agent's runtime has its own folder.
+const codexHome = join(home, 'agents', 'atlas', 'codex-config')
+const MAIN: SessionAgentRuntime = fakeOwnRuntime({ id: 'atlas', configDirs: { codex: codexHome } })
+const workHome = join(home, 'agents', 'vega', 'codex-config')
+const WORK: SessionAgentRuntime = fakeOwnRuntime({ id: 'vega', configDirs: { codex: workHome } })
 const BRAIN_TOKEN = 'eml_testprefix_testsecret'
 const HOOK_TOKEN = '0123456789abcdef'
 const MCP_TOKEN = 'f'.repeat(64)
@@ -96,7 +95,7 @@ describe('config.toml tables', () => {
 
 // The space a session runs in; Codex gets its MCP token through the session env, not a file of its own.
 const space: SessionSpace = {
-  id: 'space-1', mcpToken: MCP_TOKEN, login: HOME,
+  id: 'space-1', mcpToken: MCP_TOKEN, runtime: MAIN,
   files: {
     mcpConfig: join(home, 'claude-config', 'spaces', 'space-1', 'mcp.json'),
     settings: join(home, 'claude-config', 'spaces', 'space-1', 'settings.json'),
@@ -117,7 +116,7 @@ describe('Codex provider', () => {
     provider.prepare({
       hookUrl: 'http://127.0.0.1:60001/api/hook', hookToken: HOOK_TOKEN, mcpUrl: MCP_URL, cockpitMcpUrl: COCKPIT_MCP_URL,
       writableDirs: [join(home, 'spawn-inbox'), join(home, 'tasks')],
-    }, [HOME, WORK])
+    }, [MAIN, WORK])
   })
   afterAll(() => rmSync(home, { recursive: true, force: true }))
 
@@ -165,7 +164,7 @@ describe('Codex provider', () => {
     provider.prepare({
       hookUrl: 'http://127.0.0.1:60001/api/hook', hookToken: 'fedcba9876543210', mcpUrl: MCP_URL, cockpitMcpUrl: COCKPIT_MCP_URL,
       writableDirs: [join(home, 'spawn-inbox'), join(home, 'tasks')],
-    }, [HOME, WORK])
+    }, [MAIN, WORK])
     expect(read()).toBe(first)
     expect(readFileSync(join(codexHome, 'turn-hook.json'), 'utf8')).toContain('fedcba9876543210')
   })
@@ -190,7 +189,7 @@ describe('Codex provider', () => {
     provider.prepare({
       hookUrl: 'http://127.0.0.1:60001/api/hook', hookToken: HOOK_TOKEN, mcpUrl: MCP_URL, cockpitMcpUrl: COCKPIT_MCP_URL,
       writableDirs: [join(home, 'spawn-inbox'), join(home, 'tasks')],
-    }, [HOME, WORK])
+    }, [MAIN, WORK])
     expect(config()).toBe(before)
   })
 
@@ -288,7 +287,7 @@ describe('Codex provider', () => {
   })
 
   it('resumes by the id Codex assigned, once its rollout exists', () => {
-    const session = { sessionId: 'c-3', providerSessionId: '01a1-codex-id', projectPath: null, greeted: null, login: HOME }
+    const session = { sessionId: 'c-3', providerSessionId: '01a1-codex-id', projectPath: null, greeted: null, runtime: MAIN }
     expect(provider.canResume({ ...session, providerSessionId: null })).toBe(false)
     expect(provider.canResume(session)).toBe(false)
     mkdirSync(join(codexHome, 'sessions', '2026', '10', '12'), { recursive: true })
@@ -343,11 +342,11 @@ describe('Codex provider', () => {
     expect(sessionMessaging(provider, { runtime: 'terminal' })).toEqual(off)
   })
 
-  describe('per login', () => {
+  describe('per runtime', () => {
     const workConfig = () => readFileSync(join(workHome, 'config.toml'), 'utf8')
-    const workSpace: SessionSpace = { ...space, id: 'space-2', login: WORK }
+    const workSpace: SessionSpace = { ...space, id: 'space-2', runtime: WORK }
 
-    it('writes the same config into every login\'s Codex home, owner-only, each trusting its own hooks.json', async () => {
+    it('writes the same config into every Codex home it prepares, owner-only, each trusting its own hooks.json', async () => {
       const { hooksSourcePath } = await import('../src/infrastructure/providers/codex/hook-trust.js')
       for (const dir of [codexHome, workHome]) {
         if (process.platform !== 'win32') expect(statSync(dir).mode & 0o777).toBe(0o700)
@@ -362,37 +361,18 @@ describe('Codex provider', () => {
       expect(readFileSync(join(workHome, 'hooks.json'), 'utf8')).toContain(JSON.stringify(join(workHome, 'turn-hook.json')).slice(1, -1))
     })
 
-    it('puts every space\'s plugin servers into every login\'s home, and into a login added later', async () => {
-      const { writeCodexPluginServers } = await import('../src/infrastructure/providers/codex/index.js')
-      const lookup = { type: 'stdio' as const, command: 'lookup-mcp', args: [], env: {} }
-      writeCodexPluginServers({ 'space-1': { lookup }, 'space-2': { notes: { ...lookup, command: 'notes-mcp' } } })
-      for (const text of [config(), workConfig()]) {
-        expect(text).toContain('[mcp_servers.lookup]\ncommand = "lookup-mcp"')
-        expect(text).toContain('[mcp_servers.notes]\ncommand = "notes-mcp"')
-      }
-      expect(provider.launch({ sessionId: 'c-2', address: 'x-c2', space: workSpace, providerSessionId: null, resume: false, initialPrompt: null, unattended: true }).args)
-        .toEqual([...unattended, '--config', 'mcp_servers.notes.enabled=true'])
-
-      const later: SessionLogin = { id: 'later', label: 'Later', configDirs: { claude: join(home, 'logins', 'later', 'claude-config'), codex: join(home, 'logins', 'later', 'codex-config'), qwen: join(home, 'logins', 'later', 'qwen-config') } }
-      provider.prepareFolderSet(later)
-      const laterConfig = readFileSync(join(later.configDirs.codex, 'config.toml'), 'utf8')
-      expect(laterConfig).toContain(`[mcp_servers.eml_brain]\nurl = "${MCP_URL}"`)
-      expect(laterConfig).toContain('[mcp_servers.notes]')
-      expect(readFileSync(join(later.configDirs.codex, 'turn-hook.json'), 'utf8')).toContain(HOOK_TOKEN)
-      writeCodexPluginServers({})
-      expect(readFileSync(join(later.configDirs.codex, 'config.toml'), 'utf8')).not.toContain('[mcp_servers.notes]')
-      expect(workConfig()).not.toContain('[mcp_servers.lookup]')
-    })
-
-    it('launches a space\'s session in its login\'s Codex home, and refuses an agent without a Codex folder of its own', () => {
+    it('launches a space\'s session in its runtime\'s Codex home, and refuses a space without a Codex folder of its own', () => {
       expect(provider.launch({ sessionId: 'c-2', address: 'x-c2', space: workSpace, providerSessionId: null, resume: false, initialPrompt: null, unattended: false }).env.CODEX_HOME).toBe(workHome)
       expect(provider.launch({ sessionId: 'c-1', address: 'x-c1', space, providerSessionId: null, resume: false, initialPrompt: null, unattended: false }).env.CODEX_HOME).toBe(codexHome)
       const runtime = { id: 'nova', configDirs: { claude: join(home, 'agents', 'nova') }, tempDir: join(home, 'agents', 'nova', 'tmp'), chrome: false, problem: () => null, setProblem: () => {} }
       expect(() => provider.launch({ sessionId: 'c-4', address: 'x-c4', space: { ...workSpace, runtime }, providerSessionId: null, resume: false, initialPrompt: null, unattended: false }))
         .toThrow(/no Codex folder/)
+      // A space without a runtime has no folder at all: nothing falls back to another one.
+      expect(() => provider.launch({ sessionId: 'c-4', address: 'x-c4', space: { ...workSpace, runtime: null }, providerSessionId: null, resume: false, initialPrompt: null, unattended: false }))
+        .toThrow(/no Codex folder/)
     })
 
-    it('trusts a folder in the space\'s login only; without a space in every login', () => {
+    it('trusts a folder in the space\'s runtime only; without a space in every home it prepared', () => {
       provider.trustProject('/work/only-work', workSpace)
       expect(workConfig()).toContain('[projects."/work/only-work"]')
       expect(config()).not.toContain('[projects."/work/only-work"]')
@@ -401,19 +381,22 @@ describe('Codex provider', () => {
       expect(config()).toContain('[projects."/work/everywhere"]')
     })
 
-    it('finds, summarises and deletes a conversation in the home of the login the session started on', () => {
+    it('no session reads a transcript from a folder its record does not name', () => {
       const day = join(workHome, 'sessions', '2026', '12', '02')
       mkdirSync(day, { recursive: true })
       const file = join(day, 'rollout-2026-12-02T09-00-00-work-thread.jsonl')
-      writeFileSync(file, JSON.stringify({ timestamp: '2026-12-02T09:00:01.000Z', type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'On the work login' }] } }) + '\n')
-      const session = { sessionId: 'c-5', providerSessionId: 'work-thread', projectPath: null, greeted: false, login: HOME }
-      expect(provider.canResume({ ...session, login: WORK })).toBe(true)
-      // The home login's home, where it is not.
-      expect(provider.canResume(session)).toBe(false)
-      expect(provider.summary({ ...session, login: WORK }).summary).toBe('On the work login')
+      writeFileSync(file, JSON.stringify({ timestamp: '2026-12-02T09:00:01.000Z', type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'In the work folder' }] } }) + '\n')
+      const session = { sessionId: 'c-5', providerSessionId: 'work-thread', projectPath: null, greeted: false, runtime: WORK }
+      expect(provider.canResume(session)).toBe(true)
+      expect(provider.summary(session).summary).toBe('In the work folder')
+      // Without a runtime nothing is read, and another runtime's folder is not where it is.
+      for (const runtime of [null, MAIN]) {
+        expect(provider.canResume({ ...session, runtime })).toBe(false)
+        expect(provider.summary({ ...session, runtime })).toMatchObject({ summary: null, messageCount: 0, lastMessageAt: null })
+        provider.deleteTranscript({ ...session, runtime })
+        expect(existsSync(file)).toBe(true)
+      }
       provider.deleteTranscript(session)
-      expect(existsSync(file)).toBe(true)
-      provider.deleteTranscript({ ...session, login: WORK })
       expect(existsSync(file)).toBe(false)
     })
   })
@@ -459,7 +442,7 @@ describe('Codex provider', () => {
       expect(readFileSync(join(novaHome, 'turn-hook.json'), 'utf8')).toContain(HOOK_TOKEN)
       expect(readdirSync(join(novaHome, 'skills'))).toContain('consolidate')
       if (process.platform !== 'win32') expect(statSync(join(novaHome, 'config.toml')).mode & 0o777).toBe(0o600)
-      // A login's home is not where an agent's own runtime runs: none of its folders become one.
+      // Another runtime's Codex home names none of its folders.
       expect(config()).not.toContain(novaHome)
 
       const gone = ownRuntime('lumo', ['claude', 'codex'])
@@ -468,25 +451,25 @@ describe('Codex provider', () => {
       expect(existsSync(gone.configDirs.codex as string)).toBe(false)
     })
 
-    it('launches in its own Codex home with its own temp folder, owner-only; a space on a login keeps the login\'s home', () => {
+    it('launches in its own Codex home with its own temp folder, owner-only; the temp folder is the one the space names', () => {
       const own = launch(novaSpace)
       expect(own.env.CODEX_HOME).toBe(novaHome)
       expect(own.env).toMatchObject({ TMPDIR: nova.tempDir, TMP: nova.tempDir, TEMP: nova.tempDir })
       if (process.platform !== 'win32') expect(statSync(nova.tempDir).mode & 0o777).toBe(0o700)
-      // A space whose agent runs on its login ('home'): the login's Codex home, the agent's temp folder in the cockpit's home.
+      // Another space's runtime with the temp folder the space names: its Codex home, that temp folder.
       const motti = join(home, 'agents', 'motti', 'tmp')
       // There already and open to others: it becomes owner-only.
       mkdirSync(motti, { recursive: true })
       chmodSync(motti, 0o755)
-      const onLogin = launch({ ...space, tempDir: motti })
-      expect(onLogin.env.CODEX_HOME).toBe(codexHome)
-      expect(onLogin.env.TMPDIR).toBe(motti)
+      const withTemp = launch({ ...space, tempDir: motti })
+      expect(withTemp.env.CODEX_HOME).toBe(codexHome)
+      expect(withTemp.env.TMPDIR).toBe(motti)
       if (process.platform !== 'win32') expect(statSync(motti).mode & 0o777).toBe(0o700)
-      // A space without an agent keeps the temp its session is given.
+      // A space that names no temp folder keeps the temp its session is given.
       expect(launch(space).env.TMPDIR).toBeUndefined()
     })
 
-    it('holds only the plugin servers of its own agent\'s spaces, and a login\'s home none of them', async () => {
+    it('holds only the plugin servers of its own agent\'s spaces, and a home no space runs in none of them', async () => {
       const { writeCodexPluginServers } = await import('../src/infrastructure/providers/codex/index.js')
       const { tableLines } = await import('../src/infrastructure/providers/codex/toml.js')
       const stdio = (command: string) => ({ type: 'stdio' as const, command, args: [], env: { API_URL: 'https://example.test' } })
@@ -494,7 +477,7 @@ describe('Codex provider', () => {
       mkdirSync(kai.configDirs.codex as string, { recursive: true })
       writeCodexPluginServers(
         { 'space-1': { lookup: stdio('lookup-mcp') }, 'space-nova': { notes: stdio('notes-mcp') }, 'space-mira': { mail: stdio('mail-mcp') }, 'space-kai': { files: stdio('files-mcp') } },
-        { 'space-nova': nova, 'space-mira': mira, 'space-kai': kai },
+        { 'space-1': MAIN, 'space-nova': nova, 'space-mira': mira, 'space-kai': kai },
       )
       expect(ownConfig(novaHome)).toContain('[mcp_servers.notes]\ncommand = "notes-mcp"')
       expect(ownConfig(miraHome)).toContain('[mcp_servers.mail]\ncommand = "mail-mcp"')
@@ -512,20 +495,6 @@ describe('Codex provider', () => {
       expect(ownConfig(kai.configDirs.codex as string)).not.toContain('[mcp_servers.notes]')
       writeCodexPluginServers({})
       expect(ownConfig(novaHome)).not.toContain('[mcp_servers.notes]')
-    })
-
-    it('gives a login\'s home the servers of an agent whose own folder it is, so the launch can switch them on', async () => {
-      const { writeCodexPluginServers } = await import('../src/infrastructure/providers/codex/index.js')
-      const stdio = (command: string) => ({ type: 'stdio' as const, command, args: [], env: {} })
-      const luz = { ...ownRuntime('luz', []), configDirs: { codex: workHome } }
-      provider.prepareRuntime?.(luz)
-      writeCodexPluginServers({ 'space-1': { lookup: stdio('lookup-mcp') }, 'space-luz': { tickets: stdio('tickets-mcp') } }, { 'space-luz': luz })
-      const work = readFileSync(join(workHome, 'config.toml'), 'utf8')
-      expect(work).toContain('[mcp_servers.tickets]')
-      expect(work).toContain('[mcp_servers.lookup]')
-      expect(config()).not.toContain('[mcp_servers.tickets]')
-      expect(launch({ ...space, id: 'space-luz', runtime: luz }).args).toEqual(expect.arrayContaining(['--config', 'mcp_servers.tickets.enabled=true']))
-      writeCodexPluginServers({})
     })
   })
 })
