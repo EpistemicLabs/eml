@@ -1,5 +1,4 @@
 import { usualChoices } from './domain/subscription.js'
-import { diskTranscripts } from './infrastructure/session-transcripts.js'
 import { parseSpaceUse } from './domain/space-use.js'
 import { subscriptionStore } from './infrastructure/subscription-store.js'
 import * as http from 'node:http'
@@ -33,6 +32,8 @@ import type { PtyBridge } from './pty-bridge.js'
 import { SAFE_MODEL, type ChatBridge } from './chat-bridge.js'
 import { spaceView, openBrainSpace, ownRuntimeOf, signedInFor, signInLoginOf, type BrainSpace, type BrainSpaces, sessionSpaceOf } from './brain-space.js'
 import { agentSignInTarget } from './agent-runtime.js'
+import { SpaceUseError, type SpaceUseCase, type SpaceUseErrorCode } from './application/space-use.js'
+import { signInViewLogin } from './space-use-host.js'
 import { isSpaceColor } from './domain/space-color.js'
 import { homeHuman, provisionSpace, type AgentNames, type Human } from './provision.js'
 import { cancelInvite, confirmInvite, createInvite, createTeamSpace, joinTeamSpace, brainOfInviteLink, nameOfInviteLink, removeLocalSpace, removeTeamSpace, spacesBehindRelay, teamSnapshot } from './team-space.js'
@@ -179,6 +180,8 @@ export interface HostDeps {
   signedIn?: (provider: ProviderId) => void
   /** The first run's sign-in (application/first-run-sign-in.ts): what the card signs the agent in for. Absent: no first run. */
   firstRun?: Pick<FirstRunSignIn, 'target'>
+  /** A space switches the subscriptions it runs on (application/space-use.ts). */
+  spaceUse: Pick<SpaceUseCase, 'choose'>
   /** The brain MCP endpoint and the hook routes (brain-mcp.ts), and their URLs, which a new space's session files name. */
   brainMcp: { handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void>; handleHooks(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> }
   mcpUrl: string
@@ -241,6 +244,9 @@ async function readJson(req: http.IncomingMessage): Promise<Record<string, unkno
 }
 
 /** JSON answers of the host's own routes, gzipped for a client that takes it (json-response.ts). */
+/** The HTTP status of each refusal of a space switch. */
+const SPACE_USE_STATUS: Record<SpaceUseErrorCode, number> = { NO_SUCH_SPACE: 404, NO_SUCH_SUBSCRIPTION: 400, SESSIONS_RUNNING: 409, RUNTIME_PROBLEM: 409 }
+
 function json(res: http.ServerResponse, status: number, payload: unknown): void {
   sendJson(res, status, payload)
 }
@@ -283,11 +289,6 @@ async function providerViews(deps: HostDeps, login: SessionLogin, spaceId: strin
     settings: provider.settings?.read(login) ?? null,
     capabilities: provider.capabilities,
   })))
-}
-
-/** The login a target's sign-ins are read in: its login, with its runtime's folders in place of the login's. */
-function signInViewLogin(target: LoginTarget): SessionLogin {
-  return target.runtime ? { ...target.login, configDirs: { ...target.login.configDirs, ...target.runtime.configDirs } } : target.login
 }
 
 /**
@@ -1059,44 +1060,12 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
         json(res, 400, { error: { code: 'INVALID_INPUT', message: 'Choose a subscription or None for each CLI.' } })
         return true
       }
-      const sessions = deps.bridge.ledger.list(undefined, target.ledgerKey)
-      if (sessions.some((s) => deps.bridge.isRunning(s.sessionId) || deps.chat.isRunning(s.sessionId))) {
-        json(res, 409, { error: { code: 'SESSIONS_RUNNING', message: 'Stop this space’s sessions before changing its subscriptions.' } })
-        return true
-      }
       try {
-        const record = ownRuntimeOf(target)?.record
-        for (const provider of PROVIDER_IDS) {
-          const selected = use[provider]
-          if (!selected) continue
-          const subscription = subscriptionStore.get(selected)
-          if (subscription?.cli !== provider) {
-            json(res, 400, { error: { code: 'NO_SUCH_SUBSCRIPTION', message: 'Choose a subscription for the matching CLI.' } })
-            return true
-          }
-          if (subscription.kind !== 'signin' || selected === target.use?.[provider]) continue
-          const cli = deps.providers.get(provider)
-          const account = record?.version === 2
-            ? agentSignInTarget(record.agentId, { provider, id: selected, create: false })
-            : null
-          if (!cli || !account?.runtime?.configDirs[provider] || !await cli.auth.signedIn(signInViewLogin(account)).catch(() => false)) {
-            json(res, 409, { error: { code: 'RUNTIME_PROBLEM', message: `Sign in to “${subscription.name}” before saving.` } })
-            return true
-          }
-        }
-        const kept = await deps.spaces.setUse(target, use, (await spacePlugins.snapshot()).filesFor(target.id), {
-          sessions: (ledgerKey) => deps.bridge.ledger.list(undefined, ledgerKey).map((session) => {
-            if (deps.bridge.isRunning(session.sessionId) || deps.chat.isRunning(session.sessionId)) {
-              throw new Error('Stop this space’s sessions before changing its subscriptions.')
-            }
-            return { ...session, loginId: session.loginId ?? null }
-          }),
-          setLogin: (sessionId, loginId) => deps.bridge.ledger.setLoginId(sessionId, loginId),
-          transcripts: diskTranscripts,
-        })
+        const { kept } = await deps.spaceUse.choose(target.id, use)
         json(res, 200, { space: spaceView(target), kept })
       } catch (err) {
-        json(res, 409, { error: { code: 'RUNTIME_PROBLEM', message: (err as Error).message } })
+        const code = err instanceof SpaceUseError ? err.code : 'RUNTIME_PROBLEM'
+        json(res, SPACE_USE_STATUS[code], { error: { code, message: (err as Error).message } })
       }
       return true
     }

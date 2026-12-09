@@ -41,7 +41,7 @@ export interface FirstRunMain {
   signedIn(): Promise<boolean>
   /** What it runs on per CLI now: its selection, else what its agent's record names that a space can select. */
   use(): SpaceUse
-  /** Select per CLI what it runs on (BrainSpaces.setUse: the config's mainUse, its runtime opened on it). */
+  /** Select per CLI what it runs on (application/space-use.ts: its chats move, the config's mainUse, its runtime opened on it). */
   setUse(use: SpaceUse): Promise<void>
 }
 

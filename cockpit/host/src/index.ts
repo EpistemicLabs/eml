@@ -16,7 +16,7 @@ import { launchBrainServer } from './server-launch.js'
 import { ProviderRegistry, defaultProviders } from './infrastructure/providers/registry.js'
 import { createSubscriptions } from './application/subscriptions.js'
 import { subscriptionStore } from './infrastructure/subscription-store.js'
-import { diskTranscripts } from './infrastructure/session-transcripts.js'
+import { hostSpaceUse } from './space-use-host.js'
 import { SetupTokenSignIn } from './infrastructure/providers/claude/setup-token.js'
 import { claudeTokenProfile, readClaudeAccount } from './infrastructure/providers/claude/login.js'
 import { SessionLedger } from './session-ledger.js'
@@ -1897,6 +1897,15 @@ async function main() {
     changed: () => { void contactInbox.poll() },
   }
 
+  // A space switches the subscriptions it runs on (Settings › Spaces, the first run's sign-in): its chats move along.
+  const spaceUse = hostSpaceUse({
+    spaces: () => spaces,
+    store: subscriptionStore,
+    providers,
+    ledger,
+    running: (sessionId) => bridge.isRunning(sessionId) || chat.isRunning(sessionId),
+    plugins: async (spaceId) => (await spacePlugins.snapshot()).filesFor(spaceId),
+  })
   // The first run's sign-in (onboarding.ts): the agent signs in for a browser subscription of its own, in its account
   // folder; once it is signed in, the main space runs Claude Code on it.
   const firstRun = brain.onboarding === 'pending' ? hostFirstRunSignIn({
@@ -1904,13 +1913,7 @@ async function main() {
     claude: () => providers.get('claude'),
     store: subscriptionStore,
     subscriptions,
-    async setMainUse(use) {
-      await spaces.setUse(spaces.main, use, (await spacePlugins.snapshot()).filesFor(spaces.main.id), {
-        sessions: (ledgerKey) => ledger.list(undefined, ledgerKey).map((s) => ({ sessionId: s.sessionId, provider: s.provider, providerSessionId: s.providerSessionId, loginId: s.loginId ?? null })),
-        setLogin: (sessionId, loginId) => ledger.setLoginId(sessionId, loginId),
-        transcripts: diskTranscripts,
-      })
-    },
+    async setMainUse(use) { await spaceUse.apply(spaces.main.id, use) },
     log,
   }) : undefined
   // A Claude Code sign-in from the page: the first run's is settled first, so the carry reads the main space's new folder.
@@ -1923,7 +1926,7 @@ async function main() {
 
   const hostDeps: HostDeps =
     { accountGate, spaces, bridge, chat, chatFiles, turns, time, providers, logins, reportedModels, memoryUnavailable: memory.unavailable,
-      agentTemp: { read: () => readAgentTempSettings(), write: (patch) => writeAgentTempSettings(patch), root: sessionTempRoot, cleanup: tempCleanup }, hookToken, turnHookConfig: CLAUDE_TURN_HOOK_CONFIG, spawns, workers: startWorker, waitingLine: () => lineView.rows(), place: (request: SpawnRequest) => line.take(inLine(request)), spawnToken, outsideToken: loadMessageToken(MESSAGE_TOKEN_FILE), deliver, hygiene, agents, agentAdmin, subscriptions, setupToken, runtimeMigration, afterRuntimeMigration: async () => { await reloadRuntimes() }, signedIn: afterSignIn, firstRun, brainMcp, mcpUrl, hooksUrl, cockpitMcp, sessionGone, sessionTask, sessionNamed, answered: (sessionId: string) => { void taskRouter.answered(sessionId) },
+      agentTemp: { read: () => readAgentTempSettings(), write: (patch) => writeAgentTempSettings(patch), root: sessionTempRoot, cleanup: tempCleanup }, hookToken, turnHookConfig: CLAUDE_TURN_HOOK_CONFIG, spaceUse, spawns, workers: startWorker, waitingLine: () => lineView.rows(), place: (request: SpawnRequest) => line.take(inLine(request)), spawnToken, outsideToken: loadMessageToken(MESSAGE_TOKEN_FILE), deliver, hygiene, agents, agentAdmin, subscriptions, setupToken, runtimeMigration, afterRuntimeMigration: async () => { await reloadRuntimes() }, signedIn: afterSignIn, firstRun, brainMcp, mcpUrl, hooksUrl, cockpitMcp, sessionGone, sessionTask, sessionNamed, answered: (sessionId: string) => { void taskRouter.answered(sessionId) },
       taskLease: taskLease.spawn, runOperations, tasks: { board: taskBoard, commands: taskCommands, split: splitSession, brief: splitBrief, sort: sortSession, records: taskRecords, startOnTask },
       jobs: { tool: scheduleTool, zones: jobStore, spawnToken, callerOf: jobCaller },
       channelBridge: bridgeFiles(),

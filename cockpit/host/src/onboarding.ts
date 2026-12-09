@@ -99,7 +99,7 @@ export interface HostFirstRunDeps {
   claude: () => AgentProvider | undefined
   store: SubscriptionStore
   subscriptions: Subscriptions
-  /** BrainSpaces.setUse of the main space, with its plugins' files and its sessions. */
+  /** The space switch (application/space-use.ts) of the main space. */
   setMainUse: (use: SpaceUse) => Promise<void>
   log: (line: string) => void
 }

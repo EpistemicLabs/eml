@@ -220,7 +220,7 @@ describe('brain spaces', () => {
     const { newAgentRecord } = await import('../src/domain/agent-runtime.js')
     const { writeAgentRuntime } = await import('../src/infrastructure/agent-records.js')
     const { subscriptionStore } = await import('../src/infrastructure/subscription-store.js')
-    const { diskTranscripts } = await import('../src/infrastructure/session-transcripts.js')
+    const { hostSpaceUse } = await import('../src/space-use-host.js')
     const browser = subscriptionStore.add({ cli: 'claude', kind: 'signin', name: 'Work', who: null, label: null }, {})
     const record = newAgentRecord({ agentId: 'atlas', login: 'home', folder: join(home, 'agents', 'atlas'), skills: 'all' })
     const accountFolder = join(home, 'work-claude-config')
@@ -240,13 +240,16 @@ describe('brain spaces', () => {
     const spaces = new mods.BrainSpaces(space)
     const use = { claude: browser.id, codex: null, qwen: null }
 
-    const kept = await spaces.setUse(space, use, { mcpServers: {}, outsideOn: [], problems: [] }, {
-      sessions: () => [{ sessionId: 'chat', provider: 'claude', providerSessionId: null, loginId: null }],
-      setLogin: () => {},
-      transcripts: diskTranscripts,
+    const spaceUse = hostSpaceUse({
+      spaces: () => spaces,
+      store: subscriptionStore,
+      providers: { get: () => undefined },
+      ledger: { list: () => [{ sessionId: 'chat', provider: 'claude', providerSessionId: null }] },
+      running: () => false,
+      plugins: async () => ({ mcpServers: {}, outsideOn: [], problems: [] }),
     })
 
-    expect(kept).toBe(0)
+    expect(await spaceUse.apply(space.id, use)).toEqual({ kept: 0 })
     expect(existsSync(join(oldFolder, chat))).toBe(false)
     expect(readFileSync(join(accountFolder, chat), 'utf8')).toBe('{}')
     expect((await mods.readCockpitConfig())?.mainUse).toEqual(use)

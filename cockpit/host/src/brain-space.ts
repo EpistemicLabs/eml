@@ -1,4 +1,3 @@
-import { moveSpaceSessions, type SpaceSessionsDeps } from './application/agents.js'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
@@ -128,6 +127,11 @@ function generatedFile(spaceId: string) {
       case 'qwen': return qwenSettingsFile(configDir)
     }
   }
+}
+
+/** The folders a space's sessions would run in per CLI on `use`: its agent's own runtime opened on it. */
+export function foldersOnUse(space: Pick<BrainSpace, 'id' | 'agent'>, use: SpaceUse): Partial<Record<ProviderId, string>> {
+  return space.agent ? openSpaceRuntime(space.agent, generatedFile(space.id), undefined, undefined, use).configDirs : {}
 }
 
 /**
@@ -434,46 +438,20 @@ export class BrainSpaces {
     space.color = color
   }
 
-  /** Move the space’s chats, persist its subscriptions and prepare its session files. */
-  async setUse(space: BrainSpace, use: SpaceUse, plugins: SpacePluginFiles, sessions: SpaceSessionsDeps): Promise<number> {
-    let kept = 0
+  /** Keep the subscriptions a space runs on in the cockpit config (application/space-use.ts moves its chats first). */
+  async writeUse(space: BrainSpace, use: SpaceUse): Promise<void> {
     await updateCockpitConfig((config) => {
       if (!config) throw new Error('no cockpit config')
       return space.main
         ? { ...config, mainUse: use }
         : { ...config, spaces: (config.spaces ?? []).map((s) => s.token === space.token ? { ...s, use } : s) }
-    }, () => {
-      const agent = space.agent
-      const before = ownRuntimeOf(space)
-      if (!agent || !before?.record) throw new Error('Bind an agent with its own runtime in Settings › Spaces first.')
-      const after = openSpaceRuntime(agent, generatedFile(space.id), undefined, undefined, use)
-      const moved: Array<{ file: string; from: string; to: string }> = []
-      const undo = () => {
-        for (const { file, from, to } of moved.reverse()) {
-          sessions.transcripts.move(path.join(to, path.relative(from, file)), to, from)
-        }
-      }
-      try {
-        kept = moveSpaceSessions({
-          ...sessions,
-          transcripts: {
-            find: sessions.transcripts.find,
-            move(file, from, to) {
-              if (!sessions.transcripts.move(file, from, to)) return false
-              moved.push({ file, from, to })
-              return true
-            },
-          },
-        }, space, () => ({ configDirs: before.configDirs, loginId: null }), () => ({ configDirs: after.configDirs, loginId: null })).kept.length
-      } catch (err) {
-        undo()
-        throw err
-      }
-      return undo
     })
+  }
+
+  /** Open a space again on the subscriptions it runs on, with its session files written there (`plugins`: what its plugins give it now). */
+  reopenOnUse(space: BrainSpace, use: SpaceUse, plugins: SpacePluginFiles): void {
     space.use = use
     if (space.agent) this.rebindSpace(space, space.agent, true, plugins)
-    return kept
   }
 
   /**
