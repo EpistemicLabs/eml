@@ -49,11 +49,11 @@ describe('the theme', () => {
     expect(html().contains('dark')).toBe(false);
   });
 
-  it('follows the system by default, on a phone-sized window too', async () => {
+  it('is light by default, also on a dark system and a phone-sized window', async () => {
     systemDark = true;
     compact = true;
-    expect(await mount()).toBe('system:dark');
-    expect(html().contains('dark')).toBe(true);
+    expect(await mount()).toBe('light:light');
+    expect(html().contains('dark')).toBe(false);
     expect(html().contains('ui-v2')).toBe(true);
   });
 });

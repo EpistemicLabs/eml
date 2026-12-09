@@ -52,6 +52,7 @@
     "@engramprotocol/cockpit-frontend": "workspace:*",
     "@engramprotocol/core": "workspace:*",
     "@engramprotocol/plugin-gmail-mcp": "workspace:*",
+    "@engramprotocol/plugin-slack-mcp": "workspace:*",
     "@engramprotocol/plugin-whatsapp-mcp": "workspace:*",
     "@engramprotocol/server": "workspace:*",
     "@types/node": "^22.10.0",

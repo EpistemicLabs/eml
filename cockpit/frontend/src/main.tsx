@@ -38,13 +38,14 @@ function Root() {
       <QueryClientProvider client={queryClient}>
         <BrowserRouter>
           <PanelSourceContext.Provider value={{ source, setSource }}>
-            <FirstRunGate>
-              <AccountGate>
+            {/* The account comes first: nobody without an invite makes a brain (setup.ts answers the account routes). */}
+            <AccountGate>
+              <FirstRunGate>
                 <SingleWindowGate>
                   <App />
                 </SingleWindowGate>
-              </AccountGate>
-            </FirstRunGate>
+              </FirstRunGate>
+            </AccountGate>
           </PanelSourceContext.Provider>
         </BrowserRouter>
       </QueryClientProvider>

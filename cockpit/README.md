@@ -36,7 +36,7 @@ that updates itself, install it as an app:
 
 ```bash
 curl -fsSL https://account.eml-cockpit.com/install.sh | bash
-                                          # newest release, needs Node ≥ 22 and an EML account (guide: INSTALL.md)
+                                          # newest release with its own Node.js; needs an EML account (guide: INSTALL.md)
 scripts/install-app.sh latest            # the same from a checkout (needs a logged-in `gh`)
 scripts/install-app.sh --from release/<v> # or local assets built with scripts/pack-release.sh
 ```

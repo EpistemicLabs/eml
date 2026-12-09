@@ -362,6 +362,19 @@ describe('next-step check', () => {
     expect(waited).toEqual(['w1-17'])
   })
 
+  it('sends no second reminder to a watched turn the chat sent back, once its pane is closed: one reminder per turn, watched or not', async () => {
+    const { ledger, brain, check, delivered, waited, state } = setup({ t1: { id: 't1', status: 'active', properties: { agent: 'atlas', mode: 'autonomous' } } }, { watched: true })
+    ledger.recordSpawn('w1-18', null, 'bp-eml', 'claude', true, 't1')
+    ledger.setRuntime('w1-18', 'sdk')
+    await check.turnEnded('w1-18', { endedAt: state.now.toISOString(), reminded: true })
+    expect(delivered).toEqual([])
+    state.watched = false
+    await check.tick()
+    expect(delivered).toEqual([])
+    expect(brain.posts[0].body.waits).toEqual([expect.objectContaining({ id: 'w1-18', kind: 'stopped', why: mod.NO_NEXT_STEP })])
+    expect(waited).toEqual(['w1-18'])
+  })
+
   it('puts the task on the user as stopped when a worker stayed silent after its reminder: the chat\'s review flag is no next step', async () => {
     const { ledger, brain, check, delivered, state } = setup({ t1: { id: 't1', status: 'active', properties: { agent: 'atlas', mode: 'autonomous' } } })
     ledger.recordSpawn('w1-19', null, 'bp-eml', 'claude', true, 't1')

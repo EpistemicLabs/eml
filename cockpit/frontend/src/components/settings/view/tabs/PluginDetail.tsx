@@ -34,7 +34,8 @@ const SLACK_FIELDS = ['userToken', 'appToken'];
 
 const partNote = (plugin: PluginView, part: PluginView['parts'][number]) => ({
   pane: 'UI in a pane, next to the sessions',
-  mcp: plugin.channel ? 'Tools for your own sessions (a task woken by messages sends through the bridge)' : 'Tools the agent can call',
+  mcp: plugin.channel === 'slack' ? 'Tools for your own sessions: read, search, and send messages under your name'
+    : plugin.channel ? 'Tools for your own sessions (a task woken by messages sends through the bridge)' : 'Tools the agent can call',
   channel: plugin.channel === 'slack' ? 'An answer in a thread an agent wrote in wakes that thread\'s task'
     : plugin.channel === 'whatsapp' ? 'A message in a chat a task holds wakes that task; one from a number no task holds is a new contact in the Inbox'
       : 'Incoming messages wake the matching task; replies leave through the bridge outbox',

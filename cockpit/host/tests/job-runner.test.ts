@@ -2569,8 +2569,12 @@ describe('where a new session of a task starts', () => {
     expect(runProjectOf({ projectId: null }, { scope: 'project.sales' })).toBe('bp-sales')
   })
 
-  it('is nowhere for a task without a project scope: no session can start for it', () => {
-    expect(runProjectOf({ projectId: null }, { scope: 'global' })).toBeNull()
+  it('is the space\'s own folder for a task of the space (scope global)', () => {
+    expect(runProjectOf({ projectId: null }, { scope: 'global' })).toBe('space')
+  })
+
+  it('is nowhere for a task in neither a project nor the space: no session can start for it', () => {
+    expect(runProjectOf({ projectId: null }, { scope: 'entity.acme' })).toBeNull()
     expect(runProjectOf({ projectId: null }, { scope: null })).toBeNull()
     expect(runProjectOf({ projectId: null }, {})).toBeNull()
   })

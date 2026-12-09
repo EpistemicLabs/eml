@@ -178,7 +178,7 @@ function Installed({ plugins, filtered, onShowAll, spaces, connections, onOpen }
         })}
       </SettingsCard>
       <p className="text-ui leading-4.5 text-(--color-v2-faint)">
-        Each space starts its sessions with exactly the plugins switched on for it. Sending always goes through the channel bridge; a plugin's tools for a task woken by messages only read and look up.
+        Each space starts its sessions with exactly the plugins switched on for it. Most plugins send through the channel bridge; Slack's tools send under your own name.
       </p>
     </div>
   );

@@ -19,6 +19,7 @@ import { planLink } from '../domain/task-link.js'
 import { displayTitleOf, kebabTitle } from '../domain/task-title.js'
 import { journaledSince } from './task-router.js'
 import { parkWaits, reviewsOn, SNOOZED_OPEN, undoParkWaits, unparkWaits, waitsBody, withoutWaits, type ParkChange, type WaitRef } from '../domain/task-waits.js'
+import { SPACE_PROJECT_ID, SPACE_TASK_SCOPE } from '../project-registry.js'
 
 /**
  * The task board's direct actions (decision cockpit-views-read-only-changes-via-ai, 1b): the mode switch (autonomous / with you),
@@ -809,10 +810,12 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
       if ((req.name?.trim().length ?? 0) > TASK_NAME_MAX) return { ok: false, refusal: 'invalid', message: `name has at most ${TASK_NAME_MAX} characters` }
       if ((req.goal?.trim().length ?? 0) > TASK_GOAL_MAX) return { ok: false, refusal: 'invalid', message: `goal has at most ${TASK_GOAL_MAX} characters` }
       if (req.priority !== undefined && !TASK_PRIORITIES.includes(req.priority)) return { ok: false, refusal: 'invalid', message: `priority is one of ${TASK_PRIORITIES.join(', ')}` }
-      // A brain project: the registry project's, or the id itself without a registry to ask.
-      const brainProject = deps.brainProject ? deps.brainProject(space, req.projectId) : req.projectId
+      // The space itself (a task that serves no mission, decision space-level-tasks-allowed), else a brain project: the
+      // registry project's, or the id itself without a registry to ask.
+      const ofSpace = req.projectId === SPACE_PROJECT_ID
+      const brainProject = ofSpace ? null : deps.brainProject ? deps.brainProject(space, req.projectId) : req.projectId
       if (brainProject === undefined) return { ok: false, refusal: 'invalid', message: 'No such project in this space.' }
-      if (brainProject === null) return { ok: false, refusal: 'no_project', message: 'That project has no project in the brain to hold the task: pick another.' }
+      if (brainProject === null && !ofSpace) return { ok: false, refusal: 'no_project', message: 'That project has no project in the brain to hold the task: pick another.' }
       if (req.partOf) {
         const from = await taskOf(brain, req.partOf.taskId)
         if (!from) return { ok: false, refusal: 'unknown_task' }
@@ -828,7 +831,7 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
         if (!checked.ok) return checked
       }
       const create: CreateRequest = {
-        ...req, text, scope: `project.${brainProject}`,
+        ...req, text, scope: ofSpace ? SPACE_TASK_SCOPE : `project.${brainProject}`,
         ...(req.name?.trim() ? { name: req.name.trim() } : {}), ...(goal ? { goal } : {}),
         ...(handOver ? { switchTo: handOver } : {}),
       }

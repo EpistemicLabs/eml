@@ -386,7 +386,8 @@ const SCHEMA_22_CHECKS: readonly HygieneCheck[] = [
 
 // --- Task owner and project (recurring) ------------------------------------------
 //
-// A task an agent writes has a project and a person as its owner; the server refuses one without
+// A task an agent writes has a project — or the space, scope global, when it serves no project (decision
+// space-level-tasks-allowed) — and a person as its owner; the server refuses one without
 // (packages/server/src/write.ts checkAgentTask, decision task-assignee-owner-and-agent-delegate). That
 // check runs where a write is authored, not on replay, so the brain's schema stays and older tasks
 // keep what they had — and a person may still write a task without either. This check finds the open
@@ -398,12 +399,13 @@ const TASK_CHECKS: readonly HygieneCheck[] = [
     kind: 'review',
     decides: 'user',
     what:
-      'An open task belongs to a project (scope project.<id>) and has an owner: a person in assignee_ids. The agent ' +
+      'An open task belongs to a project (scope project.<id>), or to the space (scope global) when it serves no ' +
+      'project, and has an owner: a person in assignee_ids. The agent ' +
       'working on it is its agent (the task field agent), never its owner.',
     how:
       'Propose for every task, in one list: the owner — the parent task\'s owner for a sub-task, else the person who ' +
       'wrote it (ingested_by) — and the project — the parent\'s for a sub-task, else the project its content is ' +
-      'about. A task nobody needs any more: propose closing it instead (status invalidated). Ask the user to confirm ' +
+      'about, else global. A task nobody needs any more: propose closing it instead (status invalidated). Ask the user to confirm ' +
       'or change the list; then one eml_track_task per confirmed task with assignee_ids and scope, without text.',
     detect(eml) {
       // an agent that is also a user of the brain counts as the person
@@ -415,7 +417,7 @@ const TASK_CHECKS: readonly HygieneCheck[] = [
           const owners = (c.properties?.assignee_ids as string[] | undefined) ?? []
           const problems = [
             ...(owners.length === 0 ? ['no owner'] : owners.every(h => agents.has(h)) ? [`only an agent as owner (${owners.join(', ')})`] : []),
-            ...(c.scope.startsWith('project.') ? [] : [`no project (scope ${c.scope})`]),
+            ...(c.scope.startsWith('project.') || c.scope === 'global' ? [] : [`no project (scope ${c.scope})`]),
           ]
           return problems.length > 0 ? finding(c, `an open task with ${problems.join(' and ')}.`) : null
         })

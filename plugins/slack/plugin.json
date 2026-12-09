@@ -1,9 +1,43 @@
 {
   "id": "slack",
   "name": "Slack",
-  "description": "A Slack workspace, read only: when someone answers in a thread an agent wrote in for a task, the answer reaches that task and wakes its agent. Agents keep sending with your Slack connector.",
+  "description": "A Slack workspace on your own Slack app: when someone answers in a thread an agent wrote in for a task, the answer reaches that task and wakes its agent (channel), and sessions read channels and threads, search, look up channels and people, and send messages, with files if you want, under your name (mcp).",
   "tier": "official",
   "defaultEnabled": false,
-  "parts": { "channel": { "adapter": "slack" } },
-  "auth": { "kind": "token", "scopes": ["channels:history", "groups:history", "im:history", "mpim:history", "users:read", "connections:write"] }
+  "parts": {
+    "mcp": {
+      "transport": "stdio",
+      "shared": true,
+      "command": "${NODE}",
+      "args": [
+        "${COCKPIT_DIST}/slack-mcp.cjs"
+      ],
+      "env": {
+        "SLACK_USER_TOKEN": {
+          "secret": "userToken"
+        }
+      }
+    },
+    "channel": {
+      "adapter": "slack"
+    }
+  },
+  "auth": {
+    "kind": "token",
+    "scopes": [
+      "channels:history",
+      "groups:history",
+      "im:history",
+      "mpim:history",
+      "channels:read",
+      "groups:read",
+      "im:read",
+      "mpim:read",
+      "users:read",
+      "search:read",
+      "chat:write",
+      "files:write",
+      "connections:write"
+    ]
+  }
 }

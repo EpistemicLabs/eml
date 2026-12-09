@@ -14,7 +14,7 @@ import { SessionHandoff } from '../src/application/session-handoff.js'
 import { TurnTracker } from '../src/turn-state.js'
 import { PASTE_IMAGES_DIR } from '../src/paste-images.js'
 import { ChatFileStore } from '../src/chat-files.js'
-import { deriveTurn, reminder, type EndTurn, type TaskStanding } from '../src/domain/turn-end.js'
+import { deriveTurn, reminder, type EndTurn } from '../src/domain/turn-end.js'
 import type { ImageInput, PermissionAnswer, RunningCommand, RuntimeEvent, SessionRuntime, SessionRuntimeFactory, SessionRuntimeStart, ToolServer, ToolServerSignIn, WorkflowWait } from '../src/domain/session-runtime.js'
 import type { FileRestore, PendingRewind, RewindPoint } from '../src/domain/rewind.js'
 import { claudeStartOptions, type ClaudeStartOptions } from '../src/infrastructure/providers/claude/sdk-runtime.js'
@@ -108,7 +108,7 @@ const REFUSAL_MS = 20
 /** Long enough for a rewind to have started its session again and taken it. */
 const rewound = () => new Promise((resolve) => setTimeout(resolve, REFUSAL_MS * 3))
 
-function setup(opts: { announce?: boolean; rewindPoint?: (messageId: string) => Promise<RewindPoint | null>; provider?: 'claude' | 'codex'; chatRuntime?: SessionRuntimeFactory; reportsTurns?: boolean; endTurnTool?: ChatContext['endTurnTool']; transcript?: boolean; history?: RuntimeEvent[]; runtimeOf?: string; terminalRunning?: boolean; busy?: () => 'working' | 'waiting' | null; handoffBeforeStop?: (id: string) => string | null; turnDone?: ChatContext['turnDone']; worksAlone?: ChatContext['worksAlone']; taskStanding?: ChatContext['taskStanding']; turnContext?: ChatContext['turnContext']; turnWake?: ChatContext['turnWake']; agent?: string | null; tracker?: TurnTracker; zone?: string; modelsOffered?: ChatContext['modelsOffered']; handBacks?: ChatContext['handBacks']; stepReads?: ChatContext['stepReads']; forgetsUnseen?: boolean; stepsRead?: ChatContext['stepsRead']; presence?: ChatContext['presence']; answered?: ChatContext['answered']; sessionTemp?: ChatContext['sessionTemp']; onSessionEvent?: ChatContext['onSessionEvent']; launchEnv?: Record<string, string>; envOnly?: readonly string[]; sessionEnv?: Record<string, string>; ownRuntime?: false } = {}) {
+function setup(opts: { announce?: boolean; rewindPoint?: (messageId: string) => Promise<RewindPoint | null>; provider?: 'claude' | 'codex'; chatRuntime?: SessionRuntimeFactory; reportsTurns?: boolean; endTurnTool?: ChatContext['endTurnTool']; transcript?: boolean; history?: RuntimeEvent[]; runtimeOf?: string; terminalRunning?: boolean; busy?: () => 'working' | 'waiting' | null; handoffBeforeStop?: (id: string) => string | null; turnDone?: ChatContext['turnDone']; worksAlone?: ChatContext['worksAlone']; turnContext?: ChatContext['turnContext']; turnWake?: ChatContext['turnWake']; agent?: string | null; tracker?: TurnTracker; zone?: string; modelsOffered?: ChatContext['modelsOffered']; handBacks?: ChatContext['handBacks']; stepReads?: ChatContext['stepReads']; forgetsUnseen?: boolean; stepsRead?: ChatContext['stepsRead']; presence?: ChatContext['presence']; answered?: ChatContext['answered']; sessionTemp?: ChatContext['sessionTemp']; onSessionEvent?: ChatContext['onSessionEvent']; launchEnv?: Record<string, string>; envOnly?: readonly string[]; sessionEnv?: Record<string, string>; ownRuntime?: false } = {}) {
   const runtimes: FakeRuntime[] = []
   const factory: SessionRuntimeFactory = {
     workerMode: 'auto',
@@ -205,7 +205,6 @@ function setup(opts: { announce?: boolean; rewindPoint?: (messageId: string) => 
     handoffBeforeStop: opts.handoffBeforeStop,
     turnDone: opts.turnDone,
     worksAlone: opts.worksAlone,
-    taskStanding: opts.taskStanding,
     turnContext: opts.turnContext,
     turnWake: opts.turnWake,
     endTurnTool: opts.endTurnTool,
@@ -1062,6 +1061,7 @@ describe('ChatBridge', () => {
     runtimes[0].emit({ kind: 'text', blockId: 'b1', text: 'I need those three answers before I change anything.' })
     expect(await worker.onTurnEnding()).toBe(reminder(['questions']))
     expect(await worker.onTurnEnding()).toBeNull()
+    runtimes[0].emit({ kind: 'turn_end', reason: 'success' })
     void bridge.deliver('s1', 'next', { origin: 'session' })
     await worker.endTurn({ result: 'finished' })
     expect(await worker.onTurnEnding()).toBe(reminder(['reply']))
@@ -1251,7 +1251,7 @@ describe('ChatBridge', () => {
       expect(await worker.onTurnEnding()).toBeNull()
     })
 
-    it('while someone has the session open, reminds only for a missing reply, not for unasked questions or a missing call', async () => {
+    it('while someone has a session without a task open, reminds only for a missing reply, not for unasked questions or a missing call', async () => {
       const made = setup({ turnContext: async () => ({ ctx, task: { id: 't1', name: 'Refund', open: true } }) })
       connect(made.bridge, { prompt: 'Draft the mail' })
       await flush()
@@ -1269,73 +1269,109 @@ describe('ChatBridge', () => {
       expect(await worker.onTurnEnding()).toBeNull()
     })
 
-    describe('while someone has a session open that works on its own', () => {
-      const nobody: TaskStanding = { open: true, waits: 0, nextRun: false, otherSession: false }
-      const watched = async (opts: Parameters<typeof setup>[0] & { standing?: () => Promise<TaskStanding | null> } = {}) => {
-        const reads: string[] = []
-        const { standing, ...rest } = opts
-        const made = setup({
-          turnContext: async () => ({ ctx, task: { id: 't1', name: 'Refund', open: true } }),
-          worksAlone: async () => true,
-          taskStanding: async (id) => { reads.push(id); return (standing ?? (async () => nobody))() },
-          ...rest,
-        })
-        const ws = connect(made.bridge, { prompt: 'Draft the mail' })
+    describe('a session on a task that ends its turn without a call', () => {
+      const onTask = async (opts: Parameters<typeof setup>[0] & { watched?: boolean } = {}) => {
+        const { watched = true, ...rest } = opts
+        const made = setup({ turnContext: async () => ({ ctx, task: { id: 't1', name: 'Refund', open: true } }), ...rest })
+        const ws = connect(made.bridge, { prompt: 'Draft the mail', taskId: 't1' })
         await flush()
+        if (!watched) ws.emit('close')
         const runtime = made.runtimes[0]
-        return { ...made, runtime, worker: runtime.start.worker!, reads, ws }
+        return { ...made, runtime, worker: runtime.start.worker!, ws }
       }
 
-      it('reminds a stop without a call that leaves the task with nobody\'s move, once', async () => {
-        const { worker, runtime, reads } = await watched()
-        runtime.emit({ kind: 'text', blockId: 'b1', text: 'Did it.' })
-        expect(await worker.onTurnEnding()).toBe(reminder(['move']))
-        expect(await worker.onTurnEnding()).toBeNull()
-        expect(reads).toEqual(['s1'])
-      })
-
-      it('names the tool by its MCP name for a session that gets it there', async () => {
-        const { worker } = await watched({ endTurnTool: () => ({ mcpServer: 'cockpit' }) })
-        expect(await worker.onTurnEnding()).toBe(reminder(['move'], { tool: { mcpServer: 'cockpit' } }))
-      })
-
-      it('leaves a stop alone when the task already says who moves next', async () => {
-        for (const standing of [{ ...nobody, waits: 1 }, { ...nobody, nextRun: true }, { ...nobody, open: false }, { ...nobody, steps: { open: 1, covered: true } }, { ...nobody, otherSession: true }]) {
-          const { worker } = await watched({ standing: async () => standing })
-          expect(await worker.onTurnEnding(), JSON.stringify(standing)).toBeNull()
+      it('reminds a desk session once, watched or not', async () => {
+        for (const watched of [true, false]) {
+          const { worker, runtime } = await onTask({ watched })
+          runtime.emit({ kind: 'text', blockId: 'b1', text: 'Here is the draft.' })
+          expect(await worker.onTurnEnding(), `watched: ${watched}`).toBe(reminder(['call']))
+          expect(await worker.onTurnEnding()).toBeNull()
         }
       })
 
-      it('leaves a stop alone when the task cannot be read', async () => {
-        const failing = await watched({ standing: async () => { throw new Error('brain down') } })
-        expect(await failing.worker.onTurnEnding()).toBeNull()
-        const unread = await watched({ standing: async () => null })
-        expect(await unread.worker.onTurnEnding()).toBeNull()
+      it('reminds a session on an autonomous task whatever the task holds, watched or not', async () => {
+        for (const watched of [true, false]) {
+          const { worker, runtime } = await onTask({ watched, worksAlone: async () => true })
+          runtime.emit({ kind: 'text', blockId: 'b1', text: 'Did it.' })
+          expect(await worker.onTurnEnding(), `watched: ${watched}`).toBe(reminder(['call']))
+          expect(await worker.onTurnEnding()).toBeNull()
+        }
       })
 
-      it('does not read the task of the user\'s own conversation, or of a turn that said how it stands', async () => {
-        const desk = await watched({ worksAlone: async () => false })
-        expect(await desk.worker.onTurnEnding()).toBeNull()
-        expect(desk.reads).toEqual([])
-        const said = await watched()
-        await said.worker.endTurn({ result: 'Draft ready', ask: { who: 'lara', what: 'read it' } })
-        said.runtime.emit({ kind: 'text', blockId: 'b1', text: 'The draft is ready.' })
-        expect(await said.worker.onTurnEnding()).toBeNull()
-        expect(said.reads).toEqual([])
+      it('names the tool by its MCP name for a session that gets it there', async () => {
+        const { worker } = await onTask({ endTurnTool: () => ({ mcpServer: 'cockpit' }) })
+        expect(await worker.onTurnEnding()).toBe(reminder(['call'], { tool: { mcpServer: 'cockpit' } }))
       })
 
-      it('names the call, not the task, when the chat is closed while the task is read', async () => {
-        let ws: { emit(event: string): boolean } | undefined
-        const made = await watched({ standing: async () => { ws?.emit('close'); return { ...nobody, waits: 1 } } })
-        ws = made.ws
-        expect(await made.worker.onTurnEnding()).toBe(reminder(['call']))
+      it('leaves a turn alone that said how it stands, except for its reply', async () => {
+        const { worker, runtime } = await onTask()
+        await worker.endTurn({ result: 'Draft ready', ask: { who: 'lara', what: 'read it' } })
+        runtime.emit({ kind: 'text', blockId: 'b1', text: 'The draft is ready.' })
+        expect(await worker.onTurnEnding()).toBeNull()
       })
 
-      it('reminds a session nobody has open for its call as before, without reading the task', async () => {
-        const reads: string[] = []
-        const { worker } = started({ worksAlone: async () => true, taskStanding: async (id) => { reads.push(id); return { ...nobody, waits: 1 } } })
+      it('does not remind a project lead\'s session', async () => {
+        const { worker, ledgerEntries } = await onTask()
+        Object.assign(ledgerEntries.get('s1')!, { leadOf: { projectId: 'p1', day: '2026-12-09' } })
+        expect(await worker.onTurnEnding()).toBeNull()
+      })
+
+      it('does not remind a session without the end_turn tool', async () => {
+        const { worker } = await onTask({ endTurnTool: () => false })
+        expect(await worker.onTurnEnding()).toBeNull()
+      })
+
+      it('does not remind a turn whose helpers still run: the turn they wake says how it stands', async () => {
+        const { worker, runtime } = await onTask()
+        runtime.emit({ kind: 'agent_task', taskId: 'a1', toolId: null, description: 'grade batch 1', agentType: null, status: 'running', background: true })
+        expect(await worker.onTurnEnding()).toBeNull()
+      })
+
+      it('does not send back a turn the cockpit started that answers nothing the user asked: the open question stays', async () => {
+        const ends: unknown[] = []
+        const { worker, runtime, bridge, ledgerEntries } = await onTask({ turnDone: (_id, _text, turn) => ends.push(turn) })
+        runtime.emit({ kind: 'turn_end', reason: 'success' })
+        const question = { kind: 'question', reason: 'Send it today?' }
+        Object.assign(ledgerEntries.get('s1')!, { attention: question })
+        await bridge.deliver('s1', '3 new answers in Slack', { origin: 'slack', keepAsk: true })
+        runtime.emit({ kind: 'text', blockId: 'b1', text: 'Nothing for this task.' })
+        expect(await worker.onTurnEnding()).toBeNull()
+        runtime.emit({ kind: 'turn_end', reason: 'success' })
+        expect(ends.at(-1)).toEqual({ call: null, ctx: null, reminded: false, said: false, keepAsk: true })
+        expect((ledgerEntries.get('s1') as unknown as { attention: unknown }).attention).toEqual(question)
+      })
+
+      it('does not send back a turn that called because a message came in while it ran; the turn that message starts is clean', async () => {
+        const ends: unknown[] = []
+        const { worker, runtime, ws } = await onTask({ turnDone: (_id, _text, turn) => ends.push(turn) })
+        const call = { result: 'Draft ready', ask: { who: 'lara', what: 'read it' } }
+        await worker.endTurn(call)
+        runtime.emit({ kind: 'text', blockId: 'b1', text: 'The draft is ready.' })
+        ws.client({ type: 'send', id: 'm2', text: 'And the other one?' })
+        expect(await worker.onTurnEnding()).toBeNull()
+        runtime.emit({ kind: 'turn_end', reason: 'success' })
+        expect(ends).toEqual([{ call, ctx, reminded: false, said: true }])
+        await worker.onPrompt?.('And the other one?')
+        runtime.emit({ kind: 'text', blockId: 'b2', text: 'Looking at it.' })
         expect(await worker.onTurnEnding()).toBe(reminder(['call']))
-        expect(reads).toEqual([])
+      })
+
+      it('a reminder delivered while a turn runs counts for the turn it starts, not for the one that runs', async () => {
+        const { worker, runtime, bridge } = await onTask()
+        void bridge.deliver('s1', reminder(['next']), { origin: 'notice', reminder: true })
+        expect(await worker.onTurnEnding()).toBe(reminder(['call']))
+        runtime.emit({ kind: 'turn_end', reason: 'success' })
+        await worker.onPrompt?.(reminder(['next']))
+        expect(await worker.onTurnEnding()).toBeNull()
+      })
+
+      it('does not send back the turn before an idle stop', async () => {
+        const { worker, runtime, bridge } = await onTask({ watched: false, handoffBeforeStop: () => 'write your handoff' })
+        runtime.emit({ kind: 'text', blockId: 'b1', text: 'worked on it' })
+        runtime.emit({ kind: 'turn_end', reason: 'success' })
+        expect(bridge.sweepIdle(Date.now() + 61 * 60 * 1000)).toBe(0)
+        expect(runtime.sent.at(-1)).toBe('write your handoff')
+        expect(await worker.onTurnEnding()).toBeNull()
       })
     })
 

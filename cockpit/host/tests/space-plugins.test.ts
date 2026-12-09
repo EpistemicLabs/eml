@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, wr
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { readManifest, type PluginManifest } from '../src/domain/plugin-manifest.js'
-import { carryOutsideOn, connectionHealth, outsideRepaired, repairOutsideOn, localServersOf, outsidePendingOff, dueForRenewal, emptySpacePlugins, mcpServersFor, needsCockpitSignIn, outsideOnFor, setOutsideServer, setPlugin, SECRET_MAX_AGE_MS, spacePluginsSchema, type Connection, type OutsideOn } from '../src/domain/space-plugins.js'
+import { carryOutsideOn, connectionHealth, outsideRepaired, repairOutsideOn, localServersOf, outsidePendingOff, dueForRenewal, emptySpacePlugins, bridgeAccountsFor, mcpServersFor, stdioLaunch, needsCockpitSignIn, outsideOnFor, setOutsideServer, setPlugin, SECRET_MAX_AGE_MS, spacePluginsSchema, type Connection, type OutsideOn } from '../src/domain/space-plugins.js'
 import { PluginRegistry } from '../src/infrastructure/plugins/plugin-registry.js'
 import { PluginStore } from '../src/infrastructure/plugins/plugin-store.js'
 import { importMcpServers, splitDefinition } from '../src/infrastructure/plugins/mcp-import.js'
@@ -879,6 +879,46 @@ describe('a remote server with a static secret', () => {
     expect(mcpServersFor('a', state, [keyed], bare, vars).servers.keyed).toEqual({ type: 'http', url: 'https://mcp.example.com/mcp', headers: { Authorization: 'Bearer placeholder' } })
     const relayed = [{ ...bare[0], values: { ...bare[0].values, relayKey: 'relay-placeholder' } }]
     expect(mcpServersFor('a', state, [keyed], relayed, vars).servers.keyed).toEqual({ type: 'http', url: 'http://127.0.0.1:4317/mcp-relay/k1', headers: { 'x-eml-relay-key': 'relay-placeholder' } })
+  })
+})
+
+describe('the slack plugin\'s two parts', () => {
+  const slack = (() => {
+    const result = readManifest(JSON.parse(readFileSync(join(import.meta.dirname, '..', '..', '..', 'plugins', 'slack', 'plugin.json'), 'utf8')), 'official')
+    if (!result.ok) throw new Error(result.reason)
+    return result.manifest
+  })()
+  const sentinel = 'xoxp-placeholder-user-token'
+  const connection = { id: 'slack-1', plugin: 'slack', label: 'Work', values: { userToken: sentinel, appToken: 'xapp-placeholder-app-token' } }
+  const vars = { NODE: '/bin/node', COCKPIT_DIST: '/dist', RELAY: 'http://127.0.0.1:4317/mcp-relay' }
+  const on = setPlugin(emptySpacePlugins(), 'main', 'slack', { connections: ['slack-1'] })
+
+  it('gives a sign-in without parts a slack server, reached through the relay with no token in its config', () => {
+    const { servers, problems } = mcpServersFor('main', on, [slack], [connection], vars, (id) => `key-${id}`)
+    expect(problems).toEqual([])
+    expect(servers).toEqual({ slack: { type: 'http', url: 'http://127.0.0.1:4317/mcp-relay/slack-1', headers: { 'x-eml-relay-key': 'key-slack-1' } } })
+    expect(JSON.stringify(servers)).not.toContain(sentinel)
+  })
+
+  it('starts the process with the user token only, never the app token', () => {
+    const part = slack.parts.mcp
+    if (!part || part.transport !== 'stdio') throw new Error('the slack plugin has no stdio mcp part')
+    const launch = stdioLaunch(part, connection, vars)
+    expect(launch).toEqual({ command: '/bin/node', args: ['/dist/slack-mcp.cjs'], env: { SLACK_USER_TOKEN: sentinel }, missing: [] })
+  })
+
+  it('removes the server when the mcp part is off, while the bridge keeps its account with both tokens', () => {
+    const off = { ...on, partsOff: { slack: ['mcp' as const] } }
+    expect(mcpServersFor('main', off, [slack], [connection], vars, (id) => `key-${id}`).servers).toEqual({})
+    expect(bridgeAccountsFor(off, [slack], [connection], ['main']).accounts).toEqual([
+      { userToken: sentinel, appToken: 'xapp-placeholder-app-token', type: 'slack', accountId: 'slack-1', spaces: ['main'] },
+    ])
+  })
+
+  it('gives a sign-in for the channel part only no server', () => {
+    const channelOnly = { ...connection, parts: ['channel' as const] }
+    expect(mcpServersFor('main', on, [slack], [channelOnly], vars, (id) => `key-${id}`).servers).toEqual({})
+    expect(bridgeAccountsFor(on, [slack], [channelOnly], ['main']).accounts).toHaveLength(1)
   })
 })
 

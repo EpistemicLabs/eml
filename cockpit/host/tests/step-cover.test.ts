@@ -3,7 +3,7 @@ import { coverOf, stallOf, stepsSummary, STALL_MS, type StepFacts } from '../src
 import type { TurnResult } from '../src/domain/task-turn.js'
 
 const NOW = Date.parse('2026-11-28T10:00:00Z')
-const step = (turn: TurnResult, patch: Partial<StepFacts> = {}): StepFacts => ({ id: 's1', name: 'Check the legacy service', turn, nextRunAt: null, lastActivity: '2026-11-28T09:00:00Z', ...patch })
+const step = (turn: TurnResult, patch: Partial<StepFacts> = {}): StepFacts => ({ id: 's1', name: 'Check the legacy service', turn, mode: 'autonomous', nextRunAt: null, lastActivity: '2026-11-28T09:00:00Z', ...patch })
 
 describe('what covers a step', () => {
   it.each([
@@ -63,6 +63,26 @@ describe('a stalled step', () => {
     for (const turn of [{ turn: 'waiting_on_others', group: 'mission' }, { turn: 'agent_scheduled', group: 'runner' }, { turn: 'parked' }, { turn: 'review' }, { turn: 'needs_you', group: 'asked' }] as TurnResult[]) {
       expect(stallOf(step(turn, { lastActivity: '2026-11-01T00:00:00Z' }), NOW)).toBeNull()
     }
+  })
+})
+
+describe('a step its owner works on with an agent (mode with_you)', () => {
+  const idle = new Date(NOW - 2 * STALL_MS).toISOString()
+  it('never stalls, idle for two days or past its due date; an autonomous one idle as long does', () => {
+    for (const turn of [{ turn: 'needs_you', group: 'own' }, { turn: 'needs_you', group: 'nobody', reason: 'no_owner' }, { turn: 'waiting_on_others' }] as TurnResult[]) {
+      expect(stallOf(step(turn, { mode: 'with_you', lastActivity: idle }), NOW)).toBeNull()
+      expect(stallOf(step(turn, { mode: 'with_you', lastActivity: idle, due: '2026-11-27' }), NOW)).toBeNull()
+      expect(stallOf(step(turn, { lastActivity: idle }), NOW)).toEqual({ stepId: 's1', name: 'Check the legacy service', since: idle, why: 'idle' })
+    }
+  })
+  it('keeps its cover: one of the owner\'s own is no cover, so its main task stays where it would be without steps', () => {
+    const summary = stepsSummary([
+      step({ turn: 'needs_you', group: 'own' }, { id: 'a', name: 'A', mode: 'with_you', lastActivity: idle }),
+      step({ turn: 'waiting_on_others' }, { id: 'b', name: 'B', mode: 'with_you', lastActivity: idle }),
+    ], NOW)!
+    expect(summary.stalls).toEqual([])
+    expect(summary.covered).toBe(false)
+    expect(summary.open).toEqual([{ id: 'b', name: 'B', how: 'waits' }, { id: 'a', name: 'A', how: null }])
   })
 })
 

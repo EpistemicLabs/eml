@@ -2,29 +2,23 @@ import { describe, expect, it } from 'vitest'
 import { askedAt, attentionAfterTurn, attentionShown, missingReply, shouldAskForStatus, stillRunning, wasSpawned, worksAlone } from '../src/domain/session-attention.js'
 
 describe('shouldAskForStatus', () => {
-  const quiet = { alone: true, clients: 0, declared: false, asked: false, unmoved: false }
-
-  it('asks a session that works on its own and said nothing, once', () => {
-    expect(shouldAskForStatus(quiet)).toBe(true)
-    expect(shouldAskForStatus({ ...quiet, asked: true })).toBe(false)
-  })
+  // A session on a task, nobody watching, that said nothing and was not asked yet.
+  const quiet = { bound: true, alone: false, clients: 0, declared: false, asked: false, tool: true }
 
   it.each([
-    ['it already said', { declared: true }],
-    ['someone has it open', { clients: 1 }],
-    ['it is the user\'s conversation', { alone: false }],
-  ])('leaves it alone when %s', (_why, patch) => {
-    expect(shouldAskForStatus({ ...quiet, ...patch })).toBe(false)
-  })
-
-  it('asks a watched session too when its task is left with nobody\'s move, once', () => {
-    const watched = { ...quiet, clients: 1, unmoved: true }
-    expect(shouldAskForStatus(watched)).toBe(true)
-    expect(shouldAskForStatus({ ...watched, asked: true })).toBe(false)
-    expect(shouldAskForStatus({ ...watched, declared: true })).toBe(false)
-    expect(shouldAskForStatus({ ...watched, alone: false })).toBe(false)
-    // Unwatched, it is asked whatever the task says.
-    expect(shouldAskForStatus({ ...quiet, unmoved: true })).toBe(true)
+    ['a desk session on a task, unwatched', true, {}],
+    ['a desk session on a task, watched', true, { clients: 1 }],
+    ['a session on an autonomous task, unwatched', true, { alone: true }],
+    ['a session on an autonomous task, watched', true, { alone: true, clients: 2 }],
+    ['a worker without a task, unwatched', true, { bound: false, alone: true }],
+    ['a worker without a task, watched', false, { bound: false, alone: true, clients: 1 }],
+    ['a project lead, or a session without a task that is the user\'s conversation', false, { bound: false }],
+    ['a session that said how it stands', false, { declared: true }],
+    ['a turn that had its reminder, or is the cockpit\'s own about a stop', false, { asked: true }],
+    ['a session without the end_turn tool', false, { tool: false }],
+    ['a worker without a task and without the tool', false, { bound: false, alone: true, tool: false }],
+  ])('%s → %s', (_who, asked, patch) => {
+    expect(shouldAskForStatus({ ...quiet, ...patch })).toBe(asked)
   })
 })
 

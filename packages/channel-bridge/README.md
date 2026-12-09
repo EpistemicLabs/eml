@@ -68,7 +68,7 @@ An image of a chat is kept as a file of its own (`<CHANNEL_BRIDGE_HOME>/media/<a
 out by id; a file no message holds is removed. What an account kept (its keys in `account_state`, its files) goes
 when the account goes.
 
-A slack entry of the accounts file has `userToken` (read scopes only) and `appToken` (`connections:write`). Each cockpit
+A slack entry of the accounts file has `userToken` (the bridge itself only reads; the plugin's MCP part sends with the same token) and `appToken` (`connections:write`). Each cockpit
 needs a Slack app of its own: of several connections of one app, Slack sends each message to any one.
 
 ## Running

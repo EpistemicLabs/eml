@@ -183,6 +183,8 @@ function AppContentInner() {
     const openWorker = async (request: SpawnRequest) => {
       // Decided before loading the project — that can auto-select it into the empty pane.
       const replacePaneId = request.placement === 'replace-empty-desk' ? paneStore.findEmptyDeskPane() : null;
+      // The first run's session is what the user waits for: the cockpit shows its desk, whatever view was open.
+      if (request.placement === 'replace-empty-desk') setTopView('desks');
       const inOpenSpace = (request.spaceId ?? null) === paneStore.getActiveSpaceId();
       if (inOpenSpace && !knownProject(request.projectId)) {
         await refreshProjectsRef.current();

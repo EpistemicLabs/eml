@@ -4,6 +4,7 @@ import { subscriptionStore } from './infrastructure/subscription-store.js'
 import * as http from 'node:http'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+import * as os from 'node:os'
 import { randomUUID } from 'node:crypto'
 import { WebSocketServer } from 'ws'
 import { attachSpawnEvents, handleSpawnApi, routeDepsOf, type SpawnDeps } from './spawn-api.js'
@@ -311,10 +312,18 @@ async function notOfferedIn(space: BrainSpace, provider: AgentProvider): Promise
 async function handleSignIn(req: http.IncomingMessage, res: http.ServerResponse, provider: AgentProvider, target: SignInTarget, attemptId: string | null, step: string | null, method: string, signedIn?: () => void): Promise<void> {
   const signIn = provider.signIn
   if (!signIn) { json(res, 404, { error: { code: 'NO_SIGN_IN', message: `${provider.label} does not sign in here` } }); return }
-  const refuse = (err: unknown) => json(res, 400, { error: { code: 'SIGN_IN_FAILED', message: (err as Error).message } })
+  // What a sign-in came to goes into the host log (never a code or a token): a first run that does not go on is read from it.
+  const refuse = (err: unknown) => {
+    console.log(`[sign-in] ${provider.id}: refused: ${(err as Error).message}`)
+    json(res, 400, { error: { code: 'SIGN_IN_FAILED', message: (err as Error).message } })
+  }
   if (!attemptId && method === 'POST') {
     if (provider.runtime.problem()) { json(res, 409, { error: { code: 'NOT_SET_UP', message: `${provider.label} is not set up yet.` } }); return }
-    try { json(res, 200, await signIn.start(target)) } catch (err) { refuse(err) }
+    try {
+      const attempt = await signIn.start(target)
+      console.log(`[sign-in] ${provider.id}: started`)
+      json(res, 200, attempt)
+    } catch (err) { refuse(err) }
     return
   }
   const gone = () => json(res, 404, SIGN_IN_GONE)
@@ -323,6 +332,7 @@ async function handleSignIn(req: http.IncomingMessage, res: http.ServerResponse,
     if (!signIn.read(attemptId, target)) { gone(); return }
     try {
       const attempt = await signIn.submitCode(attemptId, typeof body.code === 'string' ? body.code : '', target)
+      console.log(`[sign-in] ${provider.id}: code handed over, ${attempt.state}${attempt.error ? `: ${attempt.error}` : ''}`)
       if (attempt.state === 'done') signedIn?.()
       json(res, 200, attempt)
     } catch (err) { refuse(err) }
@@ -338,7 +348,7 @@ async function handleSignIn(req: http.IncomingMessage, res: http.ServerResponse,
 }
 
 /** A project folder is opened by sessions of any provider — none of them should ask about trust. */
-function trustProject(deps: HostDeps, space: BrainSpace, projectPath: string): void {
+function trustProject(deps: Pick<HostDeps, 'providers'>, space: BrainSpace, projectPath: string): void {
   const sessionSpace = sessionSpaceOf(space)
   for (const provider of deps.providers.all()) {
     // A runtime's project stays out of the configs of the CLIs it does not run with.
@@ -727,6 +737,29 @@ async function resolveEntry(space: BrainSpace, projectId: string): Promise<{ ent
   if (existing) return { entry: existing, brain }
   if (!brain) return { entry: undefined, brain: null }
   return { entry: space.registry.ensureBrain(brain.id, brain.name), brain }
+}
+
+/**
+ * A session's link_folder tool (index.ts linkFolderFor): the mission's working folder, as the Folder… dialog sets it
+ * (PATCH /api/projects/:id): the registry takes the folder and the agent CLIs trust it. Refused for a mission the
+ * brain does not know, a folder that does not exist, and the computer's root or the home folder itself, which hold
+ * far more than one mission's work. null when linked, else why not, in words for the agent.
+ */
+export async function linkMissionFolder(deps: Pick<HostDeps, 'providers'>, space: BrainSpace, mission: string, folder: string): Promise<string | null> {
+  if (!path.isAbsolute(folder)) return 'path is an absolute path, e.g. /Users/name/Documents/acme'
+  const resolved = path.resolve(folder)
+  if (resolved === path.parse(resolved).root || resolved === os.homedir()) return 'that is the whole computer or the home folder, not a mission\'s folder: ask the user for the folder that holds this mission\'s work'
+  const { entry, brain } = await resolveEntry(space, projectIdForBrain(mission))
+  if (!entry || !brain) return `there is no mission "${mission}" in this space: use its id, as in scope project.<id>`
+  let linked: string | null
+  try {
+    linked = space.registry.update(entry.projectId, { path: resolved }).path
+  } catch (err) {
+    return err instanceof ProjectPathError ? err.message : `the cockpit could not link it (${(err as Error).message})`
+  }
+  // Linked either way: a CLI that does not take the trust asks for it at its first session there.
+  try { if (linked) trustProject(deps, space, linked) } catch (err) { console.log(`[link-folder] trusting the folder failed: ${(err as Error).message}`) }
+  return null
 }
 
 const SPACE_NAME_MAX = 40
@@ -1155,7 +1188,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
     if (resource === 'setup' && !id && method === 'GET') {
       const pending = (await readCockpitConfig())?.onboarding === 'pending'
       const claude = deps.providers.get('claude')
-      json(res, 200, { needed: false, signIn: pending && !(claude && await signedInFor(space, claude)) })
+      json(res, 200, { needed: false, account: deps.accountGate.required(), signIn: pending && !(claude && await signedInFor(space, claude)) })
       return true
     }
     // The card's sign-in: the agent and the browser subscription of its own it signs in for ({ agent, subscription }),

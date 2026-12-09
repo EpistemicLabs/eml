@@ -134,6 +134,7 @@ describe('plugin switches', () => {
     const { plugins } = await (await fetch(`${base}/api/plugins`)).json()
     expect(plugins.find((p: { id: string }) => p.id === 'note')).toMatchObject({ name: 'Note', tier: 'official', parts: ['pane'], pane: 'note', channel: null, mcp: null })
     expect(plugins.find((p: { id: string }) => p.id === 'gmail')).toMatchObject({ tier: 'official', parts: ['mcp', 'channel'], pane: null, channel: 'gmail', auth: { kind: 'google-oauth' }, mcp: { transport: 'stdio', target: 'gmail-mcp.cjs' } })
+    expect(plugins.find((p: { id: string }) => p.id === 'slack')).toMatchObject({ tier: 'official', parts: ['mcp', 'channel'], channel: 'slack', auth: { kind: 'token' }, mcp: { transport: 'stdio', target: 'slack-mcp.cjs' } })
     expect(plugins.find((p: { id: string }) => p.id === 'whatsapp')).toMatchObject({ tier: 'official', parts: ['mcp', 'channel'], channel: 'whatsapp', auth: { kind: 'device-link' }, mcp: { transport: 'stdio', target: 'whatsapp-mcp.cjs' } })
   })
 

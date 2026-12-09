@@ -2,23 +2,41 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 
 import { cn } from "@/lib/utils";
 import AgentSignIn from "@/components/sign-in/AgentSignIn";
-import { FIELD, PRIMARY } from "@/shared/view/ui";
+import { setTopView } from "@/stores/useTopViewStore";
+import { Input, PRIMARY } from "@/shared/view/ui";
 
 /**
  * First-run setup (host: setup.ts). While the home has no brain, the host
- * serves only this screen: the user names themselves and their agent, the host
- * provisions the brain with those names and hands its port over to the real
- * cockpit; this page waits for it and reloads into the app.
+ * serves only the first run: an installed cockpit asks for the EML account
+ * first (AccountGate), then this screen, where the user names themselves and
+ * their agent; the host provisions the brain with those names and hands its
+ * port over to the real cockpit; this page waits for it and reloads into the
+ * app, which asks to connect Claude (FirstRunSignIn).
  */
 
 type SetupState = "checking" | "needed" | "ready";
 
-type SetupStatus = { needed?: boolean; signIn?: boolean };
+/** GET /api/setup: `account` says whether the first run has the account step (an installed cockpit). */
+type SetupStatus = { needed?: boolean; signIn?: boolean; account?: boolean };
 
-async function setupStatus(): Promise<SetupStatus> {
+/**
+ * The first run's steps: the EML account (only an installed cockpit has it, account-gate.ts), the two names, then
+ * connecting Claude. The label each screen shows.
+ */
+export function stepLabel(step: "account" | "names" | "connect", account: boolean): string {
+  const steps = account ? ["account", "names", "connect"] : ["names", "connect"];
+  return `Step ${steps.indexOf(step) + 1} of ${steps.length}`;
+}
+
+/** GET /api/setup; a refusal (a host still starting, a locked one) throws, so no answer is taken for "nothing to do". */
+export async function setupStatus(): Promise<SetupStatus> {
   const response = await fetch("/api/setup");
+  if (!response.ok) throw new Error(`setup status: ${response.status}`);
   return (await response.json()) as SetupStatus;
 }
+
+/** How long the sign-in card waits before it asks a host that did not answer again. */
+const SETUP_RETRY_MS = 2000;
 
 async function setupNeeded(): Promise<boolean> {
   return (await setupStatus()).needed === true;
@@ -56,7 +74,7 @@ function useSignInTarget(active: boolean): { target: SignInTarget | null; failed
 }
 
 /**
- * Step 2 of the first run, in the real cockpit: right after the setup Claude
+ * The last step of the first run, in the real cockpit: right after the setup Claude
  * is not signed in yet (GET /api/setup → signIn). The card runs Claude Code's
  * own sign-in right here (AgentSignIn: a link, then the code the page shows),
  * for a browser subscription of the agent's own (its account folder, never its
@@ -67,6 +85,7 @@ function useSignInTarget(active: boolean): { target: SignInTarget | null; failed
  */
 export function FirstRunSignIn() {
   const [open, setOpen] = useState(false);
+  const [account, setAccount] = useState(false);
   const { runtime, retry, failures } = useClaudeRuntime(open);
   const ready = runtime.version !== null;
   const signIn = useSignInTarget(open && ready);
@@ -74,10 +93,23 @@ export function FirstRunSignIn() {
 
   useEffect(() => { if (signedInAlready) setOpen(false); }, [signedInAlready]);
 
+  // Asked until the host answers: right after the setup the page reloads into a host that may still be starting, and
+  // one lost answer must not leave a new user without the card.
   useEffect(() => {
-    setupStatus()
-      .then((status) => { if (status.signIn) setOpen(true); })
-      .catch(() => { /* older host or host gone — nothing to do */ });
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const ask = () => {
+      setupStatus()
+        .then((status) => {
+          if (stopped) return;
+          setAccount(status.account === true);
+          // The first run goes on in a desk: the getting-started session opens there once Claude is signed in.
+          if (status.signIn) { setTopView("desks"); setOpen(true); }
+        })
+        .catch(() => { if (!stopped) timer = setTimeout(ask, SETUP_RETRY_MS); });
+    };
+    ask();
+    return () => { stopped = true; if (timer) clearTimeout(timer); };
   }, []);
 
   if (!open) return null;
@@ -87,13 +119,14 @@ export function FirstRunSignIn() {
     <div className="animate-fade-in fixed inset-0 z-(--z-modal) flex items-center justify-center bg-(--scrim) p-4">
       <div role="dialog" aria-modal="true" aria-labelledby="first-run-sign-in" className="glass-thick w-full max-w-sm space-y-5 rounded-3xl p-6 shadow-modal">
         <div className="space-y-1.5">
-          <p className="text-caption text-muted-foreground">Step 2 of 2</p>
+          <p className="text-caption text-muted-foreground">{stepLabel("connect", account)}</p>
           <h1 id="first-run-sign-in" className="text-heading font-semibold">Connect Claude</h1>
           <p className="text-ui text-muted-foreground">
             Your agent runs on Claude Code with your Claude subscription. Sign in on Claude's page and bring back the
             code it shows. Once you're signed in, your agent starts and takes you through the rest.
           </p>
         </div>
+        <p className="text-ui text-muted-foreground">We recommend Claude Opus 5.5 or newer.</p>
         <p className="text-caption text-muted-foreground">
           The sign-in belongs to this cockpit only; a Claude Code you already use on this computer is not touched.
           Codex and more subscriptions can be added later in Settings › Subscriptions & APIs.
@@ -221,17 +254,18 @@ async function reloadWhenHostIsUp(): Promise<void> {
 
 export function FirstRunGate({ children }: { children: ReactNode }) {
   const [state, setState] = useState<SetupState>("checking");
+  const [account, setAccount] = useState(false);
   useEffect(() => {
-    setupNeeded()
-      .then((needed) => setState(needed ? "needed" : "ready"))
+    setupStatus()
+      .then((status) => { setAccount(status.account === true); setState(status.needed === true ? "needed" : "ready"); })
       .catch(() => setState("ready"));
   }, []);
   if (state === "checking") return null;
-  if (state === "needed") return <FirstRun />;
+  if (state === "needed") return <FirstRun account={account} />;
   return <>{children}</>;
 }
 
-function FirstRun() {
+function FirstRun({ account }: { account: boolean }) {
   const [userName, setUserName] = useState("");
   const [agentName, setAgentName] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -258,39 +292,30 @@ function FirstRun() {
     }
   };
 
+  // Two names and nothing else (Dominik, onboarding test round 3); the card is the Connect card's, so the first run
+  // reads as one flow.
   return (
     <div className="flex min-h-full items-center justify-center bg-background px-4 py-10">
-      <form onSubmit={submit} className="w-full max-w-sm space-y-5 rounded-3xl border border-border bg-card p-6 shadow-card">
+      <form onSubmit={submit} className="glass-thick w-full max-w-sm space-y-5 rounded-3xl p-6 shadow-modal">
         <div className="space-y-1.5">
-          <p className="text-caption text-muted-foreground">Step 1 of 2</p>
+          <p className="text-caption text-muted-foreground">{stepLabel("names", account)}</p>
           <h1 className="text-heading font-semibold">Welcome to EML</h1>
-          <p className="text-ui text-muted-foreground">
-            EML gives your AI agent a memory. It keeps what you decide, what's open and how you like to work in a
-            brain, and loads it at the start of every session, so your agent picks up where you left off.
-          </p>
-          <p className="text-ui text-muted-foreground">
-            The brain is a file on this computer. Your conversations go to the model you sign in to, as in any
-            Claude Code session.
-          </p>
         </div>
         <label className="block space-y-1.5">
-          <span className="text-ui text-muted-foreground">Your name</span>
-          <input className={FIELD} value={userName} onChange={(e) => setUserName(e.target.value)} autoFocus maxLength={60} disabled={submitting} />
+          <span className="text-ui font-medium text-foreground">Give your agent a name</span>
+          <Input value={agentName} onChange={(e) => setAgentName(e.target.value)} placeholder="e.g. Juno" autoFocus maxLength={60} disabled={submitting} />
         </label>
         <label className="block space-y-1.5">
-          <span className="text-ui text-muted-foreground">Your agent's name</span>
-          <input className={FIELD} value={agentName} onChange={(e) => setAgentName(e.target.value)} placeholder="e.g. Juno" maxLength={60} disabled={submitting} />
+          <span className="text-ui font-medium text-foreground">Your name</span>
+          <Input value={userName} onChange={(e) => setUserName(e.target.value)} maxLength={60} disabled={submitting} />
         </label>
-        <p className="text-caption text-muted-foreground">
-          Both names become fixed ids in your brains: yours marks what you wrote, your agent's names its own
-          brain. How they're shown can be changed later.
-        </p>
+        {error && <p role="alert" className="text-ui text-stopped-ink">{error}</p>}
         <button
           type="submit"
           disabled={submitting || !userName.trim() || !agentName.trim()}
           className={cn(PRIMARY, 'w-full')}
         >
-          {submitting ? "Setting up your brain…" : "Create brain"}
+          {submitting ? "Setting up…" : "Continue"}
         </button>
       </form>
     </div>

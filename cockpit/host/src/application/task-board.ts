@@ -5,7 +5,7 @@ import { modeFieldsOf, planModeSwitch } from '../domain/mode-switch.js'
 import { ownerOf } from '../domain/task-owner.js'
 import { holdsSlot, isStandaloneRunnerTask, newestStart, runnerBlock, type GateTask, type RunnerBlock } from '../domain/runner-gate.js'
 import { isStale, liveFactsOf, openRunsByTask, runsOf, sessionOfRun, type RunFacts } from '../domain/runs.js'
-import { lastStartsOf, requestOpen, type ModeFields, type ScheduleFields, type TaskMode } from '../domain/task-mode.js'
+import { lastStartsOf, modeOf, requestOpen, type ModeFields, type ScheduleFields, type TaskMode } from '../domain/task-mode.js'
 import { nextRunOfSchedule, runComingAt, scheduleOf, type ScheduleFacts } from '../domain/task-schedule.js'
 import { JOB_LIMITS } from '../domain/job.js'
 import { reviewsOn, urgentWaitOf, waitFor, waitsOf, withoutReviewsOn, withoutWaits } from '../domain/task-waits.js'
@@ -758,6 +758,7 @@ export function createTaskBoard(deps: TaskBoardDeps) {
           stepFacts.push({
             id: child.id, name: child.properties?.display_title ?? child.title ?? child.id,
             turn: step?.turn ?? { turn: 'needs_you', group: 'nobody' },
+            mode: modeOf(child),
             ...(child.properties?.agent ? { agent: child.properties.agent } : {}),
             // A review held back is nobody's move: it is no wait on someone.
             ...(step?.facts.waitingOn && !isHeldReview(step.facts, deps.viewer) ? { waitingOn: step.facts.waitingOn } : {}),

@@ -1,9 +1,8 @@
-import * as fs from 'node:fs'
-import * as path from 'node:path'
-import { COCKPIT_HOME } from './paths.js'
 import { updateCockpitConfig } from './config.js'
 import type { ProjectRegistry } from './project-registry.js'
 import type { SpawnQueue } from './spawn-queue.js'
+import type { EmlApi } from '@engramprotocol/mcp-server'
+import { openTasks } from './application/task-read.js'
 import { agentSignInTarget } from './agent-runtime.js'
 import { ownRuntimeOf, signedInFor, type BrainSpace } from './brain-space.js'
 import { createFirstRunSignIn, type FirstRunSignIn } from './application/first-run-sign-in.js'
@@ -13,57 +12,85 @@ import { parseSpaceUse, type SpaceUse } from './domain/space-use.js'
 
 /**
  * The first session of a fresh brain: after the first-run setup the host opens
- * a session that starts with the getting-started skill. It runs in a
- * cockpit-made folder project ("Getting started") — the user's real first
- * project is one the skill creates with them.
+ * a session that starts with the getting-started skill. It works on a task of
+ * the space (scope global, decision space-level-tasks-allowed): the user owns
+ * it, their agent works on it with them (with_you), and it shows under Tasks
+ * like any other work. Its session runs in the space's own folder; the user's
+ * first mission is one the skill creates with them.
  *
  * A fresh home is not signed in to Claude yet, and a first message would land
  * on "Not logged in". So the page first shows its sign-in card (GET
  * /api/setup → signIn), which signs the agent in without a session for a
- * browser subscription of its own (hostFirstRunSignIn below); the
- * getting-started session is queued only once Claude Code is installed and the
- * main space runs on that subscription, signed in. It runs in the chat like every
- * session (application/start-worker.ts). Onboarding counts as done once a tab
- * has opened that session; until then (no tab yet, host restarted) it starts
- * over on the next start.
+ * browser subscription of its own (hostFirstRunSignIn below); the task and its
+ * session come only once Claude Code is installed and the main space runs on
+ * that subscription, signed in. It runs in the chat like every session
+ * (application/start-worker.ts). Onboarding counts as done once a tab has
+ * opened that session; until then (no tab yet, host restarted) it starts over
+ * on the next start, on the same task (ensureTask finds it by its title).
  */
 
-export const ONBOARDING_DIR = path.join(COCKPIT_HOME, 'getting-started')
 export const ONBOARDING_PROMPT = '/getting-started'
+export const ONBOARDING_TASK_NAME = 'Get started with EML'
 const READY_POLL_MS = 3000
+
+/** The onboarding task as the host writes it into the main space's brain; its title finds it again after a restart. */
+export const ONBOARDING_TASK = {
+  title: 'getting-started',
+  display_title: ONBOARDING_TASK_NAME,
+  content: 'First-run onboarding with the getting-started skill: get to know the user, set up their first mission ' +
+    'with its first tasks, run one task autonomously into the Inbox, and show how the brain and the cockpit work.',
+  goal: 'The user has their first mission with open tasks, has reviewed one autonomous run in the Inbox, and knows where to go on.',
+  scope: 'global',
+  status: 'active',
+} as const
+
+/**
+ * The onboarding task's id: the open one made before (a start after a restart), else a new one, owned by the user
+ * and worked on by their agent with them.
+ */
+export async function ensureOnboardingTask(brain: Pick<EmlApi, 'get' | 'post'>, owner: string, agent: string | null): Promise<string> {
+  const open = await openTasks<{ id: string; title?: string | null; scope?: string }>(brain)
+  const made = open.find((t) => t.title === ONBOARDING_TASK.title && t.scope === ONBOARDING_TASK.scope)
+  if (made) return made.id
+  const created = await brain.post('/engram/task', { ...ONBOARDING_TASK, assignee_ids: [owner], ...(agent ? { agent } : {}) }) as { id: string }
+  return created.id
+}
 
 export interface OnboardingDeps {
   projects: ProjectRegistry
   spawns: SpawnQueue
+  /** The main space's name: the space's own folder is listed under it. */
+  spaceName: string
   /** Whether the agent CLI is installed and signed in (the default provider's auth; a stub in tests). */
   isClaudeReady: () => Promise<boolean>
+  /** The onboarding task's id: the one made before, else a new one (ONBOARDING_TASK, owned by the user, with their agent). */
+  ensureTask: () => Promise<string>
+  log?: (line: string) => void
   pollMs?: number
 }
 
-/** The cockpit-made "Getting started" folder project (created on first use). */
-export function ensureOnboardingProject(projects: ProjectRegistry): string {
-  fs.mkdirSync(ONBOARDING_DIR, { recursive: true })
-  return projects.create(ONBOARDING_DIR, 'Getting started').project.projectId
-}
-
 /**
- * Queue the session once Claude is ready. The project is registered only then:
- * until it exists the desk's first pane stays
+ * Make the task and queue its session once Claude is ready. The space's folder
+ * is made only then: until the session is queued the desk's first pane stays
  * empty, so the session can take its place. Returns a stop function.
  */
 export function startOnboarding(deps: OnboardingDeps): () => void {
-  const isReady = deps.isClaudeReady
+  const pollMs = deps.pollMs ?? READY_POLL_MS
   let stopped = false
   let timer: NodeJS.Timeout | null = null
+  const later = () => { timer = setTimeout(() => void check(), pollMs) }
 
-  const queue = () => {
+  const queue = (taskId: string) => {
     const request = deps.spawns.add({
-      projectId: ensureOnboardingProject(deps.projects),
+      projectId: deps.projects.ensureSpaceFolder(deps.spaceName).projectId,
       prompt: ONBOARDING_PROMPT,
-      title: 'Getting started',
+      title: ONBOARDING_TASK_NAME,
       // The first run is a Claude Code one: its readiness check asks Claude Code.
       provider: 'claude',
       fromSessionId: null,
+      // A session of the user's own on the task.
+      origin: 'task',
+      taskId,
       // Instead of an empty desk.
       placement: 'replace-empty-desk',
     })
@@ -77,10 +104,18 @@ export function startOnboarding(deps: OnboardingDeps): () => void {
 
   const check = async () => {
     if (stopped) return
-    const ready = await isReady().catch(() => false)
+    const ready = await deps.isClaudeReady().catch(() => false)
     if (stopped) return
-    if (ready) queue()
-    else timer = setTimeout(() => void check(), deps.pollMs ?? READY_POLL_MS)
+    if (!ready) return later()
+    deps.log?.('first run: Claude Code is signed in, the getting-started task and its session open')
+    let taskId: string
+    try {
+      taskId = await deps.ensureTask()
+    } catch (err) {
+      deps.log?.(`first run: the getting-started task could not be made yet: ${(err as Error).message}`)
+      return later()
+    }
+    if (!stopped) queue(taskId)
   }
   void check()
 

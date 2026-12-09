@@ -40,6 +40,8 @@ trap on_exit EXIT
 bash "$root/scripts/install.sh"
 
 grep -q "Restart=always" "$unit" || { echo "the unit does not restart the host"; exit 1; }
+# The unit runs the installer's own Node, not the runner's.
+grep -q "$home_dir/node/current/bin/node" "$unit" || { echo "the unit does not run the cockpit's own Node:"; cat "$unit"; exit 1; }
 status="$(node "$entry" service status)"
 echo "$status"
 grep -q "installed: yes" <<<"$status" || { echo "the unit is not installed"; exit 1; }
@@ -59,7 +61,10 @@ done
 echo "restarted after a crash: pid $pid -> $new_pid"
 
 # Again: an installed and registered cockpit is left as it is.
-bash "$root/scripts/install.sh" | grep -q "already installed" || { echo "a second install.sh run did not see the installed cockpit"; exit 1; }
+# The output is read whole: `grep -q` in a pipe exits at the first match and closes
+# the pipe, so install.sh'"'"'s next echo fails with "Broken pipe" (a race under pipefail).
+out="$(bash "$root/scripts/install.sh")" || { echo "a second install.sh run failed:"; echo "$out"; exit 1; }
+grep -q "already installed" <<<"$out" || { echo "a second install.sh run did not see the installed cockpit:"; echo "$out"; exit 1; }
 
 node "$entry" service uninstall
 sleep 2
@@ -116,4 +121,12 @@ expected='/v1/signin {"email":"friend@example.com","invite":"K7M2Q9XA"}
 # A used-up or unknown invite (403 at verify) says so and how to go on.
 out="$(printf 'friend@example.com\n123456\n' | EML_INVITE=USEDUP00 EML_COCKPIT_HOME="$(mktemp -d)/eml-home" script -qec "bash '$root/scripts/install.sh'" /dev/null || true)"
 grep -q "this invite is used up or not valid" <<<"$out" || { echo "a used-up invite does not say so:"; echo "$out"; exit 1; }
+
+# The install code from the website (EML_INSTALL): no questions and no terminal; one redeem request with the code.
+: > "$bodies"
+if EML_INSTALL=INSTALL1 EML_VERSION=0.0.0 EML_COCKPIT_HOME="$(mktemp -d)/eml-home" bash "$root/scripts/install.sh" </dev/null; then echo "install.sh installed a version that does not exist"; exit 1; fi
+[[ "$(cat "$bodies")" == '/v1/install/redeem {"code":"INSTALL1"}' ]] || { echo "the install code was not redeemed as expected:"; cat "$bodies"; exit 1; }
+# An expired or used install code says so and where to get a new one.
+out="$(EML_INSTALL=OLDCODE0 EML_COCKPIT_HOME="$(mktemp -d)/eml-home" bash "$root/scripts/install.sh" </dev/null 2>&1 || true)"
+grep -q "this install command has expired or was already used" <<<"$out" || { echo "an expired install code does not say so:"; echo "$out"; exit 1; }
 echo "install test passed"
