@@ -398,6 +398,7 @@ const NO_USE: SpaceUse = { claude: null, codex: null, qwen: null }
  * A subscription's old folders are read where they are: a login's folder a space ran on, an agent's main folder (0.27),
  * every agent's account folder for it (alpha.1, from the record or found on disk). The freshest credential among them
  * is carried in (`facts`, freshestCredential); token and API subscriptions have none to carry, only the user's config.
+ * A subscription with no old folder gets its folder at the boot, not from a run.
  *
  * A space without a choice gets what its agent ran on: a subscription its record names, else, on its own sign-in, the
  * one the CLI names in the folder the space ran in (`probe`; one there by email is reused, one it can't name gets a
@@ -517,8 +518,9 @@ export function planSubscriptionFolders(
   for (const id of order) {
     const sub = known.get(id)!
     const dir = subscriptionFolderOf(cockpitHome, id, sub.cli)
-    if (existing.has(dir)) continue
     const configFrom = sources.get(id) ?? []
+    // Nothing of before to carry into it: the boot makes its folder (index.ts), no run is needed for that.
+    if (existing.has(dir) || configFrom.length === 0) continue
     const signInFrom = sub.kind === 'signin'
       ? freshestCredential(configFrom.flatMap((folder) => { const found = facts(sub.cli, folder); return found ? [{ folder, facts: found }] : [] }))
       : null

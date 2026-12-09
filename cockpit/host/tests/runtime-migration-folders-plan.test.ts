@@ -246,6 +246,14 @@ describe('the layout run: one folder per subscription', () => {
     expect(opsOf(plan, 'space-use')).toEqual([expect.objectContaining({ space: 'x', use: { claude: null, codex: null, qwen: null } })])
   })
 
+  it('a subscription with no old folder (one added on this version) needs no run: the boot makes its folder', () => {
+    const token: Subscription = { id: 'sub-token0000001', cli: 'claude', kind: 'token', name: 'Max', label: null, who: null, since: SINCE }
+    const fresh = signin('sub-fresh0000001', 'codex', 'new@example.org')
+    const ada = record('ada')
+    const state = home({ agents: [agent(ada)], spaces: [space('m', 'ada', { main: true, use: { claude: null, codex: null, qwen: null } })] })
+    expect(planSubscriptionFolders(state, [token, fresh], probeOf({}), factsOf({}), SINCE).ops).toEqual([])
+  })
+
   it('a folder without chats is not shared', () => {
     const ada = record('ada')
     const state = home({ agents: [agent(ada)], spaces: [space('m', 'ada', { main: true, use: { claude: null, codex: null, qwen: null } })], existing: Object.values(ada.harnesses).map((h) => h.configDir) })
