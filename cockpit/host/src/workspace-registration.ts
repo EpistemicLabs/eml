@@ -133,9 +133,15 @@ export async function registerWorkspace(space: Pick<BrainSpace, 'registry'> & { 
 }
 
 /** Every linked folder of the space's registry that is not registered yet (at start, after the update to schema 28). */
-export async function registerWorkspaces(space: Pick<BrainSpace, 'registry' | 'id'> & { workspaces: BrainWorkspacesClient }): Promise<number> {
-  const pending = space.registry.list().filter((e) => e.kind === 'brain' && e.brainProjectId && e.path && !e.workspaceId && !isCockpitFolder(e.path))
+export async function registerWorkspaces(space: Pick<BrainSpace, 'registry' | 'id'> & { workspaces: BrainWorkspacesClient, projects?: Pick<BrainSpace['projects'], 'list'> }): Promise<number> {
+  let pending = space.registry.list().filter((e) => e.kind === 'brain' && e.brainProjectId && e.path && !e.workspaceId && !isCockpitFolder(e.path))
   if (pending.length === 0) return 0
+  // an entry of a mission the brain does not have (gone, or a copied brain) waits: the brain would refuse it
+  if (space.projects) {
+    const missions = new Set((await space.projects.list()).map((m) => m.id))
+    pending = pending.filter((e) => missions.has(e.brainProjectId as string))
+    if (pending.length === 0) return 0
+  }
   const known = await space.workspaces.list()
   let registered = 0
   for (const entry of pending) {

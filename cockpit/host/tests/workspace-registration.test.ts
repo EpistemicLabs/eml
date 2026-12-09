@@ -85,6 +85,16 @@ describe('workspace registration', () => {
     expect(isCockpitFolder(plain)).toBe(false)
   })
 
+  it('leaves an entry of a mission the brain does not have alone', async () => {
+    const registry = new ProjectRegistry(join(home, 'projects.json'))
+    registry.update(registry.ensureBrain('gone', 'Gone').projectId, { path: repo('gone') })
+    registry.update(registry.ensureBrain('here', 'Here').projectId, { path: repo('here') })
+    const brain = fakeBrain()
+    const projects = { list: async () => [{ id: 'here', name: 'Here', status: 'active' as const, goal: null }] }
+    expect(await registerWorkspaces({ id: 'main', registry, workspaces: brain as never, projects })).toBe(1)
+    expect(brain.all.map((w) => w.missions)).toEqual([['here']])
+  })
+
   it('another folder for the mission forgets the workspace of the old one', () => {
     const registry = new ProjectRegistry(join(home, 'projects.json'))
     const entry = registry.ensureBrain('eml-code', 'EML Code')
