@@ -9,8 +9,10 @@
 //   POST /v1/signin/verify {email, code, invite?}
 //                                          {session: emla_test} for the code 123456, else 401;
 //                                          403 invite_exhausted for the invite USEDUP00
+//   POST /v1/install/redeem {code}         {session: emla_test, email: tester@example.com} for the
+//                                          install code INSTALL1, else 410 install_code_expired
 //
-// With a body log, each sign-in request's path and raw body is appended to it,
+// With a body log, each sign-in or redeem request's path and raw body is appended to it,
 // one line each, so a test can check what the installer sent byte for byte.
 //   GET /v1/releases[?channel=…]           the one release the folder holds; 401 without the login
 //   GET /v1/releases/<tag>/assets/<name>   302 to the file on another host name (localhost instead
@@ -52,7 +54,7 @@ createServer((req, res) => {
     res.writeHead(200, { 'content-type': 'application/octet-stream' })
     return res.end(readFileSync(join(dir, name)))
   }
-  if (req.method === 'POST' && (pathname === '/v1/signin' || pathname === '/v1/signin/verify')) {
+  if (req.method === 'POST' && (pathname === '/v1/signin' || pathname === '/v1/signin/verify' || pathname === '/v1/install/redeem')) {
     let body = ''
     req.on('data', chunk => { body += chunk })
     req.on('end', () => {
@@ -60,6 +62,9 @@ createServer((req, res) => {
       if (pathname === '/v1/signin') return send(202, {})
       let parsed = {}
       try { parsed = JSON.parse(body) } catch { /* not JSON */ }
+      if (pathname === '/v1/install/redeem') {
+        return parsed.code === 'INSTALL1' ? send(200, { session: LOGIN, email: 'tester@example.com' }) : send(410, { error: 'install_code_expired' })
+      }
       if (parsed.invite === 'USEDUP00') send(403, { error: 'invite_exhausted' })
       else if (parsed.code === CODE) send(200, { session: LOGIN })
       else send(401, { error: 'code_invalid' })
