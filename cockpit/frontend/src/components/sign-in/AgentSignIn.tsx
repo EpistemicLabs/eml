@@ -73,6 +73,7 @@ export default function AgentSignIn({
   onOpenChange,
   subscription,
   ariaLabel,
+  onProblem,
 }: {
   provider: 'claude' | 'codex';
   label?: string;
@@ -92,6 +93,8 @@ export default function AgentSignIn({
   subscription?: string;
   /** The start button's name for screen readers, where its label alone does not say what it signs in. */
   ariaLabel?: string;
+  /** What went wrong, for the view around it to say under its own line; given, none is shown beside the button. */
+  onProblem?: (problem: string | null) => void;
 }) {
   const base = path ?? `/api/providers/${provider}/sign-in`;
   const target = (path: string) => signInPath(path, agent, subscription);
@@ -108,6 +111,12 @@ export default function AgentSignIn({
   const openRef = useRef(onOpenChange);
   openRef.current = onOpenChange;
   useEffect(() => { openRef.current?.(open); }, [open]);
+  // An attempt still open when the view goes away (its Back or Cancel) is ended, as the user's Cancel ends it.
+  const openAttempt = useRef<string | null>(null);
+  openAttempt.current = open && attempt ? target(`${base}/${attempt.id}`) : null;
+  useEffect(() => () => {
+    if (openAttempt.current) void fetch(openAttempt.current, { method: 'DELETE' }).catch(() => {});
+  }, []);
 
   // The open attempt ended without the user (a 404 for it): shown as ended, with the reason the host gave, if any.
   const ended = (id: string) => setAttempt((now) => (now?.id === id && (now.state === 'waiting' || now.state === 'checking') ? { ...now, state: 'cancelled' } : now));
@@ -157,19 +166,25 @@ export default function AgentSignIn({
     try { await navigator.clipboard.writeText(text); setCopied(true); } catch { setCopied(false); }
   };
 
+  const failed = attempt?.state === 'failed' ? attempt.error ?? 'The sign-in did not finish.'
+    : attempt?.state === 'cancelled' ? attempt.error ?? ENDED
+      : null;
+  const problem = open ? error : failed ?? error;
+  const problemRef = useRef(onProblem);
+  problemRef.current = onProblem;
+  useEffect(() => { problemRef.current?.(problem); }, [problem]);
+  const shown = onProblem ? null : problem;
+
   if (attempt?.state === 'done') return <p className="text-body text-muted-foreground">Signed in.</p>;
 
   if (!open) {
     // The user's own Cancel clears the attempt; one still here as cancelled ended without them.
-    const failed = attempt?.state === 'failed' ? attempt.error ?? 'The sign-in did not finish.'
-      : attempt?.state === 'cancelled' ? attempt.error ?? ENDED
-        : null;
     return (
       <div className="space-y-2">
         <Button size={wide ? 'default' : 'sm'} variant={quiet ? 'outline' : undefined} className={wide ? 'w-full' : undefined} disabled={busy || disabled} onClick={start} aria-label={!busy && !failed ? ariaLabel : undefined}>
           {busy ? 'Starting…' : failed ? 'Try again' : label}
         </Button>
-        {(failed || error) && <p className="text-body text-stopped-ink">{failed ?? error}</p>}
+        {shown && <p className="text-body text-stopped-ink">{shown}</p>}
       </div>
     );
   }
@@ -222,7 +237,7 @@ export default function AgentSignIn({
       <div className="flex items-center gap-2">
         <Button size="sm" variant="ghost" onClick={cancel} disabled={attempt.state === 'checking'}>Cancel</Button>
       </div>
-      {error && <p className="text-stopped-ink">{error}</p>}
+      {shown && <p className="text-stopped-ink">{shown}</p>}
     </div>
   );
 }
