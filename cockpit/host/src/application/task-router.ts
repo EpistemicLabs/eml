@@ -125,6 +125,18 @@ export function journaledSince(task: JournaledTask, text: string, since: string)
   return (task.entries ?? []).some((e) => e.kind === 'note' && e.text === text && (e.at ?? '') >= since)
 }
 
+/** The change entries a waits write leaves (core task-track): the bookkeeping of a route or an answer, nothing new on the task. */
+const WAITS_CHANGE = /^(?:waits |waiting on )/
+
+/**
+ * The task's journal ends with this note: nothing came after it but the bookkeeping of its waits. Another note, a reopen
+ * or any other change after it, and it is no longer the last word.
+ */
+export function journalEndsWith(task: JournaledTask, text: string): boolean {
+  const last = (task.entries ?? []).filter((e) => !(e.kind === 'change' && WAITS_CHANGE.test(e.text ?? ''))).at(-1)
+  return last?.kind === 'note' && last.text === text
+}
+
 /** The longest part of an answer to a go the journal keeps. */
 const GO_ANSWER_MAX = 500
 
@@ -210,6 +222,9 @@ export function createTaskRouter(deps: TaskRouterDeps): TaskRouter {
   const now = () => deps.now?.() ?? new Date()
   // What was last routed per session, so a turn that changed nothing writes nothing.
   const lastRouted = new Map<string, string>()
+  // The block this router last wrote per session, with its task: an answer does not clear it, so the same call after one
+  // writes its block only when something else came into the journal since. A restart forgets it: then it is written again.
+  const lastBlock = new Map<string, string>()
   // The status a routed call left on its session (its time): a later turn without a call must not route it again as a plain status.
   const fromCall = new Map<string, string>()
   // Turn ends being routed, per session.
@@ -262,6 +277,10 @@ export function createTaskRouter(deps: TaskRouterDeps): TaskRouter {
     if (call && attention) fromCall.set(sessionId, attention.at)
     if (lastRouted.get(sessionId) === key && !followed) return
 
+    // The block is in the journal already: written by an earlier try of this route, or this session's block is still the
+    // journal's last word.
+    const journaled = (task: WaitTask, text: string) => Boolean(saidAt && journaledSince(task, text, saidAt))
+      || (lastBlock.get(sessionId) === `${task.id}\n${text}` && journalEndsWith(task, text))
     // A call is read against what its answer was read against; a block, against the space as it is now.
     const who = (call && callCtx) || turnContextOf({ owner: deps.owner, agent: space.agent, members: (await deps.handles?.(space).catch(() => [])) ?? [] })
     const written = handoff && fromHandoff(handoff, who)
@@ -283,7 +302,7 @@ export function createTaskRouter(deps: TaskRouterDeps): TaskRouter {
         // A cut that came after the close (giveUpTurn) says nothing about the step.
         const cut = call !== null && callCtx === null && call.failed !== undefined && call.failed === call.result
         const block = call && !cut ? handoffBlock(call, who) : null
-        const text = block && !(saidAt && journaledSince(task as JournaledTask, block, saidAt)) ? { text: block } : {}
+        const text = block && !journaled(task, block) ? { text: block } : {}
         return waits.length > 0 || 'text' in text ? { ...(waits.length > 0 ? waitsBody([]) : {}), ...text } : null
       }
       // A status the session gave before the task was reopened belongs to the closed task: it must not
@@ -300,11 +319,14 @@ export function createTaskRouter(deps: TaskRouterDeps): TaskRouter {
       const body: Record<string, unknown> = {}
       // The journal keeps the block: the one the call stands for, or the one the session wrote.
       const text = call ? handoffBlock(call, who) : handoff?.text
-      // A route tried again (application/unrouted-turns.ts) whose write landed before: its block is in the journal once.
-      if (text && !(saidAt && journaledSince(task as JournaledTask, text, saidAt))) body.text = text
+      // A route tried again (application/unrouted-turns.ts) whose write landed before, or the same call after an answer:
+      // its block is in the journal once. Its wait is compared on its own (sameWaits).
+      if (text && !journaled(task, text)) body.text = text
       if (!sameWaits(after, waits)) Object.assign(body, waitsBody(after))
       return Object.keys(body).length > 0 ? body : null
     }))
+
+    if (typeof patch?.text === 'string') lastBlock.set(sessionId, `${task.id}\n${patch.text}`)
 
     if (replaced) {
       const outcome = await deps.follow!.follow(sessionId)

@@ -85,7 +85,6 @@ import { createTaskRunner, stepPrompt } from './application/task-runner.js'
 import { createContinueSession } from './application/continue-session.js'
 import { createWorkerTaskHolds } from './application/worker-task.js'
 import { createNextStepCheck, type JobFacts } from './application/next-step.js'
-import { createTaskStanding } from './application/task-standing.js'
 import { createSessionKind } from './application/session-kind.js'
 import { createCycles } from './application/cycles.js'
 import { loadAgentBrains } from './agents.js'
@@ -921,13 +920,6 @@ async function main() {
       ledger.archive(sessionId)
     },
   })
-  // Where a session's task stands at a stop without a call, for the chat's reminder while someone has it open (application/task-standing.ts).
-  const taskStanding = createTaskStanding({
-    ledger, spaces, brain: taskBrain, jobsOf: jobFactsOf,
-    working: (sessionId) => turns.get(sessionId)?.state === 'working',
-    scheduleFacts: (taskId) => scheduleFacts(taskId),
-    stepsOf: (taskId) => taskBoard.stepsOf(taskId),
-  })
   // Often enough that an answer left unseen is checked soon after its grace (UNSEEN_GRACE_MS); a tick without due sessions does nothing.
   setInterval(() => { void nextStep.tick() }, NEXT_STEP_TICK_MS).unref?.()
   // Weekly cycles (application/cycles.ts): the week's subject, and what the last cycle left carried over.
@@ -1060,7 +1052,6 @@ async function main() {
     },
     turnDone: turnEnded,
     worksAlone: (sessionId) => sessionKind.worksAlone(sessionId),
-    taskStanding: (sessionId) => taskStanding.of(sessionId),
     turnContext: (sessionId) => turnContexts.of(sessionId),
     callTime,
     turnWake: settleTurnWake,

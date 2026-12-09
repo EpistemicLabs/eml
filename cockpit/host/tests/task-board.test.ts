@@ -639,7 +639,7 @@ describe('the task board', () => {
     const { board } = setup({
       main: [
         mine('parent', { delegate: 'atlas', checkpoint: 'after' }),
-        { ...mine('quiet', { display_title: 'Wait for the supplier', }), parent_id: 'parent', updated_at: '2026-11-17T08:00:00.000Z' },
+        { ...mine('quiet', { delegate: 'atlas', display_title: 'Wait for the supplier' }), parent_id: 'parent', updated_at: '2026-11-17T08:00:00.000Z' },
       ],
     })
     const model = await board.refresh()
@@ -647,8 +647,15 @@ describe('the task board', () => {
     expect(model.inbox).toMatchObject([{ kind: 'stalled', taskId: 'quiet', parentId: 'parent', title: 'Wait for the supplier' }])
   })
 
+  it('a step its owner works on with an agent never stalls: no row, and its main task stays in its owner\'s view', async () => {
+    const step = (id: string, due?: string) => ({ ...mine(id, { display_title: `Step ${id}`, ...(due ? { due_date: due } : {}) }), parent_id: 'parent', updated_at: '2026-11-17T08:00:00.000Z' })
+    const model = await setup({ main: [mine('parent', { display_title: 'Move Acme' }), step('a'), step('b', '2026-11-01')] }).board.refresh()
+    expect(model.inbox).toEqual([])
+    expect(model.tasks.find((t) => t.id === 'parent')).toMatchObject({ turn: 'needs_you', group: 'own', steps: { covered: false, open: [{ id: 'a', how: null }, { id: 'b', how: null }] } })
+  })
+
   it('a step that waits on someone is no row and covers its main task, until its due date passes', async () => {
-    const step = (due?: string) => ({ ...mine('kevin', { ...(due ? { due_date: due } : {}), waits: [{ id: 'w', who: 'outside:Kevin', kind: 'outside', why: 'the text', since: '2026-11-17T08:00:00.000Z' }] }), parent_id: 'parent', updated_at: '2026-11-17T08:00:00.000Z' })
+    const step = (due?: string) => ({ ...mine('kevin', { delegate: 'atlas', ...(due ? { due_date: due } : {}), waits: [{ id: 'w', who: 'outside:Kevin', kind: 'outside', why: 'the text', since: '2026-11-17T08:00:00.000Z' }] }), parent_id: 'parent', updated_at: '2026-11-17T08:00:00.000Z' })
     const quiet = await setup({ main: [mine('parent', { delegate: 'atlas', checkpoint: 'after' }), step()] }).board.refresh()
     expect(quiet.inbox).toEqual([])
     expect(quiet.tasks.find((t) => t.id === 'parent')).toMatchObject({ group: 'steps' })

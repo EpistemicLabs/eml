@@ -53,12 +53,13 @@ export function stillRunning(facts: { agents: number; status: WorkerStatus | nul
 }
 
 /**
- * A session that works on its own, about to end its turn without saying how it stands, is sent back: while nobody has
- * it open, always; while someone does, only when it leaves its task with nobody's move (`unmoved`, domain/turn-end.ts
- * nobodysMove). `asked`: the turn already had its one reminder.
+ * A turn about to end without an end_turn call is sent back for it, once, and every session the same: one bound to a task
+ * (`bound`: it has a task and is not a project lead), whatever the task's mode and whoever watches it; one without a
+ * task only while it works on its own and nobody has it open. `asked`: the turn already had its one reminder, or it is
+ * the cockpit's own about a stop. `tool`: the session has end_turn.
  */
-export function shouldAskForStatus(facts: TurnFacts & { asked: boolean; unmoved: boolean }): boolean {
-  return facts.alone && !facts.declared && !facts.asked && (facts.clients === 0 || facts.unmoved)
+export function shouldAskForStatus(facts: TurnFacts & { bound: boolean; asked: boolean; tool: boolean }): boolean {
+  return !facts.declared && !facts.asked && facts.tool && (facts.bound || (facts.alone && facts.clients === 0))
 }
 
 /**

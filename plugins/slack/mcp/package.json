@@ -1,0 +1,18 @@
+{
+  "name": "@engramprotocol/plugin-slack-mcp",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The slack plugin's MCP part: read, search and send tools for interactive sessions, on the user's Slack token",
+  "license": "AGPL-3.0-only",
+  "main": "dist/main.js",
+  "types": "dist/main.d.ts",
+  "scripts": {
+    "build": "tsc -b",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.6.7"
+  }
+}

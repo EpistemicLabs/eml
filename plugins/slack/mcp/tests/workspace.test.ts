@@ -1,0 +1,346 @@
+import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest'
+import { SlackWebApi } from '../src/slack-web-api'
+import { Workspace } from '../src/tools'
+import { FakeSlackWeb, SENTINEL, type FakeCall } from './support/fake-slack-web'
+import { sentMessage } from '../../../../cockpit/host/src/domain/sent-thread'
+
+// The tools of the Slack MCP part against a local fake of Slack's Web API. Every name, id and text
+// is a placeholder.
+
+const fake = new FakeSlackWeb()
+let workspace: Workspace
+const ALL_SCOPES = 'channels:history,groups:history,im:history,mpim:history,channels:read,groups:read,im:read,mpim:read,users:read,search:read,chat:write'
+
+const people: Record<string, { name: string; real: string; display?: string }> = {
+  U1: { name: 'anna', real: 'Anna Example', display: 'Anna' },
+  U2: { name: 'ben', real: 'Ben Example' },
+  U3: { name: 'cleo', real: 'Cleo Sample', display: 'cleo-s' },
+}
+const user = (id: string) => ({ id, name: people[id].name, real_name: people[id].real, profile: { display_name: people[id].display ?? '', real_name: people[id].real } })
+const auth = { ok: true, url: 'https://team.slack.com/', team: 'Team', user: 'anna', user_id: 'U1', team_id: 'T1' }
+const message = (ts: string, userId: string, text: string, extra: Record<string, unknown> = {}) => ({ type: 'message', user: userId, text, ts, ...extra })
+
+beforeAll(() => fake.start())
+afterAll(() => fake.stop())
+beforeEach(() => {
+  fake.reset()
+  fake.scopes = ALL_SCOPES
+  fake.on('auth.test', auth)
+  fake.on('users.info', (call: FakeCall) => ({ body: people[call.form.user] ? { ok: true, user: user(call.form.user) } : { ok: false, error: 'user_not_found' } }))
+  workspace = new Workspace(new SlackWebApi(SENTINEL, fake.base, async () => {}))
+})
+
+describe('slack_read_channel', () => {
+  const history = [message('1764504120.000300', 'U2', 'third <@U1>'), message('1764504060.000200', 'U1', 'second', { thread_ts: '1764504060.000200', reply_count: 2 }), message('1764504000.000100', 'U1', 'first')]
+
+  it('shows the messages oldest first, with the names resolved', async () => {
+    fake.on('conversations.history', { ok: true, messages: history, has_more: false })
+    const text = await workspace.readChannel({ channel_id: 'C1' })
+    expect(text.indexOf('first')).toBeLessThan(text.indexOf('second'))
+    expect(text.indexOf('second')).toBeLessThan(text.indexOf('third'))
+    expect(text).toContain('Anna (U1)')
+    expect(text).toContain('Ben Example (U2)')
+    expect(text).toContain('third @Anna (U1)')
+    expect(text).toContain('replies=2')
+    expect(text).not.toContain('next_cursor')
+  })
+
+  it('passes the limit, cursor and time bounds on, and says how to go on only when there is more', async () => {
+    fake.on('conversations.history', { ok: true, messages: history, has_more: true, response_metadata: { next_cursor: 'abc=' } })
+    const text = await workspace.readChannel({ channel_id: 'C1', limit: 3, cursor: 'prev=', oldest: '1764500000.000000', latest: '1764510000.000000' })
+    expect(fake.callsTo('conversations.history')[0].form).toEqual({ channel: 'C1', limit: '3', cursor: 'prev=', oldest: '1764500000.000000', latest: '1764510000.000000' })
+    expect(text).toContain('next_cursor: abc=')
+  })
+
+  it('asks for 50 messages when no limit is given', async () => {
+    fake.on('conversations.history', { ok: true, messages: [], has_more: false })
+    expect(await workspace.readChannel({ channel_id: 'C1' })).toMatch(/no messages/i)
+    expect(fake.callsTo('conversations.history')[0].form.limit).toBe('50')
+  })
+
+  it('asks Slack for each user once across two reads', async () => {
+    fake.on('conversations.history', { ok: true, messages: history, has_more: false })
+    await workspace.readChannel({ channel_id: 'C1' })
+    await workspace.readChannel({ channel_id: 'C1' })
+    expect(fake.callsTo('users.info').map((c) => c.form.user).sort()).toEqual(['U1', 'U2'])
+  })
+
+  it('keeps an id for a user Slack does not know', async () => {
+    fake.on('conversations.history', { ok: true, messages: [message('1764504000.000100', 'U9', 'hi')], has_more: false })
+    expect(await workspace.readChannel({ channel_id: 'C1' })).toContain('] U9 ts=')
+  })
+
+  it('stops asking for names once the token may not read them', async () => {
+    fake.on('users.info', { ok: false, error: 'missing_scope', needed: 'users:read' })
+    fake.on('conversations.history', { ok: true, messages: history, has_more: false })
+    const text = await workspace.readChannel({ channel_id: 'C1' })
+    expect(text).toContain('first')
+    expect(fake.callsTo('users.info')).toHaveLength(1)
+  })
+})
+
+describe('slack_read_thread', () => {
+  it('shows the thread from its parent on, and passes the arguments', async () => {
+    fake.on('conversations.replies', { ok: true, messages: [message('1764504000.000100', 'U1', 'question', { thread_ts: '1764504000.000100', reply_count: 1 }), message('1764504060.000200', 'U2', 'answer', { thread_ts: '1764504000.000100' })], has_more: true, response_metadata: { next_cursor: 'more=' } })
+    const text = await workspace.readThread({ channel_id: 'C1', thread_ts: '1764504000.000100', limit: 10, cursor: 'c=' })
+    expect(fake.callsTo('conversations.replies')[0].form).toEqual({ channel: 'C1', ts: '1764504000.000100', limit: '10', cursor: 'c=' })
+    expect(text.indexOf('question')).toBeLessThan(text.indexOf('answer'))
+    expect(text).toContain('next_cursor: more=')
+  })
+
+  it('asks for 100 replies when no limit is given', async () => {
+    fake.on('conversations.replies', { ok: true, messages: [] })
+    await workspace.readThread({ channel_id: 'C1', thread_ts: '1764504000.000100' })
+    expect(fake.callsTo('conversations.replies')[0].form.limit).toBe('100')
+  })
+})
+
+describe('slack_search_public_and_private', () => {
+  const found = (page: number, pages: number) => ({ ok: true, messages: { total: 45, paging: { count: 20, total: 45, page, pages }, matches: [{ iid: 'x', channel: { id: 'C1', name: 'general' }, user: 'U2', username: 'ben', ts: '1764504000.000100', text: 'about <@U1> &amp; more', permalink: 'https://team.slack.com/archives/C1/p1764504000000100' }] } })
+
+  it('passes the query and paging on, and prints the hits with their paging', async () => {
+    fake.on('search.messages', found(2, 3))
+    const text = await workspace.searchMessages({ query: 'launch in:#general', limit: 20, page: 2 })
+    expect(fake.callsTo('search.messages')[0].form).toEqual({ query: 'launch in:#general', count: '20', page: '2' })
+    expect(text).toContain('#general')
+    expect(text).toContain('Ben Example (U2)')
+    expect(text).toContain('ts=1764504000.000100')
+    expect(text).toContain('https://team.slack.com/archives/C1/p1764504000000100')
+    expect(text).toContain('about @Anna (U1) & more')
+    expect(text).toContain('page 2 of 3')
+  })
+
+  it('searches page 1 with 20 hits by default and says when nothing matched', async () => {
+    fake.on('search.messages', { ok: true, messages: { total: 0, paging: { count: 20, total: 0, page: 1, pages: 0 }, matches: [] } })
+    expect(await workspace.searchMessages({ query: 'nothing' })).toMatch(/no messages/i)
+    expect(fake.callsTo('search.messages')[0].form).toEqual({ query: 'nothing', count: '20', page: '1' })
+  })
+})
+
+describe('slack_search_channels', () => {
+  const channel = (id: string, name: string, extra: Record<string, unknown> = {}) => ({ id, name, is_channel: true, is_private: false, is_member: false, is_archived: false, ...extra })
+  const page = (channels: unknown[], next = '') => ({ ok: true, channels, response_metadata: { next_cursor: next } })
+
+  it('asks for private channels and direct messages when the scopes allow, without archived ones', async () => {
+    fake.on('conversations.list', page([channel('C1', 'general', { is_member: true })]))
+    await workspace.listChannels({})
+    const form = fake.callsTo('conversations.list')[0].form
+    expect(form.types).toBe('public_channel,private_channel,im,mpim')
+    expect(form.exclude_archived).toBe('true')
+    expect(form.limit).toBe('200')
+  })
+
+  it('asks for public channels only, and says what is missing, when the scopes lack them', async () => {
+    fake.scopes = 'channels:read,users:read'
+    fake.on('conversations.list', page([channel('C1', 'general')]))
+    const text = await workspace.listChannels({})
+    expect(fake.callsTo('conversations.list')[0].form.types).toBe('public_channel')
+    expect(text).toContain('groups:read')
+    expect(text).toContain('im:read')
+    expect(text).toContain('mpim:read')
+  })
+
+  it('asks for everything when the scopes are not known', async () => {
+    fake.scopes = null
+    fake.on('conversations.list', page([]))
+    await workspace.listChannels({})
+    expect(fake.callsTo('conversations.list')[0].form.types).toBe('public_channel,private_channel,im,mpim')
+  })
+
+  it('filters by name across pages and marks member and private channels', async () => {
+    fake.on('conversations.list',
+      page([channel('C1', 'general'), channel('C2', 'launch-plan', { is_member: true })], 'p2='),
+      page([channel('G1', 'launch-secret', { is_private: true, is_member: true }), channel('C3', 'random')]))
+    const text = await workspace.listChannels({ query: 'LAUNCH' })
+    expect(fake.callsTo('conversations.list')).toHaveLength(2)
+    expect(fake.callsTo('conversations.list')[1].form.cursor).toBe('p2=')
+    expect(text).toContain('C2 #launch-plan (member)')
+    expect(text).toContain('G1 #launch-secret (private, member)')
+    expect(text).not.toContain('general')
+    expect(text).not.toContain('next_cursor')
+  })
+
+  it('shows a direct message by the person, and a group message by its name', async () => {
+    fake.on('conversations.list', page([{ id: 'D1', is_im: true, user: 'U2', is_member: true }, { id: 'G9', name: 'mpdm-anna--ben-1', is_mpim: true, is_private: true, is_member: true }]))
+    const text = await workspace.listChannels({})
+    expect(text).toContain('D1 direct message with U2')
+    expect(text).toContain('G9 #mpdm-anna--ben-1')
+    expect(await workspace.listChannels({ query: 'U2' })).toContain('D1')
+  })
+
+  it('stops after five pages and gives the cursor to go on', async () => {
+    fake.on('conversations.list', (_call, index) => ({ body: page([channel(`C${index}`, `team-${index}`)], `next-${index}=`) }))
+    const text = await workspace.listChannels({ query: 'team' })
+    expect(fake.callsTo('conversations.list')).toHaveLength(5)
+    expect(text).toContain('C4 #team-4')
+    expect(text).toContain('next_cursor: next-4=')
+  })
+
+  it('starts from the cursor it is given', async () => {
+    fake.on('conversations.list', page([]))
+    await workspace.listChannels({ cursor: 'start=' })
+    expect(fake.callsTo('conversations.list')[0].form.cursor).toBe('start=')
+  })
+})
+
+describe('slack_search_users', () => {
+  const page = (ids: string[], next = '') => ({ ok: true, members: ids.map(user), response_metadata: { next_cursor: next } })
+
+  it('looks a user id up directly', async () => {
+    const text = await workspace.findUsers({ query: 'U2' })
+    expect(fake.callsTo('users.list')).toHaveLength(0)
+    expect(text).toContain('U2')
+    expect(text).toContain('Ben Example')
+  })
+
+  it('scans the list when an id-like word is no user id', async () => {
+    fake.on('users.list', page(['U1']))
+    expect(await workspace.findUsers({ query: 'UX' })).toMatch(/no user/i)
+    expect(fake.callsTo('users.list')).toHaveLength(1)
+  })
+
+  it('scans the list for a name, a real name or a display name', async () => {
+    fake.on('users.list', page(['U1', 'U2', 'U3']))
+    expect(await workspace.findUsers({ query: 'sample' })).toMatch(/U3.*Cleo Sample/)
+    expect(await workspace.findUsers({ query: 'CLEO-S' })).toContain('U3')
+    const anna = await workspace.findUsers({ query: 'anna' })
+    expect(anna).toContain('U1')
+    expect(anna).not.toContain('U2')
+    expect(fake.callsTo('users.list')[0].form.limit).toBe('200')
+  })
+
+  it('refuses a blank query instead of listing everyone', async () => {
+    fake.on('users.list', page(['U1', 'U2']))
+    expect(await workspace.findUsers({ query: '   ' })).toBe('Give a user id or part of a name.')
+    expect(fake.callsTo('users.list')).toHaveLength(0)
+  })
+
+  it('says when nobody matched', async () => {
+    fake.on('users.list', page(['U1']))
+    expect(await workspace.findUsers({ query: 'zed' })).toMatch(/no user/i)
+  })
+
+  it('says when the scan was cut off after five pages', async () => {
+    fake.on('users.list', (_call, index) => ({ body: page(['U1'], `n${index}=`) }))
+    const text = await workspace.findUsers({ query: 'nobody' })
+    expect(fake.callsTo('users.list')).toHaveLength(5)
+    expect(text).toMatch(/first 1000 users/)
+  })
+})
+
+describe('slack_send_message', () => {
+  const posted = (channel: string, ts: string) => ({ ok: true, channel, ts, message: { text: 'x' } })
+
+  it('posts the markdown text and answers with the link and where it went, as the cockpit reads it', async () => {
+    fake.on('chat.postMessage', posted('C1', '1764480000.000100'))
+    const text = await workspace.sendMessage({ channel_id: 'C1', message: '**Hello** team' })
+    expect(fake.callsTo('chat.postMessage')[0].form).toEqual({ channel: 'C1', markdown_text: '**Hello** team' })
+    expect(JSON.parse(text)).toEqual({
+      message_link: 'https://team.slack.com/archives/C1/p1764480000000100',
+      message_context: { message_ts: '1764480000.000100', channel_id: 'C1' },
+      sent_as: 'anna (U1)',
+    })
+    expect(sentMessage(text)).toEqual({ channelId: 'C1', ts: '1764480000.000100', threadTs: '1764480000.000100', url: 'https://team.slack.com/archives/C1/p1764480000000100' })
+  })
+
+  it('replies in a thread, and the link carries the thread', async () => {
+    fake.on('chat.postMessage', posted('D1', '1764480009.000100'))
+    const text = await workspace.sendMessage({ channel_id: 'D1', message: 'ok', thread_ts: '1764480000.000100' })
+    expect(fake.callsTo('chat.postMessage')[0].form).toEqual({ channel: 'D1', markdown_text: 'ok', thread_ts: '1764480000.000100' })
+    expect(JSON.parse(text).message_link).toBe('https://team.slack.com/archives/D1/p1764480009000100?thread_ts=1764480000.000100&cid=D1')
+    expect(sentMessage(text)).toMatchObject({ channelId: 'D1', ts: '1764480009.000100', threadTs: '1764480000.000100' })
+  })
+
+  it('posts nothing unless it is called, and nothing for a message that cannot go', async () => {
+    fake.on('conversations.history', { ok: true, messages: [], has_more: false })
+    await workspace.readChannel({ channel_id: 'C1' })
+    await workspace.searchMessages({ query: 'x' })
+    expect(await workspace.sendMessage({ channel_id: 'C1', message: '' })).toMatch(/message/i)
+    expect(await workspace.sendMessage({ channel_id: 'C1', message: 'x'.repeat(12001) })).toMatch(/12000/)
+    expect(await workspace.sendMessage({ channel_id: 'C1', message: 'hi', thread_ts: 'yesterday' })).toMatch(/thread_ts/)
+    expect(fake.callsTo('chat.postMessage')).toHaveLength(0)
+  })
+
+  it('answers with the refusal text and no link when the owner is not in the channel', async () => {
+    fake.on('chat.postMessage', { ok: false, error: 'not_in_channel' })
+    const text = await workspace.sendMessage({ channel_id: 'C1', message: 'hi' })
+    expect(text).toMatch(/join/i)
+    expect(text).not.toContain('message_link')
+    expect(sentMessage(text)).toBeNull()
+  })
+
+  it('says the message may have been posted when the outcome is unclear, and sends once', async () => {
+    fake.on('chat.postMessage', { status: 502, body: 'bad gateway' })
+    const text = await workspace.sendMessage({ channel_id: 'C1', message: 'hi' })
+    expect(text).toMatch(/may have been posted/)
+    expect(text).toMatch(/read the channel/)
+    expect(sentMessage(text)).toBeNull()
+    expect(fake.callsTo('chat.postMessage')).toHaveLength(1)
+  })
+
+  it('does not post when the identity cannot be known', async () => {
+    fake.on('auth.test', { ok: false, error: 'invalid_auth' })
+    const text = await workspace.sendMessage({ channel_id: 'C1', message: 'hi' })
+    expect(text).toContain('Settings')
+    expect(fake.callsTo('chat.postMessage')).toHaveLength(0)
+  })
+
+  it('asks who the token is only once', async () => {
+    fake.on('chat.postMessage', posted('C1', '1764480000.000100'))
+    await workspace.sendMessage({ channel_id: 'C1', message: 'one' })
+    await workspace.sendMessage({ channel_id: 'C1', message: 'two' })
+    expect(fake.callsTo('auth.test')).toHaveLength(1)
+  })
+
+  it('refuses an answer that names no message', async () => {
+    fake.on('chat.postMessage', { ok: true, channel: 'C1' })
+    const text = await workspace.sendMessage({ channel_id: 'C1', message: 'hi' })
+    expect(sentMessage(text)).toBeNull()
+    expect(text).toMatch(/may have been posted/)
+  })
+})
+
+describe('every refusal is an answer', () => {
+  const failures: Array<[string, Parameters<FakeSlackWeb['on']>[1]]> = [
+    ['invalid_auth', { ok: false, error: 'invalid_auth', detail: SENTINEL }],
+    ['missing_scope', { ok: false, error: 'missing_scope', needed: 'search:read', provided: SENTINEL }],
+    ['not_in_channel', { ok: false, error: 'not_in_channel' }],
+    ['channel_not_found', { ok: false, error: 'channel_not_found' }],
+    ['ratelimited', { ok: false, error: 'ratelimited' }],
+    ['other', { ok: false, error: 'something_odd', detail: SENTINEL }],
+    ['not json', { status: 200, body: `nope ${SENTINEL}` }],
+    ['server error', { status: 500, body: SENTINEL }],
+    ['closed socket', { destroy: true }],
+  ]
+  const tools: Array<[string, () => Promise<string>]> = [
+    ['slack_read_channel', () => workspace.readChannel({ channel_id: 'C1' })],
+    ['slack_read_thread', () => workspace.readThread({ channel_id: 'C1', thread_ts: '1764504000.000100' })],
+    ['slack_search_public_and_private', () => workspace.searchMessages({ query: 'x' })],
+    ['slack_search_channels', () => workspace.listChannels({})],
+    ['slack_search_users', () => workspace.findUsers({ query: 'anna' })],
+    ['slack_send_message', () => workspace.sendMessage({ channel_id: 'C1', message: 'hi' })],
+  ]
+
+  it.each(tools)('%s answers each failure with text that holds no token', async (_name, run) => {
+    for (const [label, failure] of failures) {
+      for (const method of ['conversations.history', 'conversations.replies', 'search.messages', 'conversations.list', 'users.list', 'chat.postMessage']) fake.on(method, failure)
+      fake.on('users.info', { ok: false, error: 'user_not_found' })
+      workspace = new Workspace(new SlackWebApi(SENTINEL, fake.base, async () => {}))
+      const text = await run()
+      expect(typeof text, label).toBe('string')
+      expect(text.length, label).toBeGreaterThan(0)
+      expect(text, label).not.toContain(SENTINEL)
+      expect(text, label).not.toContain('xoxp-')
+    }
+  })
+
+  it.each(tools)('%s answers with a token-free text when it works too', async (_name, run) => {
+    fake.on('conversations.history', { ok: true, messages: [message('1764504000.000100', 'U1', 'hi', { leaked: SENTINEL })], has_more: false, token: SENTINEL })
+    fake.on('conversations.replies', { ok: true, messages: [message('1764504000.000100', 'U1', 'hi', { leaked: SENTINEL })] })
+    fake.on('search.messages', { ok: true, messages: { total: 0, paging: { count: 20, total: 0, page: 1, pages: 0 }, matches: [] }, token: SENTINEL })
+    fake.on('conversations.list', { ok: true, channels: [{ id: 'C1', name: 'general', token: SENTINEL }] })
+    fake.on('users.list', { ok: true, members: [{ ...user('U1'), token: SENTINEL }] })
+    fake.on('chat.postMessage', { ok: true, channel: 'C1', ts: '1764480000.000100', token: SENTINEL })
+    expect(await run()).not.toContain(SENTINEL)
+  })
+})

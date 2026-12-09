@@ -29,6 +29,9 @@
       "path": "plugins/slack/channel"
     },
     {
+      "path": "plugins/slack/mcp"
+    },
+    {
       "path": "plugins/whatsapp/channel"
     },
     {

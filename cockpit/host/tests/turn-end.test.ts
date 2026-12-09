@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { parseHandoff } from '../src/domain/handoff.js'
 import {
   BEFORE_IDLE_STOP, END_SCHEDULE_FIRST, END_TURN_DESCRIPTION, END_TURN_TOOL, FOR_REVIEW, endTurnDescription, JOB_HEADER_STATUS, askAndCheckOf, checkPrompt, deriveTurn, endTurnAnswer,
-  fromHandoff, handoffBlock, missingOf, nobodysMove, passedWhen, readAskLine, readCheckLine, readEndTurn, reminder, resultOfTurn, shortQuestion, storedDue, turnEndRules, untilDoneRules, wakeEditOf, whoOf, withoutOutside, type EndTurn, type Missing, type TaskStanding, userZoneLine,
+  fromHandoff, handoffBlock, missingOf, passedWhen, readAskLine, readCheckLine, readEndTurn, reminder, resultOfTurn, shortQuestion, storedDue, turnEndRules, untilDoneRules, wakeEditOf, whoOf, withoutOutside, type EndTurn, type Missing, userZoneLine,
 } from '../src/domain/turn-end.js'
 import { zoneLabel } from '../src/domain/schedule.js'
 
@@ -240,20 +240,6 @@ describe('what a stop still lacks', () => {
     expect(missingOf({ result: 'x', check: 'none' }, open)).toEqual(['next'])
   })
 
-  it('sees nobody\'s move on an open task that nobody is waited on and nothing brings back', () => {
-    const open: TaskStanding = { open: true, waits: 0, nextRun: false, otherSession: false }
-    expect(nobodysMove(open)).toBe(true)
-    expect(nobodysMove({ ...open, open: false })).toBe(false)
-    expect(nobodysMove({ ...open, waits: 1 })).toBe(false)
-    expect(nobodysMove({ ...open, nextRun: true })).toBe(false)
-    // Another session on the task moves it, as the next-step check counts it.
-    expect(nobodysMove({ ...open, otherSession: true })).toBe(false)
-    // Covered open steps bring it back, as they count in place of a check for missingOf.
-    expect(nobodysMove({ ...open, steps: { open: 2, covered: true } })).toBe(false)
-    expect(nobodysMove({ ...open, steps: { open: 2, covered: false } })).toBe(true)
-    expect(nobodysMove({ ...open, steps: { open: 0, covered: true } })).toBe(true)
-  })
-
   it('asks for a check whenever the ask is not the owner\'s', () => {
     for (const who of ['sam', 'echo', 'outside:Acme', 'the supplier']) {
       expect(missingOf({ result: 'x', ask: { who, what: 'does it' } }, open), who).toEqual(['when'])
@@ -423,7 +409,7 @@ describe('the texts', () => {
   const answer = (c: EndTurn, opts?: Parameters<typeof endTurnAnswer>[2], context = ctx) => endTurnAnswer(c, deriveTurn(c, context), opts)
 
   it('the reminder names each missing thing, and only that', () => {
-    const parts: Record<Missing, string> = { call: 'nobody is watching this session', move: 'nothing that says who moves next', reply: 'No visible reply follows your call', questions: 'does not ask them', next: 'nothing says who moves next', when: 'needs something that brings the task back up' }
+    const parts: Record<Missing, string> = { call: 'every turn on a task ends with one', reply: 'No visible reply follows your call', questions: 'does not ask them', next: 'nothing says who moves next', when: 'needs something that brings the task back up' }
     for (const one of Object.keys(parts) as Missing[]) {
       const text = reminder([one])
       for (const [other, part] of Object.entries(parts)) expect(text.includes(part), `${one} names ${other}`).toBe(other === one)
@@ -432,7 +418,6 @@ describe('the texts', () => {
     // Without a call, who moves next cannot be missing from it.
     expect(reminder(['call', 'next'])).toBe(reminder(['call']))
     expect(reminder(['call', 'when'])).toBe(reminder(['call']))
-    expect(reminder(['move', 'next', 'when'])).toBe(reminder(['move']))
     // A session without the tool is not told about a block any more (a terminal fallback session has no turn routing).
     expect(reminder(['next'], { tool: false })).toBe(reminder(['next']))
     // A session that gets the tool from an MCP server: the name the tool goes by there.
@@ -442,11 +427,11 @@ describe('the texts', () => {
     expect(reminder(['next'], { tool: true })).toBe(reminder(['next']))
   })
 
-  it('reminds a task handed to an agent that stopped without a call and with nobody\'s move, watched or not', () => {
-    const move = 'You stopped without an end_turn call, and the task is still open with nothing that says who moves next: no ask, no check, and no next run from its schedule. Call end_turn now.'
-    expect(reminder(['move'])).toBe(move)
-    expect(reminder(['move'], { tool: true })).toBe(move)
-    expect(reminder(['move'], { tool: { mcpServer: 'cockpit' } })).toBe(`${move} The tool is mcp__cockpit__end_turn, from the MCP server cockpit.`)
+  it('reminds every session on a task for its call with one text, whatever the task\'s mode and whoever watches', () => {
+    const call = 'You ended this turn without an end_turn call; every turn on a task ends with one. Call end_turn now. Your reply stands: after the call, write one short line, not the reply again.'
+    expect(reminder(['call'])).toBe(call)
+    expect(reminder(['call'], { tool: true })).toBe(call)
+    expect(reminder(['call'], { tool: { mcpServer: 'cockpit' } })).toBe(`${call} The tool is mcp__cockpit__end_turn, from the MCP server cockpit.`)
   })
 
   it('the tool answers with what it recorded, and always ends with the reply that comes after the call', () => {
@@ -545,7 +530,7 @@ describe('the texts', () => {
   it('end a turn with end_turn, never with session_status or the block', () => {
     const texts = [
       END_TURN_DESCRIPTION, JOB_HEADER_STATUS, BEFORE_IDLE_STOP, turnEndRules({ owner: 'kim', tool: true }),
-      ...(['call', 'move', 'reply', 'questions', 'next', 'when'] as Missing[]).map((m) => reminder([m])),
+      ...(['call', 'reply', 'questions', 'next', 'when'] as Missing[]).map((m) => reminder([m])),
       endTurnAnswer(call, deriveTurn(call, ctx), { missing: ['next'] }),
       checkPrompt({ planned: 'Look at the deploy.' }, ctx),
     ]
@@ -557,7 +542,7 @@ describe('the texts', () => {
       expect(beforeFallback).not.toMatch(/handoff/i)
     }
     for (const text of texts.filter((t) => t !== reminder(['reply']))) expect(text).toContain('end_turn')
-    expect(END_TURN_DESCRIPTION.split('\n')[0]).toBe('Call end_turn once when you stop and the stop changes who has to act or where the task stands. On an autonomous task, every stop needs a call unless the task already says who moves next. Make no call for plain conversation on a task you work on with the user (mode with_you).')
+    expect(END_TURN_DESCRIPTION.split('\n')[0]).toBe('Call end_turn once at the end of every turn, whatever the task\'s mode and whether or not anyone is watching. A turn that ends without the call is sent back for it.')
     expect(END_TURN_DESCRIPTION).toContain('Call it first, then write your reply once as visible text, as the last thing in the turn: the user reads only that, never the call or your thinking.')
     expect(END_TURN_DESCRIPTION).toContain("check: when you look again. when: the time you look again, as YYYY-MM-DDTHH:MM in the user's time zone. why: what you will check then; you read it when the cockpit wakes you.")
     expect(END_TURN_DESCRIPTION).toContain('It replaces the task\'s wake-up. Leave check out to keep the wake-up the task has; "none" removes it. An ask never removes it: the user\'s move and your check-back stand side by side.')

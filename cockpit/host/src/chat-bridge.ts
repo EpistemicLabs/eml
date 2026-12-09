@@ -25,7 +25,7 @@ import type { DeliveryOutcome } from './domain/session-delivery.js'
 import type { StepsRead } from './application/step-reads.js'
 import type { StepsReadStore } from './steps-read-store.js'
 import { attentionAfterTurn, missingReply, shouldAskForStatus, stillRunning, type WorkerStatus } from './domain/session-attention.js'
-import { END_TURN_TOOL, nobodysMove, reminder, type EndTurn, type EndTurnAccess, type Missing, type TaskStanding, type TurnContext, type WakeEdit } from './domain/turn-end.js'
+import { END_TURN_TOOL, reminder, type EndTurn, type EndTurnAccess, type Missing, type TurnContext, type WakeEdit } from './domain/turn-end.js'
 import type { WakeSettled } from './application/turn-wake.js'
 import { zoneLabel } from './domain/schedule.js'
 import { turnContextOf, type SessionTurn } from './application/turn-context.js'
@@ -164,6 +164,13 @@ export function liftNotice(limits: Pick<SessionLimitsView, 'deniedTools' | 'mcpS
 export const RESTART_NOTICE = 'Restarted. MCP servers, settings and skills were loaded fresh.'
 const CARRY_OVER_NOTICE = 'This chat continues the terminal session. "Allow for this session" grants from there do not carry over.'
 
+/** What a message makes of the turn it starts: the stop's reminder, the cockpit's own about a stop, one that answers nothing. */
+interface TurnStart {
+  reminder: boolean
+  aboutStop: boolean
+  keepAsk: boolean
+}
+
 interface ChatEntry {
   sessionId: string
   /** The provider its view opened it with: what a session the ledger does not know yet starts with. */
@@ -217,6 +224,8 @@ interface ChatEntry {
   aboutStop: boolean
   /** Its turn answers nothing the session asked (a hand-back): without a word of its own, what it asked stays as it was. */
   keepAsk: boolean
+  /** A message sent while a turn ran: the turn it starts, once the runtime takes it up (startTurn). */
+  nextTurn?: TurnStart
   /** The messages sent that the agent has not taken up yet, oldest first: a read names the one it goes with. */
   prompts: Array<{ id: string; text: string; reads: boolean }>
   /** The lines of the read the chat showed last. */
@@ -311,8 +320,6 @@ export interface ChatContext {
   turnDone?: (sessionId: string, text: string, turn: TurnEndFacts) => void
   /** Whether the session works on its own, by its task as the brain has it now (domain/session-attention.ts worksAlone). */
   worksAlone?: (sessionId: string) => Promise<boolean>
-  /** Where the session's task stands, for a stop without a call while someone has it open (application/task-standing.ts); null: unknown. */
-  taskStanding?: (sessionId: string) => Promise<TaskStanding | null>
   /** Whom an end_turn call is read against, and the session's task (application/turn-context.ts); absent: the space's agent and no task. */
   turnContext?: (sessionId: string) => Promise<SessionTurn>
   /** The moment a call is read and the zone its check.when is read in (the user's); absent: now, in this machine's zone. */
@@ -360,7 +367,8 @@ export interface ChatContext {
   onSessionEvent?: (sessionId: string, event: RuntimeEvent) => void
   /**
    * How the session has end_turn (application/turn-context.ts endTurnAccess), for the reminder that asks for the
-   * call: one that gets it from an MCP server (Codex) is told its name there. Absent: built in.
+   * call: one that gets it from an MCP server (Codex) is told its name there, and one without it (false) is not asked
+   * for it. Absent: built in.
    */
   endTurnTool?: (sessionId: string) => EndTurnAccess
   /** A chat of this provider offered these models (its capabilities): the launchers' picker offers them before a session runs (reported-models.ts). */
@@ -1242,6 +1250,21 @@ export class ChatBridge {
     entry.ceiling = memory.place(entry.sessionId, pid, session) ? { limits: session, kills: memory.oomKills(entry.sessionId) } : null
   }
 
+  /** A message's turn starts: nothing said yet, and what the message makes of the turn. */
+  private startTurn(entry: ChatEntry, turn: TurnStart): void {
+    entry.nextTurn = undefined
+    this.resetTurnStatus(entry)
+    entry.keepAsk = turn.keepAsk
+    entry.aboutStop = turn.aboutStop
+    // The turn a reminder starts is the stop's second chance: it had its reminder.
+    if (turn.reminder) entry.reminded = true
+  }
+
+  /** The turn of a message sent while the last one ran starts now, if one waits. */
+  private takeNextTurn(entry: ChatEntry): void {
+    if (entry.nextTurn) this.startTurn(entry, entry.nextTurn)
+  }
+
   /** A new turn starts with nothing said yet: how it stands, and whether it was sent back. */
   private resetTurnStatus(entry: ChatEntry): void {
     entry.declared = false
@@ -1268,6 +1291,8 @@ export class ChatBridge {
   private reporting(entry: ChatEntry): NonNullable<SessionRuntimeStart['worker']> {
     return {
       onPrompt: (text) => {
+        // The runtime takes up a message: a turn that waited for the last one to end starts here.
+        this.takeNextTurn(entry)
         const joined = takePrompts(entry.prompts, text)
         const prompt = joined.at(-1) ?? null
         for (const taken of joined) (entry.takenIds ??= new Set()).add(taken.id)
@@ -1324,21 +1349,21 @@ export class ChatBridge {
         entry.alone = await this.worksAlone(entry.sessionId)
         // Its subagents or workflow runs still run: they wake it again, and that turn says how it stands.
         if (stillRunning({ agents: helperCount(entry), status: entry.status })) return null
-        // Someone has it open: it is sent back only when its task is left with nobody's move. Unknown counts as moved.
-        const watched = entry.clients.size > 0
-        const standing = entry.alone && !entry.declared && !entry.reminded && watched
-          ? await this.ctx.taskStanding?.(entry.sessionId).catch(() => null) ?? null
-          : null
-        const unmoved = standing !== null && nobodysMove(standing)
-        // Read again after the read: a chat closed meanwhile leaves a session nobody watches, reminded for its call.
+        // Every session the same: one on a task is sent back for its call, watched or not, autonomous or with you. Not a
+        // turn the cockpit started that answers nothing the user asked (keepAsk): without a call the task stays as it is.
+        const stored = this.ctx.ledger.get(entry.sessionId)
+        const tool = this.ctx.endTurnTool?.(entry.sessionId)
         const clients = entry.clients.size
-        const ask = shouldAskForStatus({ alone: entry.alone, clients, declared: entry.declared, asked: entry.reminded, unmoved })
-        const missing: Missing[] = ask ? [clients > 0 ? 'move' : 'call'] : missingReply({ called: entry.status !== null, questions: entry.asks, reply: entry.replyText, clients })
-        // One reminder per turn, naming everything it lacks: no call while nobody has the session open or its task is left with
-        // nobody's move, unasked questions only while nobody has it open, no reply always.
+        const ask = shouldAskForStatus({
+          bound: Boolean(stored?.taskId) && !stored?.leadOf, alone: entry.alone, clients, declared: entry.declared,
+          asked: entry.reminded || entry.aboutStop || entry.keepAsk, tool: tool !== false,
+        })
+        const missing: Missing[] = ask ? ['call'] : missingReply({ called: entry.status !== null, questions: entry.asks, reply: entry.replyText, clients })
+        // One reminder per turn, naming everything it lacks: no call, unasked questions only while nobody has it open,
+        // no reply always.
         if (entry.reminded || missing.length === 0) return null
         entry.reminded = true
-        return reminder(missing, this.ctx.endTurnTool ? { tool: this.ctx.endTurnTool(entry.sessionId) } : {})
+        return reminder(missing, tool === undefined ? {} : { tool })
       },
     }
   }
@@ -1530,6 +1555,7 @@ export class ChatBridge {
         if (event.reason !== 'interrupted' && !entry.closing && stillRunning({ agents: helperCount(entry), status: entry.status })) {
           entry.turnText = ''
           this.resetTurnStatus(entry)
+          this.takeNextTurn(entry)
           // Its turn state stays working (holdTurnOpen kept the Stop hook's done back), and says what it waits for.
           entry.held = true
           entry.parked = true
@@ -1564,6 +1590,8 @@ export class ChatBridge {
           if (!entry.stopAfterTurn) entry.worked = true
         }
         entry.turnText = ''
+        // A message sent while it ran starts the next turn.
+        this.takeNextTurn(entry)
         // Its handoff before an idle stop is written: now it stops.
         if (entry.stopAfterTurn && !entry.closing) {
           entry.stopAfterTurn = false
@@ -1580,6 +1608,7 @@ export class ChatBridge {
         entry.runtime = null
         entry.active = false
         entry.prompts = []
+        entry.nextTurn = undefined
         this.ctx.stepReads.forget(entry.sessionId)
         entry.openRequests.clear()
         entry.backgroundTasks.clear()
@@ -1629,8 +1658,7 @@ export class ChatBridge {
         files: fileIds.map((fileId) => this.ctx.chatFiles.resolve(entry.sessionId, fileId)),
       }
     })
-    entry.keepAsk = opts.keepAsk === true
-    entry.aboutStop = reminder || opts.aboutStop === true
+    const turn: TurnStart = { reminder, aboutStop: reminder || opts.aboutStop === true, keepAsk: opts.keepAsk === true }
     refusing(() => this.ensureStarted(entry))
     // A client's id the cockpit used for a message of its own would make the user's text look like one.
     const taken = this.ctx.cockpitMessages.taken(entry.sessionId, clientId)
@@ -1647,11 +1675,11 @@ export class ChatBridge {
       ...(files.length > 0 ? { files } : {}),
     })
     entry.lastActivity = Date.now()
-    // A new turn: whoever it waited for has answered.
-    this.resetTurnStatus(entry)
+    // A new turn: whoever it waited for has answered. One sent while a turn runs waits for it: until the runtime takes
+    // it up (or the running turn ends), that turn keeps what it said.
+    if (entry.active) entry.nextTurn = turn
+    else this.startTurn(entry, turn)
     this.wake(entry)
-    // The turn a reminder starts is the stop's second chance: it had its reminder.
-    if (reminder) entry.reminded = true
     const asked = this.ctx.ledger.get(entry.sessionId)
     if (!opts.keepAsk) {
       if (asked?.attention || asked?.taskId) this.ctx.answered?.(entry.sessionId, by === 'user' ? message : undefined)
@@ -1669,7 +1697,7 @@ export class ChatBridge {
     // The agent gets the files as lines with their paths; its prompt is found again by that text.
     const prompt = withAttachmentLines(message, files.map(({ path }) => path))
     // A command goes as it is: some agents take one only at the start of the text.
-    entry.prompts = [...entry.prompts.slice(-MAX_PROMPTS), { id, text: prompt, reads: !entry.aboutStop && !COMMAND.test(message) }]
+    entry.prompts = [...entry.prompts.slice(-MAX_PROMPTS), { id, text: prompt, reads: !turn.aboutStop && !COMMAND.test(message) }]
     // Handed over: its files stay with the session from here on (the boot sweep leaves a marked folder).
     if (files.length > 0) this.ctx.chatFiles.markSent(entry.sessionId)
     entry.runtime?.send(id, prompt, images.map(({ mediaType, data }) => ({ mediaType, data })), origin !== null)
