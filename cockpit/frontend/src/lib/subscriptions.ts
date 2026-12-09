@@ -1,8 +1,8 @@
 // What the agents' sessions run on (host: /api/subscriptions): a Claude Code subscription signed in once (a token
 // from `claude setup-token`) or an agent's own sign-in, a Qwen Code API (endpoint, model, key), and per Codex
 // account the agents signed in to it (Codex signs in per agent; its sign-in can't be shared). Each has a name the user
-// gives (an agent's own sign-in is named by its plan and email). Settings › Subscriptions & APIs lists them and adds,
-// renames or removes one; Settings › Agents picks one per agent, by name. Secrets never come back from the host.
+// gives (an agent's own sign-in is named by its plan and email). Settings › Subscriptions & APIs lists them, adds,
+// renames or removes one, and puts spaces on one (setSpaceSubscriptions). Secrets never come back from the host.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { errorText } from '@/lib/team';
@@ -29,7 +29,7 @@ export interface Subscription {
   who: string | null;
   /** The agents that run on it (own: the agents signed in with it). */
   agents: Array<{ id: string; name: string }>;
-  /** The spaces that select it in Settings › Spaces, by name. */
+  /** The spaces that run on it, by name. */
   spaces?: string[];
   removable: boolean;
   removalProblem: string | null;
@@ -39,11 +39,21 @@ export interface Subscription {
 
 export const subscriptionsKey = ['subscriptions'] as const;
 
+/** The host's refusal: its message, and its code (SESSIONS_RUNNING, SWITCHING, …) where it names one. */
+export class HostError extends Error {
+  constructor(message: string, readonly code: string | null) {
+    super(message);
+  }
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, init);
   if (res.status === 204) return undefined as T;
   const body = await res.json().catch(() => null);
-  if (!res.ok) throw new Error(errorText(body, `Request failed (${res.status})`));
+  if (!res.ok) {
+    const code = (body as { error?: { code?: unknown } } | null)?.error?.code;
+    throw new HostError(errorText(body, `Request failed (${res.status})`), typeof code === 'string' ? code : null);
+  }
   return body as T;
 }
 

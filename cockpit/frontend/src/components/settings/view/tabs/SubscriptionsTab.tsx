@@ -1,20 +1,25 @@
 // Settings › Subscriptions & APIs: the credentials the spaces' sessions run on (host /api/subscriptions), one group per
-// CLI, each with how it signs in and the spaces that select it. Claude Code: browser sign-ins (the default; one folder
+// CLI, each with how it signs in and a chip per space on it. Claude Code: browser sign-ins (the default; one folder
 // per agent and subscription, with the claude.ai connectors and Claude in Chrome), subscriptions signed in once (a
 // setup-token) and APIs billed per token (the Anthropic API, or Microsoft Foundry on Azure), both without the
 // connectors and Chrome. Codex: ChatGPT browser sign-ins (the default) and APIs (Azure OpenAI, OpenAI API). Qwen Code:
-// APIs. Which one a space runs on is picked in Settings › Spaces; one a space selects can't be removed.
-import { useId, useState } from 'react';
-import { Plus } from 'lucide-react';
+// APIs. Spaces are added to a subscription here (one PATCH /api/spaces/:id each) and taken off it on their chip, except
+// from the CLI their agent starts with; a browser sign-in is signed in per space on its chip, for the space's agent,
+// which the page never names. One a space runs on can't be removed.
+import { useEffect, useId, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { Plus, X } from 'lucide-react';
 
 import AgentSignIn, { type SignInAttempt } from '@/components/sign-in/AgentSignIn';
 import { cn } from '@/lib/utils';
 import {
-  endpointHost, planLine, useAddSubscription, useBrowserSubscriptionSignIn, useRemoveSubscription, useRenameSubscription, useSubscriptions,
-  type ApiService, type NewSubscription, type Subscription, type SubscriptionCli,
+  CLI_NAMES, HostError, endpointHost, planLine, setSpaceSubscriptions, subscriptionsKey, useAddSubscription, useBrowserSubscriptionSignIn,
+  useRemoveSubscription, useRenameSubscription, useSubscriptions,
+  type ApiService, type NewSubscription, type SpaceUse, type Subscription, type SubscriptionCli,
 } from '@/lib/subscriptions';
-import { Button, Input, LINK, Select } from '@/shared/view/ui';
-import { takeAddForSettings, useAgents } from '../../hooks/useAgents';
+import { loadSpaces, spaceRuns, useSpaces, type SpaceInfo } from '@/stores/useSpaceStore';
+import { Button, Dot, Input, LINK } from '@/shared/view/ui';
+import { takeAddForSettings, useAgents, type AgentInfo } from '../../hooks/useAgents';
 import SettingsCard, { SettingsLoading } from '../SettingsCard';
 import SettingsRow from '../SettingsRow';
 import SettingsSection from '../SettingsSection';
@@ -24,9 +29,12 @@ import QwenEndpointFields, { type QwenEndpointDraft } from './QwenEndpointFields
 const QUIET = 'py-2.5 text-ui leading-4.5 text-(--color-v2-faint)';
 const FIELD = 'flex flex-col gap-1 text-ui text-muted-foreground';
 /** What the name of a subscription is for, under its field. */
-const NAME_HINT = 'What the space pickers show.';
+const NAME_HINT = 'What this page and Settings › Spaces call it.';
 /** What a Claude Code setup-token or API runs without, and what it keeps. */
 const NO_CONNECTORS = 'It runs without the claude.ai connectors and Claude in Chrome; the cockpit\'s plugins and MCP servers keep working.';
+/** A space on a subscription: its name and what follows it, on the muted fill. */
+const CHIP = 'inline-flex min-h-(--target-comfortable) max-w-full items-center gap-2 rounded-full bg-muted py-0.5 pl-3 text-ui text-foreground';
+const EMPTY_USE: SpaceUse = { claude: null, codex: null, qwen: null };
 
 function Problem({ children }: { children: React.ReactNode }) {
   return <p role="alert" className="text-ui leading-4.5 text-stopped-ink">{children}</p>;
@@ -39,14 +47,183 @@ function howItSignsIn(sub: Subscription): string {
   return sub.endpoint?.service ? API_SERVICES[sub.endpoint.service].title : 'API';
 }
 
-/** How a subscription signs in and the spaces that select it; while they do, why it can't be removed. */
-function SubscriptionUse({ sub, reasonId }: { sub: Subscription; reasonId: string }) {
-  const spaces = sub.spaces ?? [];
+/** Names as a sentence says them: "Main", "Main and test 2", "Main, test 2 and Research". */
+const namesInWords = (names: string[]): string =>
+  names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names.join('');
+
+/** A space's subscriptions with one CLI's changed: what the host is sent. */
+const withUse = (space: SpaceInfo, cli: SubscriptionCli, id: string | null): SpaceUse => ({ ...EMPTY_USE, ...space.use, [cli]: id });
+
+/** Why the host refused a change of a space's subscriptions, in plain words. */
+function changeProblem(space: string, err: unknown): string {
+  const code = err instanceof HostError ? err.code : null;
+  if (code === 'SESSIONS_RUNNING') return `Sessions are running in ${space}. Stop them first, then try again.`;
+  if (code === 'SWITCHING') return `${space} is switching subscriptions. Try again in a moment.`;
+  return (err as Error).message || 'The cockpit host is not reachable.';
+}
+
+/** Reads the subscriptions and the spaces again, after a space's subscriptions changed. */
+function useRefresh() {
+  const qc = useQueryClient();
+  return () => Promise.all([qc.invalidateQueries({ queryKey: subscriptionsKey }), loadSpaces()]);
+}
+
+/** A browser sign-in can be signed in per space: it has an agent of its own runtime. */
+const signsInHere = (sub: Subscription, space: SpaceInfo): sub is Subscription & { cli: 'claude' | 'codex' } =>
+  sub.kind === 'signin' && sub.cli !== 'qwen' && !!space.agent && spaceRuns(space);
+
+/**
+ * Whether a space is signed in to a browser sign-in: its agent's sign-in, so the spaces of one agent share it. Not
+ * signed in, the sign-in right here; signed in as someone else than the subscription names, it says so.
+ */
+function SpaceSignIn({ sub, space, onOpenChange }: { sub: Subscription & { cli: 'claude' | 'codex' }; space: SpaceInfo; onOpenChange?: (open: boolean) => void }) {
+  const agent = space.agent ?? '';
+  const status = useBrowserSubscriptionSignIn(sub.cli, agent, sub.id);
+  if (status.isPending) return <span role="status" className="pr-2 text-muted-foreground">Checking sign-in…</span>;
+  if (status.isError) return <span role="status" className="pr-2 text-muted-foreground">Could not check sign-in</span>;
+  if (!status.data.signedIn) {
+    return (
+      <AgentSignIn
+        provider={sub.cli}
+        agent={agent}
+        subscription={sub.id}
+        quiet
+        ariaLabel={`Sign in to ${sub.name} for ${space.name}`}
+        onOpenChange={onOpenChange}
+        onDone={() => void status.refetch()}
+      />
+    );
+  }
+  const { account, expected } = status.data;
+  if (account && expected && account.toLowerCase() !== expected.toLowerCase()) {
+    return <span role="status" className="pr-2 text-warn-ink">Signed in as {account}, not {expected}</span>;
+  }
+  return <span role="status" className="inline-flex items-center gap-1.5 pr-2 text-muted-foreground"><Dot hue="done" />Signed in</span>;
+}
+
+/**
+ * A space on a subscription: its sign-in for a browser sign-in, and × to take it off, except on the CLI its agent
+ * starts with (it says so where nothing else follows its name).
+ */
+function SpaceChip({ sub, space, agent, busy, onTakeOff }: { sub: Subscription; space: SpaceInfo; agent: AgentInfo | undefined; busy: boolean; onTakeOff: () => void }) {
+  const [signingIn, setSigningIn] = useState(false);
+  const start = agent?.start ?? null;
+  // Unknown while the agents load: no × until it is known.
+  const startsHere = !start || start === sub.cli;
+  const signIn = signsInHere(sub, space);
+  return (
+    <li className={cn(CHIP, signingIn ? 'basis-full flex-col items-stretch rounded-lg p-3' : startsHere && !signIn ? 'pr-3' : 'pr-0.5')}>
+      <span className="min-w-0 truncate">{space.name}</span>
+      {signIn && <SpaceSignIn sub={sub} space={space} onOpenChange={setSigningIn} />}
+      {!signIn && start && startsHere && <span className="text-muted-foreground">{` · starts with ${CLI_NAMES[start]}`}</span>}
+      {!startsHere && !signingIn && (
+        <Button variant="ghost" size="icon-sm" aria-label={`Take ${space.name} off ${sub.name}`} disabled={busy} onClick={onTakeOff}>
+          <X aria-hidden />
+        </Button>
+      )}
+    </li>
+  );
+}
+
+/** A space the host refused until it is signed in to a browser sign-in: the sign-in, with what to do after. */
+function SignInFirst({ sub, space, message }: { sub: Subscription & { cli: 'claude' | 'codex' }; space: SpaceInfo; message: string }) {
+  const status = useBrowserSubscriptionSignIn(sub.cli, space.agent ?? '', sub.id);
+  if (status.isPending) return <span role="status" className="text-ui text-muted-foreground">Checking sign-in…</span>;
+  if (status.isError || status.data.signedIn) return <Problem>{message}</Problem>;
   return (
     <>
-      <span className="block">{`${howItSignsIn(sub)} · ${spaces.length ? `Used in ${spaces.join(', ')}` : 'No space uses it.'}`}</span>
-      {!sub.removable && sub.removalProblem && <span id={reasonId} className="block">{sub.removalProblem}</span>}
+      <Problem>{`Sign in for ${space.name} first, then add it again.`}</Problem>
+      <SpaceSignIn sub={sub} space={space} />
     </>
+  );
+}
+
+type Refusal = { message: string; code: string | null };
+
+/**
+ * The spaces that can run (an agent of their own runtime), to add to a subscription: one on it already is checked and
+ * fixed, one on another subscription of the CLI says so, and moves here once checked. One change per checked space;
+ * what the host refuses is said next to that space, which stays checked.
+ */
+function AddSpaces({ sub, subs, spaces, onClose, onKept }: { sub: Subscription; subs: Subscription[]; spaces: SpaceInfo[]; onClose: () => void; onKept: (names: string[]) => void }) {
+  const refresh = useRefresh();
+  const cli = sub.cli;
+  const candidates = spaces.filter((space) => space.agent && spaceRuns(space));
+  const [checked, setChecked] = useState<ReadonlySet<string>>(new Set());
+  const [refused, setRefused] = useState<Record<string, Refusal>>({});
+  const [busy, setBusy] = useState(false);
+  const count = candidates.filter((space) => checked.has(space.id)).length;
+
+  const where = (space: SpaceInfo): string => {
+    const now = space.use?.[cli] ?? null;
+    if (now === sub.id) return ' · on it';
+    const other = now === 'own' ? 'its own sign-in' : subs.find((item) => item.id === now)?.name;
+    if (!other) return ` · no ${CLI_NAMES[cli]} subscription yet`;
+    return checked.has(space.id) ? ` · moves here from ${other}` : ` · now on ${other}`;
+  };
+  const toggle = (id: string) => setChecked((now) => {
+    const next = new Set(now);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    return next;
+  });
+
+  const add = async () => {
+    setBusy(true);
+    const refusals: Record<string, Refusal> = {};
+    const added: string[] = [];
+    const kept: string[] = [];
+    for (const space of candidates.filter((item) => checked.has(item.id))) {
+      try {
+        const result = await setSpaceSubscriptions(space.id, withUse(space, cli, sub.id));
+        added.push(space.id);
+        if ((result?.kept ?? 0) > 0) kept.push(space.name);
+      } catch (err) {
+        refusals[space.id] = { message: changeProblem(space.name, err), code: err instanceof HostError ? err.code : null };
+      }
+    }
+    await refresh();
+    if (kept.length) onKept(kept);
+    if (Object.keys(refusals).length === 0) { onClose(); return; }
+    setBusy(false);
+    setRefused(refusals);
+    setChecked((now) => new Set([...now].filter((id) => !added.includes(id))));
+  };
+
+  return (
+    <div role="group" aria-label={`Add spaces to ${sub.name}`} className="flex flex-col gap-0.5 rounded-lg border border-border px-3 py-2.5">
+      {candidates.length === 0 && <p className="py-1 text-ui text-muted-foreground">No space can run yet: a space needs an agent with a runtime of its own.</p>}
+      {candidates.map((space) => {
+        const on = space.use?.[cli] === sub.id;
+        const refusal = refused[space.id];
+        return (
+          <div key={space.id}>
+            <label className="flex min-h-(--target-min) items-center gap-2.5 text-ui text-foreground">
+              <input
+                type="checkbox"
+                className="size-4 flex-shrink-0 accent-foreground"
+                checked={on || checked.has(space.id)}
+                disabled={on || busy}
+                onChange={() => toggle(space.id)}
+              />
+              <span className="min-w-0">{space.name}<span className="text-muted-foreground">{where(space)}</span></span>
+            </label>
+            {refusal && (
+              <div className="space-y-2 pb-1 pl-6.5">
+                {refusal.code === 'RUNTIME_PROBLEM' && signsInHere(sub, space)
+                  ? <SignInFirst sub={sub} space={space} message={refusal.message} />
+                  : <Problem>{refusal.message}</Problem>}
+              </div>
+            )}
+          </div>
+        );
+      })}
+      <div className="flex items-center gap-2 pt-2">
+        <Button size="sm" disabled={count === 0} loading={busy} onClick={() => void add()}>
+          {count === 0 ? 'Add spaces' : `Add ${count} ${count === 1 ? 'space' : 'spaces'}`}
+        </Button>
+        <Button variant="ghost" size="sm" disabled={busy} onClick={onClose}>Cancel</Button>
+      </div>
+    </div>
   );
 }
 
@@ -90,50 +267,39 @@ function RenameForm({ sub, onClose }: { sub: Subscription; onClose: () => void }
   );
 }
 
-function SubscriptionSignIn({ sub, cli }: { sub: Subscription; cli: 'claude' | 'codex' }) {
-  const { agents, loaded, failed } = useAgents();
-  const choices = agents.filter((agent) => agent.ownRuntime);
-  const [picked, setPicked] = useState('');
-  const agent = choices.find((item) => item.id === picked) ?? choices[0];
-  const status = useBrowserSubscriptionSignIn(cli, agent?.id ?? null, sub.id);
-  return (
-    <div className="flex flex-wrap items-center gap-2 pb-2.5">
-      {agent ? (
-        <>
-          {choices.length > 1 && (
-            <Select aria-label={`Agent for ${sub.name}`} value={agent.id} onChange={(event) => setPicked(event.target.value)}>
-              {choices.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-            </Select>
-          )}
-          {status.isPending ? <span role="status" className="text-ui text-muted-foreground">Checking sign-in…</span>
-            : status.data?.signedIn ? <span role="status" className="text-ui text-muted-foreground">Signed in for {agent.name}</span>
-              : <AgentSignIn
-                  key={agent.id}
-                  provider={cli}
-                  agent={agent.id}
-                  subscription={sub.id}
-                  ariaLabel={`Sign in to ${sub.name} for ${agent.name}`}
-                  quiet
-                  onDone={() => void status.refetch()}
-                />}
-        </>
-      ) : (
-        <span role="status" className="text-ui text-muted-foreground">
-          {failed ? 'Could not load agents' : loaded ? 'Create an agent to sign in.' : 'Loading agents…'}
-        </span>
-      )}
-    </div>
-  );
-}
+/** Where a space's chat files stayed after a change. */
+const keptNote = (names: string[]): string =>
+  `Some chat files of ${namesInWords(names)} stayed in the folder of ${names.length === 1 ? 'its' : 'their'} previous subscription, because the new one already had them.`;
 
-function SubscriptionRow({ sub }: { sub: Subscription }) {
+function SubscriptionRow({ sub, subs, spaces, agents }: { sub: Subscription; subs: Subscription[]; spaces: SpaceInfo[]; agents: AgentInfo[] }) {
   const remove = useRemoveSubscription();
+  const refresh = useRefresh();
   const [asking, setAsking] = useState(false);
   const [renaming, setRenaming] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [kept, setKept] = useState<string[]>([]);
+  const [takingOff, setTakingOff] = useState<string | null>(null);
+  const [takeOffProblem, setTakeOffProblem] = useState<string | null>(null);
   const reasonId = useId();
+  const on = spaces.filter((space) => space.use?.[sub.cli] === sub.id);
+
+  const takeOff = async (space: SpaceInfo) => {
+    setTakingOff(space.id);
+    setTakeOffProblem(null);
+    setKept([]);
+    try {
+      const result = await setSpaceSubscriptions(space.id, withUse(space, sub.cli, null));
+      if ((result?.kept ?? 0) > 0) setKept([space.name]);
+    } catch (err) {
+      setTakeOffProblem(changeProblem(space.name, err));
+    }
+    await refresh();
+    setTakingOff(null);
+  };
+
   return (
-    <div>
-      <SettingsRow label={sub.name} description={<SubscriptionUse sub={sub} reasonId={reasonId} />} inline>
+    <div className="pb-2.5">
+      <SettingsRow label={sub.name} description={howItSignsIn(sub)} inline>
         {!renaming && !asking && (
           <button type="button" className={LINK} aria-label={`Rename ${sub.name}`} onClick={() => setRenaming(true)}>Rename</button>
         )}
@@ -148,7 +314,6 @@ function SubscriptionRow({ sub }: { sub: Subscription }) {
           >Remove</Button>
         )}
       </SettingsRow>
-      {!renaming && !asking && sub.kind === 'signin' && sub.cli !== 'qwen' && <SubscriptionSignIn sub={sub} cli={sub.cli} />}
       {renaming && <RenameForm sub={sub} onClose={() => setRenaming(false)} />}
       {asking && (
         <div className="space-y-3 pb-2.5">
@@ -160,6 +325,33 @@ function SubscriptionRow({ sub }: { sub: Subscription }) {
           {remove.isError && <Problem>{remove.error.message}</Problem>}
         </div>
       )}
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {on.length > 0 ? (
+            <ul role="list" aria-label={`Spaces on ${sub.name}`} className="contents">
+              {on.map((space) => (
+                <SpaceChip
+                  key={space.id}
+                  sub={sub}
+                  space={space}
+                  agent={agents.find((agent) => agent.id === space.agent)}
+                  busy={takingOff !== null}
+                  onTakeOff={() => void takeOff(space)}
+                />
+              ))}
+            </ul>
+          ) : <span className="text-ui text-(--color-v2-faint)">No space uses it yet.</span>}
+          {!adding && (
+            <Button variant="outline" size="sm" aria-label={`Add spaces to ${sub.name}`} onClick={() => { setKept([]); setAdding(true); }}>
+              <Plus aria-hidden />Add spaces
+            </Button>
+          )}
+        </div>
+        {!sub.removable && sub.removalProblem && <p id={reasonId} className="text-ui leading-4.5 text-(--color-v2-faint)">{sub.removalProblem}</p>}
+        {takeOffProblem && <Problem>{takeOffProblem}</Problem>}
+        {kept.length > 0 && <p role="status" className="text-ui leading-4.5 text-muted-foreground">{keptNote(kept)}</p>}
+        {adding && <AddSpaces sub={sub} subs={subs} spaces={spaces} onClose={() => setAdding(false)} onKept={setKept} />}
+      </div>
     </div>
   );
 }
@@ -308,7 +500,7 @@ function AddCodex({ onClose }: { onClose: () => void }) {
     <div className="space-y-3 py-2.5">
       <div>
         <div className="text-body font-medium text-foreground">{via === 'api' ? 'Add a Codex API' : 'Add a Codex subscription'}</div>
-        {via === 'browser' && <p className="mt-px text-ui leading-4.5 text-(--color-v2-faint)">A ChatGPT plan, signed in in the browser. Once it is added, sign in on its row for each agent that uses it.</p>}
+        {via === 'browser' && <p className="mt-px text-ui leading-4.5 text-(--color-v2-faint)">A ChatGPT plan, signed in in the browser. Once it is added, add the spaces that run on it and sign in for each.</p>}
       </div>
       {via === 'browser' ? <BrowserSignInForm cli="codex" onClose={onClose} /> : <ApiForm cli="codex" services={['azure', 'openai']} onClose={onClose} />}
       <OtherWays
@@ -354,7 +546,7 @@ function AddClaude({ onClose }: { onClose: () => void }) {
         <div className="text-body font-medium text-foreground">
           {via === 'api' ? 'Add a Claude Code API' : via === 'token' ? 'Add a Claude Code setup-token subscription' : 'Add a Claude Code subscription'}
         </div>
-        {via === 'browser' && <p className="mt-px text-ui leading-4.5 text-(--color-v2-faint)">With your claude.ai connectors and Claude in Chrome. Once it is added, sign in on its row for each agent that uses it.</p>}
+        {via === 'browser' && <p className="mt-px text-ui leading-4.5 text-(--color-v2-faint)">With your claude.ai connectors and Claude in Chrome. Once it is added, add the spaces that run on it and sign in for each.</p>}
         {!signedIn && via === 'token' && <p className="mt-px text-ui leading-4.5 text-(--color-v2-faint)">{lead}</p>}
         {via !== 'browser' && <p className="mt-px text-ui leading-4.5 text-(--color-v2-faint)">{NO_CONNECTORS}</p>}
       </div>
@@ -446,10 +638,12 @@ function AddQwen({ onClose }: { onClose: () => void }) {
 
 type Adding = 'claude' | 'codex' | 'qwen' | null;
 
-
 export default function SubscriptionsTab() {
   const { data: subs, isError } = useSubscriptions();
+  const spaces = useSpaces();
+  const { agents } = useAgents();
   const [adding, setAdding] = useState<Adding>(takeAddForSettings);
+  useEffect(() => { void loadSpaces(); }, []);
 
   if (!subs) {
     return isError
@@ -463,6 +657,7 @@ export default function SubscriptionsTab() {
       <Button variant="outline" size="sm" onClick={() => setAdding(cli)}><Plus aria-hidden />{label}</Button>
     </div>
   );
+  const row = (sub: Subscription) => <SubscriptionRow key={sub.id} sub={sub} subs={subs} spaces={spaces} agents={agents} />;
 
   const claude = of('claude');
   const codex = of('codex');
@@ -472,32 +667,27 @@ export default function SubscriptionsTab() {
     <>
       <SettingsSection
         title="Claude Code subscriptions"
-        description="A browser sign-in brings your claude.ai connectors (Slack, Google Drive and others) and Claude in Chrome. A setup-token or an API key runs without them; the cockpit's plugins and MCP servers work on all of them. Each space picks its subscription in Settings › Spaces."
+        description="A browser sign-in brings your claude.ai connectors (Slack, Google Drive and others) and Claude in Chrome. A setup-token or an API key runs without them; the cockpit's plugins and MCP servers work on all of them."
       >
         <SettingsCard divided>
           {claude.length === 0 && <div className={QUIET}>No Claude Code subscription yet.</div>}
-          {claude.map((sub) => (
-            <SubscriptionRow key={sub.id} sub={sub} />
-          ))}
+          {claude.map(row)}
           {adding === 'claude' ? <AddClaude onClose={close} /> : addButton('claude', 'Add a Claude Code subscription')}
         </SettingsCard>
       </SettingsSection>
 
-      <SettingsSection
-        title="Codex subscriptions"
-        description="A ChatGPT browser sign-in, or an API (Azure OpenAI, OpenAI API) billed per token. Each space picks its subscription in Settings › Spaces."
-      >
+      <SettingsSection title="Codex subscriptions" description="A ChatGPT browser sign-in, or an API (Azure OpenAI, OpenAI API) billed per token.">
         <SettingsCard divided>
           {codex.length === 0 && <div className={QUIET}>No Codex subscription yet.</div>}
-          {codex.map((sub) => <SubscriptionRow key={sub.id} sub={sub} />)}
+          {codex.map(row)}
           {adding === 'codex' ? <AddCodex onClose={close} /> : addButton('codex', 'Add a Codex subscription')}
         </SettingsCard>
       </SettingsSection>
 
-      <SettingsSection title="Qwen Code APIs" description="Each space picks its API in Settings › Spaces.">
+      <SettingsSection title="Qwen Code APIs">
         <SettingsCard divided>
           {qwen.length === 0 && <div className={QUIET}>No Qwen Code API yet.</div>}
-          {qwen.map((sub) => <SubscriptionRow key={sub.id} sub={sub} />)}
+          {qwen.map(row)}
           {adding === 'qwen' ? <AddQwen onClose={close} /> : addButton('qwen', 'Add a Qwen Code API')}
         </SettingsCard>
       </SettingsSection>

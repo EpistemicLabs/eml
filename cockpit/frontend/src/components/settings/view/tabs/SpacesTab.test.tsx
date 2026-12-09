@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SPACE_HEADER } from '@/lib/space-header';
 import { getActiveSpaceId } from '@/stores/usePaneStore';
 import { getSpaces, loadSpaces } from '@/stores/useSpaceStore';
+import { SettingsNavProvider } from '../SettingsNav';
 import SpacesTab from './SpacesTab';
 
 // The list opens a space's page; the cockpit stays in the space it is in.
@@ -203,25 +204,34 @@ describe('Settings › Spaces › Agent', () => {
 });
 
 describe('Settings › Spaces › Runs on', () => {
-  const WORK = { id: 'sub-work', cli: 'claude', kind: 'signin', name: 'Claude Max · work@example.com', label: 'Claude Max', who: 'work@example.com', agents: [], removable: true, removalProblem: null };
+  const WORK = { id: 'sub-work', cli: 'claude', kind: 'signin', name: 'Lasse Max', label: 'Claude Max', who: 'work@example.com', agents: [], removable: true, removalProblem: null };
   const TOKEN = { id: 'sub-token', cli: 'claude', kind: 'token', name: 'Team token', label: null, who: null, agents: [], removable: true, removalProblem: null };
+  const QWEN = { id: 'sub-qwen', cli: 'qwen', kind: 'api', name: 'Qwen at MaaS', label: null, who: null, agents: [], removable: true, removalProblem: null };
   const NONE = { claude: null, codex: null, qwen: null };
   const RUNS = [
-    { id: 'main-id', name: 'Main', main: true, shared: false, agent: 'juno', agentName: 'Juno', problem: null, use: { ...NONE, claude: 'sub-work' }, chrome: { claude: true, codex: false, qwen: false } },
+    { id: 'main-id', name: 'Main', main: true, shared: false, agent: 'juno', agentName: 'Juno', problem: null, use: { ...NONE, claude: 'sub-work', qwen: 'sub-qwen' }, chrome: { claude: true, codex: false, qwen: false } },
     { id: 'token-id', name: 'Tokens', main: false, shared: false, agent: 'juno', agentName: 'Juno', problem: null, use: { ...NONE, claude: 'sub-token' }, chrome: { claude: false, codex: false, qwen: false } },
+    { id: 'bare-id', name: 'Bare', main: false, shared: false, agent: 'juno', agentName: 'Juno', problem: null, use: NONE, chrome: { claude: true, codex: false, qwen: false } },
     { id: 'lost-id', name: 'Lost', main: false, shared: false, agent: null, agentName: null, problem: 'Bind an agent with its own runtime in Settings › Spaces.' },
   ];
-  let signIn: { signedIn: boolean; account: string | null; expected: string | null };
+  let opened: string[];
+
+  /** The tab inside the Settings window, which opens another section on a link. */
+  const renderInSettings = () =>
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <SettingsNavProvider value={(tab) => opened.push(tab)}><SpacesTab /></SettingsNavProvider>
+      </QueryClientProvider>,
+    );
 
   beforeEach(async () => {
-    signIn = { signedIn: false, account: null, expected: 'work@example.com' };
+    opened = [];
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       const space = new Headers(init?.headers).get(SPACE_HEADER) ?? 'none';
       const body = url.startsWith('/api/spaces') ? { spaces: RUNS }
         : url === '/api/agents' ? { handle: 'alex', name: 'Alex', agents: AGENTS }
-        : url === '/api/subscriptions' ? { subscriptions: [WORK, TOKEN] }
-        : url.startsWith('/api/providers/claude/sign-in?agent=juno&subscription=sub-work') ? signIn
+        : url === '/api/subscriptions' ? { subscriptions: [WORK, TOKEN, QWEN] }
         : url.startsWith('/api/brain-info') ? brainInfo(space)
         : url.startsWith('/api/brain-backups') ? { backups: [], backup: {} }
         : {};
@@ -230,43 +240,45 @@ describe('Settings › Spaces › Runs on', () => {
     await loadSpaces();
   });
 
-  it('offers the sign-in right there when the agent is not signed in to the picked subscription', async () => {
-    renderTab();
+  it('says per CLI what a space runs on, with no picker, and links to Subscriptions & APIs to change it', async () => {
+    renderInSettings();
     await openSpace('Main');
-    expect(await screen.findByRole('button', { name: 'Sign in to Claude Max · work@example.com for Juno' })).toBeTruthy();
-    expect(screen.queryByText('Sign in under Subscriptions & APIs')).toBeNull();
+    const runsOn = await screen.findByRole('region', { name: 'Runs on' });
+    expect(await within(runsOn).findByText('Claude Code · Lasse Max')).toBeTruthy();
+    expect(within(runsOn).getByText('Qwen Code · Qwen at MaaS')).toBeTruthy();
+    expect(within(runsOn).queryByText(/^Codex/)).toBeNull();
+    expect(screen.queryByRole('combobox', { name: /subscription/ })).toBeNull();
+    expect(within(runsOn).queryByRole('button', { name: /^Sign in/ })).toBeNull();
+    fireEvent.click(within(runsOn).getByRole('button', { name: 'Change in Subscriptions & APIs' }));
+    expect(opened).toEqual(['subscriptions']);
   });
 
-  it('says when the sign-in is another account than the subscription', async () => {
-    signIn = { signedIn: true, account: 'me@example.com', expected: 'work@example.com' };
-    renderTab();
-    await openSpace('Main');
-    expect(await screen.findByText('Signed in as me@example.com; this subscription is work@example.com.')).toBeTruthy();
+  it('says when a space runs on no subscription yet', async () => {
+    renderInSettings();
+    await openSpace('Bare');
+    const runsOn = await screen.findByRole('region', { name: 'Runs on' });
+    expect(await within(runsOn).findByText('No subscription yet.')).toBeTruthy();
+    expect(within(runsOn).getByRole('button', { name: 'Change in Subscriptions & APIs' })).toBeTruthy();
   });
 
   it('says a setup-token runs without Chrome and the claude.ai connectors, as the host says of the space', async () => {
-    renderTab();
+    renderInSettings();
     await openSpace('Tokens');
-    expect(await screen.findByText('Runs without Chrome and without your claude.ai connectors.')).toBeTruthy();
+    expect(await screen.findByText('Claude Code · Team token')).toBeTruthy();
+    expect(screen.getByText('Runs without Chrome and without your claude.ai connectors.')).toBeTruthy();
   });
 
   it('says nothing of Chrome where the host says it works', async () => {
-    RUNS[1] = { ...RUNS[1], chrome: { claude: true, codex: false, qwen: false } } as (typeof RUNS)[number];
-    try {
-      await loadSpaces();
-      renderTab();
-      await openSpace('Tokens');
-      expect(await screen.findByRole('combobox', { name: 'Claude Code subscription' })).toBeTruthy();
-      expect(screen.queryByText('Runs without Chrome and without your claude.ai connectors.')).toBeNull();
-    } finally {
-      RUNS[1] = { ...RUNS[1], chrome: { claude: false, codex: false, qwen: false } } as (typeof RUNS)[number];
-    }
+    renderInSettings();
+    await openSpace('Main');
+    expect(await screen.findByText('Claude Code · Lasse Max')).toBeTruthy();
+    expect(screen.queryByText('Runs without Chrome and without your claude.ai connectors.')).toBeNull();
   });
 
-  it('shows why a space starts nothing in place of its pickers', async () => {
-    renderTab();
+  it('shows why a space starts nothing in place of what it runs on', async () => {
+    renderInSettings();
     await openSpace('Lost');
     expect(await screen.findByText('Bind an agent with its own runtime in Settings › Spaces.')).toBeTruthy();
-    expect(screen.queryByRole('combobox', { name: 'Claude Code subscription' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Change in Subscriptions & APIs' })).toBeNull();
   });
 });

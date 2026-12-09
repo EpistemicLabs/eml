@@ -10,6 +10,7 @@ import { ChevronLeft, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Dialog, DialogContent, FOCUS } from '@/shared/view/ui';
 import SettingsSidebar from './SettingsSidebar';
+import { SettingsNavProvider } from './SettingsNav';
 import { SettingsSubPageProvider, type SettingsSubPage } from './SettingsSubPage';
 import PreferencesTab from './tabs/PreferencesTab';
 import AboutTab from './tabs/AboutTab';
@@ -130,37 +131,39 @@ function Settings({ isOpen, onClose, initialTab }: SettingsProps) {
               {blurb && <p className="mt-0.5 text-body text-muted-foreground">{blurb}</p>}
             </header>
 
-            <SettingsSubPageProvider value={reportSubPage}>
-              <div key={activeTab} className={cn('flex max-w-measure animate-fade-in flex-col gap-7 px-7 pt-3 pb-8 has-[[data-wide]]:max-w-none max-md:px-4 max-md:pb-6', PHONE_TARGETS)}>
-                {activeTab === 'account' && <AccountTab />}
+            <SettingsNavProvider value={openSection}>
+              <SettingsSubPageProvider value={reportSubPage}>
+                <div key={activeTab} className={cn('flex max-w-measure animate-fade-in flex-col gap-7 px-7 pt-3 pb-8 has-[[data-wide]]:max-w-none max-md:px-4 max-md:pb-6', PHONE_TARGETS)}>
+                  {activeTab === 'account' && <AccountTab />}
 
-                {activeTab === 'agents' && <AgentTab />}
+                  {activeTab === 'agents' && <AgentTab />}
 
-                {activeTab === 'subscriptions' && <SubscriptionsTab />}
+                  {activeTab === 'subscriptions' && <SubscriptionsTab />}
 
-                {activeTab === 'spaces' && <SpacesTab />}
+                  {activeTab === 'spaces' && <SpacesTab />}
 
-                {activeTab === 'preferences' && (
-                  <PreferencesTab
-                    projectSortOrder={projectSortOrder}
-                    onProjectSortOrderChange={setProjectSortOrder}
-                    greetOnStart={greetOnStart}
-                    onGreetOnStartChange={setGreetOnStart}
-                    saveStatus={saveStatus}
-                    onThemeSaved={() => noteSaved('theme')}
-                    onCloseSettings={onClose}
-                  />
-                )}
+                  {activeTab === 'preferences' && (
+                    <PreferencesTab
+                      projectSortOrder={projectSortOrder}
+                      onProjectSortOrderChange={setProjectSortOrder}
+                      greetOnStart={greetOnStart}
+                      onGreetOnStartChange={setGreetOnStart}
+                      saveStatus={saveStatus}
+                      onThemeSaved={() => noteSaved('theme')}
+                      onCloseSettings={onClose}
+                    />
+                  )}
 
-                {activeTab === 'about' && <AboutTab />}
+                  {activeTab === 'about' && <AboutTab />}
 
-                {activeTab === 'data' && <DataTab />}
+                  {activeTab === 'data' && <DataTab />}
 
-                {activeTab === 'advanced' && <AdvancedTab />}
+                  {activeTab === 'advanced' && <AdvancedTab />}
 
-                {activeTab === 'plugins' && <PluginsTab />}
-              </div>
-            </SettingsSubPageProvider>
+                  {activeTab === 'plugins' && <PluginsTab />}
+                </div>
+              </SettingsSubPageProvider>
+            </SettingsNavProvider>
           </div>
         </section>
       </DialogContent>
