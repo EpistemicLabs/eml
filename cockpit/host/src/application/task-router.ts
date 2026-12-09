@@ -125,6 +125,14 @@ export function journaledSince(task: JournaledTask, text: string, since: string)
   return (task.entries ?? []).some((e) => e.kind === 'note' && e.text === text && (e.at ?? '') >= since)
 }
 
+/**
+ * The task's journal ends with this note: the block a session's call stands for is there already. An answer clears what
+ * was last routed, so the same call after it would write the same block again.
+ */
+export function lastNoteIs(task: JournaledTask, text: string): boolean {
+  return (task.entries ?? []).filter((e) => e.kind === 'note').at(-1)?.text === text
+}
+
 /** The longest part of an answer to a go the journal keeps. */
 const GO_ANSWER_MAX = 500
 
@@ -262,6 +270,8 @@ export function createTaskRouter(deps: TaskRouterDeps): TaskRouter {
     if (call && attention) fromCall.set(sessionId, attention.at)
     if (lastRouted.get(sessionId) === key && !followed) return
 
+    // The block is in the journal already: written by an earlier try of this route, or the journal's last note.
+    const journaled = (task: JournaledTask, text: string) => Boolean(saidAt && journaledSince(task, text, saidAt)) || lastNoteIs(task, text)
     // A call is read against what its answer was read against; a block, against the space as it is now.
     const who = (call && callCtx) || turnContextOf({ owner: deps.owner, agent: space.agent, members: (await deps.handles?.(space).catch(() => [])) ?? [] })
     const written = handoff && fromHandoff(handoff, who)
@@ -283,7 +293,7 @@ export function createTaskRouter(deps: TaskRouterDeps): TaskRouter {
         // A cut that came after the close (giveUpTurn) says nothing about the step.
         const cut = call !== null && callCtx === null && call.failed !== undefined && call.failed === call.result
         const block = call && !cut ? handoffBlock(call, who) : null
-        const text = block && !(saidAt && journaledSince(task as JournaledTask, block, saidAt)) ? { text: block } : {}
+        const text = block && !journaled(task as JournaledTask, block) ? { text: block } : {}
         return waits.length > 0 || 'text' in text ? { ...(waits.length > 0 ? waitsBody([]) : {}), ...text } : null
       }
       // A status the session gave before the task was reopened belongs to the closed task: it must not
@@ -300,8 +310,9 @@ export function createTaskRouter(deps: TaskRouterDeps): TaskRouter {
       const body: Record<string, unknown> = {}
       // The journal keeps the block: the one the call stands for, or the one the session wrote.
       const text = call ? handoffBlock(call, who) : handoff?.text
-      // A route tried again (application/unrouted-turns.ts) whose write landed before: its block is in the journal once.
-      if (text && !(saidAt && journaledSince(task as JournaledTask, text, saidAt))) body.text = text
+      // A route tried again (application/unrouted-turns.ts) whose write landed before, or the same call after an answer:
+      // its block is in the journal once. Its wait is compared on its own (sameWaits).
+      if (text && !journaled(task as JournaledTask, text)) body.text = text
       if (!sameWaits(after, waits)) Object.assign(body, waitsBody(after))
       return Object.keys(body).length > 0 ? body : null
     }))

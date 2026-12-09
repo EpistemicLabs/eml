@@ -64,6 +64,8 @@ function fakeBrain(task: Record<string, unknown>) {
       if (w) { props.waiting_on = w; props.waits = [{ id: w.session_id ?? 'waiting_on', ...w }] } else { delete props.waiting_on; delete props.waits }
     }
     task.properties = props
+    // Its journal, as the brain returns it with the task: a text is a note.
+    if (typeof body.text === 'string') task.entries = [...((task.entries ?? []) as unknown[]), { kind: 'note', at: '2026-11-17T09:00:00.000Z', text: body.text }]
     task.rev = (task.rev as number) + 1
   }
   return Object.assign(brain, { write })
@@ -278,6 +280,40 @@ describe('task router', () => {
       await r.answered('s-c')
       await r.turnEnded('s-c', '', { result: 'Draft ready', ask: { who: 'dominik', what: 'sign it' }, check: { when: '2026-11-27T10:00', why: '' } })
       expect(waitsOfTask(brain)).toHaveLength(1)
+    })
+
+    it('reads whether the journal\'s last note is a text: change entries after it do not count, an older note does not', () => {
+      const note = (text: string) => ({ kind: 'note', at: '2026-11-17T09:00:00.000Z', text })
+      expect(router.lastNoteIs({ entries: [note('a'), { kind: 'change', text: 'waits changed' }] }, 'a')).toBe(true)
+      expect(router.lastNoteIs({ entries: [note('a'), note('b')] }, 'a')).toBe(false)
+      expect(router.lastNoteIs({}, 'a')).toBe(false)
+    })
+
+    it('writes a block once: the same call after an answer writes its wait again, not its block; another block is written', async () => {
+      const { brain, r } = called()
+      const notes = () => ((brain.task.entries ?? []) as Array<{ kind: string; text: string }>).filter((e) => e.kind === 'note').map((e) => e.text)
+      const call = { result: 'Draft ready', ask: { who: 'dominik', what: 'sign it' }, check: { when: '2026-11-27T10:00', why: '' } }
+      await r.turnEnded('s-c', '', call)
+      expect(notes()).toHaveLength(1)
+      await r.answered('s-c')
+      expect(waitsOfTask(brain)).toEqual([])
+      await r.turnEnded('s-c', '', call)
+      expect(notes()).toHaveLength(1)
+      expect(waitsOfTask(brain)).toEqual([wait({ who: 'dominik', kind: 'outside', why: 'sign it' })])
+      await r.turnEnded('s-c', '', { ...call, result: 'Signed by Dominik' })
+      expect(notes()).toHaveLength(2)
+      expect(notes()[1]).toContain('Signed by Dominik')
+    })
+
+    it('asks the same question again after an answer: its wait is written, its block not doubled', async () => {
+      const { brain, r } = called()
+      const notes = () => ((brain.task.entries ?? []) as Array<{ kind: string }>).filter((e) => e.kind === 'note')
+      const call = { result: 'Draft ready', questions: ['Send it today?'] }
+      await r.turnEnded('s-c', '', call)
+      await r.answered('s-c')
+      await r.turnEnded('s-c', '', call)
+      expect(notes()).toHaveLength(1)
+      expect(waitsOfTask(brain)).toEqual([wait({ who: 'lara', kind: 'question', why: 'Send it today?' })])
     })
 
     it('finishes a session whose call closes a closed task, and keeps one that asks', async () => {
