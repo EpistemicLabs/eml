@@ -1,17 +1,15 @@
 import { createHash } from 'node:crypto'
-import * as fs from 'node:fs'
-import * as path from 'node:path'
 import { agentSignInTarget } from './agent-runtime.js'
-import { createSpaceUse, settleSpaceSwitch, type SpaceSwitchIntent, type SpaceSwitchIntents, type SpaceUseCase } from './application/space-use.js'
+import { createSpaceUse, settleSpaceSwitch, type SpaceSwitchIntents, type SpaceUseCase } from './application/space-use.js'
 import { readCockpitConfig } from './config.js'
 import { parseSpaceUse } from './domain/space-use.js'
-import { COCKPIT_HOME } from './paths.js'
 import type { SpacePluginFiles } from './application/space-plugins.js'
 import { foldersOnUse, ownRuntimeOf, type BrainSpaces } from './brain-space.js'
 import type { AgentProvider, LoginTarget, ProviderId } from './domain/agent-provider.js'
 import type { SessionLogin } from './domain/login.js'
 import type { SubscriptionStore } from './application/subscriptions.js'
 import { diskTranscripts } from './infrastructure/session-transcripts.js'
+import { fileSpaceSwitchIntents } from './infrastructure/space-switch-intents.js'
 import type { LedgerEntry } from './session-ledger.js'
 
 /** The folders a sign-in is read in: an agent's account folder in place of the login's. */
@@ -30,30 +28,6 @@ export interface HostSpaceUseDeps {
   plugins: (spaceId: string) => Promise<SpacePluginFiles>
   log: (line: string) => void
   intents?: SpaceSwitchIntents
-}
-
-/** Where a switch under way keeps its intent (application/space-use.ts), owner-only. */
-export const spaceSwitchFile = (): string => path.join(COCKPIT_HOME, 'space-switch.json')
-
-/** The intent on disk; a file that cannot be read as one is no intent. */
-export function fileSpaceSwitchIntents(file: string = spaceSwitchFile()): SpaceSwitchIntents {
-  return {
-    read() {
-      try {
-        const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<SpaceSwitchIntent>
-        return typeof raw.space === 'string' && typeof raw.configKey === 'string' && raw.before && raw.after ? raw as SpaceSwitchIntent : null
-      } catch {
-        return null
-      }
-    },
-    write(intent) {
-      fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
-      const tmp = `${file}.${process.pid}.tmp`
-      fs.writeFileSync(tmp, JSON.stringify(intent, null, 2), { mode: 0o600 })
-      fs.renameSync(tmp, file)
-    },
-    clear() { fs.rmSync(file, { force: true }) },
-  }
 }
 
 /** Which config entry keeps a space's choice: 'main', else a hash of its token (the intent never holds a token). */

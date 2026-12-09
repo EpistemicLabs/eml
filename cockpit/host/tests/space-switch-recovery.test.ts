@@ -19,6 +19,7 @@ const NONE: SpaceUse = { claude: null, codex: null, qwen: null }
 async function crashed(configUse: SpaceUse | undefined) {
   const { writeCockpitConfig } = await import('../src/config.js')
   const host = await import('../src/space-use-host.js')
+  const { fileSpaceSwitchIntents, spaceSwitchFile } = await import('../src/infrastructure/space-switch-intents.js')
   const main = join(home, 'agents/juno/claude-config')
   const account = join(home, 'agents/juno/accounts', SUB, 'claude-config')
   rmSync(join(home, 'agents'), { recursive: true, force: true })
@@ -33,9 +34,9 @@ async function crashed(configUse: SpaceUse | undefined) {
     before: { use: null, folders: { claude: main } },
     after: { use: { ...NONE, claude: SUB }, folders: { claude: account } },
   }
-  const intents = host.fileSpaceSwitchIntents()
+  const intents = fileSpaceSwitchIntents()
   intents.write(intent)
-  expect(statSync(host.spaceSwitchFile()).mode & 0o077).toBe(0)
+  expect(statSync(spaceSwitchFile()).mode & 0o077).toBe(0)
   const ledger = {
     list: () => [
       { sessionId: 's1', provider: 'claude' as const, providerSessionId: 'c1' },
@@ -43,7 +44,7 @@ async function crashed(configUse: SpaceUse | undefined) {
     ],
   }
   const result = await host.settleHostSpaceSwitch({ ledger, log: () => {} })
-  return { result, main, account, file: host.spaceSwitchFile() }
+  return { result, main, account, file: spaceSwitchFile() }
 }
 
 describe('a space switch cut off by a crash', () => {
@@ -65,6 +66,7 @@ describe('a space switch cut off by a crash', () => {
 
   it('without an intent, nothing happens', async () => {
     const host = await import('../src/space-use-host.js')
+  const { fileSpaceSwitchIntents, spaceSwitchFile } = await import('../src/infrastructure/space-switch-intents.js')
     expect(await host.settleHostSpaceSwitch({ ledger: { list: () => [] }, log: () => {} })).toBe('none')
   })
 })
