@@ -33,6 +33,25 @@ describe('the login model', () => {
     expect(importers.filter((file) => !isMigrationFile(file)).map((file) => relative(SRC, file))).toEqual([])
   })
 
+  it('names the home\'s old CLI folders only where they are still meant, outside the migration', () => {
+    // After the step to subscriptions per space, claude-config/, codex-config/ and qwen-config/ of the home are no
+    // agent's: nothing may run in, write into or read from them but the migration and these, each with its reason.
+    const allowed: Array<{ file: string; line: RegExp; why: string }> = [
+      { file: 'paths.ts', line: /./, why: 'where the paths are defined' },
+      { file: 'http.ts', line: /configDir: CONFIG_DIR/, why: 'Settings › Data names the folder' },
+      { file: 'index.ts', line: /mainClaude \?\? CONFIG_DIR/, why: 'the one-time plugin import of a home from before plugins' },
+    ]
+    const names = /(?<![A-Z_])(CONFIG_DIR|CODEX_CONFIG_DIR|QWEN_CONFIG_DIR)\b/
+    const named = files.filter((file) => !isMigrationFile(file)).flatMap((file) => {
+      const rel = relative(SRC, file)
+      return readFileSync(file, 'utf8').split('\n')
+        .filter((line) => names.test(line) && !/^import /.test(line))
+        .filter((line) => !allowed.some((a) => a.file === rel && a.line.test(line)))
+        .map((line) => `${rel}: ${line.trim()}`)
+    })
+    expect(named).toEqual([])
+  })
+
   it('names none of its folders, ids or config keys outside the migration', () => {
     const names = /\b(loginById|loginConfigDirs|LOGINS_DIR|HOME_LOGIN_ID|mainLogin|defaultLogin)\b/
     const named = files.filter((file) => !isMigrationFile(file) && names.test(readFileSync(file, 'utf8')))

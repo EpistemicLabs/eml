@@ -154,4 +154,18 @@ describe('agent create', () => {
     expect(text).not.toContain('MCP file')
     await expect(run(['agent', 'sync-skills', 'nova'])).rejects.toThrow('agent sync-skills: nova keeps the skills its folder has; it has no list to copy')
   })
+
+  it('sync-skills copies from the main space\'s agent\'s own Claude folder by default, never the home\'s old one', async () => {
+    const { newAgentRecord } = await import('../src/domain/agent-runtime.js')
+    const { readAgentRuntime, writeAgentRuntime } = await import('../src/infrastructure/agent-records.js')
+    const juno = readAgentRuntime('juno').harnesses.claude!.configDir
+    mkdirSync(join(juno, 'skills', 'review'), { recursive: true })
+    writeFileSync(join(juno, 'skills', 'review', 'SKILL.md'), '# review')
+    const vela = newAgentRecord({ agentId: 'vela', folder: join(home, 'agents', 'vela'), skills: ['review'] })
+    mkdirSync(vela.harnesses.claude!.configDir, { recursive: true })
+    writeAgentRuntime(vela)
+    await said(() => run(['agent', 'sync-skills', 'vela']))()
+    expect(readFileSync(join(vela.harnesses.claude!.configDir, 'skills', 'review', 'SKILL.md'), 'utf8')).toBe('# review')
+    expect(existsSync(join(home, 'claude-config', 'skills'))).toBe(false)
+  })
 })

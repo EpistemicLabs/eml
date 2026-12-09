@@ -2,7 +2,6 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { createSdkMcpServer, query, getSessionMessages, tool, type CanUseTool, type HookInput, type PermissionMode, type PermissionResult, type Query, type RewindFilesResult, type SDKMessage, type SDKUserMessage, type SessionMessage, type SlashCommand } from '@anthropic-ai/claude-agent-sdk'
-import { CONFIG_DIR } from '../../../paths.js'
 import type {
   ImageInput, CommandInfo, ModeOption, PermissionAnswer, Question, RuntimeEvent, SessionRuntime, SessionRuntimeFactory, SessionRuntimeStart, RuntimeFeature, ToolKind, ToolServer, ToolServerSignIn,
 } from '../../../domain/session-runtime.js'
@@ -816,7 +815,10 @@ class ClaudeSdkRuntime implements SessionRuntime {
     if (this.journals.has(launch.taskId) || this.workflowStarts.get(launch.taskId) === -1) return
     const since = (this.workflowStarts.get(launch.taskId) ?? Date.now()) - WORKFLOW_DIR_SLACK_MS
     const conversation = launch.sessionId ?? this.fresh ?? this.request.conversationId ?? this.request.sessionId
-    const runs = workflowsDir(this.request.env.CLAUDE_CONFIG_DIR ?? CONFIG_DIR, this.request.cwd, conversation)
+    const configDir = this.request.env.CLAUDE_CONFIG_DIR
+    // Every launch names its folder; without one there is no journal to follow.
+    if (!configDir) return
+    const runs = workflowsDir(configDir, this.request.cwd, conversation)
     const locate = launch.dir ? () => launch.dir : launch.runId ? () => join(runs, launch.runId as string) : () => newestRunDir(runs, since)
     this.journals.set(launch.taskId, this.watchJournal({
       taskId: launch.taskId,

@@ -574,17 +574,17 @@ describe('outside servers and Codex', () => {
     expect(await failing.list()).toEqual([])
   })
 
-  it('reads them per space from the Claude folder its runtime names, else the one of a space without one', () => {
+  it('reads them per space from the Claude folder its runtime names, and from no folder for a space without one', () => {
     const opened: string[] = []
-    const of = outsideServersPerSpace('/home-claude', (configDir) => { opened.push(configDir); return new OutsideServers({ bin: 'claude', configDir }) })
+    const of = outsideServersPerSpace((configDir) => { opened.push(configDir); return new OutsideServers({ bin: 'claude', configDir }) })
     const atlas = of({ runtime: { configDirs: { claude: '/agents/atlas/claude' } } })
     const kira = of({ runtime: { configDirs: { claude: '/agents/kira/claude' } } })
     expect(kira).not.toBe(atlas)
     expect(of({ runtime: { configDirs: { claude: '/agents/kira/claude' } } })).toBe(kira)
-    // A space without a runtime, or a runtime without a Claude Code folder, reads the one given for none.
-    const none = of({ runtime: null })
-    expect(of({ runtime: { configDirs: {} } })).toBe(none)
-    expect(opened).toEqual(['/agents/atlas/claude', '/agents/kira/claude', '/home-claude'])
+    // A space without a runtime, or a runtime without a Claude Code folder, reads none: there is no home folder.
+    expect(of({ runtime: null })).toBeNull()
+    expect(of({ runtime: { configDirs: {} } })).toBeNull()
+    expect(opened).toEqual(['/agents/atlas/claude', '/agents/kira/claude'])
   })
 
   it('writes each server once, off, a second entry for another fill, and switches a space on by name', () => {

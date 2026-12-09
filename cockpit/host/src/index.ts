@@ -561,7 +561,7 @@ async function main() {
   // cockpit's own. `claude mcp list` is asked once per Claude folder, the folders side by side; a space whose folder
   // gave no answer keeps loading what it loads today and is carried at a later try. So does a space that runs on its
   // folder's own sign-in while that folder is signed out: Claude Code lists no claude.ai connector there.
-  const outsideOfFolder = outsideServersPerSpace(CONFIG_DIR, (configDir) => new OutsideServers({ bin: CLAUDE_BIN, configDir }))
+  const outsideOfFolder = outsideServersPerSpace((configDir) => new OutsideServers({ bin: CLAUDE_BIN, configDir }))
   const hostOrigin = new URL(mcpUrl).origin
   // A space of an agent the runtime migration took off a login reads that agent's Claude folder where the migration
   // left it; a space that picked its subscription, the folder it runs on.
@@ -593,6 +593,7 @@ async function main() {
     const space = spaces.get(known.id)
     if (!space) return null
     const folder = carryFolder(space)
+    if (!folder) return null
     const listed = await folder.known()
     if (!listed) return null
     const onFolder = spaces.list().filter((other) => carried(other) && carryFolder(other) === folder).map((other) => other.id)

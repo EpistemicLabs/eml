@@ -11,7 +11,7 @@ import { subscriptionStore } from './infrastructure/subscription-store.js'
 import { importAgentMcpServers } from './infrastructure/plugins/mcp-import.js'
 import { copyAgentSkills, agentLoginStatus } from './infrastructure/providers/claude/isolation.js'
 import { diskTranscripts } from './infrastructure/session-transcripts.js'
-import { AGENTS_DIR, CONFIG_DIR, CORE_INDEX, DATA_DIR } from './paths.js'
+import { AGENTS_DIR, CONFIG_FILE, CORE_INDEX, DATA_DIR } from './paths.js'
 import { SessionLedger } from './session-ledger.js'
 
 /**
@@ -85,7 +85,7 @@ function parseCreate(argv: string[]) {
     mcp,
     mcpFrom: flag(argv, 'mcp-from'),
     skills: names(flag(argv, 'skills')),
-    skillsFrom: flag(argv, 'skills-from') ?? path.join(CONFIG_DIR, 'skills'),
+    skillsFrom: flag(argv, 'skills-from') ?? null,
   }
 }
 
@@ -115,10 +115,24 @@ async function importMcp(agentId: string, opts: CreateOptions, definitions: Reco
 }
 
 /** Copy the --skills list into the agent's Claude Code folder: real files, its record holds it to the list. */
+/**
+ * Where --skills are copied from when no --skills-from names a folder: the skills of the main space's agent, in its
+ * own Claude Code folder (the home's old folder is no agent's any more).
+ */
+function defaultSkillsFrom(): string {
+  let agent: string | undefined
+  try {
+    agent = (JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8')) as { agent?: unknown }).agent as string | undefined
+  } catch { /* no config: no agent to copy from */ }
+  const configDir = typeof agent === 'string' ? readAgentRuntime(agent).harnesses.claude?.configDir : undefined
+  if (!configDir) throw new Error('no --skills-from given, and the main space has no agent with a Claude Code folder to copy from')
+  return path.join(configDir, 'skills')
+}
+
 function copySkills(agentId: string, opts: CreateOptions): void {
   if (opts.skills.length === 0) return
   const configDir = readAgentRuntime(agentId).harnesses.claude?.configDir
-  if (configDir) copyAgentSkills(opts.skills, opts.skillsFrom, configDir)
+  if (configDir) copyAgentSkills(opts.skills, opts.skillsFrom ?? defaultSkillsFrom(), configDir)
 }
 
 /** A cockpit answers on this port: the agent is made there, opened live, and its spaces work without a restart. */
@@ -238,7 +252,8 @@ async function createAgentCommand(argv: string[], core: Core & ProvisionCore & {
   if (opts.mcp.includes(BRAIN_MCP_SERVER)) throw new Error(`agent create: the brain's server "${BRAIN_MCP_SERVER}" is always there and cannot be listed`)
   const definitions = chosenDefinitions(opts.mcp, opts.mcpFrom)
   for (const skill of opts.skills) {
-    if (!fs.existsSync(path.join(opts.skillsFrom, skill, 'SKILL.md'))) throw new Error(`agent create: no skill "${skill}" in ${opts.skillsFrom}`)
+    const from = opts.skillsFrom ?? defaultSkillsFrom()
+    if (!fs.existsSync(path.join(from, skill, 'SKILL.md'))) throw new Error(`agent create: no skill "${skill}" in ${from}`)
   }
   const port = cockpitPort()
   if (await hostRunning(port)) await createThroughHost(port, opts, definitions)
@@ -303,7 +318,7 @@ function syncSkills(argv: string[]): void {
   const skills = record.skills
   const configDir = record.harnesses.claude?.configDir
   if (!configDir || !fs.existsSync(configDir)) throw new Error(`agent sync-skills: the config folder of ${agentId} is missing`)
-  const from = flag(argv, 'skills-from') ?? path.join(CONFIG_DIR, 'skills')
+  const from = flag(argv, 'skills-from') ?? defaultSkillsFrom()
   for (const skill of skills) {
     if (!fs.existsSync(path.join(from, skill, 'SKILL.md'))) throw new Error(`agent sync-skills: no skill "${skill}" in ${from}`)
   }

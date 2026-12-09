@@ -173,15 +173,15 @@ export class OutsideServers {
 /**
  * The outside servers of a space: one reader per Claude config folder, so a space reads those of the folder its
  * sessions run in (domain/folder-set.ts folderFor: its agent's own runtime). A space without one, or whose agent has
- * no Claude Code folder, runs no Claude session; it reads `withoutClaudeFolder`.
+ * no Claude Code folder, runs no Claude session and reads none: null.
  */
 export function outsideServersPerSpace(
-  withoutClaudeFolder: string,
   open: (configDir: string) => OutsideServers,
-): (space: { runtime: FolderSet | null }) => OutsideServers {
+): (space: { runtime: FolderSet | null }) => OutsideServers | null {
   const readers = new Map<string, OutsideServers>()
   return (space) => {
-    const configDir = folderFor(space, 'claude') ?? withoutClaudeFolder
+    const configDir = folderFor(space, 'claude')
+    if (!configDir) return null
     let servers = readers.get(configDir)
     if (!servers) readers.set(configDir, servers = open(configDir))
     return servers

@@ -229,7 +229,8 @@ class ClaudeProvider implements AgentProvider {
 
   summary(session: SessionRef): SessionSummary {
     const configDir = folderFor(session, 'claude')
-    return readSessionSummary(configDir ? session.projectPath : null, transcriptId(session), session.greeted, configDir ?? undefined)
+    // Without a folder of its runtime there is nothing to read: no project path, no file.
+    return configDir ? readSessionSummary(session.projectPath, transcriptId(session), session.greeted, configDir) : readSessionSummary(null, transcriptId(session), session.greeted, '')
   }
 
   deleteTranscript(session: SessionRef): void {

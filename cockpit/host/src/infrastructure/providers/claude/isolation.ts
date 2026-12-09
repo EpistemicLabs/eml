@@ -1,6 +1,6 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { AGENTS_DIR, CLAUDE_TURN_HOOK_CONFIG, COCKPIT_SKILLS_DIR, CONFIG_DIR, LEGACY_EML_HOOK_CONFIG, MCP_SKILLS_DIR, spaceConfigDir, spaceEmlDir } from '../../../paths.js'
+import { AGENTS_DIR, CLAUDE_TURN_HOOK_CONFIG, COCKPIT_SKILLS_DIR, LEGACY_EML_HOOK_CONFIG, MCP_SKILLS_DIR, spaceConfigDir, spaceEmlDir } from '../../../paths.js'
 import { makeTempDir } from '../../agent-folders.js'
 import { currentVersion } from './runtime.js'
 import { readClaudeJson, writeClaudeJson } from './chrome-default.js'
@@ -132,7 +132,7 @@ function seedClaudeJson(configDir: string, themeMigrated: boolean = claudeThemeM
  * doesn't open with the "Do you trust the files in this folder?" dialog.
  * Idempotent; called when a project is registered and before every spawn.
  */
-export function ensureProjectTrusted(projectPath: string, configDir: string = CONFIG_DIR): void {
+export function ensureProjectTrusted(projectPath: string, configDir: string): void {
   const existing = readClaudeJson(configDir)
   if (existing === null) return
   const projects = { ...((existing.projects as Record<string, unknown>) ?? {}) }
@@ -497,7 +497,7 @@ export function agentLoginStatus(configDir: string): { state: string; expiresAt:
  * the files of each login's folder (writeLoginFiles). The per-space files
  * (mcp.json, settings.json, EML hook config) follow in writeSpaceFiles.
  */
-export function writeIsolationFiles(hookUrl: string, hookToken: string, configDirs: string[] = [CONFIG_DIR]): IsolationFiles {
+export function writeIsolationFiles(hookUrl: string, hookToken: string, configDirs: string[]): IsolationFiles {
   fs.mkdirSync(path.dirname(CLAUDE_TURN_HOOK_CONFIG), { recursive: true, mode: 0o700 })
   ensureHookNode()
   writeTurnHookConfig(CLAUDE_TURN_HOOK_CONFIG, hookUrl, hookToken)
@@ -523,7 +523,7 @@ export function writeLoginFiles(configDir: string, themeMigrated: boolean = clau
 }
 
 /**
- * settings.json in CONFIG_DIR is Claude Code's own user-settings file. Before
+ * settings.json in a Claude Code folder is Claude Code's own user-settings file. Before
  * spaces (≤ 0.17.3) the host wrote its session hooks into it: the EML hooks
  * reading the removed eml/config, and the turn-state curl hooks posting to the
  * host's /api/hook (with the token in the URL up to 0.17.1, via hook-curl.conf

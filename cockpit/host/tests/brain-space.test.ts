@@ -70,7 +70,7 @@ describe('brain spaces', () => {
       },
     }), { mode: 0o600 })
 
-    const isolation = mods.writeIsolationFiles(HOOK_URL, HOOK_TOKEN)
+    const isolation = mods.writeIsolationFiles(HOOK_URL, HOOK_TOKEN, [mods.CONFIG_DIR])
 
     // Outside every Claude Code folder: the old home folder stays free for the migration's undo.
     expect(isolation.turnHookConfig).toBe(join(home, 'hooks', 'claude-turn-hook.json'))
@@ -87,19 +87,19 @@ describe('brain spaces', () => {
 
     // A file holding nothing but the host's own writes goes entirely.
     writeFileSync(settings, JSON.stringify({ skipDangerousModePermissionPrompt: true, hooks: { SessionStart: [{ hooks: [emlCommand('session-start')] }] } }))
-    mods.writeIsolationFiles(HOOK_URL, HOOK_TOKEN)
+    mods.writeIsolationFiles(HOOK_URL, HOOK_TOKEN, [mods.CONFIG_DIR])
     expect(existsSync(settings)).toBe(false)
 
     // A settings.json Claude Code wrote itself is left untouched, byte for byte — so is one that is not JSON.
     for (const own of [JSON.stringify({ permissions: { allow: ['Bash(git status)'] }, hooks: { Stop: [{ hooks: [ownCommand] }] } }), 'null', '{ not json']) {
       writeFileSync(settings, own)
-      mods.writeIsolationFiles(HOOK_URL, HOOK_TOKEN)
+      mods.writeIsolationFiles(HOOK_URL, HOOK_TOKEN, [mods.CONFIG_DIR])
       expect(readFileSync(settings, 'utf8')).toBe(own)
     }
   })
 
   it('gives a space its own session files, owner-only, naming the host with the space\'s MCP token and never the brain token', () => {
-    const isolation = mods.writeIsolationFiles(HOOK_URL, HOOK_TOKEN)
+    const isolation = mods.writeIsolationFiles(HOOK_URL, HOOK_TOKEN, [])
     const space = mods.openBrainSpace({
       id: SPACE_ID, name: 'Main', agent: 'atlas', main: true, url: 'http://127.0.0.1:60000', token: TOKEN,
       turnHookConfig: isolation.turnHookConfig, mcpUrl: MCP_URL, hooksUrl: HOOKS_URL,
@@ -154,7 +154,7 @@ describe('brain spaces', () => {
   })
 
   it('resolves a space by id and falls back to main', () => {
-    const isolation = mods.writeIsolationFiles(HOOK_URL, HOOK_TOKEN)
+    const isolation = mods.writeIsolationFiles(HOOK_URL, HOOK_TOKEN, [])
     const open = (id: string, name: string) => mods.openBrainSpace({
       id, name, agent: null, main: true, url: 'http://127.0.0.1:60000', token: TOKEN,
       turnHookConfig: isolation.turnHookConfig, mcpUrl: MCP_URL, hooksUrl: HOOKS_URL,
@@ -184,7 +184,7 @@ describe('brain spaces', () => {
 
   it('an unbound space starts nothing and says why: no folders, no login, no fallback', async () => {
     const { sessionSpaceOf, spaceView } = await import('../src/brain-space.js')
-    const isolation = mods.writeIsolationFiles(HOOK_URL, HOOK_TOKEN)
+    const isolation = mods.writeIsolationFiles(HOOK_URL, HOOK_TOKEN, [])
     const open = (upgrade: { reason: string; report: string | null } | null) => mods.openBrainSpace({
       id: SPACE_ID, name: 'Main', agent: null, upgrade, main: true, url: 'http://127.0.0.1:60000', token: TOKEN,
       turnHookConfig: isolation.turnHookConfig, mcpUrl: MCP_URL, hooksUrl: HOOKS_URL,
@@ -215,7 +215,7 @@ describe('brain spaces', () => {
   })
 
   it('lets a pane start a session only in the space the ledger keeps it in, and names where it moved', () => {
-    const isolation = mods.writeIsolationFiles(HOOK_URL, HOOK_TOKEN)
+    const isolation = mods.writeIsolationFiles(HOOK_URL, HOOK_TOKEN, [])
     const open = (id: string, name: string, main: boolean) => mods.openBrainSpace({
       id, name, agent: null, main, url: 'http://127.0.0.1:60000', token: TOKEN,
       turnHookConfig: isolation.turnHookConfig, mcpUrl: MCP_URL, hooksUrl: HOOKS_URL,
@@ -236,7 +236,7 @@ describe('brain spaces', () => {
   })
 
   it('v0.21: a removed space leaves the registry, the config, and takes its session files and local state with it', async () => {
-    const isolation = mods.writeIsolationFiles(HOOK_URL, HOOK_TOKEN)
+    const isolation = mods.writeIsolationFiles(HOOK_URL, HOOK_TOKEN, [])
     const open = (id: string, name: string, main: boolean, token: string) => mods.openBrainSpace({
       id, name, agent: 'atlas', main, shared: !main, url: 'http://127.0.0.1:60000', token,
       turnHookConfig: isolation.turnHookConfig, mcpUrl: MCP_URL, hooksUrl: HOOKS_URL,
@@ -278,7 +278,7 @@ describe('brain spaces', () => {
     mkdirSync(accountFolder, { recursive: true })
     writeFileSync(join(oldFolder, chat), '{}')
     await mods.writeCockpitConfig({ token: TOKEN, agent: 'atlas' })
-    const hook = mods.writeIsolationFiles(HOOK_URL, HOOK_TOKEN)
+    const hook = mods.writeIsolationFiles(HOOK_URL, HOOK_TOKEN, [])
     const space = mods.openBrainSpace({
       id: SPACE_ID, name: 'Main', agent: 'atlas', ownRuntime: true, main: true,
       url: 'http://127.0.0.1:60000', token: TOKEN,

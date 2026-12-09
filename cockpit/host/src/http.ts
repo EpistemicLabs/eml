@@ -564,7 +564,7 @@ function directoryAnswer(deps: HostDeps, callerId: string, url: URL): string {
 
 /** What the cockpit's own plugins read from the host (plugins-api.ts). */
 /** The claude.ai connectors and Claude Code plugin servers (names only) of the Claude config each space's sessions run in. */
-const outsideServersOf = outsideServersPerSpace(CONFIG_DIR, (configDir) => new OutsideServers({ bin: CLAUDE_BIN, configDir }))
+const outsideServersOf = outsideServersPerSpace((configDir) => new OutsideServers({ bin: CLAUDE_BIN, configDir }))
 
 function pluginsDeps(deps: HostDeps, space: BrainSpace): PluginsApiDeps {
   return {
@@ -587,7 +587,7 @@ function pluginsDeps(deps: HostDeps, space: BrainSpace): PluginsApiDeps {
     endShell: (id) => deps.bridge.endShell(id),
     endShells: () => deps.bridge.endShells(),
     spaceIds: () => deps.spaces.list().map((s) => s.id),
-    get outside() { return outsideServersOf(sessionSpaceOf(space)) },
+    get outside() { return outsideServersOf(sessionSpaceOf(space)) ?? undefined },
     outsideIn: (spaceId) => {
       const target = deps.spaces.get(spaceId)
       return target ? outsideServersOf(sessionSpaceOf(target)) : null
