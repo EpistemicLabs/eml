@@ -481,18 +481,22 @@ const minorNumber = (version: string): number => {
   return Number(match[1]) > 0 ? Infinity : Number(match[2])
 }
 
+/** Whether the main space chose its subscriptions (mainUse): a home on the model of subscriptions per space. */
+function spacesChose(): boolean {
+  try {
+    return Boolean((JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8')) as { mainUse?: unknown }).mainUse)
+  } catch {
+    return false
+  }
+}
+
 /**
  * Whether the home was set up on a version with the account folders: its main space picks per space (mainUse) and no
  * run of the runtime migration was ever made in it (backups/agent-runtime/<stamp>/plan.json), so there is nothing to
  * undo. A home that ran the migration and undid its step is not one, whatever choices its spaces made since keep.
  */
 function setUpOnThisVersion(): boolean {
-  try {
-    const config = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8')) as { mainUse?: unknown }
-    if (!config.mainUse) return false
-  } catch {
-    return false
-  }
+  if (!spacesChose()) return false
   const runs = path.join(BACKUPS_DIR, 'agent-runtime')
   let entries: string[] = []
   try { entries = fs.readdirSync(runs) } catch { /* none */ }
@@ -509,8 +513,13 @@ function setUpOnThisVersion(): boolean {
 export function rollbackRefusal(previous: string, guard: MigrationRollbackGuard | undefined): string | null {
   const minor = minorNumber(previous)
   if (minor >= ACCOUNT_FOLDERS_MINOR) {
-    if (knowsSubscriptionFolders(previous) || guard?.state() !== 'unfinished') return null
-    return `v${previous} does not know one folder per subscription, and the runtime migration is in the middle of a run; start the cockpit once so it finishes, then go back.`
+    if (knowsSubscriptionFolders(previous)) return null
+    if (guard?.state() === 'unfinished') return `v${previous} does not know one folder per subscription, and the runtime migration is in the middle of a run; start the cockpit once so it finishes, then go back.`
+    // Neither its own step nor the layout run to undo, and spaces that chose: it finds no account folder for them.
+    if (guard && !guard.hasSubscriptionFolders?.() && !guard.hasSpaceSubscriptions?.() && spacesChose()) {
+      return `v${previous} keeps each space's sign-in in account folders this home does not have, and there is nothing to undo; restore the home from a backup made before the update.`
+    }
+    return null
   }
   if (minor < RUNTIME_MINOR) return NO_WAY_BACK
   if (guard?.state() === 'unfinished') return `v${previous} does not know the account folders, and the runtime migration is in the middle of a run; start the cockpit once so it finishes, then go back.`

@@ -120,6 +120,20 @@ describe('the rollback guard', () => {
       .rejects.toThrow(/in the middle of a run/)
   })
 
+  it('refuses alpha.1 on a home with choices and nothing to undo: alpha.1 finds no account folders for them', async () => {
+    writeConfig({ mainUse: { claude: 'sub-aaaaaaaaaaaa', codex: null, qwen: null } })
+    const guard = { state: () => 'clean' as const, hasSpaceSubscriptions: () => false, hasSubscriptionFolders: () => false, undo: NO_UNDO, undoFolders: NO_UNDO }
+    await expect(mods.beforeRollback('0.28.0-alpha.1', guard)).rejects.toThrow('v0.28.0-alpha.1 keeps each space\'s sign-in in account folders this home does not have, and there is nothing to undo; restore the home from a backup made before the update.')
+    expect(mods.rollbackRefusal('0.28.0-alpha.1', guard)).toMatch(/nothing to undo/)
+    // alpha.1's own step in force: its account folders are there.
+    expect(mods.rollbackRefusal('0.28.0-alpha.1', { ...guard, state: () => 'applied' as const, hasSpaceSubscriptions: () => true })).toBeNull()
+  })
+
+  it('refuses alpha.1 when the undo of the layout run fails, with why', async () => {
+    const guard = { state: () => 'applied' as const, hasSpaceSubscriptions: () => true, hasSubscriptionFolders: () => true, undo: NO_UNDO, undoFolders: async () => { throw new Error('sessions are running') } }
+    await expect(mods.beforeRollback('0.28.0-alpha.1', guard)).rejects.toThrow('v0.28.0-alpha.1 does not know one folder per subscription, and that move could not be undone: sessions are running')
+  })
+
   it('needs nothing for a version with the subscription folders, or a clean home', async () => {
     await expect(mods.beforeRollback('0.28.0-alpha.2', { state: () => 'unfinished', hasSpaceSubscriptions: () => true, hasSubscriptionFolders: () => true, undo: NO_UNDO, undoFolders: NO_UNDO })).resolves.toBeUndefined()
     await expect(mods.beforeRollback('0.28.0-alpha.1', { state: () => 'clean', hasSpaceSubscriptions: () => false, hasSubscriptionFolders: () => false, undo: NO_UNDO, undoFolders: NO_UNDO })).resolves.toBeUndefined()
