@@ -232,6 +232,7 @@ describe('Settings › Spaces › Runs on', () => {
       const body = url.startsWith('/api/spaces') ? { spaces: RUNS }
         : url === '/api/agents' ? { handle: 'alex', name: 'Alex', agents: AGENTS }
         : url === '/api/subscriptions' ? { subscriptions: [WORK, TOKEN, QWEN] }
+        : url.startsWith('/api/providers/claude/sign-in?agent=juno&subscription=sub-work') ? { signedIn: true }
         : url.startsWith('/api/brain-info') ? brainInfo(space)
         : url.startsWith('/api/brain-backups') ? { backups: [], backup: {} }
         : {};
@@ -240,38 +241,38 @@ describe('Settings › Spaces › Runs on', () => {
     await loadSpaces();
   });
 
-  it('says per CLI what a space runs on, with no picker, and links to Subscriptions & APIs to change it', async () => {
+  it('says per CLI what a space runs on and whether it is signed in, with no picker, and links to Subscriptions & APIs', async () => {
     renderInSettings();
     await openSpace('Main');
     const runsOn = await screen.findByRole('region', { name: 'Runs on' });
-    expect(await within(runsOn).findByText('Claude Code · Lasse Max')).toBeTruthy();
-    expect(within(runsOn).getByText('Qwen Code · Qwen at MaaS')).toBeTruthy();
-    expect(within(runsOn).queryByText(/^Codex/)).toBeNull();
+    expect(within(runsOn).getByText(/Pick what this space runs on in/)).toBeTruthy();
+    expect(await within(runsOn).findByText('Lasse Max · Signed in')).toBeTruthy();
+    expect(within(runsOn).getByText('Qwen at MaaS')).toBeTruthy();
+    expect(within(runsOn).getByText('None')).toBeTruthy();
     expect(screen.queryByRole('combobox', { name: /subscription/ })).toBeNull();
     expect(within(runsOn).queryByRole('button', { name: /^Sign in/ })).toBeNull();
-    fireEvent.click(within(runsOn).getByRole('button', { name: 'Change in Subscriptions & APIs' }));
+    fireEvent.click(within(runsOn).getByRole('button', { name: 'Subscriptions & APIs' }));
     expect(opened).toEqual(['subscriptions']);
   });
 
-  it('says when a space runs on no subscription yet', async () => {
+  it('says None for each CLI a space has no subscription for', async () => {
     renderInSettings();
     await openSpace('Bare');
     const runsOn = await screen.findByRole('region', { name: 'Runs on' });
-    expect(await within(runsOn).findByText('No subscription yet.')).toBeTruthy();
-    expect(within(runsOn).getByRole('button', { name: 'Change in Subscriptions & APIs' })).toBeTruthy();
+    expect(await within(runsOn).findAllByText('None')).toHaveLength(3);
   });
 
   it('says a setup-token runs without Chrome and the claude.ai connectors, as the host says of the space', async () => {
     renderInSettings();
     await openSpace('Tokens');
-    expect(await screen.findByText('Claude Code · Team token')).toBeTruthy();
+    expect(await screen.findByText('Team token')).toBeTruthy();
     expect(screen.getByText('Runs without Chrome and without your claude.ai connectors.')).toBeTruthy();
   });
 
   it('says nothing of Chrome where the host says it works', async () => {
     renderInSettings();
     await openSpace('Main');
-    expect(await screen.findByText('Claude Code · Lasse Max')).toBeTruthy();
+    expect(await screen.findByText('Lasse Max · Signed in')).toBeTruthy();
     expect(screen.queryByText('Runs without Chrome and without your claude.ai connectors.')).toBeNull();
   });
 
@@ -279,6 +280,6 @@ describe('Settings › Spaces › Runs on', () => {
     renderInSettings();
     await openSpace('Lost');
     expect(await screen.findByText('Bind an agent with its own runtime in Settings › Spaces.')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Change in Subscriptions & APIs' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Subscriptions & APIs' })).toBeNull();
   });
 });

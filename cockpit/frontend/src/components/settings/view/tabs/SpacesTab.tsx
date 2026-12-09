@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ChevronRight, FolderSearch, HardDriveDownload, Loader2, Pencil, Plus, Trash2 } from 'lucide-react';
 
-import { CLI_NAMES, useSubscriptions, type SubscriptionCli } from '@/lib/subscriptions';
+import { CLI_NAMES, useBrowserSubscriptionSignIn, useSubscriptions, type Subscription, type SubscriptionCli } from '@/lib/subscriptions';
 import { spaceTone } from '@/lib/space-color';
 import { SPACE_HEADER } from '@/lib/space-header';
 import { stateTitle, type Team } from '@/lib/team';
@@ -229,35 +229,47 @@ function NewLocalSpace({ agents, spaces }: { agents: AgentInfo[]; spaces: SpaceI
   );
 }
 
+/** A browser sign-in's value: its name, and whether the space's agent is signed in to it. */
+function SignInValue({ cli, agent, sub }: { cli: 'claude' | 'codex'; agent: string; sub: Subscription }) {
+  const status = useBrowserSubscriptionSignIn(cli, agent, sub.id);
+  const state = status.isPending ? 'Checking sign-in…' : status.isError ? 'Could not check sign-in' : status.data.signedIn ? 'Signed in' : 'Not signed in';
+  return <>{`${sub.name} · ${state}`}</>;
+}
+
 /**
- * What a space runs on, one quiet line per CLI it has a subscription for, and where to change it: Settings ›
- * Subscriptions & APIs, which adds spaces to a subscription and signs them in.
+ * What a space runs on per CLI, read-only, and where to change it: Settings › Subscriptions & APIs, which adds spaces
+ * to a subscription and signs them in.
  */
 function SpaceRunsOn({ space }: { space: SpaceInfo }) {
   const subscriptions = useSubscriptions();
   const nav = useSettingsNav();
   const use = space.use ?? { claude: null, codex: null, qwen: null };
-  const clis = (Object.keys(CLI_NAMES) as SubscriptionCli[]).filter((cli) => use[cli]);
-  const nameOf = (id: string): string =>
-    id === 'own' ? 'Agent’s sign-in' : subscriptions.data?.find((sub) => sub.id === id)?.name ?? (subscriptions.isPending ? '…' : 'Subscription unavailable');
-  const LINE = 'py-2.5 text-ui leading-4.5 text-muted-foreground';
+  const where = nav
+    ? <button type="button" className={LINK} onClick={() => nav('subscriptions')}>Subscriptions &amp; APIs</button>
+    : 'Subscriptions & APIs';
+  const value = (cli: SubscriptionCli) => {
+    const id = use[cli];
+    if (!id) return 'None';
+    if (id === 'own') return 'Agent’s sign-in';
+    const sub = subscriptions.data?.find((item) => item.id === id);
+    if (!sub) return subscriptions.isPending ? '…' : 'Subscription unavailable';
+    return sub.kind === 'signin' && cli !== 'qwen' && space.agent ? <SignInValue cli={cli} agent={space.agent} sub={sub} /> : sub.name;
+  };
 
   return (
-    <SettingsSection title="Runs on">
+    <SettingsSection title="Runs on" description={<>Pick what this space runs on in {where}.</>}>
       <SettingsCard divided>
-        {clis.length === 0 && <p className={LINE}>No subscription yet.</p>}
-        {clis.map((cli) => (
-          <div key={cli} className={LINE}>
-            <p>{`${CLI_NAMES[cli]} · ${nameOf(use[cli] as string)}`}</p>
-            {cli === 'claude' && space.chrome?.claude === false && <p>Runs without Chrome and without your claude.ai connectors.</p>}
-          </div>
+        {(Object.keys(CLI_NAMES) as SubscriptionCli[]).map((cli) => (
+          <SettingsRow
+            key={cli}
+            label={CLI_NAMES[cli]}
+            description={cli === 'claude' && use.claude && space.chrome?.claude === false ? 'Runs without Chrome and without your claude.ai connectors.' : undefined}
+            inline
+          >
+            <span className="text-ui text-muted-foreground">{value(cli)}</span>
+          </SettingsRow>
         ))}
         {subscriptions.isError && <div className="py-2.5"><Problem>Subscriptions could not be loaded.</Problem></div>}
-        {nav && (
-          <div className="py-1.5">
-            <button type="button" className={LINK} onClick={() => nav('subscriptions')}>Change in Subscriptions &amp; APIs</button>
-          </div>
-        )}
       </SettingsCard>
     </SettingsSection>
   );

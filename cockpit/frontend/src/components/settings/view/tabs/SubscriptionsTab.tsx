@@ -18,7 +18,7 @@ import {
   type ApiService, type NewSubscription, type SpaceUse, type Subscription, type SubscriptionCli,
 } from '@/lib/subscriptions';
 import { loadSpaces, spaceRuns, useSpaces, type SpaceInfo } from '@/stores/useSpaceStore';
-import { Button, Dot, Input, LINK } from '@/shared/view/ui';
+import { Button, CHIP, Input, LINK } from '@/shared/view/ui';
 import { takeAddForSettings, useAgents, type AgentInfo } from '../../hooks/useAgents';
 import SettingsCard, { SettingsLoading } from '../SettingsCard';
 import SettingsRow from '../SettingsRow';
@@ -32,8 +32,6 @@ const FIELD = 'flex flex-col gap-1 text-ui text-muted-foreground';
 const NAME_HINT = 'What this page and Settings › Spaces call it.';
 /** What a Claude Code setup-token or API runs without, and what it keeps. */
 const NO_CONNECTORS = 'It runs without the claude.ai connectors and Claude in Chrome; the cockpit\'s plugins and MCP servers keep working.';
-/** A space on a subscription: its name and what follows it, on the muted fill. */
-const CHIP = 'inline-flex min-h-(--target-comfortable) max-w-full items-center gap-2 rounded-full bg-muted py-0.5 pl-3 text-ui text-foreground';
 const EMPTY_USE: SpaceUse = { claude: null, codex: null, qwen: null };
 
 function Problem({ children }: { children: React.ReactNode }) {
@@ -43,7 +41,7 @@ function Problem({ children }: { children: React.ReactNode }) {
 /** How a subscription signs in: a browser sign-in, a setup-token, or the service of an API. */
 function howItSignsIn(sub: Subscription): string {
   if (sub.kind === 'signin') return 'Browser sign-in';
-  if (sub.kind === 'token') return 'Setup-token';
+  if (sub.kind === 'token') return 'Setup-token · no claude.ai connectors or Claude in Chrome';
   return sub.endpoint?.service ? API_SERVICES[sub.endpoint.service].title : 'API';
 }
 
@@ -79,8 +77,8 @@ const signsInHere = (sub: Subscription, space: SpaceInfo): sub is Subscription &
 function SpaceSignIn({ sub, space, onOpenChange }: { sub: Subscription & { cli: 'claude' | 'codex' }; space: SpaceInfo; onOpenChange?: (open: boolean) => void }) {
   const agent = space.agent ?? '';
   const status = useBrowserSubscriptionSignIn(sub.cli, agent, sub.id);
-  if (status.isPending) return <span role="status" className="pr-2 text-muted-foreground">Checking sign-in…</span>;
-  if (status.isError) return <span role="status" className="pr-2 text-muted-foreground">Could not check sign-in</span>;
+  if (status.isPending) return <span role="status" className="text-muted-foreground">· Checking sign-in…</span>;
+  if (status.isError) return <span role="status" className="text-muted-foreground">· Could not check sign-in</span>;
   if (!status.data.signedIn) {
     return (
       <AgentSignIn
@@ -96,9 +94,9 @@ function SpaceSignIn({ sub, space, onOpenChange }: { sub: Subscription & { cli: 
   }
   const { account, expected } = status.data;
   if (account && expected && account.toLowerCase() !== expected.toLowerCase()) {
-    return <span role="status" className="pr-2 text-warn-ink">Signed in as {account}, not {expected}</span>;
+    return <span role="status" className="text-warn-ink">{`· Signed in as ${account}, not ${expected}`}</span>;
   }
-  return <span role="status" className="inline-flex items-center gap-1.5 pr-2 text-muted-foreground"><Dot hue="done" />Signed in</span>;
+  return <span role="status" className="text-muted-foreground">· Signed in</span>;
 }
 
 /**
@@ -112,10 +110,10 @@ function SpaceChip({ sub, space, agent, busy, onTakeOff }: { sub: Subscription; 
   const startsHere = !start || start === sub.cli;
   const signIn = signsInHere(sub, space);
   return (
-    <li className={cn(CHIP, signingIn ? 'basis-full flex-col items-stretch rounded-lg p-3' : startsHere && !signIn ? 'pr-3' : 'pr-0.5')}>
+    <li className={cn(CHIP, 'hover:bg-card', signingIn ? 'basis-full flex-col items-stretch p-3' : !startsHere && 'pr-1')}>
       <span className="min-w-0 truncate">{space.name}</span>
       {signIn && <SpaceSignIn sub={sub} space={space} onOpenChange={setSigningIn} />}
-      {!signIn && start && startsHere && <span className="text-muted-foreground">{` · starts with ${CLI_NAMES[start]}`}</span>}
+      {!signIn && start && startsHere && <span className="text-muted-foreground">{`· starts with ${CLI_NAMES[start]}`}</span>}
       {!startsHere && !signingIn && (
         <Button variant="ghost" size="icon-sm" aria-label={`Take ${space.name} off ${sub.name}`} disabled={busy} onClick={onTakeOff}>
           <X aria-hidden />
@@ -190,14 +188,14 @@ function AddSpaces({ sub, subs, spaces, onClose, onKept }: { sub: Subscription; 
   };
 
   return (
-    <div role="group" aria-label={`Add spaces to ${sub.name}`} className="flex flex-col gap-0.5 rounded-lg border border-border px-3 py-2.5">
+    <div role="group" aria-label={`Add spaces to ${sub.name}`} className="flex max-w-full flex-col rounded-lg border border-border bg-card px-3 py-2.5 md:max-w-md">
       {candidates.length === 0 && <p className="py-1 text-ui text-muted-foreground">No space can run yet: a space needs an agent with a runtime of its own.</p>}
       {candidates.map((space) => {
         const on = space.use?.[cli] === sub.id;
         const refusal = refused[space.id];
         return (
           <div key={space.id}>
-            <label className="flex min-h-(--target-min) items-center gap-2.5 text-ui text-foreground">
+            <label className="flex min-h-(--target-comfortable) items-center gap-2.5 text-ui text-foreground">
               <input
                 type="checkbox"
                 className="size-4 flex-shrink-0 accent-foreground"
@@ -205,7 +203,7 @@ function AddSpaces({ sub, subs, spaces, onClose, onKept }: { sub: Subscription; 
                 disabled={on || busy}
                 onChange={() => toggle(space.id)}
               />
-              <span className="min-w-0">{space.name}<span className="text-muted-foreground">{where(space)}</span></span>
+              <span className="min-w-0">{space.name}<span className="text-(--color-v2-faint)">{where(space)}</span></span>
             </label>
             {refusal && (
               <div className="space-y-2 pb-1 pl-6.5">
@@ -347,10 +345,10 @@ function SubscriptionRow({ sub, subs, spaces, agents }: { sub: Subscription; sub
             </Button>
           )}
         </div>
-        {!sub.removable && sub.removalProblem && <p id={reasonId} className="text-ui leading-4.5 text-(--color-v2-faint)">{sub.removalProblem}</p>}
         {takeOffProblem && <Problem>{takeOffProblem}</Problem>}
         {kept.length > 0 && <p role="status" className="text-ui leading-4.5 text-muted-foreground">{keptNote(kept)}</p>}
         {adding && <AddSpaces sub={sub} subs={subs} spaces={spaces} onClose={() => setAdding(false)} onKept={setKept} />}
+        {!sub.removable && sub.removalProblem && <p id={reasonId} className="text-ui leading-4.5 text-(--color-v2-faint)">{sub.removalProblem}</p>}
       </div>
     </div>
   );

@@ -122,10 +122,10 @@ describe('Settings › Subscriptions & APIs', () => {
     await renderTab();
     const claude = await screen.findByRole('region', { name: 'Claude Code subscriptions' });
     expect(within(claude).getByText('Work Max')).toBeTruthy();
-    expect(within(claude).getAllByText('Setup-token')).toHaveLength(2);
+    expect(within(claude).getAllByText('Setup-token · no claude.ai connectors or Claude in Chrome')).toHaveLength(2);
     expect(within(claude).getAllByText('Browser sign-in')).toHaveLength(2);
     expect((await chips('Lasse Max')).map((c) => c.firstElementChild?.textContent)).toEqual(['Main', 'test 2']);
-    expect((await chips('Work Max')).map((c) => c.textContent)).toEqual(['Tokens · starts with Claude Code']);
+    expect((await chips('Work Max')).map((c) => c.textContent)).toEqual(['Tokens· starts with Claude Code']);
     expect(document.body.textContent).not.toMatch(/Used in|agent uses/);
     expect(within(claude).queryByText("Claude Max · sachi@example.com · Sachi's own sign-in")).toBeNull();
     const qwen = section('Qwen Code APIs');
@@ -143,8 +143,10 @@ describe('Settings › Subscriptions & APIs', () => {
 
   it('shows per space whether it is signed in to a browser sign-in, one sign-in for spaces that share an agent, and never names the agent', async () => {
     await renderTab();
-    await waitFor(async () => expect((await chips('Lasse Max')).map((c) => c.textContent)).toEqual(['MainSigned in', 'test 2Signed in']));
+    await waitFor(async () => expect((await chips('Lasse Max')).map((c) => c.textContent)).toEqual(['Main· Signed in', 'test 2· Signed in']));
     const kevin = await chip('Lasse rpvibat', 'Kevin');
+    // A plain chip of the cockpit's chip row, with a small outlined Sign in.
+    expect(kevin.className).toContain('rounded-lg');
     const signIn = await within(kevin).findByRole('button', { name: 'Sign in to Lasse rpvibat for Kevin' });
     await act(async () => { fireEvent.click(signIn); });
     // The sign-in is the space's agent's, by its id.
@@ -170,14 +172,14 @@ describe('Settings › Subscriptions & APIs', () => {
     signedAs = { 'atlas/sub-rp': { account: 'me@example.com', expected: 'rp@example.com' } };
     await renderTab();
     const kevin = await chip('Lasse rpvibat', 'Kevin');
-    expect(await within(kevin).findByText('Signed in as me@example.com, not rp@example.com')).toBeTruthy();
+    expect(await within(kevin).findByText('· Signed in as me@example.com, not rp@example.com')).toBeTruthy();
   });
 
   it('offers × only on a CLI the space\'s agent does not start with, and says which one it starts with otherwise', async () => {
     await renderTab();
     // Kevin's agent starts with Codex: its Codex API has no ×, its Claude Code sign-in has one.
     const azure = await chip('Azure OpenAI · gpt-5-codex', 'Kevin');
-    expect(azure.textContent).toBe('Kevin · starts with Codex');
+    expect(azure.textContent).toBe('Kevin· starts with Codex');
     expect(within(azure).queryByRole('button')).toBeNull();
     expect(within(await chip('Lasse rpvibat', 'Kevin')).getByRole('button', { name: 'Take Kevin off Lasse rpvibat' })).toBeTruthy();
     // Main starts with Claude Code: no × there, one on Codex.
