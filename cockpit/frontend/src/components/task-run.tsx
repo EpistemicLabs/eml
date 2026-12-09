@@ -8,7 +8,7 @@ import { MessageSquare, Play } from "lucide-react";
 import { useWritable } from "@/stores/useTeamStore";
 import { useActiveSpace } from "@/stores/useSpaceStore";
 import { newOpId } from "@/lib/task-board";
-import { openNewTask } from "@/lib/new-task";
+import { NO_MISSION, openNewTask } from "@/lib/new-task";
 
 import { BrainCard } from "@/components/brain/ui";
 import type { Engram } from "@/lib/types";
@@ -86,7 +86,8 @@ export function TaskRunCard({ engram, projects, onStarted, background = false }:
   // Advance task opens the New task window on this task: With you starts the run in a desk, Autonomous on the host.
   // Its first message is the task-run prompt either way.
   const advance = () => {
-    const projectId = defaultProject?.projectId ?? projects[0]?.projectId;
+    // A task of the space (scope global) runs in the space's own folder (decision space-level-tasks-allowed).
+    const projectId = engram.scope === "global" ? NO_MISSION : defaultProject?.projectId ?? projects[0]?.projectId;
     if (!projectId || !activeSpace) return;
     const title = engram.title ?? "Task run";
     openNewTask({ existing: {

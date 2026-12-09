@@ -57,8 +57,9 @@ export class ProjectPathError extends Error {
 }
 
 /**
- * A folder the cockpit made for its own sessions (brain hygiene, cycle planning, getting started), inside the cockpit
- * home. It stays folder-only: those sessions maintain the brain or set it up, they are no project's work and get no task.
+ * A folder the cockpit made for its own sessions (brain hygiene, cycle planning, the space's own folder), inside the
+ * cockpit home. It stays folder-only: those sessions maintain the brain or work on a task of the space, not on a
+ * project's work, so no folder of the user's is linked to it.
  */
 export function isCockpitOwnFolder(project: Pick<ProjectEntry, 'kind' | 'path'>): boolean {
   if (project.kind !== 'folder' || !project.path) return false
@@ -78,6 +79,24 @@ export function normalizeProjectPath(input: string): string {
 
 export function projectIdForPath(normalizedPath: string): string {
   return createHash('sha1').update(normalizedPath).digest('hex').slice(0, 12)
+}
+
+/**
+ * The registry id of the space's own folder (ProjectRegistry.ensureSpaceFolder): neither a path hash (12 hex) nor
+ * `bp-`, so no other entry takes it.
+ */
+export const SPACE_PROJECT_ID = 'space'
+
+/** The scope of a task that serves no mission: it belongs to the space (decision space-level-tasks-allowed). */
+export const SPACE_TASK_SCOPE = 'global'
+
+/**
+ * The registry project a session on a task of this scope runs in: its project's (project.<id>), the space's own folder
+ * for a task of the space (scope global); null for any other scope, where no session can start.
+ */
+export function taskProjectId(scope: string | null | undefined): string | null {
+  if (scope === SPACE_TASK_SCOPE) return SPACE_PROJECT_ID
+  return scope?.startsWith('project.') ? projectIdForBrain(scope.slice('project.'.length)) : null
 }
 
 export function projectIdForBrain(brainProjectId: string): string {
@@ -207,6 +226,32 @@ export class ProjectRegistry {
     const dir = path.join(this.cockpitFoldersDir, project.brainProjectId ?? project.projectId)
     fs.mkdirSync(dir, { recursive: true })
     return this.update(projectId, { path: dir })
+  }
+
+  /**
+   * The space's own folder, where a task of the space runs: one in scope global, which serves no mission (decision
+   * space-level-tasks-allowed). Made on first use under the space's cockpit folders, as `.space`: a brain project id
+   * has no dot, so no project's folder takes it.
+   */
+  ensureSpaceFolder(name: string): ProjectEntry {
+    const existing = this.data.projects[SPACE_PROJECT_ID]
+    if (existing?.path) return existing
+    const dir = path.join(this.cockpitFoldersDir, '.space')
+    fs.mkdirSync(dir, { recursive: true })
+    const project: ProjectEntry = {
+      projectId: SPACE_PROJECT_ID,
+      kind: 'folder',
+      brainProjectId: null,
+      path: dir,
+      displayName: name,
+      customName: null,
+      starred: false,
+      hidden: false,
+      createdAt: new Date().toISOString(),
+    }
+    this.data.projects[SPACE_PROJECT_ID] = project
+    this.persist()
+    return project
   }
 
   ensureBrain(brainProjectId: string, name: string): ProjectEntry {

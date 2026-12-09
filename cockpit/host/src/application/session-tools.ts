@@ -2,7 +2,7 @@ import { readFeedback } from '../domain/feedback.js'
 import { searchResult, searchSessions, SEARCH_LIMIT, type DirectoryEntry, type DirectoryQuery } from '../domain/session-directory.js'
 import type { DeliveryOutcome } from '../domain/session-delivery.js'
 import type { EndTurnRecorded } from '../domain/session-runtime.js'
-import { type FeedbackDraft, type FeedbackOutcome, FEEDBACK_INCOMPLETE, FEEDBACK_SENT, feedbackMaybeSent, feedbackNotSent, LIST_SESSIONS_MAX, LIST_SESSIONS_WORDING, notReachable, scheduleFailed, SEND_FEEDBACK_KINDS, SEND_MESSAGE_INCOMPLETE, TASK_HOLD_ACTIONS, type TaskHoldRequest, sendMessageAnswer, sendMessageFailed, wasDelivered } from '../domain/session-tools.js'
+import { type FeedbackDraft, type FeedbackOutcome, FEEDBACK_INCOMPLETE, FEEDBACK_SENT, feedbackMaybeSent, feedbackNotSent, LIST_SESSIONS_MAX, LIST_SESSIONS_WORDING, notReachable, scheduleFailed, SEND_FEEDBACK_KINDS, SEND_MESSAGE_INCOMPLETE, TASK_HOLD_ACTIONS, type TaskHoldRequest, type LinkFolderRequest, sendMessageAnswer, sendMessageFailed, wasDelivered } from '../domain/session-tools.js'
 import { endTurnAnswer, notRecorded, readEndTurn, type EndTurn } from '../domain/turn-end.js'
 import type { MessageRequest } from './deliver-message.js'
 
@@ -133,6 +133,21 @@ export async function sendFeedback(ports: SendFeedbackPorts, input: Record<strin
   return { text: outcome.unsure ? feedbackMaybeSent(outcome.why) : feedbackNotSent(outcome.why), isError: true }
 }
 
+
+export interface LinkFolderPorts {
+  /** Links it for the calling session's space: null when done, else why not (index.ts linkFolderFor). */
+  link(request: LinkFolderRequest): Promise<string | null>
+}
+
+/** link_folder: a mission's working folder, at the user's word in the chat. */
+export async function linkFolder(ports: LinkFolderPorts, input: Record<string, unknown>): Promise<ToolAnswer> {
+  const mission = typeof input.mission === 'string' ? input.mission.trim().replace(/^project\./, '') : ''
+  const folder = typeof input.path === 'string' ? input.path.trim() : ''
+  if (!mission || !folder) return { text: 'Not done: mission (its id, as in scope project.<id>) and path (the folder\'s absolute path) are both needed.', isError: true }
+  const refused = await ports.link({ mission, path: folder }).catch((err: Error) => `the cockpit could not do it (${err.message})`)
+  if (refused) return { text: `Not done: ${refused.replace(/[.\s]+$/, '')}.`, isError: true }
+  return { text: `Linked: the mission's new sessions start in ${folder}.`, isError: false }
+}
 
 export interface TaskHoldPorts {
   /** Carries it out for the calling session: null when done, else why not (index.ts holdFor). */

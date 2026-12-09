@@ -92,7 +92,7 @@ export function registerCreateTaskTool(server: McpServer, http: EmlApi): void {
       'eml_note(task_id, binding) · sub-tasks → eml_create_task(parent_id).',
     inputSchema: z.object({
       content: content('What needs doing, 1-3 sentences, action verb first, specific enough that "done" is clear.'),
-      scope: scope('project.<id>: the project the work is for (the parent\'s project for a sub-task). A task an agent creates is refused outside a project.'),
+      scope: scope('project.<id>: the project the work is for (the parent\'s project for a sub-task); global: a task of the space that serves no project. Any other scope is refused.'),
       title: title('Kebab-case anchor, unique enough to find the task again; not shown to people (display_title is).'),
       display_title: z.string().max(80).optional().describe('The task\'s name as a person reads it in a list: verb + object + scope, about 60 characters (at most 80), the customer or product named, the distinguishing words first; sentence case, no ending period, no ids or dates unless they are the point. Good: \"Fix missing stock answers in Acme\'s chat assistant\". Bad: \"acme-stock\", \"Stock issue\", \"Session 23 Nov\". The kebab title stays the recall anchor and is not shown.'),
       context: z.string().optional().describe('Why it exists and how to pick it up cold.'),

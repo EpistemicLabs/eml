@@ -10,7 +10,7 @@ import { watchSpawnInbox } from './spawn-inbox.js'
 import { fillHumanName, loadBrain } from './provision.js'
 import { readCockpitConfig, writeCockpitConfig } from './config.js'
 import { runFirstRunSetup } from './setup.js'
-import { startOnboarding } from './onboarding.js'
+import { ensureOnboardingTask, startOnboarding } from './onboarding.js'
 import { BrainHygiene } from './brain-hygiene.js'
 import { launchBrainServer } from './server-launch.js'
 import { ProviderRegistry, defaultProviders } from './infrastructure/providers/registry.js'
@@ -50,7 +50,7 @@ import { loadMessageToken } from './message-token.js'
 import { sessionAddress } from './session-address.js'
 import { InMemoryEventStore } from './application/session-events.js'
 import { SessionHandoff } from './application/session-handoff.js'
-import { ABOUT, createHostServer, directoryEntries, type HostDeps } from './http.js'
+import { ABOUT, createHostServer, directoryEntries, linkMissionFolder, type HostDeps } from './http.js'
 import { getFreePort } from './ports.js'
 import { TurnTracker, type TurnEvent } from './turn-state.js'
 import { TimeTracker } from './time-tracking.js'
@@ -64,7 +64,7 @@ import { HOOKS_PATH, MCP_PATH, boundAgent, createBrainMcpHandler, sessionClient 
 import { COCKPIT_MCP_PATH, COCKPIT_MCP_SERVER, createCockpitMcpHandler, notServed } from './cockpit-mcp.js'
 import type { RecordEndTurnDeps } from './application/record-end-turn.js'
 import { createSessionTask } from './application/session-task.js'
-import { brainIdFromProjectId } from './project-registry.js'
+import { brainIdFromProjectId, SPACE_PROJECT_ID, taskProjectId } from './project-registry.js'
 import { createHandBacks, type HandBacks } from './application/hand-backs.js'
 import { createStepReads } from './application/step-reads.js'
 import { createStepQuestions } from './application/step-questions.js'
@@ -183,10 +183,9 @@ import { createRunRecords, type RunRecords } from './application/run-records.js'
 import { formatInZone, zoneLabel } from './domain/schedule.js'
 import { liveFactsOf, runsBlockRunner, runsOf, type RunFacts } from './domain/runs.js'
 import { parseHandoff } from './domain/handoff.js'
-import { projectIdForBrain } from './project-registry.js'
 import { AccountApiError, sendFeedback as sendAccountFeedback } from './account.js'
 import { feedbackOpId } from './domain/feedback.js'
-import { TASK_HOLD_REFUSALS as HOLD_REFUSALS, type FeedbackDraft, type FeedbackOutcome, type TaskHoldRequest } from './domain/session-tools.js'
+import { TASK_HOLD_REFUSALS as HOLD_REFUSALS, type FeedbackDraft, type FeedbackOutcome, type LinkFolderRequest, type TaskHoldRequest } from './domain/session-tools.js'
 
 /**
  * Cockpit host entrypoint: set up the cockpit's own Claude Code → load the local
@@ -285,6 +284,7 @@ async function main() {
     brain = await runFirstRunSetup({
       port: hostPort,
       allowedOrigins: origins,
+      accountGate,
       onListening: (setupUrl) => {
         log(`first run: setup at ${setupUrl}`)
         openBrowser(setupUrl)
@@ -701,8 +701,8 @@ async function main() {
     newestSessionOf(ledger.list().map((e) => ({ sessionId: e.sessionId, taskId: e.taskId, createdAt: e.createdAt, archived: Boolean(e.archivedAt) })), taskId)?.sessionId ?? null
   /** The registry project a session on a task of this scope runs in, made when it is not there yet; or why there is none. */
   const projectToRunIn = (space: BrainSpace, scope: string): { projectId: string } | { problem: string } => {
-    if (!scope.startsWith('project.')) return { problem: 'the task has no project to run in' }
-    const projectId = projectIdForBrain(scope.slice('project.'.length))
+    const projectId = taskProjectId(scope)
+    if (!projectId) return { problem: 'the task has no project to run in' }
     const problem = ensureTaskProject(space, projectId)
     return problem ? { problem } : { projectId }
   }
@@ -775,6 +775,8 @@ async function main() {
   let userWrote: (sessionId: string) => void = () => {}
   // A brain project the cockpit has not opened yet gets its local entry and a cockpit-made folder.
   const ensureTaskProject = (space: BrainSpace, projectId: string): string | null => {
+    // A task of the space runs in the space's own folder (decision space-level-tasks-allowed).
+    if (projectId === SPACE_PROJECT_ID) { space.registry.ensureSpaceFolder(space.name); return null }
     const brainId = brainIdFromProjectId(projectId)
     if (!space.registry.get(projectId) && brainId) space.registry.ensureBrain(brainId, brainId)
     if (!space.registry.get(projectId)) return `project ${projectId} is not in space ${space.name}`
@@ -1003,6 +1005,15 @@ async function main() {
     void taskBoard.refresh().catch(() => {})
     return submitted.ok ? null : submitted.message ?? HOLD_REFUSALS[submitted.refusal] ?? submitted.refusal.replace(/_/g, ' ')
   }
+  // The link_folder tool: a mission's working folder in the session's space, as the Folder… dialog sets it
+  // (http.ts linkMissionFolder). null: done; else why not, in words for the agent.
+  const linkFolderFor = async (sessionId: string, request: LinkFolderRequest): Promise<string | null> => {
+    const entry = ledger.get(sessionId)
+    if (!entry) return 'this session is not known to the cockpit'
+    const refused = await linkMissionFolder({ providers }, spaces.resolve(entry.spaceId ?? null), request.mission, request.path)
+    if (!refused) log(`[link-folder] session ${sessionId.slice(0, 8)} linked a folder to mission ${request.mission}`)
+    return refused
+  }
   // The schedule tool (application/jobs.ts), for the session that calls it: its answer is the text the agent reads.
   const scheduleFor = async (sessionId: string, input: Record<string, unknown>): Promise<string> => {
     const caller = jobCaller(sessionId)
@@ -1069,6 +1080,7 @@ async function main() {
     readThread: (sessionId) => threadReader.read(sessionId),
     sendFeedback: feedbackToMakers,
     taskHold: holdFor,
+    linkFolder: linkFolderFor,
     onSessionEvent: (sessionId, event) => { threadCapture.onEvent(sessionId, event); threadReader.onEvent(sessionId, event) },
     endTurnTool,
     modelsOffered: (provider, models) => reportedModels.remember(provider, models),
@@ -1640,8 +1652,7 @@ async function main() {
     const task = await taskBrain(space)?.get(`/engram/${encodeURIComponent(input.taskId)}`).catch(() => null) as { title?: string | null; status?: string; scope?: string } | null | undefined
     if (!task) return { ok: false as const, refusal: 'unknown_task' as const }
     if (task.status !== 'planned' && task.status !== 'active') return { ok: false as const, refusal: 'task_closed' as const }
-    const brainProject = task.scope?.startsWith('project.') ? task.scope.slice('project.'.length) : null
-    const projectId = input.projectId ?? (brainProject ? projectIdForBrain(brainProject) : null)
+    const projectId = input.projectId ?? taskProjectId(task.scope)
     if (!projectId) return { ok: false as const, refusal: 'no_project' as const }
     const problem = ensureTaskProject(space, projectId)
     if (problem) return { ok: false as const, refusal: 'no_project' as const, message: problem }
@@ -1817,6 +1828,7 @@ async function main() {
     readThread: (sessionId) => threadReader.read(sessionId),
     sendFeedback: feedbackToMakers,
     taskHold: holdFor,
+    linkFolder: linkFolderFor,
     serverVersion: ABOUT.version,
   })
 
@@ -1942,8 +1954,16 @@ async function main() {
   log(`host: v${ABOUT.version}`)
 
   if (brain.onboarding === 'pending') {
-    startOnboarding({ projects: main.registry, spawns, isClaudeReady: () => { const claude = providers.get('claude'); return claude ? signedInFor(main, claude) : Promise.resolve(false) } })
-    log('first run: getting-started session opens once Claude Code is signed in')
+    startOnboarding({
+      projects: main.registry, spawns, spaceName: main.name, log,
+      isClaudeReady: () => { const claude = providers.get('claude'); return claude ? signedInFor(main, claude) : Promise.resolve(false) },
+      ensureTask: () => {
+        const brain = taskBrain(main)
+        if (!brain) return Promise.reject(new Error('the main space has no agent'))
+        return ensureOnboardingTask(brain, owner, main.agent)
+      },
+    })
+    log('first run: the getting-started task and its session open once Claude Code is signed in')
   }
 
   // After a first-run setup the setup page is already open and reloads itself.

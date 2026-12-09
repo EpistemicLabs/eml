@@ -52,7 +52,7 @@ export function registerTrackTaskTool(server: McpServer, http: EmlApi): void {
       provider: z.enum(PROVIDERS).nullable().optional().describe('Task system: the agent CLI the runner starts this task\'s sessions with (claude · codex · qwen). null clears it to the cockpit\'s default; set it only when the user asks for one.'),
       start: z.boolean().optional().describe('Task system: true = the runner starts the task\'s agent again now, on an autonomous task without a schedule, also when it ran on it before. A with_you task starts with mode autonomous instead. This is how you hand out work on an existing task; you never start a session yourself. Put what is new and what needs doing into text: the agent starts from the task and its journal.'),
       goal: z.string().nullable().optional().describe('Task system: what has to be true for the task to be done, one checkable sentence; set it when you first work on a task that has none. null clears.'),
-      scope: z.string().optional().describe('Move the task to another project (project.<id>); sub-tasks and bound items keep theirs.'),
+      scope: z.string().optional().describe('Move the task to another project (project.<id>), or to the space (global) when it serves no project; sub-tasks and bound items keep theirs.'),
       supersedes: z.array(z.string()).optional().describe('Ids of tasks this one replaces. An open one is closed as superseded, and the decisions and notes bound to it (binding task) move to this task. A closed one keeps its status and is only linked.'),
       tags: tags(),
       subjects: subjects(),

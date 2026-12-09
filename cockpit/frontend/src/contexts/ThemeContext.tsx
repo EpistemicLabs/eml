@@ -36,7 +36,8 @@ function readStoredMode(): ThemeMode {
   } catch {
     // Storage unavailable: fall through to the default.
   }
-  return 'system';
+  // A cockpit opens light until someone picks otherwise (index.html's pre-paint script has the same default).
+  return 'light';
 }
 
 function readSystemDark(): boolean {

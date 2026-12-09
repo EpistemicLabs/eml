@@ -61,7 +61,7 @@ describe('Settings › Preferences › saved', () => {
   it('reports a theme change so its "Saved" shows', () => {
     const onThemeSaved = vi.fn();
     renderTab({ onThemeSaved });
-    fireEvent.click(screen.getByRole('radio', { name: 'Light' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Dark' }));
     expect(onThemeSaved).toHaveBeenCalledTimes(1);
   });
 

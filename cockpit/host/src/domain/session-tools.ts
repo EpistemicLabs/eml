@@ -180,6 +180,19 @@ const TASK_HOLD_INPUT = {
   wait_id: z.string().optional(),
 }
 
+export const LINK_FOLDER_TOOL = 'link_folder'
+/** What link_folder asks of the host (index.ts linkFolderFor): a mission's working folder in the session's space. */
+export type LinkFolderRequest = { mission: string; path: string }
+// Agent-facing text, reviewed with Dominik (onboarding task abdc14fb, 2026-12-09).
+const LINK_FOLDER_DESCRIPTION = 'Link a mission\'s working folder: the folder on this computer where its sessions start and its files are kept. '
+  + 'Only for a folder the user confirmed in this chat for this mission. '
+  + 'mission: the mission\'s id, as in scope project.<id>. path: the folder\'s absolute path; it must exist. '
+  + 'Sessions running now keep their folder; new ones start in the linked one.'
+const LINK_FOLDER_INPUT = {
+  mission: z.string().describe('The mission\'s id, as in scope project.<id>.'),
+  path: z.string().describe('The folder\'s absolute path, as the user confirmed it.'),
+}
+
 export const SEND_FEEDBACK_TOOL = 'send_feedback'
 /** What a session may send: the like prompt's like and dislike are the page's own. */
 export const SEND_FEEDBACK_KINDS = ['bug', 'feature', 'feedback'] as const
@@ -263,4 +276,5 @@ export const SESSION_TOOLS = {
   listSessions: { name: LIST_SESSIONS_TOOL, description: () => LIST_SESSIONS_TOOL_DESCRIPTION, input: LIST_SESSIONS_TOOL_INPUT },
   sendFeedback: { name: SEND_FEEDBACK_TOOL, description: () => SEND_FEEDBACK_DESCRIPTION, input: SEND_FEEDBACK_INPUT },
   taskHold: { name: TASK_HOLD_TOOL, description: () => TASK_HOLD_DESCRIPTION, input: TASK_HOLD_INPUT },
+  linkFolder: { name: LINK_FOLDER_TOOL, description: () => LINK_FOLDER_DESCRIPTION, input: LINK_FOLDER_INPUT },
 } as const

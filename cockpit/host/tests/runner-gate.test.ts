@@ -72,8 +72,9 @@ describe('the runner gate', () => {
     expect(gate({ running: MAX_RUNNING - 1, parentId: 'plan' })).toBeNull()
   })
 
-  it('names a task outside a project', () => {
-    expect(gate({ task: { ...ready(), scope: 'global' } })).toEqual({ kind: 'no_project', scope: 'global' })
+  it('names a task outside a project and the space; a task of the space (global) starts', () => {
+    expect(gate({ task: { ...ready(), scope: 'entity.acme' } })).toEqual({ kind: 'no_project', scope: 'entity.acme' })
+    expect(gate({ task: { ...ready(), scope: 'global' } })).toBeNull()
   })
 
   it('in a shared or unconfirmed space leaves another member\'s task to their cockpit, after every other reason', () => {

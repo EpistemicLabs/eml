@@ -9,7 +9,7 @@ import { waitKind } from './task-turn.js'
  *
  * The checks come in the order a person needs the reason: something that is not runner work at all first, then a
  * parked task, a wait on someone, a hold, its depends_on steps, then that the task runs on another member's cockpit (this
- * cockpit's cap says nothing about it), the cap, and last a task outside a project. Every check has to pass for a
+ * cockpit's cap says nothing about it), the cap, and last a task outside a project and the space. Every check has to pass for a
  * start, so the order only picks which reason is named.
  */
 
@@ -106,7 +106,7 @@ export type RunnerBlock =
   /** The first of its depends_on steps that is not resolved (status null: the brain could not give it); `more` others wait too. */
   | { kind: 'depends'; stepId: string; title: string | null; status: string | null; more: number }
   | { kind: 'cap'; running: number; max: number; standalone: boolean }
-  /** It is not in a project, so there is nowhere to start its session. */
+  /** It is in neither a project nor the space (scope global), so there is nowhere to start its session. */
   | { kind: 'no_project'; scope: string }
   /** In a shared space the owner's cockpit starts it, not this one. */
   | { kind: 'other_member'; owner: string | null }
@@ -135,6 +135,7 @@ export function runnerBlock(input: GateInput): RunnerBlock | null {
   if (!runsHere(input.shared, task, input.me)) return { kind: 'other_member', owner: ownerOf(task) }
   const max = input.parentId === undefined ? MAX_STANDALONE : MAX_RUNNING
   if (input.running >= max) return { kind: 'cap', running: input.running, max, standalone: input.parentId === undefined }
-  if (!task.scope.startsWith('project.')) return { kind: 'no_project', scope: task.scope }
+  // A task of the space (scope global) runs in the space's own folder (decision space-level-tasks-allowed).
+  if (!task.scope.startsWith('project.') && task.scope !== 'global') return { kind: 'no_project', scope: task.scope }
   return null
 }

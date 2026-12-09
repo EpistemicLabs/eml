@@ -201,15 +201,19 @@ describe('v0.19 REST', () => {
       const own = await create(validTask({ title: 'person-no-owner', scope: 'project.agent-work' }))
       expect(own.body.owner_set).toBeUndefined()
       expect(own.body.properties.assignee_ids).toBeUndefined()
+      // a task of the space: scope global (decision space-level-tasks-allowed); any other scope is refused
       const inGlobal = await create(validTask({ title: 'agent-global', properties: { assignee_ids: ['bootstrap'] } }), asAgent)
-      expect(inGlobal.status).toBe(400)
-      expect(inGlobal.body.error).toBe('Invalid engram: a task an agent creates belongs to a project — scope project.<id>, not global. Take the project the work is for (the parent task\'s project for a sub-task).')
+      expect(inGlobal.body.error ?? null).toBe(null)
+      const inEntity = await create(validTask({ title: 'agent-entity', scope: 'user.mara', properties: { assignee_ids: ['bootstrap'] } }), asAgent)
+      expect(inEntity.status).toBe(400)
+      expect(inEntity.body.error).toBe('Invalid engram: a task an agent creates belongs to a project — scope project.<id> — or, when it serves no project, to the space — scope global; not user.mara. Take the project the work is for (the parent task\'s project for a sub-task).')
       const ok = await create(validTask({ title: 'agent-owned', scope: 'project.agent-work', properties: { assignee_ids: ['bootstrap'] } }), asAgent)
       expect(ok.status).toBe(201)
-      // a track keeps both: no clearing the owner, no move out of the project; other changes pass
+      // a track keeps both: no clearing the owner, no move to a person; a move to the space and other changes pass
       expect((await post(`/task/${ok.body.id}/track`, { assignee_ids: [] }, asAgent)).status).toBe(400)
       expect((await post(`/task/${ok.body.id}/track`, { assignee_ids: ['default'] }, asAgent)).body.error).toContain('assignee_ids names the agent "default"')
-      expect((await post(`/task/${ok.body.id}/track`, { scope: 'global', text: 'moved' }, asAgent)).status).toBe(400)
+      expect((await post(`/task/${ok.body.id}/track`, { scope: 'user.mara', text: 'moved' }, asAgent)).status).toBe(400)
+      expect((await post(`/task/${ok.body.id}/track`, { scope: 'global', text: 'moved' }, asAgent)).status).toBe(200)
       expect((await post(`/task/${ok.body.id}/track`, { priority: 'high' }, asAgent)).status).toBe(200)
       // the person writes without an agent: neither is required
       expect((await create(validTask({ title: 'person-global' }))).status).toBe(201)

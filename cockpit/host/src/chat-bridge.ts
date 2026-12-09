@@ -5,7 +5,7 @@ import type {
   EventStore, ModelOption, PermissionAnswer, RunningCommand, RuntimeEvent, SessionRuntime, SessionRuntimeFactory, SessionRuntimeStart, WorkflowWait,
 } from './domain/session-runtime.js'
 import { COMMAND } from './domain/session-runtime.js'
-import type { FeedbackDraft, FeedbackOutcome, TaskHoldRequest } from './domain/session-tools.js'
+import type { FeedbackDraft, FeedbackOutcome, LinkFolderRequest, TaskHoldRequest } from './domain/session-tools.js'
 import type { SessionHandoff } from './application/session-handoff.js'
 import type { SessionTemp } from './application/session-temp.js'
 import type { ProviderRegistry } from './infrastructure/providers/registry.js'
@@ -312,6 +312,8 @@ export interface ChatContext {
   sendFeedback?: (sessionId: string, feedback: FeedbackDraft) => Promise<FeedbackOutcome>
   /** The task_hold tool for a session (index.ts holdFor); absent: no tool. */
   taskHold?: (sessionId: string, request: TaskHoldRequest) => Promise<string | null>
+  /** The link_folder tool for a session (index.ts linkFolderFor); absent: no tool. */
+  linkFolder?: (sessionId: string, request: LinkFolderRequest) => Promise<string | null>
   /** Keeps the line of each read, for a conversation that is read back. */
   stepsRead: Pick<StepsReadStore, 'add' | 'insert'>
   /** A turn finished with this text: the task router reads its end_turn call, else its handoff (application/task-router.ts). */
@@ -1221,6 +1223,7 @@ export class ChatBridge {
       readTree: () => this.ctx.stepReads.tree(entry.sessionId),
       ...(this.ctx.sendFeedback ? { sendFeedback: (draft: FeedbackDraft) => this.ctx.sendFeedback!(entry.sessionId, draft) } : {}),
       ...(this.ctx.taskHold ? { taskHold: (request: TaskHoldRequest) => this.ctx.taskHold!(entry.sessionId, request) } : {}),
+      ...(this.ctx.linkFolder ? { linkFolder: (request: LinkFolderRequest) => this.ctx.linkFolder!(entry.sessionId, request) } : {}),
       ...(this.ctx.readThread ? { readThread: () => this.ctx.readThread!(entry.sessionId) } : {}),
       ...(this.ctx.callTime ? { timeZone: zoneLabel(this.ctx.callTime().zone) } : {}),
       onEvent: (event) => this.onRuntimeEvent(entry, event),

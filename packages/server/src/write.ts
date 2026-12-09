@@ -84,7 +84,7 @@ function checkAssignees(eml: EML, command: { name: CommandName, input: unknown }
 }
 
 /**
- * A task an agent writes has a project and an owner: its scope is project.<id>, and its
+ * A task an agent writes has a place and an owner: its scope is project.<id>, or global for a task of the space, and its
  * assignee_ids name at least one person of the brain (spacePeople's users, or the writer's
  * own handle) and no agent — an agent works on a task as its agent, never as its owner
  * (decision task-assignee-owner-and-agent-delegate). Applies to a create, and to a track that
@@ -97,8 +97,9 @@ function checkAgentTask(eml: EML, command: { name: CommandName, input: unknown }
   const create = command.name === 'engram.create' && input?.type === 'task'
   if (!create && command.name !== 'task.track') return
   const scope = input?.scope
-  if ((create || scope !== undefined) && !(typeof scope === 'string' && scope.startsWith('project.'))) {
-    throw new CommandError('INVALID', `Invalid engram: a task an agent ${create ? 'creates' : 'moves'} belongs to a project — scope project.<id>, not ${typeof scope === 'string' ? scope : 'none'}. Take the project the work is for (the parent task's project for a sub-task).`)
+  // A task serves a project, or no mission and belongs to the space: scope global (decision space-level-tasks-allowed).
+  if ((create || scope !== undefined) && !(typeof scope === 'string' && (scope.startsWith('project.') || scope === 'global'))) {
+    throw new CommandError('INVALID', `Invalid engram: a task an agent ${create ? 'creates' : 'moves'} belongs to a project — scope project.<id> — or, when it serves no project, to the space — scope global; not ${typeof scope === 'string' ? scope : 'none'}. Take the project the work is for (the parent task's project for a sub-task).`)
   }
   const owners = create ? (input?.properties as Record<string, unknown> | undefined)?.assignee_ids : input?.assignee_ids
   if (!create && owners === undefined) return

@@ -17,7 +17,7 @@ import { cn } from '@/lib/utils';
 import { buttonVariants, FIELD, FOCUS, LINK } from '@/shared/view/ui';
 
 import { CARD_BUTTON } from './card-button';
-import { BLOCK_ATTR, holdsQuestion, OPTIONS_ATTR, ownText, QUESTION_ATTR } from './reply-blocks';
+import { BLOCK_ATTR, GUESSED_ATTR, holdsQuestion, OPTIONS_ATTR, ownText, QUESTION_ATTR } from './reply-blocks';
 import { dispatchReply, takeEditorFocus, type Passage, type ReplyDraft, type ReplyItem } from './reply-draft';
 import type { AnswerKind, ReplyLine } from './reply-format';
 import { rovedTo, rovingStop } from './reply-roving';
@@ -129,9 +129,11 @@ interface Answer { kind: Exclude<AnswerKind, 'explain'>; label: string; key: str
 
 /**
  * The answers a question offers, in order: the agent's options, numbered 1 to 4, else Yes and No; then Comment,
- * You decide and Ignore. The last two are quiet: they hand the question back rather than answer it.
+ * You decide and Ignore. The last two are quiet: they hand the question back rather than answer it. A question the chat
+ * only guessed from its "?" offers Comment alone: it may well be an open one.
  */
-function answersOf(options: string[]): Answer[] {
+function answersOf(options: string[], guessed = false): Answer[] {
+  if (guessed) return [{ kind: 'comment', label: 'Comment', key: 'c' }];
   const given: Answer[] = options.length > 0
     ? options.map((label, index) => ({ kind: 'option', label, key: String(index + 1) }))
     : [{ kind: 'yes', label: ANSWER_WORD.yes, key: 'y' }, { kind: 'no', label: ANSWER_WORD.no, key: 'n' }];
@@ -179,6 +181,8 @@ interface BlockState {
   question: number | null;
   /** The answer options the agent gave for the question; none for Yes and No. */
   options: string[];
+  /** The chat only guessed the question from its "?": Comment alone. */
+  guessed: boolean;
   text: string;
 }
 
@@ -208,6 +212,7 @@ function useBlock(props: Record<string, unknown> & ExtraProps): BlockState | nul
     block: Number(block),
     question: question === undefined ? null : Number(question),
     options: question === undefined ? [] : optionsOf(props[OPTIONS_ATTR]),
+    guessed: question !== undefined && props[GUESSED_ATTR] !== undefined,
     text: props.node ? ownText(props.node as unknown as HastNode) : '',
   };
 }
@@ -415,8 +420,8 @@ function ReplyBlock({ state, as: Element, elementProps, children }: {
   elementProps: Record<string, unknown>;
   children: ReactNode;
 }) {
-  const { reply, roving, messageId, block, question, options, text } = state;
-  const answers = answersOf(options);
+  const { reply, roving, messageId, block, question, options, guessed, text } = state;
+  const answers = answersOf(options, guessed);
   const { sessionId, draft } = reply;
   const ref = useRef<HTMLElement | null>(null);
   const opener = useRef<Element | null>(null);
@@ -578,7 +583,7 @@ function ReplyBlock({ state, as: Element, elementProps, children }: {
 
 /** Splits Streamdown's props into the reply's stamps and what the element itself takes. */
 function elementPropsOf(props: Record<string, unknown>): Record<string, unknown> {
-  const { node: _node, children: _children, [BLOCK_ATTR]: _block, [QUESTION_ATTR]: _question, [OPTIONS_ATTR]: _options, ...rest } = props;
+  const { node: _node, children: _children, [BLOCK_ATTR]: _block, [QUESTION_ATTR]: _question, [OPTIONS_ATTR]: _options, [GUESSED_ATTR]: _guessed, ...rest } = props;
   return rest;
 }
 

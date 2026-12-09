@@ -13,6 +13,8 @@ export const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000
 
 export interface AccountGate {
   locked(): boolean
+  /** Whether this cockpit needs an account login at all: an installed one does, one run from source never. */
+  required(): boolean
   /** Asks the service about the login; resolves with whether the cockpit is locked now. */
   check(): Promise<boolean>
   /** A sign-in just confirmed a login. */
@@ -41,6 +43,7 @@ export function createAccountGate(opts: { managed: boolean, now?: () => number, 
 
   return {
     locked: () => locked,
+    required: () => opts.managed,
     async check() {
       if (!opts.managed) return false
       const file = readAccountFile()

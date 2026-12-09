@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { createServer } from 'node:net'
 import { validateIdentity, runFirstRunSetup } from '../src/setup.js'
 import type { BrainIdentity, ProvisionedBrain } from '../src/provision.js'
+import type { AccountGate } from '../src/account-gate.js'
 
 const slugify = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
 
@@ -44,7 +45,7 @@ describe('runFirstRunSetup', () => {
     const done = runFirstRunSetup({ port, allowedOrigins: [origin], provision, slugify, onListening: () => listening() })
     await ready
 
-    expect(await (await fetch(`${origin}/api/setup`)).json()).toEqual({ needed: true })
+    expect(await (await fetch(`${origin}/api/setup`)).json()).toEqual({ needed: true, account: false })
     expect((await fetch(`${origin}/api/projects`)).status).toBe(503)
 
     const post = (body: unknown, from = origin) => fetch(`${origin}/api/setup`, {
@@ -66,5 +67,37 @@ describe('runFirstRunSetup', () => {
       s.once('error', reject)
       s.listen(port, '127.0.0.1', () => s.close(() => resolve()))
     })
+  })
+
+  it('an installed cockpit asks for the account first: the setup is refused while locked, the account routes answer', async () => {
+    const port = await freePort()
+    const origin = `http://127.0.0.1:${port}`
+    let locked = true
+    const accountGate: AccountGate = { locked: () => locked, required: () => true, check: async () => locked, signedIn: () => { locked = false }, signedOut: () => { locked = true } }
+    const provision = async (): Promise<ProvisionedBrain> => ({ token: 'tok', reused: false, onboarding: 'pending' })
+    let listening!: () => void
+    const ready = new Promise<void>((r) => { listening = r })
+    const done = runFirstRunSetup({ port, allowedOrigins: [origin], provision, slugify, accountGate, onListening: () => listening() })
+    await ready
+
+    expect(await (await fetch(`${origin}/api/setup`)).json()).toEqual({ needed: true, account: true })
+    const post = (path: string, body: unknown, from = origin) => fetch(`${origin}${path}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Origin: from }, body: JSON.stringify(body),
+    })
+    // the account routes are the host's: a malformed email is refused before the service is asked
+    const signin = await post('/api/account/signin', { email: 'not an email' })
+    expect(signin.status).toBe(400)
+    expect((await signin.json()).error.code).toBe('INVALID_INPUT')
+    expect((await post('/api/account/signin', { email: 'a@example.com' }, 'http://evil.example')).status).toBe(403)
+    // other account routes stay with the host
+    expect((await fetch(`${origin}/api/account/referral`)).status).toBe(503)
+
+    const refused = await post('/api/setup', { userName: 'Alex', agentName: 'Juno' })
+    expect(refused.status).toBe(401)
+    expect((await refused.json()).error.code).toBe('ACCOUNT_REQUIRED')
+
+    accountGate.signedIn()
+    expect((await post('/api/setup', { userName: 'Alex', agentName: 'Juno' })).status).toBe(200)
+    await expect(done).resolves.toMatchObject({ token: 'tok' })
   })
 })

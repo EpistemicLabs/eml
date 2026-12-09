@@ -2,7 +2,7 @@ import type { AttachedFile } from './chat-attachments.js'
 import type { CockpitMark } from './message-origin.js'
 import type { WorkerStatus } from './session-attention.js'
 import type { CheckFix, CheckTime, DerivedTurn, EndTurn, Missing } from './turn-end.js'
-import type { FeedbackDraft, FeedbackOutcome, TaskHoldRequest } from './session-tools.js'
+import type { FeedbackDraft, FeedbackOutcome, LinkFolderRequest, TaskHoldRequest } from './session-tools.js'
 import type { FileRestore, RewindPoint } from './rewind.js'
 /**
  * A session driven through a structured harness instead of a terminal: the port
@@ -370,6 +370,8 @@ export interface SessionRuntimeStart {
   sendFeedback?: (feedback: FeedbackDraft) => Promise<FeedbackOutcome>
   /** The task_hold tool, as this session's owner (index.ts holdFor); absent: no tool. */
   taskHold?: (request: TaskHoldRequest) => Promise<string | null>
+  /** The link_folder tool, in this session's space (index.ts linkFolderFor); absent: no tool. */
+  linkFolder?: (request: LinkFolderRequest) => Promise<string | null>
   /** The user's time zone as the session's tools name it, "Asia/Bangkok (UTC+7)" (domain/schedule.ts zoneLabel). */
   timeZone?: string
 }

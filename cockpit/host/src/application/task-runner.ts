@@ -6,7 +6,7 @@ import { approvalOf, lastStartsOf, requestOpen, type ScheduleFields } from '../d
 import { runComingAt, type ScheduleFacts } from '../domain/task-schedule.js'
 import { JOB_LIMITS } from '../domain/job.js'
 import { childrenOf, parentOf } from '../domain/task-relations.js'
-import { projectIdForBrain } from '../project-registry.js'
+import { taskProjectId } from '../project-registry.js'
 import { CHECKPOINT_STOP } from '../domain/turn-end.js'
 import type { ResumeOutcome } from './continue-session.js'
 import type { StepsDone } from './steps-done.js'
@@ -250,11 +250,10 @@ export function createTaskRunner(deps: TaskRunnerDeps): TaskRunner {
         deps.log(`[runner] step ${step.id.slice(0, 8)} not started: its sign-ins could not be checked: ${(err as Error).message}`)
         continue
       }
-      const brainProject = step.scope.slice('project.'.length)
       const title = step.title ?? step.id
       const brief = deps.brief?.(step.id, lastStarts.get(step.id) ?? null)
       const question = deps.question?.(step.id)
-      const runnerStep: RunnerStep = { id: step.id, title, content: step.content, projectId: projectIdForBrain(brainProject), checkpoint: approvalOf(step), ...(brief ? { brief } : {}), ...(question ? { question } : {}), ...(step.properties?.provider ? { provider: step.properties.provider } : {}) }
+      const runnerStep: RunnerStep = { id: step.id, title, content: step.content, projectId: taskProjectId(step.scope)!, checkpoint: approvalOf(step), ...(brief ? { brief } : {}), ...(question ? { question } : {}), ...(step.properties?.provider ? { provider: step.properties.provider } : {}) }
       // The task's own session carries on with the start prompt; one that does not take it falls back to a new session.
       const own = deps.resume ? deps.ownSession?.(step.id) ?? null : null
       let resumed: ResumeOutcome | null = null
