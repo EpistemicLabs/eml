@@ -56,7 +56,7 @@ import { getFreePort } from './ports.js'
 import { TurnTracker, type TurnEvent } from './turn-state.js'
 import { TimeTracker } from './time-tracking.js'
 import { brainForLocalToken } from './brain-info.js'
-import { BrainSpaces, openBrainSpace, ownRuntimeOf, preferredStart, refreshSignIns, sessionSpaceOf, signedInFor, type BrainSpace } from './brain-space.js'
+import { BrainSpaces, openBrainSpace, ownRuntimeOf, preferredStart, refreshSignIns, sessionSpaceOf, signedInFor, watchSignIns, type BrainSpace } from './brain-space.js'
 import { folderFor } from './domain/folder-set.js'
 import { HOOKS_PATH, MCP_PATH, boundAgent, createBrainMcpHandler, sessionClient } from './brain-mcp.js'
 import { COCKPIT_MCP_PATH, COCKPIT_MCP_SERVER, createCockpitMcpHandler, notServed } from './cockpit-mcp.js'
@@ -479,9 +479,10 @@ async function main() {
   // (3): Codex's config.toml and hooks, Qwen Code's settings.json (Claude Code's are written per space above).
   const prepareRuntime = (space: BrainSpace) => prepareSpaceRuntime(space, providers.all(), log)
   for (const space of spaces.list()) prepareRuntime(space)
-  // Whether each space's agent is signed in to the browser sign-in it runs on, known before anything starts: every
-  // start is refused until the host found it signed in (brain-space.ts launchProblem).
-  await refreshSignIns(spaces.list(), providers)
+  // Whether each space's agent is signed in to the browser sign-in it runs on: asked now, in the background; a start
+  // is refused only once a CLI definitely said "not signed in" (brain-space.ts launchProblem).
+  watchSignIns(providers)
+  void refreshSignIns(spaces.list(), providers)
   spaces.onAdd((space) => { prepareRuntime(space); void refreshSignIns([space], providers) })
   // A space opened on another agent's runtime (application/agents.ts) gets them as a space added does.
   spaces.onRebind((space) => { prepareRuntime(space); void refreshSignIns([space], providers) })

@@ -218,6 +218,8 @@ class CodexProvider implements AgentProvider {
 
   readonly auth = {
     signedIn: async (folders: FolderSet) => (await this.account(folders))?.signedIn === true,
+    // this.account is null when Codex is not set up or could not say.
+    signInState: async (folders: FolderSet) => (await this.account(folders))?.signedIn ?? null,
     account: async (folders: FolderSet): Promise<SignedInAccount | null> => {
       const account = await this.account(folders)
       return account?.signedIn ? { email: account.email, plan: account.plan } : null

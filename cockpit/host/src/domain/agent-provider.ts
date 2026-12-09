@@ -272,6 +272,11 @@ export interface AgentAuth {
    * (signIn below, or one inside a session) — see invalidate.
    */
   signedIn(folders: FolderSet): Promise<boolean>
+  /**
+   * The same, as a definite answer only: true or false when the CLI said so, null when it could not be asked (a
+   * timeout, the CLI missing or updating, output it does not understand). Absent: signedIn's answer is definite.
+   */
+  signInState?(folders: FolderSet): Promise<boolean | null>
   /** Who the sign-in in the set's folder belongs to, for the account line; null when not signed in or the CLI can't say. Never rejects. */
   account(folders: FolderSet): Promise<SignedInAccount | null>
   /** Forget the cached answers (absent: of every folder): a sign-in ended, a session ended, or the user asked for a fresh look. */

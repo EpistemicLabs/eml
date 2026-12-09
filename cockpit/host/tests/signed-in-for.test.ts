@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { launchProblem, refreshSignIns, signInProblem, signedInFor } from '../src/brain-space.js'
+import { launchProblem, refreshSignIns, signInProblem, signedInFor, watchSignIns } from '../src/brain-space.js'
 import { unboundSpaceRuntime } from '../src/agent-runtime.js'
 import type { AgentCredential, AgentProvider } from '../src/domain/agent-provider.js'
 import type { FolderSet } from '../src/domain/folder-set.js'
@@ -62,16 +62,38 @@ describe('every start in a space on a browser sign-in', () => {
   const SENTENCE = 'Sign in to Lasse rpvibat for this space in Settings › Subscriptions & APIs.'
   const space = (folder: string) => ({ switching: false, use, runtime: { ...own({ kind: 'own' }), configDirs: { claude: folder } } })
 
-  it('is refused while the host has not found the space signed in, and the same sentence the sign-in check gives', () => {
-    expect(launchProblem(space('/never-checked'), 'claude', store)).toBe(SENTENCE)
+  it('lets a start through while the host does not know yet, and asks the CLI in the background', async () => {
+    const s = space('/never-checked')
+    const asked: unknown[] = []
+    const cli = { ...provider(true), auth: { ...provider(true).auth, invalidate: () => {}, signedIn: async (folders: FolderSet) => { asked.push(folders); return true } } } as unknown as AgentProvider
+    watchSignIns({ get: () => cli })
+    expect(launchProblem(s, 'claude', store)).toBeNull()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(asked).toHaveLength(1)
   })
 
-  it('follows what the host last found: refused when not signed in, let through once signed in', async () => {
+  it('refuses only on a definite "not signed in", and lets through once signed in', async () => {
     const s = space('/rp-folder')
     await signedInFor(s, provider(false))
     expect(launchProblem(s, 'claude', store)).toBe(SENTENCE)
     await signedInFor(s, provider(true))
     expect(launchProblem(s, 'claude', store)).toBeNull()
+  })
+
+  it('keeps the last known answer when a check fails (a timeout, the CLI updating or missing)', async () => {
+    const failing = { id: 'claude', label: 'Claude Code', auth: { signedIn: async () => false, signInState: async () => null, invalidate: () => {} } } as unknown as AgentProvider
+    const out = space('/known-out')
+    await signedInFor(out, provider(false))
+    expect(await signedInFor(out, failing)).toBe(false)
+    expect(launchProblem(out, 'claude', store)).toBe(SENTENCE)
+    const signedIn = space('/known-in')
+    await signedInFor(signedIn, provider(true))
+    await signedInFor(signedIn, failing)
+    expect(launchProblem(signedIn, 'claude', store)).toBeNull()
+    // Never known, and the check failed: still unknown, so a start goes ahead.
+    const never = space('/failed-first')
+    await signedInFor(never, failing)
+    expect(launchProblem(never, 'claude', store)).toBeNull()
   })
 
   it('asks the CLI afresh on a refresh, forgetting its cached answer first', async () => {

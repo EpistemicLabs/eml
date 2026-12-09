@@ -85,6 +85,12 @@ class ClaudeProvider implements AgentProvider {
       const dir = folders.configDirs.claude
       return dir ? (await readClaudeAccount(dir))?.loggedIn === true : false
     },
+    // readClaudeAccount is null when `claude auth status` could not say.
+    signInState: async (folders: FolderSet) => {
+      const dir = folders.configDirs.claude
+      if (!dir) return false
+      return (await readClaudeAccount(dir))?.loggedIn ?? null
+    },
     account: async (folders: FolderSet) => {
       const dir = folders.configDirs.claude
       return dir ? loginAccountOf(await readClaudeAccount(dir)) : null

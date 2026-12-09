@@ -304,6 +304,29 @@ describe('Claude Code provider', () => {
       expect(await provider.auth.account(workRuntime)).toBeNull()
     })
 
+    it('answers a launch check definitely only when Claude Code said so: signed in, not signed in, or null when it could not say', async () => {
+      if (process.platform === 'win32') return
+      const { CLAUDE_BIN } = await import('../src/infrastructure/providers/claude/runtime.js')
+      mkdirSync(dirname(CLAUDE_BIN), { recursive: true })
+      const answer = (out: string) => writeFileSync(CLAUDE_BIN, `#!/bin/sh\necho '${out}'\n`, { mode: 0o755 })
+      try {
+        answer('{"loggedIn":true}')
+        provider.auth.invalidate()
+        expect(await provider.auth.signInState?.(workRuntime)).toBe(true)
+        answer('{"loggedIn":false}')
+        provider.auth.invalidate()
+        expect(await provider.auth.signInState?.(workRuntime)).toBe(false)
+        answer('updating, try again')
+        provider.auth.invalidate()
+        expect(await provider.auth.signInState?.(workRuntime)).toBeNull()
+      } finally {
+        rmSync(CLAUDE_BIN, { force: true })
+        provider.auth.invalidate()
+      }
+      // Claude Code missing: it could not say.
+      expect(await provider.auth.signInState?.(workRuntime)).toBeNull()
+    })
+
     it('no session reads a transcript from a folder its record does not name', async () => {
       const { transcriptPathFor } = await import('../src/infrastructure/providers/claude/session-summary.js')
       // One conversation in the work agent's folder; the same id nowhere else.

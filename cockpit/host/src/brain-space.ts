@@ -144,18 +144,35 @@ export async function signedInFor(space: Pick<BrainSpace, 'runtime'>, provider: 
   const credential = own.credential ? own.credential(provider.id) : { kind: 'own' as const }
   if (credential === null) return false
   if (credential.kind !== 'own') return true
-  const answer = await provider.auth.signedIn(own).catch(() => false)
+  const auth = provider.auth
+  const state = await (auth.signInState ? auth.signInState(own) : auth.signedIn(own)).catch(() => null)
+  // A check that failed keeps what was known before.
   const folder = own.configDirs[provider.id]
-  if (folder) signInStates.set(signInKey(provider.id, folder), answer)
-  return answer
+  if (folder && state !== null) signInStates.set(signInKey(provider.id, folder), state)
+  return state === true
 }
 
 /**
- * What the host last found per sign-in folder (agent CLI and folder): signed in or not; absent while it has not asked.
- * Every answer of signedInFor lands here, so the launch check (launchProblem) can stay synchronous: the CLI is asked
- * at boot, after a sign-in, a switch and a session's end (refreshSignIns), and whenever the UI asks.
+ * What the CLI last definitely said per sign-in folder (agent CLI and folder): signed in or not; absent while it has
+ * not said. Every definite answer of signedInFor lands here, so the launch check (launchProblem) can stay
+ * synchronous: the CLI is asked at boot, after a sign-in, a switch and a session's end (refreshSignIns), whenever the
+ * UI asks, and in the background when a start finds nothing known.
  */
 const signInStates = new Map<string, boolean>()
+/** The CLIs a start that finds nothing known asks in the background (watchSignIns); none until the host sets them. */
+let watched: { get(id: ProviderId): AgentProvider | undefined } | null = null
+const asking = new Set<string>()
+
+/** The CLIs to ask in the background when a start finds a space's sign-in not known yet. */
+export function watchSignIns(providers: { get(id: ProviderId): AgentProvider | undefined }): void {
+  watched = providers
+}
+
+function askInBackground(space: Pick<BrainSpace, 'runtime' | 'use'>, provider: ProviderId, key: string): void {
+  if (!watched || asking.has(key)) return
+  asking.add(key)
+  void refreshSignIns([space], watched, provider).finally(() => asking.delete(key))
+}
 const signInKey = (provider: ProviderId, folder: string) => `${provider}\u0000${folder}`
 
 /** The browser sign-in a space runs on for a CLI: its id and its agent's folder for it; null on anything else. */
@@ -200,8 +217,8 @@ const UNBOUND_PROBLEM = 'Bind an agent with its own runtime in Settings › Spac
 
 /**
  * Why a session of this provider can't start in the space now: it switches its subscriptions, its runtime's problem (an
- * unbound one's reason), or its agent is not signed in to the browser sign-in it runs on, as the host last found
- * (signInStates; not asked yet counts as not signed in, so no start reaches the CLI unsigned); null when it can.
+ * unbound one's reason), or its agent's CLI definitely said it is not signed in to the browser sign-in it runs on
+ * (signInStates; nothing known lets the start go ahead and asks in the background); null when it can.
  * Every start asks it: the pane, the chat, a worker, the runner and a resume.
  */
 export function launchProblem(space: Pick<BrainSpace, 'switching' | 'runtime' | 'use'>, provider: ProviderId, store: SubscriptionNames = subscriptionStore): string | null {
@@ -209,8 +226,12 @@ export function launchProblem(space: Pick<BrainSpace, 'switching' | 'runtime' | 
   const problem = space.runtime.problem(provider)
   if (problem) return problem
   const signIn = browserSignIn(space, provider)
-  if (!signIn || signInStates.get(signInKey(provider, signIn.folder)) === true) return null
-  return signInHere(signIn.id, provider, store)
+  if (!signIn) return null
+  const key = signInKey(provider, signIn.folder)
+  const state = signInStates.get(key)
+  // Not known (never asked, or the CLI could not say): the start goes ahead, its CLI's own error is the fallback.
+  if (state === undefined) askInBackground(space, provider, key)
+  return state === false ? signInHere(signIn.id, provider, store) : null
 }
 
 /** What the UI gets to see of a space (GET /api/spaces). */
