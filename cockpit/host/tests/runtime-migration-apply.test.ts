@@ -442,6 +442,14 @@ describe('a base run of 0.26/0.27', () => {
     expect(w.summary()).toEqual({ state: 'applied', inProgress: false, userUndone: false })
   })
 
+  it('refuses to take back an op this version does not know, saying which, and leaves the run undoing', async () => {
+    const w = single()
+    const unknown = { op: 'teleport', agent: 'ada' } as unknown as MigrationOp
+    w.seed(oldRun([unknown]), [{ mark: 'applying', at: OLD_AT }, ...stepLines([0]), { mark: 'undoing', at: OLD_AT, for: 'user' }])
+    await expect(w.service().atStart()).rejects.toThrow('A run holds an op this version does not know ("teleport"); it is not taken back.')
+    expect(lastMark(w.stored[0])).toMatchObject({ mark: 'undoing' })
+  })
+
   it('a run an older version left undoing is finished first, then the home migrates', async () => {
     const w = world({
       agents: [agent('ada'), agent('bo', { runtime: true, record: v1('bo') })],

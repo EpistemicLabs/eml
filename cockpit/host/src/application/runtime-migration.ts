@@ -359,6 +359,7 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
         effects.rename(op.to, op.from)
         return []
       case 'main-folder': effects.restoreMainFolder!(op.provider, op.dir, op.account, run); return []
+      default: throw unknownOp(op)
     }
   }
 
@@ -844,6 +845,11 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
 
     migrated: () => inForce().flatMap((run) => run.file.plan.agents),
   }
+}
+
+/** An op of a newer version in a run's plan: refused with which one, never skipped. */
+function unknownOp(op: never): Error {
+  return new Error(`A run holds an op this version does not know (${JSON.stringify((op as { op?: unknown }).op)}); it is not taken back.`)
 }
 
 const sameHeld = (a: HeldSpace[], b: HeldSpace[]) => JSON.stringify(a) === JSON.stringify(b)
