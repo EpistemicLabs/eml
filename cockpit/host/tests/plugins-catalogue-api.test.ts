@@ -184,6 +184,20 @@ describe('PATCH /api/v1/plugins/catalogue', () => {
     expect((await store.spaces()).spaces.a?.on).toEqual([])
   })
 
+  it('switches an outside server off that its folder no longer lists but the space still has on', async () => {
+    await store.updateSpaces((state) => ({ ...state, spaces: { ...state.spaces, b: { plugins: {}, off: [], projectOff: [], on: [slack] } } }))
+    expect((await patch({ space: 'b', entry: 'outside:claude.ai Slack', enabled: false })).status).toBe(200)
+    expect((await store.spaces()).spaces.b?.on).toEqual([])
+  })
+
+  it('refuses to switch off an outside server that neither its folder lists nor its space has on, and stores nothing', async () => {
+    const before = await store.spaces()
+    const res = await patch({ space: 'a', entry: 'outside:made up', enabled: false })
+    expect(res.status).toBe(404)
+    expect((await res.json()).error).toMatchObject({ code: 'ENTRY_UNKNOWN' })
+    expect(await store.spaces()).toEqual(before)
+  })
+
   it('refuses an outside server its folder does not report, keeping SERVER_UNKNOWN', async () => {
     const res = await patch({ space: 'b', entry: 'outside:claude.ai Slack', enabled: true })
     expect(res.status).toBe(422)

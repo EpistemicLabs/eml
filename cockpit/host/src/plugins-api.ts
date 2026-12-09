@@ -581,6 +581,9 @@ export async function handlePluginsApi(
           if (!server) return refuse(422, 'SERVER_UNKNOWN', serverUnknown(id))
           await service.setOutside(target.id, server, true)
         } else {
+          const listed = [...((await target.folder.known()) ?? []), ...target.local()]
+          const on = (await ctx.store.spaces()).spaces[target.id]?.on ?? []
+          if (![...listed, ...on].some((server) => server.name === id)) return unknown()
           await service.setOutside(target.id, { name: id, kind: outsideKindOf(id) }, false)
         }
       } else if (kind === 'project') {
