@@ -277,6 +277,17 @@ describe('a space\'s runtime', () => {
     expect(runtime.problem('claude')).toBe(stop(`its generated MCP file ${generated('claude', configDir)} is missing; restart the cockpit to write it`))
   })
 
+  it('starts no Qwen Code on a v1 record, which names no API: it runs on an API only', () => {
+    const qwenDir = join(dir, 'qwen-config')
+    writeRecord({ ...valid(), harnesses: { claude: { configDir }, qwen: { configDir: qwenDir } } })
+    mkdirSync(qwenDir, { recursive: true })
+    writeFileSync(mcpFile, JSON.stringify({ mcpServers: {} }))
+    writeFileSync(generated('qwen', qwenDir), '{}')
+    const runtime = openSpaceRuntime(AGENT, generated)
+    expect(runtime.problem('qwen')).toBe(stop('Qwen Code runs on an API only; pick one for this space in Settings › Spaces'))
+    expect(runtime.credential?.('qwen')).toEqual({ kind: 'own' })
+  })
+
   it('without a readable record: no folders, and the record\'s problem for every CLI', () => {
     const runtime = openSpaceRuntime(AGENT, generated)
     expect(runtime).toMatchObject({ kind: 'own', record: null, configDirs: {}, tempDir: '', chrome: false })

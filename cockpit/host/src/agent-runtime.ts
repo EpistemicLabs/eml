@@ -4,7 +4,7 @@ import { PROVIDER_IDS } from './domain/agent-provider.js'
 import type { AgentCredential, ProviderId, SessionAgentRuntime, SignInTarget } from './domain/agent-provider.js'
 import type { FolderSet } from './domain/folder-set.js'
 import type { SpaceUse } from './domain/space-use.js'
-import { OWN, SUBSCRIPTION_ID, useProblem, type AgentUse, type Subscription, type SubscriptionSecret } from './domain/subscription.js'
+import { KINDS, OWN, SUBSCRIPTION_ID, useProblem, type AgentUse, type Subscription, type SubscriptionSecret } from './domain/subscription.js'
 import { agentDir, isPresent, makeTempDir } from './infrastructure/agent-folders.js'
 import { subscriptionStore } from './infrastructure/subscription-store.js'
 import type { SubscriptionStore } from './application/subscriptions.js'
@@ -148,6 +148,10 @@ export function openSpaceRuntime(
             : choiceProblem(selected, provider, store)?.replace('Settings › Agents', 'Settings › Spaces'))
         : choiceProblem(selected, provider, store)
       if (choice) return stop(agentId, choice)
+      // A CLI without a sign-in of its own (Qwen Code) runs on an API only: one with nothing named (a v1 record) has none.
+      if (!KINDS[provider].includes('own') && credentialOf(selected, provider, store)?.kind !== 'api') {
+        return stop(agentId, `${CLI_LABEL[provider]} runs on an API only; pick one for this space in Settings › Spaces`)
+      }
       const configDir = configDirFor(provider)
       if (!configDir) return stop(agentId, spaceUse
         ? `sign in to the selected ${CLI_LABEL[provider]} subscription in Settings › Spaces`
