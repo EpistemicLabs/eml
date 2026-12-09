@@ -190,6 +190,10 @@ export interface SpaceServers {
   outsideOn: OutsideOn[]
   /** While the space's outside servers are not carried over yet: its sessions load every one but these (application/space-plugins.ts). */
   pendingOff?: string[]
+  /** The servers of the projects' own .mcp.json switched on in the space: allowed, and enabled so Claude Code asks nothing. */
+  projectOn?: Array<{ name: string; url?: string }>
+  /** The names of the project servers switched off in the space: disabled, which touches .mcp.json servers only. */
+  projectOff?: string[]
 }
 
 /**
@@ -200,7 +204,15 @@ export interface SpaceServers {
 function mcpServerRules(host: SpaceHost, mcpServers: Record<string, unknown>, servers: SpaceServers): Record<string, unknown> {
   if (servers.pendingOff) return servers.pendingOff.length > 0 ? { deniedMcpServers: servers.pendingOff.map((serverName) => ({ serverName })) } : {}
   // Its problems (an outside server whose address is unknown) reach the log through the space's plugin files (space-plugins.ts).
-  return { allowedMcpServers: allowlistFor({ brainUrl: host.mcpUrl, pluginServers: mcpServers, outsideOn: servers.outsideOn }).entries }
+  const projectOn = servers.projectOn ?? []
+  const projectOff = servers.projectOff ?? []
+  return {
+    allowedMcpServers: allowlistFor({ brainUrl: host.mcpUrl, pluginServers: mcpServers, outsideOn: servers.outsideOn, projectOn }).entries,
+    // Claude Code asks the user to approve a project's .mcp.json server unless its name is enabled; the allowlist alone does not skip that.
+    ...(projectOn.length > 0 ? { enabledMcpjsonServers: [...new Set(projectOn.map((server) => server.name))] } : {}),
+    // Beats a project that allows its server itself, and touches .mcp.json servers only: a plugin of the same name stays.
+    ...(projectOff.length > 0 ? { disabledMcpjsonServers: projectOff } : {}),
+  }
 }
 
 /**

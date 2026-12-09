@@ -165,6 +165,7 @@ import { bridgeFiles, renameBridgeJob } from './channel-bridge-api.js'
 import { createClaudeProvider } from './infrastructure/providers/claude/index.js'
 import { asOutsideOn, isCockpitOwn, type OutsideServer } from './infrastructure/plugins/outside-servers.js'
 import { claudeSideOf, outsideOfFolder } from './outside-host.js'
+import { foundInProject } from './infrastructure/plugins/project-servers.js'
 import type { Notifier } from './notifications.js'
 import { PushStore } from './push-store.js'
 import { PushNotifier, notifySessions } from './application/push-notifier.js'
@@ -582,6 +583,11 @@ async function main() {
     channelsChanged()
     return true
   })
+  // The servers the projects of a space define in their own .mcp.json: on in the space until it switches them off. Its
+  // files are made again when a project's file changed since (rediscover), also once now: they were first written
+  // before the spaces were open, so without the projects' servers.
+  spacePlugins.onProjectServers((spaceId) => spaces.get(spaceId)?.registry.list().flatMap((project) => foundInProject({ projectId: project.projectId, name: project.customName ?? project.displayName, path: project.path })) ?? [])
+  for (const space of spaces.list()) void spacePlugins.rediscover(space.id).catch((err: Error) => log(`plugins: project servers of ${space.name} — ${err.message}`))
   // Once per space, apart from the boot: the servers of Claude Code's own config its sessions load today are
   // switched on there (application/space-plugins.ts carryOutside): what `claude mcp list` reports for its login's
   // Claude folder (claude.ai connectors, Claude Code plugins' servers, `claude mcp add` ones in user scope) and the
@@ -998,8 +1004,10 @@ async function main() {
   watchSpawnInbox({ spawns, spawnToken, spaces, ledger, deliver, sessionNamed, ...taskLease.spawn, jobs: { jobs: { handle: (caller, input) => scheduleTool.handle(caller, input) }, callerOf: (id) => jobCaller(id) } })
   // A conversation runs in one process, in the terminal or the chat view (session-handoff.ts).
   const handoff = (): SessionHandoff => sessionHandoff
+  // A session starting looks at its space's projects' .mcp.json again: the files it starts with follow (best effort, not awaited).
+  const rediscoverProjectServers = (spaceId: string) => { void spacePlugins.rediscover(spaceId).catch((err: Error) => log(`plugins: project servers — ${err.message}`)) }
   const bridge = new PtyBridge({
-    ledger, providers, spaces, sessionEnv, sessionTemp, handoff, chatHolds: (sessionId) => chat.isRunning(sessionId),
+    ledger, providers, spaces, sessionEnv, sessionTemp, handoff, rediscoverProjectServers, chatHolds: (sessionId) => chat.isRunning(sessionId),
     memory, sessionLimits: () => sessionLimits(readLimits()),
     onProcessEnd: (sessionId) => sessionGone(sessionId),
     // An agent session opens in a terminal only while the user has the fallback on.
@@ -1073,7 +1081,7 @@ async function main() {
   const chat = new ChatBridge({
     cockpitMessages,
     chatFiles,
-    ledger, providers, spaces, sessionEnv, sessionTemp,
+    ledger, providers, spaces, sessionEnv, sessionTemp, rediscoverProjectServers,
     events: new InMemoryEventStore(),
     onTurn: (sessionId, state, settleMs) => turns.apply({ sessionId, state, settleMs }),
     onHelpers: (sessionId, helpers, workflows) => turns.waitOn(sessionId, helpers, workflows),

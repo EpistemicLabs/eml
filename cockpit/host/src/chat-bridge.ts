@@ -273,6 +273,8 @@ export interface ChatContext {
   sessionEnv: Record<string, string>
   /** A session's own temp folder, as its process starts (application/session-temp.ts); absent: the system temp. */
   sessionTemp?: SessionTemp
+  /** A session starts in a space: its projects' own .mcp.json servers are looked at again, so its files follow (application/space-plugins.ts rediscover). */
+  rediscoverProjectServers?: (spaceId: string) => void
   events: EventStore
   /** Which messages the cockpit wrote: theirs show as system lines, also when the chat is read back. */
   cockpitMessages: CockpitMessageStore
@@ -944,6 +946,7 @@ export class ChatBridge {
     if (entry.runtime) return
     const { sessionId, projectId, projectPath } = entry
     provider.trustProject(projectPath, sessionSpaceOf(space))
+    this.ctx.rediscoverProjectServers?.(space.id)
     // greeted: the title and summary logic skip the greeting as a first prompt, as in the terminal.
     this.ctx.ledger.recordSpawn(sessionId, paneId, projectId, provider.id, false, entry.taskId ?? null, space.ledgerKey, greeted)
     this.ctx.ledger.setRuntime(sessionId, 'sdk')
@@ -1055,6 +1058,7 @@ export class ChatBridge {
       this.ctx.events.reset(sessionId)
       try {
         provider.trustProject(path, sessionSpaceOf(space))
+        this.ctx.rediscoverProjectServers?.(space.id)
         // Started by hand it is the user's own session, in the mode they use: only a session's worker runs unattended.
         const worker = unattended(request)
         this.ctx.ledger.recordSpawn(sessionId, null, projectId, provider.id, worker, request.taskId ?? null, space.ledgerKey)
@@ -1114,6 +1118,7 @@ export class ChatBridge {
       const resume = provider.canResume(this.ctx.ledger.ref(sessionId, null, ownRuntimeOf(space)))
       await this.replay(entry, provider, space, resume)
       provider.trustProject(path, sessionSpaceOf(space))
+      this.ctx.rediscoverProjectServers?.(space.id)
       this.ctx.ledger.recordSpawn(sessionId, stored.paneId, projectId, provider.id, false, null, space.ledgerKey)
       this.ctx.ledger.setRuntime(sessionId, 'sdk')
       if (stored.worker && !stored.chatMode) this.ctx.ledger.setChatSettings(sessionId, { mode: this.runtimeOf(provider).workerMode })

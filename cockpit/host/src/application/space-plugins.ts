@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { outsideAllowlist } from '../domain/mcp-allowlist.js'
+import { catalogueFor, type CatalogueEntry, type ClaudeSide, type OutsideReading } from '../domain/plugin-catalogue.js'
 import type { PluginManifest } from '../domain/plugin-manifest.js'
 import {
   awaitsOutsideRepair,
@@ -13,12 +14,16 @@ import {
   outsidePendingOff,
   outsideRepaired,
   OUTSIDE_STEP,
+  projectServersFor,
   repairOutsideOn,
   setOutsideServer,
   setPlugin,
+  setProjectServer,
   type Connection,
+  type FoundProjectServer,
   type McpServerConfig,
   type OutsideOn,
+  type ProjectServerKey,
   type SpacePlugins,
 } from '../domain/space-plugins.js'
 import { importMcpServers, type ImportResult, type ImportSource, type ImportSpace } from '../infrastructure/plugins/mcp-import.js'
@@ -36,6 +41,13 @@ export interface SpacePluginFiles {
    * its sessions load every outside server but these, without an allowlist.
    */
   pendingOff?: string[]
+  /**
+   * The servers of the projects' own .mcp.json switched on in the space, which its allowlist names and settings.json
+   * enables (one the project allows itself is left out: it needs nothing from the space).
+   */
+  projectOn: Array<{ name: string; url?: string }>
+  /** The names of the project servers switched off in the space (settings.json disabledMcpjsonServers). */
+  projectOff: string[]
   /** Plugins and outside servers left out, and why. */
   problems: string[]
 }
@@ -86,6 +98,10 @@ const SIGN_IN_STEP = 'require:cockpit-sign-in'
 export class SpacePluginService {
   /** Rewrites one space's session files; false when no such space is open. Set once the spaces are. */
   private rewrite: (spaceId: string, files: SpacePluginFiles) => boolean = () => false
+  /** The servers the projects of a space define now; none until the spaces are open. Set once they are. */
+  private projectServers: (spaceId: string) => FoundProjectServer[] = () => []
+  /** The project servers each space's files were last made from, to tell whether a project's .mcp.json changed since. */
+  private readonly written = new Map<string, FoundProjectServer[]>()
 
   constructor(
     private readonly registry: PluginRegistry,
@@ -98,6 +114,38 @@ export class SpacePluginService {
 
   onRewrite(rewrite: (spaceId: string, files: SpacePluginFiles) => boolean): void {
     this.rewrite = rewrite
+  }
+
+  /** Where the servers of a space's projects come from (infrastructure/plugins/project-servers.ts): read at every rewrite. */
+  onProjectServers(read: (spaceId: string) => FoundProjectServer[]): void {
+    this.projectServers = read
+  }
+
+  /**
+   * A project of the space may have a new .mcp.json: reads the projects' servers again and writes the space's files
+   * again when they differ from those its files were last made from. Returns whether it did.
+   */
+  async rediscover(spaceId: string): Promise<boolean> {
+    const before = this.written.get(spaceId) ?? []
+    if (sameServers(before, this.projectServers(spaceId))) return false
+    await this.refresh(spaceId)
+    return true
+  }
+
+  /** Switch a project's server on or off in a space; its next session starts with it. */
+  async setProjectServer(spaceId: string, key: ProjectServerKey, on: boolean): Promise<void> {
+    await this.store.updateSpaces((state) => setProjectServer(state, spaceId, key, on))
+    await this.refresh(spaceId)
+  }
+
+  /**
+   * Every entry of the catalogue: the plugins, the servers of Claude Code's own config and of the projects, each with
+   * its state per space (domain/plugin-catalogue.ts). `outside` is what was read of each space's Claude folder, by space.
+   */
+  async catalogue(spaces: Array<{ id: string; claude: ClaudeSide }>, outside: Record<string, OutsideReading>, now = Date.now()): Promise<CatalogueEntry[]> {
+    const [manifests, state, connections] = await Promise.all([this.registry.list(), this.store.spaces(), this.store.connections()])
+    const projects = Object.fromEntries(spaces.map((space) => [space.id, this.projectServers(space.id)]))
+    return catalogueFor({ manifests, state, connections, now, spaces, outside, projects })
   }
 
   /**
@@ -195,7 +243,12 @@ export class SpacePluginService {
         const { servers, problems } = mcpServersFor(spaceId, state, manifests, connections, this.vars, this.sharedKey)
         const outsideOn = outsideOnFor(spaceId, state)
         const pendingOff = outsidePendingOff(spaceId, state)
-        return { mcpServers: servers, outsideOn, ...(pendingOff ? { pendingOff } : {}), problems: [...problems, ...outsideAllowlist(outsideOn).problems] }
+        const found = this.projectServers(spaceId)
+        this.written.set(spaceId, found)
+        const project = projectServersFor(spaceId, state, found)
+        const projectOn = project.on.filter((server) => !server.selfAllowed).map((server) => ({ name: server.name, ...(server.url ? { url: server.url } : {}) }))
+        const projectOff = [...new Set(project.off.map((server) => server.name))]
+        return { mcpServers: servers, outsideOn, ...(pendingOff ? { pendingOff } : {}), projectOn, projectOff, problems: [...problems, ...outsideAllowlist(outsideOn).problems] }
       },
     }
   }
@@ -369,6 +422,11 @@ export class SpacePluginService {
     const snapshot = await this.snapshot()
     for (const spaceId of Object.keys(snapshot.state.spaces)) this.rewrite(spaceId, snapshot.filesFor(spaceId))
   }
+}
+
+/** Whether two reads of a space's project servers are the same: the same servers, addresses and commands, allowed alike. */
+function sameServers(a: FoundProjectServer[], b: FoundProjectServer[]): boolean {
+  return JSON.stringify(a) === JSON.stringify(b)
 }
 
 function newRelayKey(): string {

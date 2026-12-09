@@ -154,3 +154,63 @@ describe('Codex\'s plugin servers', () => {
     expect(config).toContain('check_for_update_on_startup = false')
   })
 })
+
+describe('a space\'s project servers (a project\'s own .mcp.json)', () => {
+  const settingsOf = (file: string) => JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>
+  const docs = { name: 'docs', url: 'https://docs.example.com/mcp' }
+
+  it('are allowed by URL or, stdio, by name, and enabled by name so no approval dialog stops a session', () => {
+    writeFileSync(join(home, 'turn-hook.json'), '{}')
+    const files = writeSpaceFiles('space-8', join(home, 'turn-hook.json'), host, { mcpServers: { lookup }, outsideOn: [], projectOn: [docs, { name: 'tool' }], projectOff: [] })
+    const settings = settingsOf(files.settings)
+    expect(settings.allowedMcpServers).toEqual([{ serverUrl: host.mcpUrl }, { serverName: 'lookup' }, { serverUrl: docs.url }, { serverName: 'tool' }])
+    expect(settings.enabledMcpjsonServers).toEqual(['docs', 'tool'])
+    expect(settings).not.toHaveProperty('disabledMcpjsonServers')
+    expect(settings).not.toHaveProperty('deniedMcpServers')
+  })
+
+  it('that are off are disabled by name, which touches .mcp.json servers only: a plugin of the same name is not denied', () => {
+    writeFileSync(join(home, 'turn-hook.json'), '{}')
+    const files = writeSpaceFiles('space-9', join(home, 'turn-hook.json'), host, { mcpServers: { docs: lookup }, outsideOn: [], projectOn: [], projectOff: ['docs'] })
+    const settings = settingsOf(files.settings)
+    expect(settings.disabledMcpjsonServers).toEqual(['docs'])
+    expect(settings).not.toHaveProperty('deniedMcpServers')
+    expect(settings.allowedMcpServers).toEqual([{ serverUrl: host.mcpUrl }, { serverName: 'docs' }])
+    expect(settings).not.toHaveProperty('enabledMcpjsonServers')
+  })
+
+  it('leave the settings as they were without any', () => {
+    writeFileSync(join(home, 'turn-hook.json'), '{}')
+    const files = writeSpaceFiles('space-10', join(home, 'turn-hook.json'), host, { mcpServers: {}, outsideOn: [], projectOn: [], projectOff: [] })
+    const settings = settingsOf(files.settings)
+    expect(settings).not.toHaveProperty('enabledMcpjsonServers')
+    expect(settings).not.toHaveProperty('disabledMcpjsonServers')
+    expect(settings.allowedMcpServers).toEqual([{ serverUrl: host.mcpUrl }])
+  })
+
+  it('keep today\'s output in a space whose carry is pending: no allowlist, the off outside servers denied by name', () => {
+    writeFileSync(join(home, 'turn-hook.json'), '{}')
+    const files = writeSpaceFiles('space-11', join(home, 'turn-hook.json'), host, { mcpServers: {}, outsideOn: [], pendingOff: ['claude.ai Drive'], projectOn: [docs], projectOff: ['tool'] })
+    const settings = settingsOf(files.settings)
+    expect(settings).not.toHaveProperty('allowedMcpServers')
+    expect(settings).not.toHaveProperty('enabledMcpjsonServers')
+    expect(settings).not.toHaveProperty('disabledMcpjsonServers')
+    expect(settings.deniedMcpServers).toEqual([{ serverName: 'claude.ai Drive' }])
+  })
+
+  it('reach an agent\'s own runtime the same way', () => {
+    const configDir = join(home, 'agents', 'rhea', 'claude-config')
+    mkdirSync(configDir, { recursive: true })
+    writeFileSync(join(home, 'turn-hook.json'), '{}')
+    const runtime = {
+      kind: 'own' as const, id: 'rhea', configDirs: { claude: configDir }, tempDir: join(home, 'agents', 'rhea', 'tmp'), chrome: false,
+      record: { version: 2 as const, ...DEFAULT_CHOICES, codex: DEFAULT_CODEX, agentId: 'rhea', login: 'home', skills: [], chrome: false, tempDir: join(home, 'agents', 'rhea', 'tmp'), harnesses: {} },
+      problem: () => null, setProblem: () => {},
+    }
+    writeRuntimeFiles(runtime, 'space-12', join(home, 'turn-hook.json'), host, { mcpServers: {}, outsideOn: [], projectOn: [docs], projectOff: ['tool'] })
+    const settings = settingsOf(join(configDir, 'spaces', 'space-12', 'settings.json'))
+    expect(settings.allowedMcpServers).toEqual([{ serverUrl: host.mcpUrl }, { serverUrl: docs.url }])
+    expect(settings.enabledMcpjsonServers).toEqual(['docs'])
+    expect(settings.disabledMcpjsonServers).toEqual(['tool'])
+  })
+})

@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { readProjectServers } from '../src/infrastructure/plugins/project-servers.js'
+import { foundInProject, readProjectServers } from '../src/infrastructure/plugins/project-servers.js'
 
 // The servers a project defines in its own .mcp.json, and whether its own .claude/settings.json already allows them.
 // Name, address or command only: never an argument or an environment value. Every value here is a placeholder.
@@ -84,5 +84,18 @@ describe('readProjectServers', () => {
       settings({ enabledMcpjsonServers: 'docs', allowedMcpServers: 'docs' })
       expect(readProjectServers(dir).every((s) => !s.selfAllowed)).toBe(true)
     })
+  })
+})
+
+describe('foundInProject', () => {
+  it('names the project and the file each server comes from', () => {
+    mcp({ mcpServers: { docs: { type: 'http', url: 'https://docs.example.com/mcp' } } })
+    expect(foundInProject({ projectId: 'p1', name: 'Shop', path: dir })).toEqual([
+      { project: 'p1', projectName: 'Shop', file: join(dir, '.mcp.json'), name: 'docs', url: 'https://docs.example.com/mcp', selfAllowed: false },
+    ])
+  })
+
+  it('finds nothing in a project without a folder', () => {
+    expect(foundInProject({ projectId: 'p1', name: 'Shop', path: null })).toEqual([])
   })
 })

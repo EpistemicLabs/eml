@@ -1,5 +1,6 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+import type { FoundProjectServer } from '../../domain/space-plugins.js'
 
 /** A server a project's own .mcp.json defines, as far as the cockpit may keep it: its name and where it goes, never how it is called. */
 export interface ProjectFileServer {
@@ -42,4 +43,11 @@ export function readProjectServers(folder: string): ProjectFileServer[] {
     if (typeof definition?.command === 'string') return [{ name, command: definition.command, selfAllowed: own.enabled.includes(name) && own.names.includes(name) }]
     return []
   })
+}
+
+/** The servers of one project of a space, each with the project and the file it comes from; none for a project without a folder. */
+export function foundInProject(project: { projectId: string; name: string; path: string | null }): FoundProjectServer[] {
+  if (!project.path) return []
+  const file = path.join(project.path, '.mcp.json')
+  return readProjectServers(project.path).map((server) => ({ project: project.projectId, projectName: project.name, file, ...server }))
 }

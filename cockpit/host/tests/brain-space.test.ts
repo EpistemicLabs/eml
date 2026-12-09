@@ -247,7 +247,7 @@ describe('brain spaces', () => {
       providers: { get: () => undefined },
       ledger: { list: () => [{ sessionId: 'chat', provider: 'claude', providerSessionId: null }] },
       running: () => false,
-      plugins: async () => ({ mcpServers: {}, outsideOn: [], problems: [] }),
+      plugins: async () => ({ mcpServers: {}, outsideOn: [], projectOn: [], projectOff: [], problems: [] }),
       log: () => {},
     })
 
