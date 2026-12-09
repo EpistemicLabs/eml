@@ -245,7 +245,7 @@ async function readJson(req: http.IncomingMessage): Promise<Record<string, unkno
 
 /** JSON answers of the host's own routes, gzipped for a client that takes it (json-response.ts). */
 /** The HTTP status of each refusal of a space switch. */
-const SPACE_USE_STATUS: Record<SpaceUseErrorCode, number> = { NO_SUCH_SPACE: 404, NO_SUCH_SUBSCRIPTION: 400, SESSIONS_RUNNING: 409, RUNTIME_PROBLEM: 409 }
+const SPACE_USE_STATUS: Record<SpaceUseErrorCode, number> = { NO_SUCH_SPACE: 404, NO_SUCH_SUBSCRIPTION: 400, SESSIONS_RUNNING: 409, RUNTIME_PROBLEM: 409, SWITCHING: 409 }
 
 function json(res: http.ServerResponse, status: number, payload: unknown): void {
   sendJson(res, status, payload)

@@ -24,6 +24,7 @@ describe('brain spaces', () => {
     writeIsolationFiles: typeof import('../src/infrastructure/providers/claude/isolation.js')['writeIsolationFiles']
     openBrainSpace: typeof import('../src/brain-space.js')['openBrainSpace']
     BrainSpaces: typeof import('../src/brain-space.js')['BrainSpaces']
+    launchProblem: typeof import('../src/brain-space.js')['launchProblem']
     writeCockpitConfig: typeof import('../src/config.js')['writeCockpitConfig']
     readCockpitConfig: typeof import('../src/config.js')['readCockpitConfig']
     shellLine: typeof import('../src/infrastructure/providers/shared.js')['shellLine']
@@ -247,13 +248,22 @@ describe('brain spaces', () => {
       ledger: { list: () => [{ sessionId: 'chat', provider: 'claude', providerSessionId: null }] },
       running: () => false,
       plugins: async () => ({ mcpServers: {}, outsideOn: [], problems: [] }),
+      log: () => {},
     })
 
+    // While it switches, nothing starts in it: a pane, a chat, a worker or a task run is told why.
+    const during: Array<string | null> = []
+    spaces.onRebind((s) => { during.push(mods.launchProblem(s, 'claude')) })
+
     expect(await spaceUse.apply(space.id, use)).toEqual({ kept: 0 })
+    expect(during).toEqual(['This space is switching subscriptions; try again in a moment.'])
     expect(existsSync(join(oldFolder, chat))).toBe(false)
     expect(readFileSync(join(accountFolder, chat), 'utf8')).toBe('{}')
     expect((await mods.readCockpitConfig())?.mainUse).toEqual(use)
     expect(space.runtime.configDirs.claude).toBe(accountFolder)
+    // Done: no intent is left, and the space is not locked.
+    expect(existsSync(join(home, 'space-switch.json'))).toBe(false)
+    expect(space.switching).toBe(false)
   })
 
 })

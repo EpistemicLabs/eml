@@ -6,6 +6,7 @@ import { NotesWatcher } from './notes-api.js'
 import { ProjectRegistry, MAIN_REGISTRY_FILE } from './project-registry.js'
 import { removeSpaceFiles, runtimeMcpConfigPath, writeRuntimeFiles, writeSpaceFiles, type SpaceFiles } from './infrastructure/providers/claude/isolation.js'
 import type { SpaceUse } from './domain/space-use.js'
+import { SWITCHING_PROBLEM } from './application/space-use.js'
 import { homeSpaceRuntime, openSpaceRuntime, type OwnSpaceRuntime, type SpaceRuntime } from './agent-runtime.js'
 import { agentTempDir } from './infrastructure/agent-folders.js'
 import { codexConfigFile } from './infrastructure/providers/codex/index.js'
@@ -53,6 +54,8 @@ export interface BrainSpace {
   color: SpaceColor
   /** The runtime its sessions run in (agent-runtime.ts): the bound agent's own ('own'), else its login's ('home'). */
   use?: SpaceUse
+  /** It switches its subscriptions now (application/space-use.ts): nothing starts in it until that is done. */
+  switching?: boolean
   runtime: SpaceRuntime
   /** The login its sessions run on (domain/login.ts); a runtime of its own wins over it. */
   login: SessionLogin
@@ -180,8 +183,9 @@ export async function signedInFor(space: Pick<BrainSpace, 'login' | 'runtime'>, 
   return provider.auth.signedIn(signInLoginOf(space)).catch(() => false)
 }
 
-/** Why a session of this provider can't start in the space now: its runtime's problem (an own one's, else its login's); null when it can. */
+/** Why a session of this provider can't start in the space now: it switches its subscriptions, or its runtime's problem (an own one's, else its login's); null when it can. */
 export function launchProblem(space: BrainSpace, provider: ProviderId): string | null {
+  if (space.switching) return SWITCHING_PROBLEM
   return space.runtime.kind === 'own' ? space.runtime.problem(provider)
     : space.upgrade?.reason ?? 'Bind an agent with its own runtime in Settings › Spaces.'
 }
@@ -439,17 +443,26 @@ export class BrainSpaces {
   }
 
   /** Keep the subscriptions a space runs on in the cockpit config (application/space-use.ts moves its chats first). */
-  async writeUse(space: BrainSpace, use: SpaceUse): Promise<void> {
+  async writeUse(space: BrainSpace, use: SpaceUse | undefined): Promise<void> {
     await updateCockpitConfig((config) => {
       if (!config) throw new Error('no cockpit config')
-      return space.main
-        ? { ...config, mainUse: use }
-        : { ...config, spaces: (config.spaces ?? []).map((s) => s.token === space.token ? { ...s, use } : s) }
+      if (space.main) {
+        const { mainUse: _left, ...rest } = config
+        return use ? { ...rest, mainUse: use } : rest
+      }
+      return {
+        ...config,
+        spaces: (config.spaces ?? []).map((s) => {
+          if (s.token !== space.token) return s
+          const { use: _left, ...rest } = s
+          return use ? { ...rest, use } : rest
+        }),
+      }
     })
   }
 
   /** Open a space again on the subscriptions it runs on, with its session files written there (`plugins`: what its plugins give it now). */
-  reopenOnUse(space: BrainSpace, use: SpaceUse, plugins: SpacePluginFiles): void {
+  reopenOnUse(space: BrainSpace, use: SpaceUse | undefined, plugins: SpacePluginFiles): void {
     space.use = use
     if (space.agent) this.rebindSpace(space, space.agent, true, plugins)
   }

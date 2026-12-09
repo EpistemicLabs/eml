@@ -16,7 +16,7 @@ import { launchBrainServer } from './server-launch.js'
 import { ProviderRegistry, defaultProviders } from './infrastructure/providers/registry.js'
 import { createSubscriptions } from './application/subscriptions.js'
 import { subscriptionStore } from './infrastructure/subscription-store.js'
-import { hostSpaceUse } from './space-use-host.js'
+import { hostSpaceUse, settleHostSpaceSwitch } from './space-use-host.js'
 import { SetupTokenSignIn } from './infrastructure/providers/claude/setup-token.js'
 import { claudeTokenProfile, readClaudeAccount } from './infrastructure/providers/claude/login.js'
 import { SessionLedger } from './session-ledger.js'
@@ -355,6 +355,8 @@ async function main() {
   // runs again after an undo by the user; the Claude memory files become notes
   // once the spaces are open (below).
   // A space it holds for an answer opens with its sessions refused (below).
+  // A space switch a crash cut off is settled before anything moves chats or the spaces open (application/space-use.ts).
+  await settleHostSpaceSwitch({ ledger, log }).catch((err: Error) => { log(`space switch: not settled — ${err.message}`) })
   const runtimeMigration = hostRuntimeMigration({
     ledger,
     log,
@@ -1905,6 +1907,7 @@ async function main() {
     ledger,
     running: (sessionId) => bridge.isRunning(sessionId) || chat.isRunning(sessionId),
     plugins: async (spaceId) => (await spacePlugins.snapshot()).filesFor(spaceId),
+    log,
   })
   // The first run's sign-in (onboarding.ts): the agent signs in for a browser subscription of its own, in its account
   // folder; once it is signed in, the main space runs Claude Code on it.
@@ -1969,6 +1972,7 @@ async function main() {
   // A worker no tab takes starts without a pane (worker-start.ts).
   const workers = new WorkerStarter({
     spawns, log, stale: taskLease.spawn.stale, locked: accountGate.locked,
+    switching: (request) => spaces.resolve(request.spaceId ?? null).switching === true,
     bridge: {
       startWorker: (request) => startWorker.start(request),
       place: (request) => line.take(inLine(request)),
