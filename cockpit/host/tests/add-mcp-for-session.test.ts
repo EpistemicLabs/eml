@@ -109,6 +109,68 @@ describe('addMcpForSession', () => {
     expect(await service.connections()).toEqual([])
   })
 
+  it('refuses a malformed args, env, headers or secrets, and an unusable secret list, changing nothing', async () => {
+    const refusals: Array<[Record<string, unknown>, string]> = [
+      [{ name: 'A', command: 'x-mcp', args: 'not-a-list' }, 'args is a list of strings'],
+      [{ name: 'A', command: 'x-mcp', args: ['ok', 3] }, 'args is a list of strings'],
+      [{ name: 'A', command: 'x-mcp', env: { MODE: 3 } }, 'env maps names to strings'],
+      [{ name: 'A', command: 'x-mcp', env: ['MODE'] }, 'env maps names to strings'],
+      [{ name: 'A', url: 'https://a.example.com/mcp', headers: { Authorization: 3 } }, 'headers maps names to strings'],
+      [{ name: 'A', url: 'https://a.example.com/mcp', headers: null }, 'headers maps names to strings'],
+      [{ name: 'A', command: 'x-mcp', secrets: 'API_KEY' }, 'secrets is a list'],
+      [{ name: 'A', command: 'x-mcp', secrets: [1] }, 'secrets is a list'],
+    ]
+    for (const [input, why] of refusals) {
+      const answer = await add(input)
+      expect(answer.isError).toBe(true)
+      expect(answer.text).toContain(why)
+    }
+    expect(await registry.custom()).toEqual([])
+  })
+
+  it('adds a remote server on the sse transport when asked, and on http otherwise', async () => {
+    expect((await add({ name: 'Events', url: 'https://events.example.com/sse', transport: 'sse' })).isError).toBe(false)
+    expect((await add({ name: 'Plain', url: 'https://plain.example.com/mcp', transport: 'websocket' })).isError).toBe(false)
+    expect((await registry.get('events'))?.parts.mcp).toMatchObject({ transport: 'sse', url: 'https://events.example.com/sse' })
+    expect((await registry.get('plain'))?.parts.mcp).toMatchObject({ transport: 'http' })
+  })
+
+  describe('a failure after the server was added', () => {
+    const nothingLeft = async (id: string) => {
+      expect(await registry.get(id)).toBeNull()
+      expect(await service.connections()).toEqual([])
+      expect((await store.spaces()).addedBy).toEqual({})
+      expect(await service.enabled('a', id)).toBe(false)
+    }
+    const withService = (over: Partial<Pick<SpacePluginService, 'saveConnection' | 'setPlugin' | 'recordAddedBy'>>) => ({
+      saveConnection: service.saveConnection.bind(service),
+      setPlugin: service.setPlugin.bind(service),
+      recordAddedBy: service.recordAddedBy.bind(service),
+      forget: service.forget.bind(service),
+      ...over,
+    })
+    const addWith = (over: Parameters<typeof withService>[0], input: Record<string, unknown>) => addMcpForSession({ registry, service: withService(over) }, caller, input, () => new Date('2026-12-09T10:00:00Z'))
+
+    it('takes the server and its sign-in back when the space refuses to switch it on', async () => {
+      const answer = await addWith({ setPlugin: async () => ({ ok: false, reason: 'no room in this space' }) }, { name: 'Lookup', command: 'lookup-mcp', env: { API_KEY: 'sk-placeholder-123' }, secrets: ['API_KEY'] })
+      expect(answer).toEqual({ text: 'Not added: no room in this space.', isError: true })
+      await nothingLeft('lookup')
+    })
+
+    it('takes the server back when keeping its sign-in fails', async () => {
+      const answer = await addWith({ saveConnection: async () => { throw new Error('disk full') } }, { name: 'Lookup', command: 'lookup-mcp', env: { API_KEY: 'sk-placeholder-123' }, secrets: ['API_KEY'] })
+      expect(answer).toEqual({ text: 'Not added: disk full.', isError: true })
+      await nothingLeft('lookup')
+    })
+
+    it('takes the server back when noting who added it fails after it was switched on', async () => {
+      const answer = await addWith({ recordAddedBy: async () => { throw new Error('store closed') } }, { name: 'Lookup', command: 'lookup-mcp' })
+      expect(answer.isError).toBe(true)
+      await nothingLeft('lookup')
+      expect((await service.snapshot()).filesFor('a').mcpServers).toEqual({})
+    })
+  })
+
   it('names a plugin by its name in lower case, with dashes', async () => {
     expect((await add({ name: 'My  Mail_Server 2', command: 'x-mcp' })).isError).toBe(false)
     expect((await registry.custom()).map((m) => m.id)).toEqual(['my-mail-server-2'])
