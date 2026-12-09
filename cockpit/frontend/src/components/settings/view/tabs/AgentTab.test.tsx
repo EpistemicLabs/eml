@@ -126,7 +126,7 @@ describe('Settings › Agents › Runs on', () => {
   it('shows the subscription of the agent’s space and directs changes to Settings › Spaces', async () => {
     await renderTab();
     expect(await screen.findByText('Claude Code · Work Max')).toBeTruthy();
-    expect(screen.getByText('Manage subscriptions in Settings › Spaces.')).toBeTruthy();
+    expect(screen.getByText('Manage subscriptions in Settings › Subscriptions & APIs.')).toBeTruthy();
     expect(screen.queryByRole('combobox', { name: 'Claude Code subscription for Juno' })).toBeNull();
   });
 });
@@ -237,7 +237,7 @@ describe('Settings › Agents › No undo of the move', () => {
   it('offers no undo button, also after the move: the undo belongs to the app rollback and the CLI', async () => {
     migration = { ...migration, state: 'applied', at: '2026-12-06T10:00:00.000Z' };
     await renderTab();
-    await screen.findByText('Manage subscriptions in Settings › Spaces.');
+    await screen.findByText('Manage subscriptions in Settings › Subscriptions & APIs.');
     expect(screen.queryByRole('button', { name: 'Undo subscriptions per space' })).toBeNull();
     expect(screen.queryByText(/Undo subscriptions per space/)).toBeNull();
   });

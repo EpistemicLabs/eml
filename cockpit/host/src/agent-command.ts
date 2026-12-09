@@ -75,7 +75,7 @@ function findSpace(config: CockpitConfig, control: ControlDb, core: Core, wanted
 function parseCreate(argv: string[]) {
   const name = argv[0]
   if (!name || name.startsWith('--')) throw new Error('agent create <name> [--space <name|brain id>] [--mcp <a,b> --mcp-from <json file>] [--skills <x,y>]')
-  if (argv.some((arg) => arg === '--login' || arg.startsWith('--login='))) throw new Error('Choose subscriptions in Settings › Spaces.')
+  if (argv.some((arg) => arg === '--login' || arg.startsWith('--login='))) throw new Error('Choose subscriptions in Settings › Subscriptions & APIs.')
   const mcp = names(flag(argv, 'mcp'))
   const space = flag(argv, 'space')
   if (mcp.length > 0 && !space) throw new Error('agent create: --mcp needs --space: the servers become plugins of that space')
@@ -244,7 +244,7 @@ async function createHere(opts: CreateOptions, definitions: Record<string, unkno
     await agents.moveSpaceToAgent(space.id, made.id)
     say(`space ${space.name}: ${before ? `was bound to ${before}, now` : 'now'} runs as ${made.id}`)
   }
-  say('Start the cockpit, then pick what its spaces run on and sign in (Settings › Spaces).')
+  say('Start the cockpit, then add its spaces to a subscription and sign in (Settings › Subscriptions & APIs).')
 }
 
 async function createAgentCommand(argv: string[], core: Core & ProvisionCore & { slugifyIdentityName: (name: string) => string }): Promise<void> {

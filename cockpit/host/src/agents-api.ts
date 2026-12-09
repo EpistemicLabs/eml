@@ -94,7 +94,7 @@ export async function handleAgentsApi(
   if (pathname === '/api/agents' && method === 'POST') {
     const body = await readJson(req)
     if (body.login !== undefined) {
-      json(res, 400, { error: { code: 'INVALID_INPUT', message: 'Choose subscriptions in Settings › Spaces.' } })
+      json(res, 400, { error: { code: 'INVALID_INPUT', message: 'Choose subscriptions in Settings › Subscriptions & APIs.' } })
       return true
     }
     try {
@@ -115,7 +115,7 @@ export async function handleAgentsApi(
     const body = await readJson(req)
     const { login, chrome, skills, use, start, ask, codex } = body
     if (use !== undefined || login !== undefined) {
-      json(res, 400, { error: { code: 'INVALID_INPUT', message: 'Choose subscriptions in Settings › Spaces.' } })
+      json(res, 400, { error: { code: 'INVALID_INPUT', message: 'Choose subscriptions in Settings › Subscriptions & APIs.' } })
       return true
     }
     if (chrome === undefined && skills === undefined && start === undefined && ask === undefined && codex === undefined) {

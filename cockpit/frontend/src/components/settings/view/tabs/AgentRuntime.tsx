@@ -75,7 +75,7 @@ export function AgentRuntimeSection({ agent, onChanged }: { agent: AgentInfo; on
 
   return (
     <>
-      <SettingsSection title="Runs on" description="Manage subscriptions in Settings › Spaces.">
+      <SettingsSection title="Runs on" description="Manage subscriptions in Settings › Subscriptions & APIs.">
         <SettingsCard divided>
           {agent.problem && <Problem>{agent.problem}</Problem>}
           {spaces.map((space) => {

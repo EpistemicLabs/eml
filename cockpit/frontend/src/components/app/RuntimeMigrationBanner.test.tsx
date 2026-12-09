@@ -78,7 +78,7 @@ describe('RuntimeMigrationBanner', () => {
     expect(screen.getByText('Codex could not be checked for Nova.')).toBeTruthy();
     expect(screen.getByText(/Nova needs a sign-in to Claude Code/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Sign in Nova' }));
-    expect(openSettings).toHaveBeenCalledWith('spaces');
+    expect(openSettings).toHaveBeenCalledWith('subscriptions');
   });
 
   it('opens the report with the folders and what could not be matched', async () => {
@@ -145,7 +145,7 @@ describe('RuntimeMigrationBanner', () => {
       answer = MOVED;
       signedIn = new Set(['/api/providers/claude/sign-in?agent=nova&subscription=sub-nova', '/api/providers/codex/sign-in?agent=juno&subscription=sub-codex']);
       await show();
-      expect(await screen.findByText(/Your browser sign-ins now have account folders of their own\. Each space runs on the subscription picked in Settings › Spaces\./)).toBeTruthy();
+      expect(await screen.findByText(/Your browser sign-ins now have account folders of their own\. Each space runs on the subscription it is added to in Settings › Subscriptions & APIs\./)).toBeTruthy();
       expect(await screen.findByText('Juno needs to sign in once more to Claude Max · juno@example.com')).toBeTruthy();
       expect(screen.queryByText(/Nova needs to sign in/)).toBeNull();
       expect(screen.queryByText(/ChatGPT Plus/)).toBeNull();

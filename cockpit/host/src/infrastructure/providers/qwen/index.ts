@@ -222,7 +222,7 @@ class QwenProvider implements AgentProvider {
   }
 
   /** Sessions need the CLI, and an API to run on (the space's subscription): a space without one does not offer Qwen Code. */
-  readonly runtime: AgentRuntime = asAgentRuntime(qwenRuntime, 'Settings › About › Qwen Code: "Set up now" installs it; then pick its API in Settings › Spaces and reopen this pane.')
+  readonly runtime: AgentRuntime = asAgentRuntime(qwenRuntime, 'Settings › About › Qwen Code: "Set up now" installs it; then add this space to its API in Settings › Subscriptions & APIs and reopen this pane.')
 
   /** No sign-in in a folder: Qwen Code runs on an API only (brain-space.ts signedInFor answers from the credential). */
   readonly auth = {

@@ -75,7 +75,7 @@ describe('agent create', () => {
     const before = JSON.stringify(await read())
     await expect(run(['agent', 'create', 'Juno'], core)).rejects.toThrow(/already an agent or a person named "juno"/)
     await expect(run(['agent', 'create', 'Zed', '--mcp', 'alpha', '--mcp-from', join(home, 'servers.json')], core)).rejects.toThrow(/--mcp needs --space/)
-    await expect(run(['agent', 'create', 'Zed', '--login', 'gone'], core)).rejects.toThrow(/Choose subscriptions in Settings › Spaces/)
+    await expect(run(['agent', 'create', 'Zed', '--login', 'gone'], core)).rejects.toThrow(/Choose subscriptions in Settings › Subscriptions & APIs/)
     expect(JSON.stringify(await read())).toBe(before)
     expect(existsSync(join(home, 'agents', 'zed'))).toBe(false)
   })

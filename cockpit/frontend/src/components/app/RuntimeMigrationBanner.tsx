@@ -50,7 +50,7 @@ function Applied({ migration }: { migration: RuntimeMigration }) {
     migration.memoryNotes > 0 ? `${migration.memoryNotes} memory ${migration.memoryNotes === 1 ? 'note' : 'notes'} imported into the brain` : null,
   ].filter(Boolean).join('; ');
   const signIn = () => {
-    openSettings('spaces');
+    openSettings('subscriptions');
   };
 
   return (
@@ -128,7 +128,7 @@ function AccountsMoved({ migration }: { migration: RuntimeMigration }) {
         </div>
       )}
     >
-      Your browser sign-ins now have account folders of their own. Each space runs on the subscription picked in Settings › Spaces.
+      Your browser sign-ins now have account folders of their own. Each space runs on the subscription it is added to in Settings › Subscriptions &amp; APIs.
     </Banner>
   );
 }
