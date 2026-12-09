@@ -4,6 +4,7 @@ import * as path from 'node:path'
 import type { ProviderId } from '../domain/agent-provider.js'
 import type { AgentRecordV2 } from '../domain/agent-runtime.js'
 import {
+  accountFolderOf,
   matchMemoryFiles,
   migrationReport,
   planRuntimeMigration,
@@ -182,6 +183,8 @@ export interface MigrationEffects {
   chatsDir?(provider: ProviderId): string
   /** A chat file or folder of `fromDir` hard-linked to the same place under `toDir`; what is there stays. */
   linkChat?(file: string, fromDir: string, toDir: string): void
+  /** The kind of a subscription in the store; undefined when it is gone. */
+  subscriptionKind?(id: string): Subscription['kind'] | undefined
   /** A login in the book, with its folders; nothing when it is there. */
   addLogin(id: string, label: string): Promise<void>
   /** Out of the book, its folders moved aside. */
@@ -651,8 +654,9 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
   /**
    * Before a layout run is taken back: every chat of the ledger that is in the shared chat folders and in no old folder
    * the run shared (started since) is hard-linked into the folder its space ran in before the run (its space-use op's
-   * `before`), else into the folder its agent's record names for the space's choice, so a version without the shared
-   * folders finds it. Returns those chats.
+   * `before`), else into the folder alpha.1 runs the space's choice in: the account folder its agent's record names, or
+   * where alpha.1 makes it for a browser sign-in (accountFolderOf), else its main folder. So a version without the
+   * shared folders finds it. Returns those chats.
    */
   async function giveBackChats(run: MigrationRun): Promise<string[]> {
     const ops = run.file.plan.ops
@@ -671,8 +675,10 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
       const space = home.spaces.find((item) => item.id === spaceId)
       const record = space?.agent ? effects.readRecord?.(space.agent) ?? null : null
       const chosen = space?.use?.[session.provider]
+      const signin = chosen !== undefined && chosen !== null && effects.subscriptionKind?.(chosen) === 'signin'
       const dest = before.get(spaceId ?? '')?.[session.provider]
         ?? (chosen ? record?.accounts?.[session.provider]?.[chosen]?.configDir : undefined)
+        ?? (signin && space?.agent ? accountFolderOf(home.agentsDir, space.agent, chosen, session.provider) : undefined)
         ?? record?.harnesses[session.provider]?.configDir
       if (!dest) continue
       for (const file of files) effects.linkChat(file, chats, dest)

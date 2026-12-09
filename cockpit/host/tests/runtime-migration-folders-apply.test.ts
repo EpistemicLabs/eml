@@ -83,6 +83,7 @@ function world(options: { failConfig?: boolean } = {}) {
     shareChats: (provider, from) => { for (const p of under(from)) if (p.endsWith('.jsonl')) paths.add(`${H}/chats/${provider}${p.slice(from.length)}`) },
     chatsDir: (provider: ProviderId) => `${H}/chats/${provider}`,
     linkChat: (file, from, to) => { paths.add(to + file.slice(from.length)) },
+    subscriptionKind: (id) => subs.get(id)?.kind,
     addLogin: async () => {}, removeLogin: async () => {}, setRuntime: async () => {}, provision: async () => {}, forget: async () => {}, bind: async () => {},
     ledger: {
       sessions: () => [...ledger.values()].map((s) => ({ ...s })),
@@ -154,6 +155,8 @@ function world(options: { failConfig?: boolean } = {}) {
       runs.create({ version: 1, stamp: '20261209T090000Z', appVersion: '0.28.0-alpha.1', at: SINCE, mainSpace: 'm', plan: planSpaceSubscriptions(homeNow(), [...subs.values()], probe, SINCE), decisions: {}, kind: 'space-subscriptions' })
     },
     record: () => JSON.parse(records.get('ada')!) as AgentRecordV2,
+    /** A space of ada made since, on `use`. */
+    addSpace: (id: string, use: SpaceUse) => { spaces.push(space(id)); uses.set(id, use) },
     state: () => ({ paths: [...paths].sort(), uses: Object.fromEntries(uses), subs: [...subs.keys()].sort() }),
     oldFolder: () => under(`${A}/ada`).sort(),
   }
@@ -244,6 +247,19 @@ describe('the undo of the layout run', () => {
     expect(w.uses.get('m')).toBeUndefined()
     expect(w.subs.size).toBe(0)
     expect(w.marks.at(-1)).toBe('subscription-folders undone')
+  })
+
+  it('a chat of a space whose sign-in has no account folder of alpha.1 goes where alpha.1 signs it in: its account folder', async () => {
+    const w = world()
+    await w.service().atStart()
+    const later: Subscription = { id: 'sub-later00000001', cli: 'claude', kind: 'signin', name: 'Later', label: null, who: 'later@example.com', since: SINCE }
+    w.subs.set(later.id, later)
+    w.addSpace('later', { claude: later.id, codex: null, qwen: null })
+    w.ledger.set('n2', chat('n2', 'later'))
+    w.paths.add(`${H}/chats/claude/projects/p/n2.jsonl`)
+    await w.service().undo({ forRollback: true, only: 'subscription-folders' })
+    expect(w.paths.has(`${A}/ada/accounts/${later.id}/claude-config/projects/p/n2.jsonl`)).toBe(true)
+    expect(w.paths.has(`${MAIN}/projects/p/n2.jsonl`)).toBe(false)
   })
 
   it("on an alpha.1 home it comes first, then alpha.1's step: a chat started since ends in the folder of before alpha.1", async () => {
