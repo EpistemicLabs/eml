@@ -55,7 +55,8 @@ describe('the MCP server', () => {
   it('describes the send tool as a message under the user\'s own name, sent only when asked', async () => {
     const client = await connectTo(createSlackServer({}, api()))
     const send = (await client.listTools()).tools.find((t) => t.name === 'slack_send_message')
-    expect(send?.description).toBe('Posts a message to a Slack channel, DM or thread under your user\'s own name, as if they typed it, not as a bot. It leaves at once and cannot be taken back with this tool: call it only when your user asked you to send, with words they agreed to. Standard markdown. Sent from a task, answers in its thread wake the task.')
+    expect(send?.description).toContain('Posts a message to a Slack channel, DM or thread under your user\'s own name, as if they typed it, not as a bot. It leaves at once and cannot be taken back with this tool: call it only when your user asked you to send, with words they agreed to. Standard markdown. Sent from a task, answers in its thread wake the task.')
+    expect(send?.description).toMatch(/thread_ts.*parent message.*not a reply's own ts/)
     expect(send?.annotations).toMatchObject({ readOnlyHint: false, openWorldHint: true })
     await client.close()
   })
@@ -77,6 +78,7 @@ describe('the MCP server', () => {
     ['a malformed thread_ts on read', 'slack_read_thread', { channel_id: 'C1', thread_ts: '17645' }],
     ['a search limit over 100', 'slack_search_public_and_private', { query: 'x', limit: 101 }],
     ['an empty query', 'slack_search_users', { query: '' }],
+    ['a blank query', 'slack_search_users', { query: '   ' }],
   ])('rejects %s before any call to Slack', async (_name, tool, args) => {
     const client = await connectTo(createSlackServer({}, api()))
     const result = await client.callTool({ name: tool, arguments: args })

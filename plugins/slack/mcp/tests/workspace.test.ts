@@ -209,6 +209,12 @@ describe('slack_search_users', () => {
     expect(fake.callsTo('users.list')[0].form.limit).toBe('200')
   })
 
+  it('refuses a blank query instead of listing everyone', async () => {
+    fake.on('users.list', page(['U1', 'U2']))
+    expect(await workspace.findUsers({ query: '   ' })).toBe('Give a user id or part of a name.')
+    expect(fake.callsTo('users.list')).toHaveLength(0)
+  })
+
   it('says when nobody matched', async () => {
     fake.on('users.list', page(['U1']))
     expect(await workspace.findUsers({ query: 'zed' })).toMatch(/no user/i)

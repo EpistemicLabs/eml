@@ -33,8 +33,8 @@ export function refusalText(refusal: Refusal): string {
     case 'rate_limited': return `Slack is limiting requests. Try again ${refusal.seconds === null ? 'in a while' : `in ${refusal.seconds} seconds`}.`
     case 'unreachable': return 'Slack cannot be reached right now; try again in a moment.'
     case 'unclear': return 'Slack gave no clear answer, so the message may have been posted: read the channel or thread before sending again.'
-    case 'bad_answer': return 'Slack answered in a form this tool does not know.'
-    case 'refused': return `Slack refused: ${refusal.error}.`
+    case 'bad_answer': return 'Slack answered in a form this tool does not know. Retrying once may help.'
+    case 'refused': return `Slack refused: ${refusal.error}. Do not retry: this will not change.`
   }
 }
 
@@ -43,6 +43,13 @@ const NOT_FOUND = new Set(['channel_not_found', 'thread_not_found', 'message_not
 const SLACK_DOWN = new Set(['internal_error', 'fatal_error', 'service_unavailable', 'request_timeout'])
 const MAX_WAIT_SECONDS = 10
 const MAX_RETRIES = 2
+
+/** The seconds a Retry-After header asks for; null when it is absent, empty or not a number. */
+const secondsIn = (header: string | null): number | null => {
+  if (header === null || header.trim() === '') return null
+  const seconds = Number(header)
+  return Number.isFinite(seconds) && seconds >= 0 ? seconds : null
+}
 
 const envelope = z.looseObject({ ok: z.boolean(), error: z.string().optional(), needed: z.string().optional() })
 
@@ -76,8 +83,7 @@ export class SlackWebApi {
       const reply = await this.post(method, params)
       if (reply === null) return unsure
       if (reply.status === 429) {
-        const asked = Number(reply.retryAfter)
-        const seconds = reply.retryAfter !== null && Number.isFinite(asked) && asked >= 0 ? asked : 30
+        const seconds = secondsIn(reply.retryAfter) ?? 30
         if (seconds > MAX_WAIT_SECONDS || attempt >= MAX_RETRIES) return { ok: false, reason: 'rate_limited', seconds }
         await this.sleep(seconds * 1000)
         continue
@@ -123,8 +129,7 @@ export class SlackWebApi {
     if (error === 'not_in_channel') return { ok: false, reason: 'not_in_channel' }
     if (NOT_FOUND.has(error)) return { ok: false, reason: 'not_found' }
     if (error === 'ratelimited') {
-      const seconds = Number(retryAfter)
-      return { ok: false, reason: 'rate_limited', seconds: retryAfter !== null && Number.isFinite(seconds) ? seconds : null }
+      return { ok: false, reason: 'rate_limited', seconds: secondsIn(retryAfter) }
     }
     if (SLACK_DOWN.has(error)) return sending ? { ok: false, reason: 'unclear' } : { ok: false, reason: 'unreachable' }
     return { ok: false, reason: 'refused', error: /^[a-z_]+$/.test(error) ? error : 'unknown_error' }

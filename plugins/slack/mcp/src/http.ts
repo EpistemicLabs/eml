@@ -13,7 +13,7 @@ const SWEEP_MS = 10 * 60_000
 export interface SharedHttpOptions {
   /** The bearer key every request must carry (the cockpit sets it; nothing else on the machine knows it). */
   key: string
-  /** A fresh MCP server for each session that connects; they may share one Google sign-in. */
+  /** A fresh MCP server for each session that connects; they may share one Slack user token. */
   newServer: () => McpServer
   /** A session not heard from this long is closed; its client starts a new one. */
   idleMs?: number

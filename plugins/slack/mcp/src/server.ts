@@ -93,13 +93,13 @@ export function createSlackServer(env: NodeJS.ProcessEnv, api?: SlackWebApi): Mc
   server.registerTool('slack_search_users', {
     title: 'Find people',
     description: `Finds people by user id, or by a part of their name, real name or display name; the answer has their user ids. ${untrusted}`,
-    inputSchema: { query: z.string().min(1).describe('A user id (U…) or a part of a name.') },
+    inputSchema: { query: z.string().trim().min(1).describe('A user id (U…) or a part of a name.') },
     annotations: { readOnlyHint: true },
   }, (args) => answer(() => workspace.findUsers(args)))
 
   server.registerTool('slack_send_message', {
     title: 'Send a message',
-    description: 'Posts a message to a Slack channel, DM or thread under your user\'s own name, as if they typed it, not as a bot. It leaves at once and cannot be taken back with this tool: call it only when your user asked you to send, with words they agreed to. Standard markdown. Sent from a task, answers in its thread wake the task.',
+    description: 'Posts a message to a Slack channel, DM or thread under your user\'s own name, as if they typed it, not as a bot. It leaves at once and cannot be taken back with this tool: call it only when your user asked you to send, with words they agreed to. Standard markdown. Sent from a task, answers in its thread wake the task. To reply in a thread, thread_ts must be the parent message\'s ts (the thread_ts shown on a reply), not a reply\'s own ts.',
     inputSchema: {
       channel_id: z.string().min(1).describe('The channel id (C…, G… or D…) to post in.'),
       message: z.string().min(1).max(MAX_MESSAGE_LENGTH).describe(`The text, standard markdown, up to ${MAX_MESSAGE_LENGTH} characters.`),

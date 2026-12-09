@@ -87,7 +87,7 @@ describe('what Slack answers instead', () => {
   it('passes on only Slack\'s error code for any other error, never the body', async () => {
     const refusal = await answerWith({ ok: false, error: 'no_permission', detail: `secret ${SENTINEL}`, warning: 'x' })
     expect(refusal).toEqual({ ok: false, reason: 'refused', error: 'no_permission' })
-    expect(refusalText(refusal)).toContain('no_permission')
+    expect(refusalText(refusal)).toBe('Slack refused: no_permission. Do not retry: this will not change.')
     expect(JSON.stringify(refusal)).not.toContain(SENTINEL)
     const odd = await answerWith({ ok: false, error: `Bad ${SENTINEL} <script>` })
     expect(odd).toEqual({ ok: false, reason: 'refused', error: 'unknown_error' })
@@ -96,6 +96,7 @@ describe('what Slack answers instead', () => {
   it('answers bad_answer for text that is not JSON and for a shape the schema does not accept', async () => {
     fake.on('users.info', { body: `<html>${SENTINEL}</html>` })
     expect(await api().call('users.info', {}, anything)).toEqual({ ok: false, reason: 'bad_answer' })
+    expect(refusalText({ ok: false, reason: 'bad_answer' })).toContain('Retrying once may help')
     fake.on('users.info', { ok: true, user: 'not an object' })
     expect(await api().call('users.info', {}, z.looseObject({ ok: z.literal(true), user: z.object({ id: z.string() }) }))).toEqual({ ok: false, reason: 'bad_answer' })
   })
@@ -132,6 +133,18 @@ describe('the rate limit', () => {
     expect(result).toEqual({ ok: false, reason: 'rate_limited', seconds: 1 })
     expect(waits).toEqual([1000, 1000])
     expect(fake.calls).toHaveLength(3)
+  })
+
+  it.each(['', '   '])('counts a Retry-After of %j as absent: answers at once and does not retry', async (header) => {
+    fake.on('users.info', { status: 429, headers: { 'retry-after': header }, body: { ok: false, error: 'ratelimited' } })
+    expect(await api().call('users.info', {}, anything)).toEqual({ ok: false, reason: 'rate_limited', seconds: 30 })
+    expect(waits).toEqual([])
+    expect(fake.calls).toHaveLength(1)
+  })
+
+  it('knows no seconds for the ratelimited error of the body when the header is empty', async () => {
+    fake.on('users.info', { headers: { 'retry-after': ' ' }, body: { ok: false, error: 'ratelimited' } })
+    expect(await api().call('users.info', {}, anything)).toEqual({ ok: false, reason: 'rate_limited', seconds: null })
   })
 
   it('answers at once, with the seconds, when Slack asks for more than ten', async () => {

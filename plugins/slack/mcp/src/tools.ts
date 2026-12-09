@@ -193,6 +193,7 @@ export class Workspace {
   /** People by id, or by a part of their name, real name or display name. */
   async findUsers(args: { query: string }): Promise<string> {
     const query = args.query.trim()
+    if (query === '') return 'Give a user id or part of a name.'
     if (USER_ID.test(query)) {
       const found = await this.call('users.info', { user: query }, userInfoSchema)
       if (found.ok) return this.userLine(found.value.user)
