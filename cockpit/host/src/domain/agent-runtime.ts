@@ -96,7 +96,7 @@ export interface AgentRecordV2 extends AgentRecordBase {
   accounts?: Partial<Record<ProviderId, Record<string, { configDir: string }>>>
   /** The login of 0.26/0.27 it was made on (RECORD_LOGIN); 'home' for one made by this version. Internal: kept for the migration and for 0.26/0.27, never shown. */
   login: string
-  /** 'all' or a list of skills: stored, no longer enforced; skills are shared per subscription (the skills in its folder). */
+  /** 'all' or a list of skills: stored, not enforced; skills are shared per subscription (the skills in its folder). */
   skills: 'all' | string[]
 }
 

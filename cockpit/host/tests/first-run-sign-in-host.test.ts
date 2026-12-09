@@ -7,7 +7,8 @@ import { join } from 'node:path'
 const home = mkdtempSync(join(tmpdir(), 'cockpit-first-run-host-'))
 process.env.EML_COCKPIT_HOME = home
 
-const { AGENTS_DIR, SUBSCRIPTIONS_DIR, SUBSCRIPTIONS_FILE } = await import('../src/paths.js')
+const { AGENTS_DIR, COCKPIT_HOME, SUBSCRIPTIONS_FILE } = await import('../src/paths.js')
+const { subscriptionFolderOf } = await import('../src/domain/subscription-folders.js')
 const { hostFirstRunSignIn } = await import('../src/onboarding.js')
 const { createSubscriptions } = await import('../src/application/subscriptions.js')
 const { fileSubscriptionStore } = await import('../src/infrastructure/subscription-store.js')
@@ -62,7 +63,7 @@ describe('the first run\'s sign-in on a fresh home', () => {
 
     const target = await firstRun.target()
     if (!('subscription' in target)) throw new Error('expected a sign-in target')
-    const accountFolder = join(SUBSCRIPTIONS_DIR, target.subscription, 'claude-config')
+    const accountFolder = subscriptionFolderOf(COCKPIT_HOME, target.subscription, 'claude')
     expect(target.agent).toBe(AGENT)
     expect(existsSync(accountFolder)).toBe(true)
     expect(readAgentRuntime(AGENT)).not.toHaveProperty('accounts')

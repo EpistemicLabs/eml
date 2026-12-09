@@ -13,9 +13,12 @@ import type { ProviderId } from './agent-provider.js'
  * Domain layer: paths and rules, no I/O (infrastructure/subscription-folders.ts does the files).
  */
 
+/** <home>/subscriptions: the folder of every subscription's folders. */
+export const subscriptionsDirOf = (home: string): string => path.join(home, 'subscriptions')
+
 /** <home>/subscriptions/<sub>/<cli>-config */
 export const subscriptionFolderOf = (home: string, subscription: string, cli: ProviderId): string =>
-  path.join(home, 'subscriptions', subscription, `${cli}-config`)
+  path.join(subscriptionsDirOf(home), subscription, `${cli}-config`)
 
 /** <home>/chats/<cli>: the shared chat folders of one CLI, laid out as in its config folder. */
 export const chatsDirOf = (home: string, cli: ProviderId): string => path.join(home, 'chats', cli)

@@ -1,6 +1,7 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { AGENTS_DIR, CLAUDE_RUNTIME_DIR, SUBSCRIPTIONS_DIR } from '../../../paths.js'
+import { AGENTS_DIR, CLAUDE_RUNTIME_DIR, COCKPIT_HOME } from '../../../paths.js'
+import { subscriptionFolderOf, subscriptionsDirOf } from '../../../domain/subscription-folders.js'
 import {
   ManagedRuntime, downloadTo, fetchText, fileDigest, isVersion, maxVersion,
   type RuntimeSource,
@@ -99,7 +100,7 @@ function agentClaudeFolders(): string[] {
       path.join(AGENTS_DIR, agent, 'claude-config'),
       ...entries(path.join(AGENTS_DIR, agent, 'accounts')).map((sub) => path.join(AGENTS_DIR, agent, 'accounts', sub, 'claude-config')),
     ]),
-    ...entries(SUBSCRIPTIONS_DIR).map((sub) => path.join(SUBSCRIPTIONS_DIR, sub, 'claude-config')),
+    ...entries(subscriptionsDirOf(COCKPIT_HOME)).map((sub) => subscriptionFolderOf(COCKPIT_HOME, sub, 'claude')),
   ]
 }
 

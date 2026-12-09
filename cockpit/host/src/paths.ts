@@ -75,10 +75,6 @@ export const MIGRATION_REPORTS_DIR = path.join(DATA_DIR, 'migration-reports') //
 export const CONFIG_DIR = path.join(COCKPIT_HOME, 'claude-config') // isolated CLAUDE_CONFIG_DIR
 // A space's own agent (domain/agent-runtime.ts): <AGENTS_DIR>/<agent id>/agent.json and what it names.
 export const AGENTS_DIR = path.join(COCKPIT_HOME, 'agents')
-// One folder per subscription per agent CLI (domain/subscription-folders.ts): <SUBSCRIPTIONS_DIR>/<sub>/<cli>-config.
-export const SUBSCRIPTIONS_DIR = path.join(COCKPIT_HOME, 'subscriptions')
-// The chats of every subscription folder, one folder per CLI each of them links to: <CHATS_DIR>/<cli>/….
-export const CHATS_DIR = path.join(COCKPIT_HOME, 'chats')
 export const CODEX_CONFIG_DIR = path.join(COCKPIT_HOME, 'codex-config') // isolated CODEX_HOME
 // The cockpit's own Codex CLI + its versions (providers/codex/runtime.ts).
 export const CODEX_RUNTIME_DIR = path.join(COCKPIT_HOME, 'codex')
