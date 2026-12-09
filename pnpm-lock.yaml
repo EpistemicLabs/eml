@@ -208,6 +208,9 @@ importers:
       '@engramprotocol/plugin-gmail-mcp':
         specifier: workspace:*
         version: link:../../plugins/gmail/mcp
+      '@engramprotocol/plugin-slack-mcp':
+        specifier: workspace:*
+        version: link:../../plugins/slack/mcp
       '@engramprotocol/plugin-whatsapp-mcp':
         specifier: workspace:*
         version: link:../../plugins/whatsapp/mcp
@@ -369,6 +372,15 @@ importers:
       ws:
         specifier: ^8.22.2
         version: 8.22.2
+
+  plugins/slack/mcp:
+    dependencies:
+      '@modelcontextprotocol/sdk':
+        specifier: ^1.32.2
+        version: 1.32.2(zod@4.6.7)
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
 
   plugins/whatsapp/channel:
     dependencies:

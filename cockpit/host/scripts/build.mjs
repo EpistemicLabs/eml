@@ -11,6 +11,7 @@
 //   dist/channel-bridge.cjs      channel bridge process  — esbuild, CJS, better-sqlite3 and baileys external
 //   dist/channel-bridge-mcp.cjs  a job's bridge tools    — esbuild, CJS
 //   dist/gmail-mcp.cjs           the gmail plugin's MCP part — esbuild, CJS
+//   dist/slack-mcp.cjs           the slack plugin's MCP part — esbuild, CJS
 //   dist/whatsapp-mcp.cjs        the whatsapp plugin's MCP part — esbuild, CJS
 //   ui/               frontend build            — copied from ../frontend/dist
 //   migrations/       brain + control SQL       — copied from packages/core/migrations
@@ -37,6 +38,7 @@ const core = pkgRoot('@engramprotocol/core')
 const frontend = pkgRoot('@engramprotocol/cockpit-frontend')
 const channelBridge = pkgRoot('@engramprotocol/channel-bridge')
 const gmailMcp = pkgRoot('@engramprotocol/plugin-gmail-mcp')
+const slackMcp = pkgRoot('@engramprotocol/plugin-slack-mcp')
 const whatsappMcp = pkgRoot('@engramprotocol/plugin-whatsapp-mcp')
 
 for (const p of ['dist', 'ui', 'migrations', 'plugins', 'contracts', 'THIRD_PARTY_LICENSES.md']) rmSync(path.join(HOST, p), { recursive: true, force: true })
@@ -66,6 +68,7 @@ const bundles = [
   await build({ ...common, external: [...common.external, 'baileys'], entryPoints: [path.join(channelBridge, 'dist', 'entrypoints', 'main.js')], outfile: path.join(HOST, 'dist', 'channel-bridge.cjs') }),
   await build({ ...common, entryPoints: [path.join(channelBridge, 'dist', 'entrypoints', 'mcp-server.js')], outfile: path.join(HOST, 'dist', 'channel-bridge-mcp.cjs') }),
   await build({ ...common, entryPoints: [path.join(gmailMcp, 'dist', 'main.js')], outfile: path.join(HOST, 'dist', 'gmail-mcp.cjs') }),
+  await build({ ...common, entryPoints: [path.join(slackMcp, 'dist', 'main.js')], outfile: path.join(HOST, 'dist', 'slack-mcp.cjs') }),
   await build({ ...common, entryPoints: [path.join(whatsappMcp, 'dist', 'main.js')], outfile: path.join(HOST, 'dist', 'whatsapp-mcp.cjs') }),
 ]
 // esbuild metafile inputs are relative to the working directory.
