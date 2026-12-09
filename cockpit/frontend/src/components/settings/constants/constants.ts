@@ -56,7 +56,7 @@ export const SETTINGS_MAIN_TABS: SettingsMainTabMeta[] = [
     label: 'Subscriptions & APIs',
     keywords: 'subscriptions apis models claude codex qwen chatgpt openrouter endpoint api key login sign in subscription setup-token token',
     icon: KeyRound,
-    blurb: "What your agents' sessions run on. A Claude Code subscription or a Qwen Code API is added once, and any number of agents can use it; pick it per agent in Agents.",
+    blurb: "What your spaces' sessions run on. A subscription or an API is added once; each space picks the one it runs on in Spaces.",
     group: 2,
   },
   {

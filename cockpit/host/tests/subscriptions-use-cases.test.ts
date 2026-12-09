@@ -12,17 +12,29 @@ const TOKEN = `sk-ant-oat01-${'b'.repeat(40)}`
 
 type Account = { email: string | null; plan: string | null }
 
-function setup(agents: SubscriptionAgentView[], accounts: Record<string, Record<string, Account | null>> = {}, profile: Account | null = { email: 'a@example.com', plan: 'max' }) {
+function setup(agents: SubscriptionAgentView[], accounts: Record<string, Record<string, Account | null>> = {}, profile: Account | null = { email: 'a@example.com', plan: 'max' }, spacesUsing?: (id: string) => string[]) {
   const store = fileSubscriptionStore(join(mkdtempSync(join(tmpdir(), 'cockpit-subs-uc-')), 'subscriptions.json'))
   const subscriptions = createSubscriptions({
     store,
     agents: { list: async () => agents, accounts: async (id) => accounts[id] ?? {} },
     profile: async () => profile,
+    ...(spacesUsing ? { spacesUsing } : {}),
   })
   return { store, subscriptions }
 }
 
 describe('the subscriptions', () => {
+  it('lists the spaces that use a subscription, and keeps it from being removed while they do', async () => {
+    let using: string[] = ['Main', 'test 2']
+    const { subscriptions } = setup([], {}, undefined, () => using)
+    const made = await subscriptions.addBrowserSignIn('claude', 'Lasse Max')
+    expect(made).toMatchObject({ spaces: ['Main', 'test 2'], removable: false, removalProblem: expect.stringContaining('Main, test 2') })
+    await expect(subscriptions.remove(made.id)).rejects.toMatchObject({ code: 'IN_USE' })
+    using = []
+    expect((await subscriptions.list()).find((s) => s.id === made.id)).toMatchObject({ spaces: [], removable: true, removalProblem: null })
+    await subscriptions.remove(made.id)
+  })
+
   it('adds a Claude Code subscription from a setup-token under the name given, without the token in the view', async () => {
     const { store, subscriptions } = setup([])
     const made = await subscriptions.addClaudeToken(` ${TOKEN} `, ' Work Max ')
@@ -134,8 +146,8 @@ describe('the subscriptions', () => {
       nova: { claude: null, codex: null },
     })
     expect(await subscriptions.list()).toEqual([
-      { id: 'own:claude:atlas', cli: 'claude', kind: 'own', name: "Claude Max · l@example.com · atlas's own sign-in", label: 'Claude Max', who: 'l@example.com', agents: [{ id: 'atlas', name: 'atlas' }], removable: false, removalProblem: expect.any(String) },
-      { id: 'own:codex:l@example.com', cli: 'codex', kind: 'own', name: 'ChatGPT Go · L@example.com', label: 'ChatGPT Go', who: 'L@example.com', agents: [{ id: 'atlas', name: 'atlas' }, { id: 'sachi', name: 'Sachi' }], removable: false, removalProblem: expect.any(String) },
+      { id: 'own:claude:atlas', cli: 'claude', kind: 'own', name: "Claude Max · l@example.com · atlas's own sign-in", label: 'Claude Max', who: 'l@example.com', agents: [{ id: 'atlas', name: 'atlas' }], spaces: [], removable: false, removalProblem: expect.any(String) },
+      { id: 'own:codex:l@example.com', cli: 'codex', kind: 'own', name: 'ChatGPT Go · L@example.com', label: 'ChatGPT Go', who: 'L@example.com', agents: [{ id: 'atlas', name: 'atlas' }, { id: 'sachi', name: 'Sachi' }], spaces: [], removable: false, removalProblem: expect.any(String) },
     ])
   })
 })
