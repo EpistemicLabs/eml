@@ -18,7 +18,8 @@ import { subscriptionFolders } from './infrastructure/subscription-folders.js'
 import type { FolderSet } from './domain/folder-set.js'
 import type { SpaceUse } from './domain/space-use.js'
 import type { Subscription } from './domain/subscription.js'
-import { subscriptionFolderOf } from './domain/subscription-folders.js'
+import { subscriptionFolderOf, subscriptionsDirOf } from './domain/subscription-folders.js'
+import * as path from 'node:path'
 import { bundledCore, forgetAgent, homeHuman, provisionAgent, type Core } from './provision.js'
 import type { SessionLedger } from './session-ledger.js'
 
@@ -42,6 +43,8 @@ export interface HostAgentsDeps {
   plugins: (spaceId: string) => Promise<SpacePluginFiles | undefined>
   /** The brain server an agent brain lives on. */
   brainUrl: string
+  /** The host's log: ids and paths, never a value. */
+  log: (line: string) => void
   core?: Core
 }
 
@@ -83,7 +86,8 @@ export function hostAgentPorts(deps: HostAgentsDeps): HostAgentPorts {
       // Each CLI's files in the agent's own folders (Codex's config.toml and hooks, Qwen Code's settings.json), as at boot.
       const { runtime } = agentSignInTarget(agentId)
       if (!runtime) return
-      linkChats(runtime, () => {})
+      // Its folders are fresh: their chat folders link the shared ones from the start.
+      linkChats(runtime, deps.log)
       for (const provider of deps.providers()) provider.prepareRuntime?.(runtime)
     },
     async reopen(agentId) {
@@ -130,10 +134,11 @@ export function destinationFolders(record: FolderSet['configDirs'], use: SpaceUs
 }
 
 /** Every folder of a set that is there links its chat folders to the shared ones (subscription-folders.ts ensureChatLinks). */
-function linkChats(set: FolderSet, log: (line: string) => void): void {
+function linkChats(set: FolderSet, log: (line: string) => void, oldFolders = true): void {
+  const subscriptions = subscriptionsDirOf(COCKPIT_HOME) + path.sep
   for (const provider of PROVIDER_IDS) {
     const dir = set.configDirs[provider]
-    if (!dir || !isPresent(dir)) continue
+    if (!dir || !isPresent(dir) || (!oldFolders && !dir.startsWith(subscriptions))) continue
     try { subscriptionFolders(COCKPIT_HOME).ensureChatLinks(dir, provider) } catch (err) { log(`${provider} folder ${dir}: chats not linked — ${(err as Error).message}`) }
   }
 }
@@ -190,12 +195,13 @@ export function hostAgents(deps: HostAgentsDeps, ports: HostAgentPorts): Agents 
  * and its agent's record's folders, where a CLI it names nothing for runs. For every space at boot, a space added, and
  * a space opened on another runtime.
  */
-export function prepareSpaceRuntime(space: BrainSpace, providers: AgentProvider[], log: (line: string) => void): void {
+export function prepareSpaceRuntime(space: BrainSpace, providers: AgentProvider[], log: (line: string) => void, options: { linkOldFolders: boolean } = { linkOldFolders: false }): void {
   const own = ownRuntimeOf(space)
   if (!own) return
   const sets = [own, ...(own.record ? foldersOf(own.record).map((folders) => ({ ...own, configDirs: folders.configDirs })) : [])]
-  // Each of them links its chat folders to the shared ones, so a switch between them keeps the chats.
-  for (const set of sets) linkChats(set, log)
+  // Each of them links its chat folders to the shared ones, so a switch between them keeps the chats: a subscription's
+  // always, an agent's own (an old folder) only while a layout run is in force, which shared its chats first.
+  for (const set of sets) linkChats(set, log, options.linkOldFolders)
   for (const provider of providers) {
     const prepared = new Set<string>()
     for (const runtime of sets) {

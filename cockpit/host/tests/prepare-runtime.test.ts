@@ -37,6 +37,7 @@ describe('prepareRuntime', () => {
       isRunning: () => false,
       plugins: async () => undefined,
       brainUrl: 'http://127.0.0.1:1',
+      log: () => {},
     })
     prepared.length = 0
     ports.live.open('kira', { brainId: 'b-kira', token: 't-kira' }, record)
@@ -85,9 +86,60 @@ describe('prepareRuntime', () => {
 
 // Every folder a space can run in for a CLI links its chat folders to the shared ones (infrastructure/subscription-
 // folders.ts): an agent's record folder too, where a CLI the space names no subscription for runs, so a switch between
-// it and a subscription keeps the chats.
+// it and a subscription keeps the chats; but an old folder only while a layout run is in force, a fresh agent's at its
+// creation.
 describe('the chat links of the folders a space runs in', () => {
-  it("links an agent's record folders when a space opens on it: its chats go into the shared folder", async () => {
+  it('leaves an old record folder alone without a layout run in force', async () => {
+    const fs = await import('node:fs')
+    const { BrainSpaces, openBrainSpace } = await import('../src/brain-space.js')
+    const { prepareSpaceRuntime } = await import('../src/host-agents.js')
+    const { newAgentRecord } = await import('../src/domain/agent-runtime.js')
+    const { diskAgentRecords } = await import('../src/infrastructure/agent-records.js')
+    const record = newAgentRecord({ agentId: 'oren', folder: join(home, 'agents', 'oren'), skills: 'all' })
+    diskAgentRecords.create(record)
+    const claude = record.harnesses.claude!.configDir
+    fs.mkdirSync(join(claude, 'projects', 'p'), { recursive: true })
+    fs.writeFileSync(join(claude, 'projects', 'p', 'o1.jsonl'), 'o1')
+    const open = (id: string, main: boolean) => openBrainSpace({
+      id, name: id, agent: 'old', main, url: 'http://127.0.0.1:1', token: `t-${id}`, turnHookConfig: join(home, 'turn-hook.json'), mcpUrl: 'http://127.0.0.1:1/mcp', hooksUrl: 'http://127.0.0.1:1/hooks',
+    })
+    const spaces = new BrainSpaces(open('main-o', true))
+    const space = open('oren-space', false)
+    spaces.add(space)
+    spaces.onRebind((s) => prepareSpaceRuntime(s, [], () => {}, { linkOldFolders: false }))
+    spaces.rebindSpace(space, 'oren', true)
+    expect(fs.lstatSync(join(claude, 'projects')).isDirectory()).toBe(true)
+    expect(fs.readdirSync(claude).sort()).toEqual(['projects'])
+  })
+
+  it("links a new agent's fresh folders as it opens live, and logs a link that fails", async () => {
+    const fs = await import('node:fs')
+    const { hostAgentPorts } = await import('../src/host-agents.js')
+    const { AgentBrains } = await import('../src/agents.js')
+    const { newAgentRecord } = await import('../src/domain/agent-runtime.js')
+    const { diskAgentRecords } = await import('../src/infrastructure/agent-records.js')
+    const fresh = newAgentRecord({ agentId: 'pia', folder: join(home, 'agents', 'pia'), skills: 'all' })
+    diskAgentRecords.create(fresh)
+    for (const h of Object.values(fresh.harnesses)) fs.mkdirSync(h.configDir, { recursive: true })
+    // A Qwen folder whose chat folder can't be set aside: a file in its place, in a folder that is read-only.
+    const logged: string[] = []
+    const ports = hostAgentPorts({
+      agents: new AgentBrains(), spaces: () => { throw new Error('no spaces') }, providers: () => [], ledger: { list: () => [] },
+      isRunning: () => false, plugins: async () => undefined, brainUrl: 'http://127.0.0.1:1', log: (line) => logged.push(line),
+    })
+    const qwen = fresh.harnesses.qwen!.configDir
+    fs.writeFileSync(join(qwen, 'projects'), 'x')
+    fs.chmodSync(qwen, 0o500)
+    try {
+      ports.live.open('pia', { brainId: 'b-pia', token: 't-pia' }, fresh)
+    } finally {
+      fs.chmodSync(qwen, 0o700)
+    }
+    expect(fs.lstatSync(join(fresh.harnesses.claude!.configDir, 'projects')).isSymbolicLink()).toBe(true)
+    if (process.platform !== 'win32' && process.getuid?.() !== 0) expect(logged.join('\n')).toMatch(/^qwen folder .*: chats not linked — /)
+  })
+
+  it("links an agent's record folders when a space opens on it while a layout run is in force: its chats go into the shared folder", async () => {
     const fs = await import('node:fs')
     const { BrainSpaces, openBrainSpace } = await import('../src/brain-space.js')
     const { prepareSpaceRuntime } = await import('../src/host-agents.js')
@@ -105,7 +157,7 @@ describe('the chat links of the folders a space runs in', () => {
     const spaces = new BrainSpaces(open('main-l', true))
     const space = open('lyra-space', false)
     spaces.add(space)
-    spaces.onRebind((s) => prepareSpaceRuntime(s, [], () => {}))
+    spaces.onRebind((s) => prepareSpaceRuntime(s, [], () => {}, { linkOldFolders: true }))
     spaces.rebindSpace(space, 'lyra', true)
     expect(fs.lstatSync(join(claude, 'projects')).isSymbolicLink()).toBe(true)
     expect(fs.readFileSync(join(home, 'chats', 'claude', 'projects', 'p', 'c1.jsonl'), 'utf8')).toBe('c1')
