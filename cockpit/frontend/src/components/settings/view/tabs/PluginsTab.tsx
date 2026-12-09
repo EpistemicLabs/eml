@@ -19,7 +19,7 @@ import SettingsTabs from '../SettingsTabs';
 import AddCustomMcp from './AddCustomMcp';
 import CataloguePlugins from './CataloguePlugins';
 import CatalogueSpaces from './CatalogueSpaces';
-import PluginDetail from './PluginDetail';
+import CatalogueDetail from './CatalogueDetail';
 
 type View = 'plugins' | 'spaces';
 
@@ -43,8 +43,19 @@ export default function PluginsTab() {
   const entries = data?.entries ?? [];
   const shown = onlyImported ? entries.filter((entry) => entry.imported) : entries;
 
-  const opened = open ? plugins.find((p) => `plugin:${p.id}` === open) : undefined;
-  if (opened) return <PluginDetail plugin={opened} spaces={spaces} connections={connections.data ?? []} onBack={() => setOpen(null)} />;
+  const opened = open ? entries.find((entry) => entry.id === open) : undefined;
+  if (opened && space) {
+    return (
+      <CatalogueDetail
+        entry={opened}
+        plugin={plugins.find((p) => `plugin:${p.id}` === opened.id)}
+        spaceId={space.id}
+        spaces={spaces}
+        connections={connections.data ?? []}
+        onBack={() => setOpen(null)}
+      />
+    );
+  }
   if (adding) return <AddCustomMcp spaces={spaces} onAdded={(id) => { setAdding(false); setOpen(`plugin:${id}`); }} />;
 
   const busy = (spaceId: string, entryId: string) => setEntry.isPending && setEntry.variables?.space === spaceId && setEntry.variables.entry === entryId;
