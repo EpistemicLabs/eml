@@ -1,13 +1,12 @@
 // Settings › Agents: what an agent runs with in its own environment (host GET/PATCH /api/agents): per CLI what its
 // sessions run on (a Claude Code subscription or its own sign-in, its own Codex sign-in, a Qwen Code API), the CLI its
 // new sessions start with, whether they ask before risky actions, Codex's network in the sandbox and reasoning effort,
-// Chrome and its skills; a new agent; undoing the move
+// Chrome and its skills; a new agent
 // of the agents into their own environments. A warning shows only when the CLI it starts with can't run for it. A
 // refusal says why in the host's words (a record from before version 2: the migration brings it up first).
 import { useState, type ReactNode } from 'react';
 import { AlertTriangle, Loader2, Plus } from 'lucide-react';
 
-import { useRuntimeMigration, useUndoMigration } from '@/lib/runtime-migration';
 import { CLI_NAMES, useSubscriptions, type SubscriptionCli } from '@/lib/subscriptions';
 import { cn } from '@/lib/utils';
 import { useSpaces } from '@/stores/useSpaceStore';
@@ -102,7 +101,7 @@ export function AgentRuntimeSection({ agent, onChanged }: { agent: AgentInfo; on
 
       <SettingsSection title="Tools">
         <SettingsCard divided>
-          <SettingsRow label="Chrome" description={agent.chrome ? 'Its sessions can use your Chrome browser.' : "Its sessions can't use your Chrome browser."} inline>
+          <SettingsRow label="Chrome" description={`${agent.chrome ? 'Its sessions can use your Chrome browser.' : "Its sessions can't use your Chrome browser."} Only in spaces that run on a browser sign-in.`} inline>
             <Switch checked={agent.chrome === true} disabled={busy} onChange={(on) => void change('tools', { chrome: on })} ariaLabel={`Chrome for ${agent.name}`} />
           </SettingsRow>
           <SettingsRow label="Skills" description={chosen ? 'Only the skills named here, separated by commas.' : 'Every skill in its folder.'}>
@@ -238,52 +237,6 @@ export function NewAgent({ onCreated }: { onCreated: (id: string) => Promise<voi
             </Button>
           </form>
         </SettingsRow>
-      </SettingsCard>
-    </SettingsSection>
-  );
-}
-
-/** Undoing the move of the agents into their own environments, once it happened; asks first. */
-export function UndoMigration({ onUndone }: { onUndone: () => Promise<void> }) {
-  const { data } = useRuntimeMigration();
-  const undo = useUndoMigration();
-  const [asking, setAsking] = useState(false);
-
-  // A failed undo stays on screen with the host's words, whatever the migration reads as now.
-  if (!data || (data.state !== 'applied' && data.state !== 'held' && !undo.isSuccess && !undo.isError)) return null;
-
-  return (
-    <SettingsSection title="Own environments">
-      <SettingsCard divided>
-        <SettingsRow
-          label="Undo subscriptions per space"
-          description={undo.isSuccess ? 'The migration was undone.' : 'Restore the subscriptions each agent previously used.'}
-        >
-          {!asking && !undo.isSuccess && <Button variant="outline" size="sm" onClick={() => setAsking(true)}>Undo subscriptions per space</Button>}
-        </SettingsRow>
-        {asking && !undo.isSuccess && (
-          <div className="space-y-3 py-2.5">
-            <p className="text-ui leading-4.5 text-muted-foreground">
-              Undo subscriptions per space? All agents go back to the folders they used before; chats started since are kept.
-            </p>
-            <div className="flex items-center gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={undo.isPending}
-                onClick={() => undo.mutate(undefined, { onSuccess: () => { setAsking(false); void onUndone(); } })}
-              >
-                {undo.isPending && <Loader2 aria-hidden className="animate-spin" />}
-                Undo
-              </Button>
-              <Button size="sm" variant="ghost" onClick={() => setAsking(false)} disabled={undo.isPending}>Cancel</Button>
-            </div>
-          </div>
-        )}
-        {undo.isSuccess && undo.data.problems?.map((problem) => (
-          <p key={problem} className="py-2.5 text-ui leading-4.5 text-muted-foreground">{problem}</p>
-        ))}
-        {undo.isError && <Problem>{undo.error.message}</Problem>}
       </SettingsCard>
     </SettingsSection>
   );

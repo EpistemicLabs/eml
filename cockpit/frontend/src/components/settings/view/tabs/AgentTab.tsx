@@ -24,7 +24,7 @@ import SettingsCard, { SettingsLoading } from '../SettingsCard';
 import SettingsTabs from '../SettingsTabs';
 import SettingsRow from '../SettingsRow';
 import SettingsSection from '../SettingsSection';
-import { AgentRuntimeSection, CantStartMark, NewAgent, UndoMigration } from './AgentRuntime';
+import { AgentRuntimeSection, CantStartMark, NewAgent } from './AgentRuntime';
 
 type AgentEngrams = { persona: Engram | null; rules: Engram[]; situational: Engram[]; people: Engram[] };
 
@@ -195,7 +195,6 @@ export default function AgentTab() {
         </>
       )}
       {loaded && <NewAgent onCreated={async (id) => { await reload(); setPickedId(id); }} />}
-      <UndoMigration onUndone={reload} />
     </>
   );
 }

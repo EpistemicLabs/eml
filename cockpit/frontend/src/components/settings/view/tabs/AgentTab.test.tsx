@@ -8,7 +8,7 @@ import { showAgentInSettings } from '../../hooks/useAgents';
 import AgentTab from './AgentTab';
 
 // Settings › Agents: per agent what it runs on (a Claude Code subscription, its own Codex sign-in, a Qwen Code API),
-// the CLI it starts with, whether it asks before risky actions, Chrome and skills; a new agent; undoing the move.
+// the CLI it starts with, whether it asks before risky actions, Chrome and skills; a new agent.
 
 const JUNO = {
   id: 'juno', name: 'Juno', brainId: 'b-juno', spaces: [{ id: 'main-id', name: 'Main' }],
@@ -53,9 +53,6 @@ let calls: Call[];
 let agents: unknown[];
 let migration: Record<string, unknown>;
 let patchAnswer: { status: number; body: unknown } | null;
-let undoRefusal: unknown;
-let undoProblems: string[];
-let migrationAfterUndo: typeof migration | null;
 let codexWide: Record<string, unknown>;
 
 beforeEach(async () => {
@@ -63,9 +60,6 @@ beforeEach(async () => {
   agents = [JUNO, NOVA, SACHI, OLD];
   migration = { state: 'none', agents: [], held: [], memoryNotes: 0, unmatched: [], problems: [] };
   patchAnswer = null;
-  undoRefusal = null;
-  undoProblems = [];
-  migrationAfterUndo = null;
   codexWide = { sandboxNetwork: true, reasoningEffort: 'low', permissionMode: 'auto' };
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -94,10 +88,6 @@ beforeEach(async () => {
     }
     if (url === '/api/subscriptions') return Response.json({ subscriptions: SUBS });
     if (url.includes('/brain/')) return Response.json({ count: 0, engrams: [] });
-    if (url === '/api/runtime-migration/undo') {
-      if (migrationAfterUndo) migration = migrationAfterUndo;
-      return undoRefusal ? Response.json(undoRefusal, { status: 409 }) : Response.json({ state: 'undone', problems: undoProblems });
-    }
     if (url.startsWith('/api/runtime-migration')) return Response.json(migration);
     if (url.startsWith('/api/providers/codex/sign-in') && method === 'POST') {
       return Response.json({ id: 'a1', state: 'waiting', url: 'https://example.com/device', userCode: 'ABCD', takesCode: false, error: null });
@@ -197,6 +187,7 @@ describe('Settings › Agents › How it works › Codex', () => {
 describe('Settings › Agents › Tools', () => {
   it('switches Chrome and the skills', async () => {
     await renderTab();
+    expect(await screen.findByText(/Only in spaces that run on a browser sign-in\./)).toBeTruthy();
     fireEvent.click(await screen.findByRole('switch', { name: 'Chrome for Juno' }));
     await waitFor(() => expect(patches()[0]).toEqual({ url: '/api/agents/juno', method: 'PATCH', body: { chrome: false } }));
     fireEvent.click(screen.getByRole('radio', { name: 'Chosen' }));
@@ -242,48 +233,12 @@ describe('Settings › Agents › Tools', () => {
   });
 });
 
-describe('Settings › Agents › Undo the move', () => {
-  it('is offered only after the move, and undoes it after a confirm', async () => {
+describe('Settings › Agents › No undo of the move', () => {
+  it('offers no undo button, also after the move: the undo belongs to the app rollback and the CLI', async () => {
+    migration = { ...migration, state: 'applied', at: '2026-12-06T10:00:00.000Z' };
     await renderTab();
     await screen.findByText('Manage subscriptions in Settings › Spaces.');
     expect(screen.queryByRole('button', { name: 'Undo subscriptions per space' })).toBeNull();
-    cleanup();
-    migration = { ...migration, state: 'applied', at: '2026-12-06T10:00:00.000Z' };
-    await renderTab();
-    fireEvent.click(await screen.findByRole('button', { name: 'Undo subscriptions per space' }));
-    expect(calls.some((c) => c.url === '/api/runtime-migration/undo')).toBe(false);
-    expect(screen.getByText(/back to the folders they used before/)).toBeTruthy();
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Undo' })); });
-    expect(calls.some((c) => c.url === '/api/runtime-migration/undo' && c.method === 'POST')).toBe(true);
-  });
-
-  it('says which chats started since are kept', async () => {
-    migration = { ...migration, state: 'applied', at: '2026-12-06T10:00:00.000Z' };
-    undoProblems = ['Chats started since the migration are kept: c1, c2.'];
-    await renderTab();
-    fireEvent.click(await screen.findByRole('button', { name: 'Undo subscriptions per space' }));
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Undo' })); });
-    expect(await screen.findByText('Chats started since the migration are kept: c1, c2.')).toBeTruthy();
-  });
-
-  it('keeps the message of a failed undo while the migration now reads as unfinished', async () => {
-    migration = { ...migration, state: 'applied', at: '2026-12-06T10:00:00.000Z' };
-    undoRefusal = { error: { code: 'MIGRATION_ERROR', message: 'The undo stopped: disk gone.' } };
-    migrationAfterUndo = { ...migration, state: 'planned', problems: ['A run was cut off; the next start finishes it.'] };
-    await renderTab();
-    fireEvent.click(await screen.findByRole('button', { name: 'Undo subscriptions per space' }));
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Undo' })); });
-    expect(await screen.findByText('The undo stopped: disk gone.')).toBeTruthy();
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
-    expect(screen.getByText('The undo stopped: disk gone.')).toBeTruthy();
-  });
-
-  it('shows the host\'s message when it refuses the undo', async () => {
-    migration = { ...migration, state: 'applied', at: '2026-12-06T10:00:00.000Z' };
-    undoRefusal = { error: { code: 'SESSIONS_RUNNING', message: 'Sessions are running. Stop them first, then undo the move.' } };
-    await renderTab();
-    fireEvent.click(await screen.findByRole('button', { name: 'Undo subscriptions per space' }));
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Undo' })); });
-    expect(await screen.findByText('Sessions are running. Stop them first, then undo the move.')).toBeTruthy();
+    expect(screen.queryByText(/Undo subscriptions per space/)).toBeNull();
   });
 });
