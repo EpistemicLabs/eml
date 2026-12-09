@@ -90,6 +90,8 @@ export function formatMessage(message: SlackMessage, nameOf: NameOf): string {
 
 /** Where a person opens a message; a reply names its thread the way Slack's own links do. */
 export function permalinkOf(workspaceUrl: string, channelId: string, ts: string, threadTs?: string): string {
-  const link = `${workspaceUrl.replace(/\/+$/, '')}/archives/${channelId}/p${ts.replace('.', '')}`
+  let end = workspaceUrl.length
+  while (end > 0 && workspaceUrl[end - 1] === '/') end--
+  const link = `${workspaceUrl.slice(0, end)}/archives/${channelId}/p${ts.replace('.', '')}`
   return threadTs ? `${link}?thread_ts=${threadTs}&cid=${channelId}` : link
 }

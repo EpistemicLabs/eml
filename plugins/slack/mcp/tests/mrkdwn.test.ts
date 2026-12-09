@@ -71,6 +71,12 @@ describe('formatMessage', () => {
 })
 
 describe('permalinkOf', () => {
+  it('drops any run of trailing slashes from the workspace url, also a very long one, without slowing down', () => {
+    const started = Date.now()
+    expect(permalinkOf(`https://team.slack.com${'/'.repeat(50000)}`, 'C1', '1764480000.000100')).toBe('https://team.slack.com/archives/C1/p1764480000000100')
+    expect(Date.now() - started).toBeLessThan(500)
+  })
+
   it('links a message, and a reply in its thread', () => {
     expect(permalinkOf('https://team.slack.com/', 'C1', '1764480000.000100')).toBe('https://team.slack.com/archives/C1/p1764480000000100')
     expect(permalinkOf('https://team.slack.com', 'D1', '1764480009.000100', '1764480000.000100')).toBe('https://team.slack.com/archives/D1/p1764480009000100?thread_ts=1764480000.000100&cid=D1')
