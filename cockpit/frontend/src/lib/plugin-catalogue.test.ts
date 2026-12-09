@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { groupEntries, loadsIn, type CatalogueEntry, type CatalogueSpace, type EntryState, type Origin } from './plugin-catalogue';
+import { groupEntries, loadsIn, visibleIn, type CatalogueEntry, type CatalogueSpace, type EntryState, type Origin } from './plugin-catalogue';
 
 // How a space's entries fall into the groups of Settings › EML Plugins (groupEntries): every entry is in one group.
 
@@ -51,17 +51,32 @@ describe('groupEntries', () => {
     expect(groups.off).toEqual([]);
   });
 
-  it('keeps the brain in the on group, and leaves out what the space cannot load: a token, a signed-out Claude Code', () => {
+  it('keeps the brain in the on group, and leaves out what is off and the space cannot load: a token, a signed-out Claude Code', () => {
     const entries = [
       entry('plugin:brain', 'official', { a: on }, { locked: true }),
-      entry('outside:claude.ai Slack', 'connector', { a: { on: true, state: 'not-on-token' } }),
       entry('outside:claude.ai Docs', 'connector', { a: { on: false, state: 'claude-signed-out' } }),
+      entry('outside:claude.ai Mail', 'connector', { a: { on: false, state: 'not-on-token' } }),
     ];
     const groups = groupEntries(entries, ACCOUNT);
     expect(ids(groups.on)).toEqual(['plugin:brain']);
     expect(groups.off).toEqual([]);
     expect(loadsIn(entries[1], 'a')).toBe(false);
     expect(loadsIn(entries[0], 'a')).toBe(true);
+    expect(visibleIn(entries[1], 'a')).toBe(false);
+  });
+
+  it('keeps what is on visible in the on group although the space cannot load it, so it can be switched off', () => {
+    const entries = [
+      entry('outside:claude.ai Slack', 'connector', { a: { on: true, state: 'not-on-token' } }),
+      entry('outside:plugin:x:x', 'claude-plugin', { a: { on: true, state: 'claude-signed-out' } }),
+      entry('plugin:time', 'official', { a: on }),
+    ];
+    const groups = groupEntries(entries, ACCOUNT);
+    expect(ids(groups.on)).toEqual(['outside:claude.ai Slack', 'outside:plugin:x:x', 'plugin:time']);
+    expect(groups.needs).toEqual([]);
+    expect(loadsIn(entries[0], 'a')).toBe(false);
+    expect(visibleIn(entries[0], 'a')).toBe(true);
+    expect(visibleIn(entry('x', 'connector', { b: on }), 'a')).toBe(false);
   });
 
   it('counts a signed-out Claude Code as one more thing that needs the user', () => {

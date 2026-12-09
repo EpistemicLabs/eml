@@ -1,6 +1,6 @@
 // Settings › EML Plugins › Spaces: every plugin in every space at once, one switch per cell. A project's server is
 // not here: it loads only in its own project.
-import { loadsIn, ORIGIN_LABEL, stateIn, type CatalogueEntry } from '@/lib/plugin-catalogue';
+import { onButNotLoading, ORIGIN_LABEL, stateIn, visibleIn, type CatalogueEntry } from '@/lib/plugin-catalogue';
 import { spaceTone } from '@/lib/space-color';
 import { cn } from '@/lib/utils';
 import { FOCUS, Switch } from '@/shared/view/ui';
@@ -8,6 +8,7 @@ import type { SpaceInfo } from '@/stores/useSpaceStore';
 
 import SettingsSection from '../SettingsSection';
 import SettingsSign from '../SettingsSign';
+import { NOT_LOADING } from './CatalogueRows';
 
 export default function CatalogueSpaces({ entries, spaces, onOpen, onSwitch, busy }: {
   entries: CatalogueEntry[];
@@ -48,11 +49,12 @@ export default function CatalogueSpaces({ entries, spaces, onOpen, onSwitch, bus
                 </th>
                 {spaces.map((space) => {
                   const state = stateIn(entry, space.id);
-                  if (!loadsIn(entry, space.id)) return <td key={space.id} className={cn(cell, 'text-(--color-v2-faint)')}>–</td>;
+                  if (!visibleIn(entry, space.id)) return <td key={space.id} className={cn(cell, 'text-(--color-v2-faint)')}>–</td>;
                   if (entry.locked) return <td key={space.id} className={cn(cell, 'text-ui text-(--color-v2-faint)')}>Always on</td>;
                   return (
                     <td key={space.id} className={cell}>
                       <span className="inline-flex items-center gap-2">
+                        {onButNotLoading(entry, space.id) && <span className="text-ui text-(--color-v2-faint)">{NOT_LOADING}</span>}
                         {state?.state === 'missing-in-account' && <SettingsSign tone="stopped" label="Missing in this account">!</SettingsSign>}
                         <Switch checked={state?.on ?? false} disabled={busy(space.id, entry.id)} onChange={(enabled) => onSwitch(space.id, entry.id, enabled)} ariaLabel={`${entry.name} in ${space.name}`} />
                       </span>

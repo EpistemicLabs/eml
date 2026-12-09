@@ -2,7 +2,7 @@
 // The cockpit's own list, a server of your own, and what your Claude accounts and projects hold that is not on yet.
 import { useState } from 'react';
 
-import { loadsIn, ORIGIN_LABEL, stateIn, useSetEntry, type CatalogueEntry, type CatalogueSpace, type Origin } from '@/lib/plugin-catalogue';
+import { loadsIn, ORIGIN_LABEL, stateIn, visibleIn, useSetEntry, type CatalogueEntry, type CatalogueSpace, type Origin } from '@/lib/plugin-catalogue';
 import type { PluginView } from '@/lib/plugins-admin';
 import { Button, Empty, Select, Switch } from '@/shared/view/ui';
 import type { SpaceInfo } from '@/stores/useSpaceStore';
@@ -55,7 +55,7 @@ export default function AddPlugin({ entries, plugins, spaces, catalogueSpaces, s
   const claudeSpace = catalogueSpaces.find((s) => s.id === space.id);
   const off = (entry: CatalogueEntry) => loadsIn(entry, space.id) && !stateIn(entry, space.id)?.on;
   const listed = entries.filter((entry) => LISTED.includes(entry.origin) && off(entry));
-  const found = entries.filter((entry) => FOUND.includes(entry.origin) && (off(entry) || (switchedOn.includes(`${space.id}:${entry.id}`) && loadsIn(entry, space.id))));
+  const found = entries.filter((entry) => FOUND.includes(entry.origin) && (off(entry) || (switchedOn.includes(`${space.id}:${entry.id}`) && visibleIn(entry, space.id))));
 
   return (
     <>

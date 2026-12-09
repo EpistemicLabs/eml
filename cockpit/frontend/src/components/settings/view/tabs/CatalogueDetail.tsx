@@ -2,7 +2,7 @@
 // entry gives agents, where it comes from, its sign-ins, the spaces it is on in, what it may do, and removing it.
 import { useState, type ReactNode } from 'react';
 
-import { loadsIn, ORIGIN_LABEL, stateIn, useSetEntry, type CatalogueEntry } from '@/lib/plugin-catalogue';
+import { onButNotLoading, ORIGIN_LABEL, stateIn, visibleIn, useSetEntry, type CatalogueEntry } from '@/lib/plugin-catalogue';
 import { useRemoveCustom, type ConnectionView, type PluginView } from '@/lib/plugins-admin';
 import { spaceTone } from '@/lib/space-color';
 import { formatWhen } from '@/lib/time-zone';
@@ -13,7 +13,7 @@ import type { SpaceInfo } from '@/stores/useSpaceStore';
 import SettingsPanel, { SettingsPanelLine } from '../SettingsPanel';
 import SettingsSign from '../SettingsSign';
 import { useSettingsSubPage } from '../SettingsSubPage';
-import { EntryIcon, problemWords } from './CatalogueRows';
+import { EntryIcon, NOT_LOADING, problemWords } from './CatalogueRows';
 import PartsPanel from './PluginParts';
 import { PART_LABEL, needsSignIn, trustNote } from './PluginShared';
 import { SignInPicker } from './PluginSpaceCell';
@@ -63,7 +63,7 @@ export default function CatalogueDetail({ entry, plugin, spaceId, spaces, connec
   const spaceName = (id: string) => spaces.find((s) => s.id === id)?.name ?? id;
   const here = spaceName(spaceId);
   const problem = problemWords(entry, spaceId);
-  const inScope = spaces.filter((space) => loadsIn(entry, space.id));
+  const inScope = spaces.filter((space) => visibleIn(entry, space.id));
   const onIn = inScope.filter((space) => stateIn(entry, space.id)?.on).length;
   // Its own page: "‹ EML Plugins" and its name with its icon head it; where it comes from and what it is under the name.
   useSettingsSubPage({
@@ -133,7 +133,7 @@ export default function CatalogueDetail({ entry, plugin, spaceId, spaces, connec
                   {state?.state === 'missing-in-account' && <SettingsSign tone="stopped" label="Missing in this account">!</SettingsSign>}
                 </span>
               )}
-              note={state?.state === 'missing-in-account' ? 'Missing in this account' : `${space.agentName ?? space.agent ?? 'No agent'}${space.shared ? ' · shared' : ''}`}
+              note={state?.state === 'missing-in-account' ? 'Missing in this account' : onButNotLoading(entry, space.id) ? NOT_LOADING : `${space.agentName ?? space.agent ?? 'No agent'}${space.shared ? ' · shared' : ''}`}
             >
               {plugin && state?.on && needsSignIn(plugin) && <SignInPicker plugin={plugin} space={space} connections={connections} />}
               {entry.locked

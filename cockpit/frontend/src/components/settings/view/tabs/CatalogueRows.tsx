@@ -3,7 +3,7 @@
 import { Cloud, Download, Folder, Plug, SquareTerminal, type LucideIcon } from 'lucide-react';
 import { Fragment, type ReactNode } from 'react';
 
-import { ORIGIN_LABEL, stateIn, type CatalogueEntry, type CatalogueSpace } from '@/lib/plugin-catalogue';
+import { onButNotLoading, ORIGIN_LABEL, stateIn, type CatalogueEntry, type CatalogueSpace } from '@/lib/plugin-catalogue';
 import type { PluginView } from '@/lib/plugins-admin';
 import { ageOf } from '@/lib/time';
 import { cn } from '@/lib/utils';
@@ -42,6 +42,9 @@ export function problemWords(entry: CatalogueEntry, spaceId: string): string | n
   return null;
 }
 
+/** The muted note of an entry that is on in a space whose Claude Code cannot load it. */
+export const NOT_LOADING = 'Does not load here';
+
 /** Whether Claude Code was asked lately, as the line under the space picker says it. */
 export function checkedWords(space: CatalogueSpace): string {
   const account = space.claude.kind === 'account' && space.claude.signedIn && space.claude.label ? ` Claude account: ${space.claude.label}.` : '';
@@ -70,7 +73,7 @@ export function EntryRow({ entry, plugin, spaceId, spaceName, onOpen, onSwitch, 
 }) {
   const problem = problemWords(entry, spaceId);
   const first = entry.scope.kind === 'project' ? `Only in ${entry.scope.projectName}` : ORIGIN_LABEL[entry.origin];
-  const pieces: ReactNode[] = [first, entryParts(entry, plugin), ...(problem ? [<span key="problem" className="text-stopped-ink">{problem}</span>] : [])];
+  const pieces: ReactNode[] = [first, entryParts(entry, plugin), ...(problem ? [<span key="problem" className="text-stopped-ink">{problem}</span>] : []), ...(onButNotLoading(entry, spaceId) ? [NOT_LOADING] : [])];
   return (
     <div className="relative flex items-center gap-3 py-2.5">
       <button type="button" onClick={() => onOpen(entry.id)} className={cn('group flex min-w-0 flex-1 items-center gap-3 text-left after:absolute after:inset-0', FOCUS)}>

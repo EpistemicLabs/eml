@@ -89,6 +89,14 @@ describe('CatalogueDetail', () => {
     expect(within(spaces).queryByText('Other')).toBeNull();
   });
 
+  it('lists a space that cannot load what is on there, with its switch, and leaves out one where it is off', async () => {
+    show(entry('outside:claude.ai Slack', 'claude.ai Slack', 'connector', { 'main-id': on, 'other-id': { on: true, state: 'not-on-token' } }));
+    const spaces = panel('Spaces');
+    expect(within(spaces).getByText('Does not load here')).toBeTruthy();
+    fireEvent.click(within(spaces).getByRole('switch', { name: 'claude.ai Slack in Other' }));
+    await waitFor(() => expect(patches()[0]?.body).toEqual({ space: 'other-id', entry: 'outside:claude.ai Slack', enabled: false }));
+  });
+
   it('shows a project server as only in its project, in the spaces that have it, and switches it off there', async () => {
     show(entry('project:voice:firebase', 'firebase', 'project', { 'main-id': on, 'other-id': null }, { scope: PROJECT }));
     const only = panel('Only in this project');

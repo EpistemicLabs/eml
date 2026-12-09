@@ -209,7 +209,10 @@ describe('Settings › Plugins', () => {
     expect(within(needs).getByRole('img', { name: '2 need you' })).toBeTruthy();
     const line = screen.getByText(/Claude Code is signed out for Main/);
     expect(line.closest('section')?.textContent).toContain('Settings › Spaces');
-    expect(screen.queryByRole('button', { name: /claude\.ai Slack/ })).toBeNull();
+    const slack = screen.getByRole('button', { name: /claude\.ai Slack/ });
+    expect(slack.textContent).toContain('Does not load here');
+    expect(screen.getByRole('switch', { name: 'claude.ai Slack in Main' }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.queryByRole('button', { name: /claude\.ai Docs/ })).toBeNull();
   });
 
   it('says a space on a setup token has no connectors and Claude Code plugins, and what still works', async () => {
@@ -217,7 +220,10 @@ describe('Settings › Plugins', () => {
     fireEvent.change(await screen.findByRole('combobox', { name: 'Space' }), { target: { value: 'other-id' } });
     expect(await screen.findByText('Not available on a setup token')).toBeTruthy();
     expect(screen.getByText(/Servers added with claude mcp add still do/)).toBeTruthy();
-    expect(screen.queryByRole('button', { name: /claude\.ai Slack/ })).toBeNull();
+    expect(screen.getByRole('button', { name: /claude\.ai Slack/ }).textContent).toContain('Does not load here');
+    fireEvent.click(screen.getByRole('switch', { name: 'claude.ai Slack in Other' }));
+    await waitFor(() => expect(patches()[0]?.body).toEqual({ space: 'other-id', entry: 'outside:claude.ai Slack', enabled: false }));
+    expect(screen.queryByRole('button', { name: /claude\.ai Drive/ })).toBeNull();
   });
 
   it('says how old the check is, asks again on "Check again", and says while Claude Code is being asked', async () => {
@@ -238,13 +244,15 @@ describe('Settings › Plugins', () => {
     expect(await screen.findByText(/Claude Code could not be asked/)).toBeTruthy();
   });
 
-  it('shows every plugin by space in a table: "–" where a space cannot load it, the brain as always on', async () => {
+  it('shows every plugin by space in a table: "–" where a space cannot load what is off, a note where it cannot load what is on, the brain as always on', async () => {
     renderTab();
     fireEvent.click(await screen.findByRole('tab', { name: 'Spaces' }));
     const table = await screen.findByRole('table');
     const row = (name: RegExp) => within(table).getAllByRole('row').find((r) => name.test(r.querySelector('th')?.textContent ?? '')) as HTMLElement;
     expect(within(row(/^Brain/)).getAllByText('Always on')).toHaveLength(2);
-    expect(within(row(/^claude\.ai Slack/)).getByText('–')).toBeTruthy();
+    expect(within(row(/^claude\.ai Drive/)).getByText('–')).toBeTruthy();
+    expect(within(row(/^claude\.ai Slack/)).getByText('Does not load here')).toBeTruthy();
+    expect(within(row(/^claude\.ai Slack/)).getByRole('switch', { name: 'claude.ai Slack in Other' }).getAttribute('aria-checked')).toBe('true');
     expect(within(row(/^claude\.ai Slack/)).getByRole('switch', { name: 'claude.ai Slack in Main' }).getAttribute('aria-checked')).toBe('true');
     expect(within(row(/^claude\.ai Drive/)).getByRole('img', { name: 'Missing in this account' })).toBeTruthy();
     expect(within(table).queryByText(/firebase/)).toBeNull();

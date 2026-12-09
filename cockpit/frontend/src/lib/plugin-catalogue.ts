@@ -122,6 +122,15 @@ export function loadsIn(entry: CatalogueEntry, spaceId: string): boolean {
   return state !== null && state.state !== 'not-on-token' && state.state !== 'claude-signed-out';
 }
 
+/** Whether the entry is on in the space although the space's Claude Code cannot load it: shown muted, its switch still works. */
+export function onButNotLoading(entry: CatalogueEntry, spaceId: string): boolean {
+  const state = stateIn(entry, spaceId);
+  return state !== null && state.on && !loadsIn(entry, spaceId);
+}
+
+/** Whether the page shows the entry for the space: what it can load, and what is on there even if it cannot load it, so it can be switched off. */
+export const visibleIn = (entry: CatalogueEntry, spaceId: string): boolean => loadsIn(entry, spaceId) || onButNotLoading(entry, spaceId);
+
 /** The entries of one space in the groups the page shows. */
 export interface Groups {
   /** On but unable to work: a sign-in is missing, or the Claude account lacks the connector. */
@@ -139,7 +148,7 @@ export interface Groups {
 }
 
 export function groupEntries(entries: CatalogueEntry[], space: CatalogueSpace): Groups {
-  const here = entries.filter((entry) => loadsIn(entry, space.id));
+  const here = entries.filter((entry) => visibleIn(entry, space.id));
   const projectEntry = (entry: CatalogueEntry) => entry.scope.kind === 'project';
   const state = (entry: CatalogueEntry) => stateIn(entry, space.id)?.state;
   const own = here.filter((entry) => !projectEntry(entry));
