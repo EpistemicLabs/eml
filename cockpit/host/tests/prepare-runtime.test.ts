@@ -22,7 +22,7 @@ describe('prepareRuntime', () => {
   beforeAll(async () => {
     const { newAgentRecord } = await import('../src/domain/agent-runtime.js')
     const { diskAgentRecords } = await import('../src/infrastructure/agent-records.js')
-    record = newAgentRecord({ agentId: 'kira', login: 'home', folder: join(home, 'agents', 'kira'), skills: 'all' })
+    record = newAgentRecord({ agentId: 'kira', folder: join(home, 'agents', 'kira'), skills: 'all' })
     diskAgentRecords.create(record)
   })
 
@@ -77,7 +77,7 @@ describe('prepareRuntime', () => {
       plugins: async () => undefined,
       brainUrl: 'http://127.0.0.1:1',
     })
-    const onWork = newAgentRecord({ agentId: 'vela', login: 'work', folder: join(home, 'agents', 'vela'), skills: 'all' })
+    const onWork = { ...newAgentRecord({ agentId: 'vela', folder: join(home, 'agents', 'vela'), skills: 'all' }), login: 'work' }
     expect(ports.live.qwenEndpoint(onWork)).toBeNull()
     expect(qwenSettings.write({ baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen3.8:9b' }, loginById('work'))).toBeNull()
     expect(ports.live.qwenEndpoint(onWork)).toEqual({ baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen3.8:9b' })

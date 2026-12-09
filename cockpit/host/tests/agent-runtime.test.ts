@@ -1,9 +1,9 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import { AGENTS_DIR, LOGINS_DIR } from '../src/paths.js'
 import { agentSignInTarget, openSpaceRuntime } from '../src/agent-runtime.js'
-import { allowedMcpServers, foldersOf, newAgentRecord, type AgentRecordV1, type AgentRecordV2 } from '../src/domain/agent-runtime.js'
+import { agentRecordFile, allowedMcpServers, foldersOf, newAgentRecord, parseAgentRecord, type AgentRecordV1, type AgentRecordV2 } from '../src/domain/agent-runtime.js'
 import { readAgentMcpDefinitions, readAgentRuntime, writeAgentMcpDefinitions, writeAgentRuntime } from '../src/infrastructure/agent-records.js'
 import { fileSubscriptionStore } from '../src/infrastructure/subscription-store.js'
 
@@ -21,7 +21,7 @@ const valid = () => ({ agentId: AGENT, mcpServers: ['alpha'], skills: ['mine'], 
 const choices = () => ({ use: { claude: 'own', codex: 'own', qwen: null }, start: 'claude' as const, ask: true, codex: { sandboxNetwork: false, reasoningEffort: 'default' } })
 const validRead = (chrome = false): AgentRecordV1 => ({ version: 1, ...valid(), login: null, chrome, ...choices() })
 const v2 = (): AgentRecordV2 => ({
-  version: 2, agentId: AGENT, login: 'work', ...choices(), skills: 'all', chrome: true, tempDir: join(dir, 'tmp'),
+  version: 2, agentId: AGENT, login: 'home', ...choices(), skills: 'all', chrome: true, tempDir: join(dir, 'tmp'),
   harnesses: { claude: { configDir }, codex: { configDir: join(dir, 'codex-config') }, qwen: { configDir: join(dir, 'qwen-config') } },
 })
 const writeRecord = (record: unknown) => {
@@ -165,9 +165,9 @@ describe('what a v2 record runs on', () => {
   })
 
   it('makes a new record on the choices given', () => {
-    const made = newAgentRecord({ agentId: AGENT, login: 'work', folder: dir, skills: 'all', use: { claude: 'sub-abcdef', codex: 'own', qwen: null }, start: 'codex', ask: false, codex: { sandboxNetwork: true, reasoningEffort: 'low' } })
+    const made = newAgentRecord({ agentId: AGENT, folder: dir, skills: 'all', use: { claude: 'sub-abcdef', codex: 'own', qwen: null }, start: 'codex', ask: false, codex: { sandboxNetwork: true, reasoningEffort: 'low' } })
     expect(made).toMatchObject({ use: { claude: 'sub-abcdef', codex: 'own', qwen: null }, start: 'codex', ask: false, codex: { sandboxNetwork: true, reasoningEffort: 'low' } })
-    expect(() => newAgentRecord({ agentId: AGENT, login: 'work', folder: dir, skills: 'all', use: { claude: 'own', codex: 'own', qwen: 'own' } })).toThrow('use.qwen')
+    expect(() => newAgentRecord({ agentId: AGENT, folder: dir, skills: 'all', use: { claude: 'own', codex: 'own', qwen: 'own' } })).toThrow('use.qwen')
   })
 })
 
@@ -180,23 +180,37 @@ describe('the folders of a record', () => {
 
 describe('a new agent record', () => {
   it('names a config folder per agent CLI and a temp folder inside the agent\'s folder, chrome on', () => {
-    expect(newAgentRecord({ agentId: AGENT, login: 'work', folder: dir, skills: 'all' })).toEqual(v2())
+    expect(newAgentRecord({ agentId: AGENT, folder: dir, skills: 'all' })).toEqual(v2())
   })
 
   it('takes a skill list and chrome off', () => {
-    expect(newAgentRecord({ agentId: AGENT, login: 'home', folder: dir, skills: ['mine'], chrome: false })).toMatchObject({ login: 'home', skills: ['mine'], chrome: false })
+    expect(newAgentRecord({ agentId: AGENT, folder: dir, skills: ['mine'], chrome: false })).toMatchObject({ login: 'home', skills: ['mine'], chrome: false })
+  })
+
+  it('is written so that 0.27 reads it: version 2, login "home", the fields 0.27 checks', () => {
+    // The checks of 0.27's parseAgentRecord for a v2 record, as that version shipped them.
+    const file = agentRecordFile(newAgentRecord({ agentId: AGENT, folder: dir, skills: 'all' }))
+    expect(file.version).toBe(2)
+    expect(file.agentId).toBe(AGENT)
+    expect(file.login).toBe('home')
+    expect(file.skills).toBe('all')
+    expect(typeof file.chrome).toBe('boolean')
+    expect(typeof file.tempDir === 'string' && isAbsolute(file.tempDir)).toBe(true)
+    const harnesses = file.harnesses as Record<string, { configDir: string }>
+    expect(Object.values(harnesses).every((h) => isAbsolute(h.configDir))).toBe(true)
+    expect(file).toHaveProperty('use')
+    expect(parseAgentRecord(JSON.parse(JSON.stringify(file)), AGENT, recordFile)).toEqual({ record: v2() })
   })
 
   it('reads back as it was written', () => {
-    writeAgentRuntime(newAgentRecord({ agentId: AGENT, login: 'work', folder: dir, skills: ['mine'] }))
+    writeAgentRuntime(newAgentRecord({ agentId: AGENT, folder: dir, skills: ['mine'] }))
     expect(readAgentRuntime(AGENT)).toEqual({ ...v2(), skills: ['mine'] })
   })
 
   it.each<[string, Parameters<typeof newAgentRecord>[0], string]>([
-    ['an agent id that is not one', { agentId: 'Kira', login: 'work', folder: dir, skills: 'all' }, 'agent id "Kira" is not valid'],
-    ['a login that is not a login\'s id', { agentId: AGENT, login: '../work', folder: dir, skills: 'all' }, 'login "../work" is not a login\'s id'],
-    ['a relative folder', { agentId: AGENT, login: 'work', folder: 'agents/kira', skills: 'all' }, 'the agent\'s folder must be an absolute path'],
-    ['a skill without a name', { agentId: AGENT, login: 'work', folder: dir, skills: [''] }, 'skills must be "all" or a list of names'],
+    ['an agent id that is not one', { agentId: 'Kira', folder: dir, skills: 'all' }, 'agent id "Kira" is not valid'],
+    ['a relative folder', { agentId: AGENT, folder: 'agents/kira', skills: 'all' }, 'the agent\'s folder must be an absolute path'],
+    ['a skill without a name', { agentId: AGENT, folder: dir, skills: [''] }, 'skills must be "all" or a list of names'],
   ])('refuses %s', (_name, input, message) => {
     expect(() => newAgentRecord(input)).toThrow(new Error(message))
   })

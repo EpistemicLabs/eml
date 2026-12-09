@@ -13,15 +13,7 @@ const changed: string[] = []
 const logged: string[] = []
 let reloadFails = false
 const migration = {
-  status: () => ({ ...report('held'), held: [{ space: 'w', spaceName: 'Work', logins: ['home', 'work'] }] }),
-  decide: async (space: unknown, choice: unknown) => {
-    if (choice !== 'split' && choice !== 'merge') throw new MigrationError('INVALID_CHOICE', 'choice is split or merge.')
-    if (space === 'busy') throw new MigrationError('BUSY', 'The migration is busy with another change; try again in a moment.')
-    if (space === 'fails') throw new MigrationError('MIGRATION_FAILED', 'control.db locked')
-    if (space === 'boom') throw new Error('disk gone')
-    if (space !== 'w') throw new MigrationError('NOT_HELD', 'This space does not wait for an answer.')
-    return report('applied')
-  },
+  status: () => report('applied'),
   undo: async () => {
     if (changed.includes('undone')) throw new MigrationError('NOTHING_TO_UNDO', 'There is no applied migration to undo.')
     return report('undone')
@@ -61,7 +53,7 @@ const call = async (method: string, path: string, body?: unknown) => {
 describe('the runtime migration routes', () => {
   it('GET reports the state', async () => {
     const res = await call('GET', '/api/runtime-migration')
-    expect(res).toEqual({ status: 200, body: { state: 'held', agents: [], held: [{ space: 'w', spaceName: 'Work', logins: ['home', 'work'] }], accounts: [], memoryNotes: 0, unmatched: [], problems: [] } })
+    expect(res).toEqual({ status: 200, body: { state: 'applied', agents: [], held: [], accounts: [], memoryNotes: 0, unmatched: [], problems: [] } })
   })
 
   it('retires the split and merge endpoint', async () => {

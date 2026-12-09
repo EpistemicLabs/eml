@@ -28,14 +28,14 @@ const agent = (id: string, record: AgentRecordV2 | null = null): HomeAgent => ({
 const space = (id: string, agentId: string | null, extra: Partial<HomeSpace> = {}): HomeSpace => ({ id, name: id.toUpperCase(), main: false, agent: agentId, login: null, ...extra })
 const session = (sessionId: string, spaceId: string | null, extra: Partial<HomeSession> = {}): HomeSession => ({ sessionId, spaceId, provider: 'claude', providerSessionId: `p-${sessionId}`, loginId: null, ...extra })
 /** A record as 0.26/0.27 left it: the main folders under agents/<id>, running on their own sign-ins. */
-const record27 = (id: string, extra: Partial<AgentRecordV2> = {}): AgentRecordV2 => ({ ...newAgentRecord({ agentId: id, login: 'home', folder: `${A}/${id}`, skills: 'all', use: { claude: 'own', codex: 'own', qwen: null } }), ...extra })
+const record27 = (id: string, extra: Partial<AgentRecordV2> = {}): AgentRecordV2 => ({ ...newAgentRecord({ agentId: id, folder: `${A}/${id}`, skills: 'all', use: { claude: 'own', codex: 'own', qwen: null } }), ...extra })
 const accountDir = (id: string, sub: string, cli = 'claude') => `${A}/${id}/accounts/${sub}/${cli}-config`
 const SINCE = '2026-12-09T00:00:00Z'
 
 function home(extra: Partial<MigrationHome>): MigrationHome {
   return {
     os: 'linux', agentsDir: A, logins: [homeLogin], defaultLogin: 'home', agents: [], spaces: [], sessions: [], chrome: true,
-    existing: [], taken: [], held: [], decisions: {}, ...extra,
+    existing: [], taken: [], held: [], ...extra,
   }
 }
 const opsOf = <K extends MigrationOp['op']>(plan: MigrationPlan, op: K) => plan.ops.filter((o): o is Extract<MigrationOp, { op: K }> => o.op === op)
@@ -108,7 +108,7 @@ describe('the sign-in move: plan', () => {
   it('a 0.25 home with two logins, straight to the new model: two accounts under accounts/, main at agents/<id>, each space on its own', () => {
     const work = added('work')
     const prior = home({
-      adoptInPlace: true, logins: [homeLogin, work], agents: [agent('ada')],
+      logins: [homeLogin, work], agents: [agent('ada')],
       spaces: [space('m', 'ada', { main: true }), space('w', 'ada', { login: 'work' })],
       sessions: [session('c1', null), session('w1', 'w', { loginId: 'work' })],
     })
@@ -272,7 +272,7 @@ describe('the sign-in move: apply and undo on disk', () => {
     write(path.join(main, 'projects/p/t1.jsonl'), 't1')
     write(path.join(codexMain, 'auth.json'), 'secret')
     fs.mkdirSync(path.join(agentsDir, 'ada', 'qwen-config'), { recursive: true })
-    const record = { ...newAgentRecord({ agentId: 'ada', login: 'home', folder: path.join(agentsDir, 'ada'), skills: 'all', use: { claude: 'own', codex: 'own', qwen: null } }) }
+    const record = { ...newAgentRecord({ agentId: 'ada', folder: path.join(agentsDir, 'ada'), skills: 'all', use: { claude: 'own', codex: 'own', qwen: null } }) }
     records.writeAgentRuntime(record)
     const configFile = path.join(root, 'config.json')
     const ledgerFile = path.join(root, 'sessions.json')

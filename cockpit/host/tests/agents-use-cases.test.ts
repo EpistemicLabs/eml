@@ -136,7 +136,7 @@ describe('creating an agent', () => {
   it('makes its folders and v2 record, its brain with the runtime marked in the config, and opens it live', async () => {
     expect(await f.uses.createAgent({ name: ' Kira ', login: 'work' })).toEqual({ id: 'kira', name: 'Kira' })
     expect(f.records.get('kira')).toEqual({
-      version: 2, agentId: 'kira', login: 'work', skills: 'all', chrome: true, codex: { sandboxNetwork: false, reasoningEffort: 'default' }, tempDir: '/home/agents/kira/tmp',
+      version: 2, agentId: 'kira', login: 'home', skills: 'all', chrome: true, codex: { sandboxNetwork: false, reasoningEffort: 'default' }, tempDir: '/home/agents/kira/tmp',
       // The usual subscriptions: Claude Code's own sign-in (Juno's, over a subscription no agent uses), Codex's own
       // sign-in, the API Juno runs on.
       use: { claude: 'own', codex: 'own', qwen: 'sub-qwen01' }, start: 'claude', ask: true,
@@ -160,11 +160,10 @@ describe('creating an agent', () => {
     expect(f.log).toEqual([])
   })
 
-  it('refuses a name it cannot take and a login that is not there', async () => {
+  it('refuses a name it cannot take', async () => {
     expect(await code(f.uses.createAgent({ name: '', login: HOME_LOGIN_ID }))).toBe('INVALID_NAME')
     expect(await code(f.uses.createAgent({ name: '!!!', login: HOME_LOGIN_ID }))).toBe('INVALID_NAME')
     expect(await code(f.uses.createAgent({ name: 'x'.repeat(61), login: HOME_LOGIN_ID }))).toBe('INVALID_NAME')
-    expect(await code(f.uses.createAgent({ name: 'Kira', login: 'gone' }))).toBe('NO_SUCH_LOGIN')
     expect(f.log).toEqual([])
   })
 

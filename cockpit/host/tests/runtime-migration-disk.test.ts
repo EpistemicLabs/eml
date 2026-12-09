@@ -7,8 +7,8 @@ import type { HomeSession, MigrationHome } from '../src/domain/runtime-migration
 import { diskMigrationFiles, diskMigrationRuns } from '../src/infrastructure/runtime-migration-files.js'
 
 // The runtime migration on real folders (application/runtime-migration.ts over infrastructure/runtime-migration-files.ts):
-// an agent that takes one login's folders while a chat of it sits in another login's, and a run taken back after a
-// failure, which leaves nothing in the way of the next start.
+// an agent that adopts one login's folders in place while a chat of it sits in another login's, and a run taken back
+// after a failure, which leaves nothing in the way of the next start.
 
 let H: string
 const dirs = (base: string) => ({ claude: `${base}/claude`, codex: `${base}/codex`, qwen: `${base}/qwen` })
@@ -51,7 +51,7 @@ function migration(options: { failRecord?: boolean; failMoveOf?: string } = {}) 
     os: 'linux', agentsDir: `${H}/agents`,
     logins: [{ id: 'home', label: 'Home', configDirs: dirs(`${H}/home`), signedIn: ['claude'] }, { id: 'work', label: 'Work', configDirs: dirs(`${H}/work`), signedIn: ['claude'] }],
     defaultLogin: 'home', agents: [{ id: 'ada', name: 'Ada', runtime: false, record: null }],
-    spaces: [{ id: 'm', name: 'Main', main: true, agent: 'ada', login: 'work' }], sessions: ledger, chrome: true, existing: existing(), taken: [], held: [], decisions: {},
+    spaces: [{ id: 'm', name: 'Main', main: true, agent: 'ada', login: 'work' }], sessions: ledger, chrome: true, existing: existing(), taken: [], held: [],
   })
   return createRuntimeMigration({
     runs: diskMigrationRuns({ root: `${H}/backups`, home: H, files: () => [], configFile: `${H}/config`, ledgerFile: `${H}/sessions.json`, spaceIdOf: () => null }),
@@ -60,14 +60,20 @@ function migration(options: { failRecord?: boolean; failMoveOf?: string } = {}) 
 }
 
 describe('the runtime migration on real folders', () => {
-  it("takes one login's folders by rename and moves a chat of another login into them", async () => {
+  it("adopts one login's folders in place and moves a chat of another login into them", async () => {
     const report = await migration().atStart()
     expect(report.problems).toEqual([])
     expect(report.state).toBe('applied')
-    expect(fs.readFileSync(`${H}/agents/ada/claude-config/.credentials.json`, 'utf8')).toBe('WORK')
-    expect(fs.existsSync(`${H}/agents/ada/claude-config/projects/-x/w1.jsonl`)).toBe(true)
-    expect(fs.existsSync(`${H}/agents/ada/claude-config/projects/-x/p1.jsonl`)).toBe(true)
+    // The work login's folder stays where it is, with its sign-in and its chat; its missing CLI folders are made there.
+    expect(fs.readFileSync(`${H}/work/claude/.credentials.json`, 'utf8')).toBe('WORK')
+    expect(fs.existsSync(`${H}/work/claude/projects/-x/w1.jsonl`)).toBe(true)
+    expect(fs.statSync(`${H}/work/codex`).isDirectory()).toBe(true)
+    expect(fs.statSync(`${H}/work/qwen`).isDirectory()).toBe(true)
+    // The chat that started on the home login moved in; the home login keeps its sign-in.
+    expect(fs.existsSync(`${H}/work/claude/projects/-x/p1.jsonl`)).toBe(true)
     expect(fs.existsSync(`${H}/home/claude/projects/-x/p1.jsonl`)).toBe(false)
+    expect(fs.readFileSync(`${H}/home/claude/.credentials.json`, 'utf8')).toBe('HOME')
+    expect(fs.existsSync(`${H}/agents/ada/claude-config`)).toBe(false)
   })
 
   it('a run taken back after a failure leaves the folders as they were, and the next start applies', async () => {

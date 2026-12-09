@@ -93,7 +93,7 @@ import { loadAgentBrains } from './agents.js'
 import { hostAgentPorts, hostAgents, prepareSpaceRuntime, type HostAgentPorts, type HostAgentsDeps } from './host-agents.js'
 import { upgradeAtStart } from './agent-upgrade.js'
 import { runUpgradeAgentsCommand } from './agent-upgrade-cli.js'
-import { holdSpace, hostRuntimeMigration } from './runtime-migration-host.js'
+import { hostRuntimeMigration } from './runtime-migration-host.js'
 import { HOME_LOGIN_ID } from './domain/login.js'
 import { runMigrateRuntimesCommand } from './runtime-migration-cli.js'
 import { WAITING_STARTS_FILE, BACKUPS_DIR, CHANNEL_BRIDGE_ACCOUNTS_FILE, CHAT_MODELS_FILE, CONFIG_DIR, DATA_DIR, JOBS_MIGRATION_REPORT_FILE, PLUGINS_HOME } from './paths.js'
@@ -503,9 +503,6 @@ async function main() {
   spaces.onAdd(prepareRuntime)
   // A space opened on another agent's runtime (application/agents.ts) gets them as a space added does.
   spaces.onRebind(prepareRuntime)
-  // A space the runtime migration holds runs no session until the user answers split or merge (Settings › Agents).
-  for (const space of spaces.list()) holdSpace(space, runtimeMigration.held())
-  spaces.onRebind((space) => holdSpace(space, runtimeMigration.held()))
   // After an answer or an undo over HTTP: the agents and spaces open on what the config and the records say now.
   const reloadRuntimes = async () => {
     const now = await readCockpitConfig()

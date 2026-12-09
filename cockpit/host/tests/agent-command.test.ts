@@ -143,7 +143,7 @@ describe('agent create', () => {
   it('status and sync-skills of a v2 record: its login, its tools from the plugins, skills "all" with no list to copy', async () => {
     const { newAgentRecord } = await import('../src/domain/agent-runtime.js')
     const { writeAgentRuntime } = await import('../src/infrastructure/agent-records.js')
-    writeAgentRuntime(newAgentRecord({ agentId: 'nova', login: 'work', folder: join(home, 'agents', 'nova'), skills: 'all' }))
+    writeAgentRuntime({ ...newAgentRecord({ agentId: 'nova', folder: join(home, 'agents', 'nova'), skills: 'all' }), login: 'work' })
     const text = await said(() => run(['agent', 'status', 'nova']))()
     expect(text).toContain('  login: work\n')
     expect(text).toContain('  MCP: the plugins on in each of its spaces\n')

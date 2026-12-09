@@ -1,7 +1,6 @@
 import * as path from 'node:path'
 import { PROVIDER_IDS, type ProviderId } from './agent-provider.js'
 import type { FolderSet } from './folder-set.js'
-import { isLoginId } from './login.js'
 import { SUBSCRIPTION_ID, OWN, isUseValue, type AgentUse } from './subscription.js'
 
 /**
@@ -90,7 +89,7 @@ export interface AgentRecordV1 extends AgentRecordBase {
 export interface AgentRecordV2 extends AgentRecordBase {
   version: 2
   accounts?: Partial<Record<ProviderId, Record<string, { configDir: string }>>>
-  /** The login profile (domain/login.ts) it was made on. Internal: kept for the migration and its undo, never shown. */
+  /** The login of 0.26/0.27 it was made on (RECORD_LOGIN); 'home' for one made by this version. Internal: kept for the migration and for 0.26/0.27, never shown. */
   login: string
   /** 'all': keep every skill the agent's folder has and refresh the managed ones; a list: these next to the managed ones. */
   skills: 'all' | string[]
@@ -108,6 +107,14 @@ export function foldersOf(record: AgentRecord): FolderSet[] {
     return [...folders].map((configDir) => ({ configDirs: { [id]: configDir } }))
   })]
 }
+
+/**
+ * What a v2 record names as its login: the login of 0.26/0.27 it was made on, 'home' for a record this version makes.
+ * Kept because 0.26/0.27 refuse a record without it, and the migration reads it; never shown, never a folder.
+ */
+const RECORD_LOGIN = /^[a-z0-9][a-z0-9-]{0,62}$/
+/** The login a record this version makes names (RECORD_LOGIN). */
+export const RECORD_HOME_LOGIN = 'home'
 
 /** Also the agent's name in the brain (scope agent.<id>). */
 export const AGENT_ID = /^[a-z0-9][a-z0-9-]{0,62}$/
@@ -174,7 +181,7 @@ export function parseAgentRecord(raw: unknown, agentId: string, file: string): {
   if (parsed.agentId !== agentId) return { problem: `${file} names another agent` }
   const v2 = parsed.version === 2
   if (!v2 && !isStringList(parsed.mcpServers)) return { problem: `${file}: mcpServers must be a list of names` }
-  if (v2 && !isLoginId(parsed.login)) return { problem: `${file}: login must be a login's id` }
+  if (v2 && (typeof parsed.login !== 'string' || !RECORD_LOGIN.test(parsed.login))) return { problem: `${file}: login must be a login's id` }
   if (v2 ? !isSkills(parsed.skills) : !isStringList(parsed.skills)) return { problem: v2 ? `${file}: skills must be "all" or a list of names` : `${file}: skills must be a list of names` }
   if (typeof parsed.tempDir !== 'string' || !path.isAbsolute(parsed.tempDir)) return { problem: `${file}: tempDir must be an absolute path` }
   const harnesses = parsed.harnesses
@@ -231,11 +238,10 @@ export function agentRecordFile(record: AgentRecord): Record<string, unknown> {
  * Chrome is on for a new agent unless it is asked off. Throws with what is wrong.
  */
 export function newAgentRecord(input: {
-  agentId: string; login: string; folder: string; skills: 'all' | string[]; chrome?: boolean
+  agentId: string; folder: string; skills: 'all' | string[]; chrome?: boolean
   use?: AgentUse; start?: ProviderId; ask?: boolean; codex?: CodexChoices
 }): AgentRecordV2 {
   if (!AGENT_ID.test(input.agentId)) throw new Error(`agent id "${input.agentId}" is not valid`)
-  if (!isLoginId(input.login)) throw new Error(`login "${input.login}" is not a login's id`)
   if (!path.isAbsolute(input.folder)) throw new Error('the agent\'s folder must be an absolute path')
   if (!isSkills(input.skills)) throw new Error('skills must be "all" or a list of names')
   const use = input.use ?? { ...DEFAULT_CHOICES.use }
@@ -244,7 +250,7 @@ export function newAgentRecord(input: {
   return {
     version: 2,
     agentId: input.agentId,
-    login: input.login,
+    login: RECORD_HOME_LOGIN,
     use,
     start: input.start ?? DEFAULT_CHOICES.start,
     ask: input.ask ?? DEFAULT_CHOICES.ask,

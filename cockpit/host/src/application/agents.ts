@@ -393,13 +393,9 @@ export function createAgents(deps: AgentsDeps): Agents {
       const id = deps.slugify(name)
       if (!id || !AGENT_ID.test(id)) throw new AgentError('INVALID_NAME', 'An agent\'s name needs at least one Latin letter or digit.')
       if ((await deps.brains.taken()).includes(id) || deps.records.exists(id)) throw new AgentError('AGENT_EXISTS', `There is already an agent or a person named "${id}".`)
-      // The login stays internal (the migration's undo reads it): the one named, else the default.
-      const { logins, defaultId } = await deps.logins.catalog()
-      const login = input.login === undefined || input.login === null ? defaultId : input.login
-      if (typeof login !== 'string' || !logins.some((l) => l.id === login)) throw new AgentError('NO_SUCH_LOGIN', 'There is no such login.')
       // It runs on the usual subscriptions and starts with the usual CLI, asking before risky actions.
       const usual = usualChoices(deps.subscriptions.list(), choicesNow())
-      const record = newAgentRecord({ agentId: id, login, folder: deps.records.folderOf(id), skills: input.skills ?? 'all', use: usual.use, start: usual.start, ask: true })
+      const record = newAgentRecord({ agentId: id, folder: deps.records.folderOf(id), skills: input.skills ?? 'all', use: usual.use, start: usual.start, ask: true })
       try {
         deps.records.create(record)
       } catch (err) {

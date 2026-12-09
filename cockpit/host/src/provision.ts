@@ -6,7 +6,6 @@ import { readCockpitConfig, updateCockpitConfig, writeCockpitConfig, type Cockpi
 import { readBrainInfo } from './brain-info.js'
 import { newAgentRecord } from './domain/agent-runtime.js'
 import { migratedChoices } from './domain/runtime-migration.js'
-import { HOME_LOGIN_ID } from './domain/login.js'
 import { diskAgentRecords } from './infrastructure/agent-records.js'
 
 /**
@@ -209,7 +208,7 @@ export async function provisionBrain(identity: BrainIdentity, core: Core = bundl
   const main = provisionOne({ agent, human, name: 'Main', identity: false }, core)
   // What it runs on: its own sign-ins; a new home has no settings of before to carry over.
   const choices = migratedChoices(undefined, null)
-  diskAgentRecords.create(newAgentRecord({ agentId: agent.id, login: HOME_LOGIN_ID, folder: diskAgentRecords.folderOf(agent.id), skills: 'all', ...choices }))
+  diskAgentRecords.create(newAgentRecord({ agentId: agent.id, folder: diskAgentRecords.folderOf(agent.id), skills: 'all', ...choices }))
   await writeCockpitConfig({
     token: main.token,
     onboarding: 'pending',

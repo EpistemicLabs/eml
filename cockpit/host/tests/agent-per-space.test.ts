@@ -434,7 +434,7 @@ describe('a space moved to another agent, and an agent\'s own login', () => {
     const { newAgentRecord } = await import('../src/domain/agent-runtime.js')
     const { diskAgentRecords } = await import('../src/infrastructure/agent-records.js')
     const config = await import('../src/config.js')
-    diskAgentRecords.create(newAgentRecord({ agentId: NEW_AGENT, login: 'work', folder: novaRoot, skills: 'all' }))
+    diskAgentRecords.create({ ...newAgentRecord({ agentId: NEW_AGENT, folder: novaRoot, skills: 'all' }), login: 'work' })
     mkdirSync(join(home, 'logins', 'work'), { recursive: true })
     await config.writeCockpitConfig({ token: 'eml_main', spaces: [{ token: 'eml_moved', name: 'Moved', agent: 'motti' }] })
     const s = space.openBrainSpace({

@@ -40,7 +40,7 @@ afterAll(() => rmSync(home, { recursive: true, force: true }))
 describe('the first run\'s sign-in on a fresh home', () => {
   it('signs in in accounts/<id>, names the subscription, sets the main space on it and leaves the main folder alone', async () => {
     const folder = join(AGENTS_DIR, AGENT)
-    diskAgentRecords.create(newAgentRecord({ agentId: AGENT, login: 'home', folder, skills: 'all' }))
+    diskAgentRecords.create(newAgentRecord({ agentId: AGENT, folder, skills: 'all' }))
     const mainFolder = join(folder, 'claude-config')
     const store = fileSubscriptionStore(SUBSCRIPTIONS_FILE)
     const subscriptions = createSubscriptions({ store, agents: { list: async () => [], accounts: async () => ({}) }, profile: async () => null })

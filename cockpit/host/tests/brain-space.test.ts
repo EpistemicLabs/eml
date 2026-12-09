@@ -223,7 +223,7 @@ describe('brain spaces', () => {
     const { subscriptionStore } = await import('../src/infrastructure/subscription-store.js')
     const { hostSpaceUse } = await import('../src/space-use-host.js')
     const browser = subscriptionStore.add({ cli: 'claude', kind: 'signin', name: 'Work', who: null, label: null }, {})
-    const record = newAgentRecord({ agentId: 'atlas', login: 'home', folder: join(home, 'agents', 'atlas'), skills: 'all' })
+    const record = newAgentRecord({ agentId: 'atlas', folder: join(home, 'agents', 'atlas'), skills: 'all' })
     const accountFolder = join(home, 'work-claude-config')
     writeAgentRuntime({ ...record, accounts: { claude: { [browser.id]: { configDir: accountFolder } } } })
     const oldFolder = record.harnesses.claude!.configDir

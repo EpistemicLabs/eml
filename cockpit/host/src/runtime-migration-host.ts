@@ -3,8 +3,7 @@ import * as path from 'node:path'
 import { createRuntimeMigration, type MemoryPorts, type MigrationEffects, type RuntimeMigration } from './application/runtime-migration.js'
 import { PROVIDER_IDS } from './domain/agent-provider.js'
 import type { AgentRecord } from './domain/agent-runtime.js'
-import { planSpaceSubscriptions, type HeldSpace, type HomeSession, type MigrationAccount, type MigrationHome } from './domain/runtime-migration.js'
-import { ownRuntimeOf, type BrainSpace } from './brain-space.js'
+import { planSpaceSubscriptions, type HomeSession, type MigrationAccount, type MigrationHome } from './domain/runtime-migration.js'
 import { brainForLocalToken, readBrainInfo } from './brain-info.js'
 import { readCockpitConfig, readRawCockpitConfig, updateCockpitConfig, type CockpitConfig } from './config.js'
 import { platform } from './infrastructure/platform/index.js'
@@ -80,7 +79,6 @@ export async function readMigrationHome(ledger: HostMigrationDeps['ledger'], opt
   ])
   return {
     os: platform.os,
-    adoptInPlace: true,
     agentsDir: AGENTS_DIR,
     logins,
     defaultLogin: book.defaultId,
@@ -91,7 +89,6 @@ export async function readMigrationHome(ledger: HostMigrationDeps['ledger'], opt
     existing,
     taken: [...agents.map((a) => a.id), ...(config?.handle ? [config.handle] : [])],
     held: [],
-    decisions: {},
     // What the agents run on after the move: carried over only while an agent still has to move, and once per login
     // (infrastructure/runtime-migration-legacy.ts); a look writes nothing.
     ...(agents.some((a) => !a.runtime || a.record?.version !== 2) || spacesOf(config).some((space) => space.agent && !space.use)
@@ -243,11 +240,4 @@ export function hostRuntimeMigration(deps: HostMigrationDeps): RuntimeMigration 
     running: deps.running,
     log: deps.log,
   })
-}
-
-/** A space the migration holds runs no session on its agent's runtime until the user answers split or merge. */
-export function holdSpace(space: Pick<BrainSpace, 'id' | 'runtime'>, held: HeldSpace[]): void {
-  const waits = held.find((h) => h.space === space.id)
-  const own = ownRuntimeOf(space)
-  if (waits && own) own.setProblem(`space "${waits.spaceName}" runs on login "${waits.logins[1]}", its agent on "${waits.logins[0]}"; the cockpit will check the account again on restart`)
 }

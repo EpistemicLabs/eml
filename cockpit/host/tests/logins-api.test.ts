@@ -153,7 +153,7 @@ describe('the logins API', () => {
     const { newAgentRecord } = await import('../src/domain/agent-runtime.js')
     const { diskAgentRecords } = await import('../src/infrastructure/agent-records.js')
     const { subscriptionStore } = await import('../src/infrastructure/subscription-store.js')
-    diskAgentRecords.create(newAgentRecord({ agentId: 'kira', login: 'home', folder: join(home, 'agents', 'kira'), skills: 'all' }))
+    diskAgentRecords.create(newAgentRecord({ agentId: 'kira', folder: join(home, 'agents', 'kira'), skills: 'all' }))
     const first = subscriptionStore.add({ cli: 'claude', kind: 'signin', name: 'First', who: null, label: null }, {})
     const second = subscriptionStore.add({ cli: 'claude', kind: 'signin', name: 'Second', who: 'work@example.com', label: null }, {})
     ownRuntimeNext = true
