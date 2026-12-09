@@ -1087,7 +1087,8 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
       }
       try {
         await deps.spaceUse.choose(target.id, use)
-        json(res, 200, { space: spaceView(target) })
+        // A switch moves no chat any more: none is ever kept behind (the field stays for the page's reader).
+        json(res, 200, { space: spaceView(target), kept: 0 })
       } catch (err) {
         const code = err instanceof SpaceUseError ? err.code : 'RUNTIME_PROBLEM'
         json(res, SPACE_USE_STATUS[code], { error: { code, message: (err as Error).message } })
