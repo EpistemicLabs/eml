@@ -29,6 +29,8 @@ export interface Subscription {
   who: string | null;
   /** The agents that run on it (own: the agents signed in with it). */
   agents: Array<{ id: string; name: string }>;
+  /** The spaces that select it in Settings › Spaces, by name. */
+  spaces?: string[];
   removable: boolean;
   removalProblem: string | null;
   /** An API's endpoint; a Claude Code API also says where it runs (Anthropic API or Microsoft Foundry). */

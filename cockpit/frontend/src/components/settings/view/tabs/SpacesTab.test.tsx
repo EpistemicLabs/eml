@@ -251,7 +251,7 @@ describe('Settings › Spaces › Runs on', () => {
   });
 
   it('says nothing of Chrome where the host says it works', async () => {
-    RUNS[1] = { ...RUNS[1], chrome: { claude: true, codex: false, qwen: false } };
+    RUNS[1] = { ...RUNS[1], chrome: { claude: true, codex: false, qwen: false } } as (typeof RUNS)[number];
     try {
       await loadSpaces();
       renderTab();
@@ -259,7 +259,7 @@ describe('Settings › Spaces › Runs on', () => {
       expect(await screen.findByRole('combobox', { name: 'Claude Code subscription' })).toBeTruthy();
       expect(screen.queryByText('Runs without Chrome and without your claude.ai connectors.')).toBeNull();
     } finally {
-      RUNS[1] = { ...RUNS[1], chrome: { claude: false, codex: false, qwen: false } };
+      RUNS[1] = { ...RUNS[1], chrome: { claude: false, codex: false, qwen: false } } as (typeof RUNS)[number];
     }
   });
 

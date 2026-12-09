@@ -8,7 +8,7 @@ import {
 /**
  * Settings › Subscriptions & APIs (domain/subscription.ts): the Claude Code subscriptions and the Qwen Code APIs the
  * agents run on, each with the agents on it, and the sign-ins agents keep in their own folders (Claude Code's own,
- * Codex's always). A subscription is added once and removed only when no agent runs on it. The token and the key stay
+ * Codex's always). A subscription is added once and removed only when no space selects it and no agent runs on it. The token and the key stay
  * in the store; nothing here hands them out.
  */
 
@@ -69,6 +69,8 @@ export interface SubscriptionView {
   label: string | null
   who: string | null
   agents: Array<{ id: string; name: string }>
+  /** The spaces that select it in Settings › Spaces, by name. */
+  spaces: string[]
   removable: boolean
   removalProblem: string | null
   endpoint?: SubscriptionEndpoint
@@ -119,7 +121,7 @@ export function createSubscriptions(deps: SubscriptionsDeps): Subscriptions {
   const removalProblem = (id: string, agents: SubscriptionAgentView[]): string | null => {
     const spaces = deps.spacesUsing?.(id) ?? []
     return spaces.length
-      ? `Still selected in Settings › Spaces (${spaces.join(', ')}). Choose another subscription there first.`
+      ? `To remove it, choose another subscription in Settings › Spaces for ${spaces.join(', ')}.`
       : subscriptionRemovalProblem(agentsUsing(id, agents).map((agent) => agent.name))
   }
   const view = (s: Subscription, agents: SubscriptionAgentView[]): SubscriptionView => {
@@ -128,6 +130,7 @@ export function createSubscriptions(deps: SubscriptionsDeps): Subscriptions {
     return {
       id: s.id, cli: s.cli, kind: s.kind, name: s.name, label: s.label, who: s.who,
       agents: on.map((a) => ({ id: a.id, name: a.name })),
+      spaces: deps.spacesUsing?.(s.id) ?? [],
       removable: problem === null,
       removalProblem: problem,
       ...(s.endpoint ? { endpoint: s.endpoint } : {}),
@@ -141,6 +144,7 @@ export function createSubscriptions(deps: SubscriptionsDeps): Subscriptions {
     const own = (cli: ProviderId, key: string, name: string, label: string | null, who: string | null, on: SubscriptionAgentView[]): SubscriptionView => ({
       id: `own:${cli}:${key}`, cli, kind: 'own', name, label, who,
       agents: on.map((a) => ({ id: a.id, name: a.name })),
+      spaces: [],
       removable: false,
       removalProblem: 'An agent\'s own sign-in stays with it.',
     })
