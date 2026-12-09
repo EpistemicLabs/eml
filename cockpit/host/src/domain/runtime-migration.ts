@@ -4,29 +4,32 @@ import * as path from 'node:path'
 import { PROVIDER_IDS, type ProviderId } from './agent-provider.js'
 import { DEFAULT_CODEX, newAgentRecord, type AgentRecord, type AgentRecordV2, type CodexChoices } from './agent-runtime.js'
 import { OWN, accountName, type AgentUse, type Subscription } from './subscription.js'
+import { SHARED_CHAT_DIRS, freshestCredential, subscriptionFolderOf, type CredentialFacts } from './subscription-folders.js'
 
 /**
  * The agent runtime migration: a home from before the runtime model (domain/agent-runtime.ts) gets every agent onto
- * it, and then every browser sign-in into an account folder of its agent. This plans both, purely, from the home as
- * it is; application/runtime-migration.ts snapshots, applies the plan op by op with a journal, and undoes the step.
+ * it, and then one folder per subscription and agent CLI. This plans both, purely, from the home as it is;
+ * application/runtime-migration.ts snapshots, applies the plan op by op with a journal, and undoes the layout run.
  *
  * The base run (planRuntimeMigration), per agent (a home can be mixed):
  *
  *   A  the only agent whose spaces run on a login: it adopts that login's folders (one per agent CLI) in place.
  *   B  several agents on one login's folders: the main space's agent (else the first in space order) adopts them;
- *      every other one gets new folders, the user's config copied from an explicit list (never a credential: it signs
- *      in once), and its own chats moved in.
+ *      every other one gets the empty folders its record names. Its chats and its sign-in stay in the login's folders:
+ *      the layout run takes them from there.
  *   C  an agent with a v1 record (`agent create` before version 2): the record becomes v2 with its skills and chrome,
  *      with empty Codex and Qwen folders. Its v1 MCP servers are plugins of its spaces already (the boot import).
  *
- * The step (planSpaceSubscriptions) then moves each browser sign-in into agents/<id>/accounts/<sub>/<cli>-config.
+ * The layout run (planSubscriptionFolders) then makes <home>/subscriptions/<sub>/<cli>-config for every subscription,
+ * carries the freshest sign-in and the user's config into it, shares the chats of every old folder
+ * (domain/subscription-folders.ts) and gives each space without a choice one. Old folders are read, never changed.
  *
  * This is the only place that knows logins: the ids in the ledger and the config of 0.26/0.27 (read for it by
- * infrastructure/runtime-migration-legacy.ts). Runs of 0.26/0.27 may hold ops this version no longer plans (renames,
- * fresh login folders, logins, split agents, bindings) and spaces held for an answer; they are still read, resumed
- * and, when an older version left them undoing, taken back. A session the ledger keeps under no space (null) is the
- * main space's; one whose space is gone stays where it is, with the main agent, and is listed. Every op can run twice:
- * the applier resumes from its journal.
+ * infrastructure/runtime-migration-legacy.ts). Runs of 0.26/0.27 and of the alpha.1 step to account folders may hold
+ * ops this version no longer plans (renames, fresh login folders, logins, split agents, bindings, account folders,
+ * chats moved) and spaces held for an answer; they are still read, resumed and, when an older version left them
+ * undoing, taken back. A session the ledger keeps under no space (null) is the main space's; one whose space is gone
+ * stays where it is, with the main agent, and is listed. Every op can run twice: the applier resumes from its journal.
  *
  * Domain layer: no I/O.
  */
@@ -99,10 +102,17 @@ export interface MigrationHome {
   /** Spaces a run of 0.26/0.27 held for an answer: the step moves their sign-ins too. */
   held: HeldSpace[]
   /**
-   * The agents a step to subscriptions per space in force planned (application/runtime-migration.ts): their main
-   * folders are fresh, so the step never probes or moves them again.
+   * The agents an alpha.1 step to account folders in force planned (application/runtime-migration.ts): their main
+   * folders are fresh, so the layout run never probes them.
    */
   stepped?: string[]
+  /**
+   * The agents a base run in force gave empty folders of their own beside a login's (kind B, nothing copied or moved),
+   * by that login: their chats and sign-in are still in the login's folders.
+   */
+  fromLogin?: Record<string, string>
+  /** The old folders a layout run in force shared the chats of, as `<cli>:<folder>` (sharedKey). */
+  shared?: string[]
   /**
    * What the agents' records name beside their folders (domain/agent-runtime.ts use, start, ask): the cockpit-wide
    * choices of before (Settings › Models of before: the CLI new sessions started with, the permission mode) and the
@@ -155,6 +165,13 @@ export type MigrationOp =
   | { op: 'account-folder'; agent: string; provider: ProviderId; subscription: string; from: string; to: string }
   /** A fresh main folder, owner-only; for Claude Code the real skills folder goes back into it from the account folder. */
   | { op: 'main-folder'; agent: string; provider: ProviderId; dir: string; account: string }
+  /**
+   * A subscription's folder (domain/subscription-folders.ts), with its chat links; the credential of `signInFrom` carried
+   * in (null: none to carry), and the user's config of `configFrom` (that one first, then the others where a name is free).
+   */
+  | { op: 'subscription-folder'; subscription: string; provider: ProviderId; dir: string; signInFrom: string | null; configFrom: string[] }
+  /** Every chat of an old folder hard-linked into the shared chat folder of its CLI; the old folder is never written. */
+  | { op: 'share-chats'; provider: ProviderId; from: string }
 
 export interface PlannedAgent {
   id: string
@@ -187,15 +204,30 @@ export interface MigrationPlan {
   waits: string[]
   /** What the user should know: who waits for an answer, what stays where it is. */
   notes: string[]
-  /** The step to subscriptions per space: the browser sign-ins it moved into account folders. */
+  /** The alpha.1 step to account folders: the browser sign-ins it moved into account folders. */
   accounts?: MovedAccount[]
+  /** The layout run: the subscription folders it makes, and which need a sign-in. */
+  subscriptions?: SubscriptionFolderNeed[]
 }
+
+/** A subscription folder the layout run makes (MigrationPlan.subscriptions, MigrationReport.subscriptions). */
+export interface SubscriptionFolderNeed {
+  subscription: string
+  name: string
+  cli: ProviderId
+  dir: string
+  /**
+   * Whether it is to be signed in once: a browser sign-in with no credential to carry, or Claude Code on macOS (its
+   * keychain entry is keyed by the folder's path).
+   */
+  signInNeeded: boolean
+}
+
+/** How a layout run names an old folder it shared (MigrationHome.shared). */
+export const sharedKey = (provider: ProviderId, folder: string): string => `${provider}:${folder}`
 
 /** The order of a base run's ops. A run of 0.26/0.27 may hold more kinds (renames first); this version plans these. */
 const BUCKETS = ['mkdir', 'copy-config', 'move-session', 'record', 'runtime', 'ledger'] as const
-
-/** The login a session started on: the one the ledger names, else the home login (an entry from before logins). */
-const startedOn = (loginId: string | null | undefined): string => loginId ?? HOME_LOGIN
 
 /** The home login's id in the config, the ledger and the records of 0.26/0.27. */
 const HOME_LOGIN = 'home'
@@ -203,10 +235,10 @@ const HOME_LOGIN = 'home'
 /**
  * The base run: each agent whose spaces ran on a login's folders gets a v2 record of its own. The agent of the main
  * space (else the first in space order) adopts that login's folders in place, as they are; every other agent on that
- * login gets new folders, the user's config copied (never a credential), and its chats moved in. A v1 record becomes
- * v2. A space without an agent, or naming a login that is gone, is noted and skipped; so is a space on another login
- * than its agent's first one (the step moves its sign-in, planSpaceSubscriptions). Nothing is held for an answer and
- * nothing is renamed: the step to subscriptions per space moves what moves.
+ * login gets the empty folders its record names: no config is copied and no chat moved, the layout run reads them in
+ * the login's folders (planSubscriptionFolders, MigrationHome.fromLogin). A v1 record becomes v2. A space without an
+ * agent, or naming a login that is gone, is noted and skipped; so is a space on another login than its agent's first
+ * one (the layout run takes its sign-in). Nothing is held for an answer and nothing is renamed.
  */
 export function planRuntimeMigration(home: MigrationHome): MigrationPlan {
   const buckets = new Map<MigrationOp['op'], MigrationOp[]>(BUCKETS.map((b) => [b, []]))
@@ -218,12 +250,12 @@ export function planRuntimeMigration(home: MigrationHome): MigrationPlan {
   const loginOf = new Map(home.logins.map((l) => [l.id, l]))
   const agentOf = new Map(home.agents.map((a) => [a.id, a]))
   const spaces = [...home.spaces].sort((a, b) => Number(b.main) - Number(a.main))
-  const mainSpace = spaces.find((s) => s.main) ?? null
   const spaceById = new Map(spaces.map((s) => [s.id, s]))
+  const mainSpace = spaces.find((s) => s.main) ?? null
+  const sessionsOf = (spaceId: string) => home.sessions.filter((s) => (s.spaceId ?? mainSpace?.id ?? null) === spaceId)
   const spaceLogin = (s: HomeSpace) => s.login ?? home.defaultLogin
   const folderOf = (id: string) => path.join(home.agentsDir, id)
   const labelOf = (id: string) => loginOf.get(id)?.label ?? id
-  const sessionsOf = (spaceId: string) => home.sessions.filter((s) => (s.spaceId ?? mainSpace?.id ?? null) === spaceId)
   const orphans = home.sessions.filter((s) => s.spaceId !== null && !spaceById.has(s.spaceId)).map((s) => s.sessionId)
   const empty = (): MigrationPlan => ({ agents: [], held: [], ops: [], orphans, problems, waits: [], notes })
 
@@ -277,19 +309,10 @@ export function planRuntimeMigration(home: MigrationHome): MigrationPlan {
         if (adopts && existing.has(dirs[p])) continue
         // Where an undo gives its chats back: the login's folder for this CLI (made then, when the login had none).
         add({ op: 'mkdir', agent: c.id, provider: p, dir: dirs[p], giveBackTo: login.configDirs[p], login: loginId })
-        if (!adopts && existing.has(login.configDirs[p])) add({ op: 'copy-config', provider: p, from: login.configDirs[p], to: dirs[p] })
       }
       for (const s of c.spaces) {
-        if (spaceLogin(s) !== loginId) { notes.push(`Space "${s.name}" ran on login "${labelOf(spaceLogin(s))}", its agent on "${labelOf(loginId)}"; the move to subscriptions per space takes its sign-in.`); continue }
-        for (const session of sessionsOf(s.id)) {
-          const started = startedOn(session.loginId)
-          if (!(adopts && started === loginId)) {
-            const source = loginOf.get(started)
-            if (!source) { notes.push(`The chat ${session.sessionId} stays in the folders of login "${labelOf(started)}".`); continue }
-            add({ op: 'move-session', sessionId: session.sessionId, provider: session.provider, providerSessionId: session.providerSessionId, from: source.configDirs[session.provider], to: dirs[session.provider] })
-          }
-          if (session.loginId !== null) add({ op: 'ledger', sessionId: session.sessionId, loginId: null })
-        }
+        if (spaceLogin(s) !== loginId) { notes.push(`Space "${s.name}" ran on login "${labelOf(spaceLogin(s))}", its agent on "${labelOf(loginId)}"; the move to one folder per subscription takes its sign-in.`); continue }
+        for (const session of sessionsOf(s.id)) if (session.loginId !== null) add({ op: 'ledger', sessionId: session.sessionId, loginId: null })
       }
       // The record keeps the login it came from: the step reads it to tell a space on another login apart.
       const record = newAgentRecord({ agentId: c.id, folder, skills: 'all', chrome: home.chrome, ...migratedChoices(home.choices, loginId) })
@@ -303,8 +326,8 @@ export function planRuntimeMigration(home: MigrationHome): MigrationPlan {
         login: loginId,
         from: `login "${login.label}"`,
         to: folder,
-        // A copy never carries a sign-in.
-        signInNeeded: adopts ? [] : [...login.signedIn],
+        // Its spaces run on the login's subscription after the layout run (planSubscriptionFolders): nothing to sign in.
+        signInNeeded: [],
         spaces: c.spaces.map((s) => s.id),
         claude: { before: adopts && existing.has(login.configDirs.claude) ? login.configDirs.claude : null, after: adopts ? dirs.claude : null },
         connectors: true,
@@ -343,7 +366,7 @@ type BrowserProvider = 'claude' | 'codex'
 export type MigrationAccount = { email: string | null; plan: string | null }
 const BROWSER_CLIS: BrowserProvider[] = ['claude', 'codex']
 
-/** A browser sign-in the step moved into an account folder of its agent, or gave one (MigrationReport.accounts). */
+/** A browser sign-in the alpha.1 step moved into an account folder of its agent, or gave one (MigrationReport.accounts). */
 export interface MovedAccount {
   agent: string
   agentName: string
@@ -358,54 +381,58 @@ export interface MovedAccount {
   signInNeeded: boolean
 }
 
-/** Where an agent keeps the folder of a browser subscription. */
+/** Where an alpha.1 agent kept the folder of a browser subscription (read for the undo of its runs, and as a source). */
 export const accountFolderOf = (agentsDir: string, agentId: string, subscription: string, cli: ProviderId): string =>
   path.join(agentsDir, agentId, 'accounts', subscription, `${cli}-config`)
 
-const STEP_BUCKETS = ['subscription', 'account-folder', 'mkdir', 'main-folder', 'copy-config', 'move-session', 'record', 'space-use', 'ledger'] as const
+const FOLDER_BUCKETS = ['subscription', 'subscription-folder', 'share-chats', 'space-use'] as const
+const NO_USE: SpaceUse = { claude: null, codex: null, qwen: null }
 
 /**
- * The step to subscriptions per space, planned from the home as it is (application/runtime-migration.ts applies it):
- * every browser sign-in an agent (v2 record) keeps in its main folder, or in a login's folder one of its spaces ran on,
- * moves by rename into agents/<id>/accounts/<sub>/<cli>-config, with every chat in it; the agent gets a fresh main
- * folder (its user config copied, never a credential), which serves its setup-token and API spaces only. Each space
- * that has no choice yet gets one per CLI.
+ * The layout run, planned from the home as it is (application/runtime-migration.ts applies it): every subscription gets
+ * its folder <home>/subscriptions/<sub>/<cli>-config, every old folder's chats are shared, and each space without a
+ * choice gets one. Nothing is renamed, moved or deleted, and no record is written.
  *
- * What moves is read from the record and the spaces' choices: an account of the record whose folder is the main folder
- * or a login's, and, for a space without a choice whose agent ran a CLI on its own sign-in, the folder that space ran
- * in. Only then is the CLI asked who is signed in there (`probe`): an account it names becomes a subscription (one
- * there by email is reused); one it can't name (no answer, no email) is moved anyway under a placeholder subscription
- * named at the next sign-in; none leaves the folder as it is. The fresh main folder is never probed: on macOS it still
- * answers through the keychain entry of the folder that left. A folder another agent has is not moved: the space gets
- * the same subscription with an empty account folder, to sign in once. An account folder that is there already takes
- * the chats; the old sign-in stays in the main folder, unused.
+ * A subscription's old folders are read where they are: a login's folder a space ran on, an agent's main folder (0.27),
+ * every agent's account folder for it (alpha.1, from the record or found on disk). The freshest credential among them
+ * is carried in (`facts`, freshestCredential); token and API subscriptions have none to carry, only the user's config.
  *
- * Chats of the agent's spaces end up in the folder their choice names: those that ran in a moved folder and run on a
- * setup-token, an API or nothing go back to the fresh main folder.
+ * A space without a choice gets what its agent ran on: a subscription its record names, else, on its own sign-in, the
+ * one the CLI names in the folder the space ran in (`probe`; one there by email is reused, one it can't name gets a
+ * placeholder named at the next sign-in, no answer none). A space of an agent a base run gave empty folders beside a
+ * login's ran in that login's folders (fromLogin). The fresh main folder of an alpha.1 agent is never probed.
+ *
+ * The chats of an old folder are shared once (MigrationHome.shared), and again when a space runs there no more: the
+ * folder a space given a choice now ran in. A folder without a chat folder is not shared. A subscription that is gone
+ * gets no folder; its old folders are shared all the same.
  */
-export function planSpaceSubscriptions(
+export function planSubscriptionFolders(
   home: MigrationHome,
   subscriptions: Subscription[],
   probe: (cli: BrowserProvider, folder: string) => MigrationAccount | null | undefined,
+  facts: (cli: ProviderId, folder: string) => CredentialFacts | null,
   since: string,
 ): MigrationPlan {
-  const buckets = new Map<string, MigrationOp[]>(STEP_BUCKETS.map((b) => [b, []]))
+  const buckets = new Map<string, MigrationOp[]>(FOLDER_BUCKETS.map((b) => [b, []]))
   const push = (op: MigrationOp) => buckets.get(op.op)!.push(op)
+  const cockpitHome = path.dirname(home.agentsDir)
   const known = new Map(subscriptions.map((sub) => [sub.id, sub]))
+  /** The subscriptions in the order their folders are planned: the store's, then the new ones. */
+  const order = subscriptions.map((sub) => sub.id)
   const held = new Map(home.held.map((h) => [h.space, h]))
   const existing = new Set(home.existing)
-  const mainSpace = home.spaces.find((space) => space.main)?.id
-  const notes: string[] = []
-  const accounts: MovedAccount[] = []
-  const owners = new Map<string, string>()
-  for (const { record } of home.agents) {
-    if (record?.version !== 2) continue
-    for (const cli of PROVIDER_IDS) {
-      for (const { configDir } of [...Object.values(record.accounts?.[cli] ?? {}), ...(record.harnesses[cli] ? [record.harnesses[cli]] : [])]) {
-        if (!owners.has(configDir)) owners.set(configDir, record.agentId)
-      }
-    }
+  const stepped = new Set(home.stepped ?? [])
+  const fromLogin = home.fromLogin ?? {}
+  const shared = new Set(home.shared ?? [])
+  /** The old folders of each subscription, in the order met. */
+  const sources = new Map<string, string[]>()
+  const addSource = (sub: string, folder: string | undefined) => {
+    if (!folder || !existing.has(folder)) return
+    const list = sources.get(sub) ?? []
+    if (!list.includes(folder)) sources.set(sub, [...list, folder])
   }
+  /** The folders a space given a choice now ran in: shared again. */
+  const left = new Set<string>()
   const loginFolder = (cli: ProviderId, dir: string) => home.logins.some((login) => login.configDirs[cli] === dir)
   const subscriptionFor = (cli: BrowserProvider, folder: string, account: MigrationAccount | undefined): Subscription => {
     const email = account?.email?.toLowerCase() ?? null
@@ -415,128 +442,117 @@ export function planSpaceSubscriptions(
     const named = accountName(cli, account ?? null)
     const subscription: Subscription = { id, cli, kind: 'signin', label: named.label, who: named.who, name: named.name, since }
     known.set(id, subscription)
+    order.push(id)
     push({ op: 'subscription', subscription })
     return subscription
   }
 
-  /** Folders renamed by this plan, of every agent: where their content is once the renames ran. */
-  const renamed = new Map<string, string>()
-  const where = (dir: string) => renamed.get(dir) ?? dir
-  const stepped = new Set(home.stepped ?? [])
-  // First every agent's account folders, so that a chat is read where any agent's rename put its folder.
-  const planned = home.agents.flatMap((homeAgent) => {
+  for (const homeAgent of home.agents) {
     const record = homeAgent.record
-    if (record?.version !== 2) return []
+    if (record?.version !== 2) continue
     const id = record.agentId
-    const spaces = home.spaces.filter((space) => space.agent === id && !space.onboarding)
-    const nextAccounts: NonNullable<AgentRecordV2['accounts']> = Object.fromEntries(Object.entries(record.accounts ?? {}).map(([cli, map]) => [cli, { ...map }]))
-    const harnesses = { ...record.harnesses }
-    /** The choice each space without one gets, and the folder its chats are in now per CLI. */
-    const chosen = new Map<string, SpaceUse>()
-    const sourceOf = (space: HomeSpace, cli: ProviderId, session?: HomeSession): string | undefined => {
+    for (const cli of PROVIDER_IDS) {
+      for (const [sub, { configDir }] of Object.entries(record.accounts?.[cli] ?? {})) if (known.get(sub)?.cli === cli) addSource(sub, configDir)
+    }
+    /** Where a space without a choice ran per CLI. */
+    const sourceOf = (space: HomeSpace, cli: ProviderId): string | undefined => {
       const main = record.harnesses[cli]?.configDir
-      if (space.use) {
-        const sub = space.use[cli]
-        return (sub ? record.accounts?.[cli]?.[sub]?.configDir : undefined) ?? main
-      }
-      // After the step a space without a choice runs on the agent's record: in its main folder.
+      // After the alpha.1 step a space without a choice runs on the agent's record: in its main folder.
       if (stepped.has(id)) return main
       const heldSpace = held.get(space.id)
       const loginId = heldSpace?.logins[1] ?? space.login ?? home.defaultLogin
-      const alternate = heldSpace || (loginId !== record.login && loginFolder(cli, main ?? '')) ? home.logins.find((login) => login.id === (session?.loginId ?? loginId)) : undefined
-      return alternate?.configDirs[cli] ?? main
+      const viaLogin = heldSpace || fromLogin[id] !== undefined || (loginId !== record.login && loginFolder(cli, main ?? ''))
+      const login = viaLogin ? home.logins.find((item) => item.id === loginId) : undefined
+      return login?.configDirs[cli] ?? main
     }
-
-    for (const cli of BROWSER_CLIS) {
-      const main = record.harnesses[cli]?.configDir
-      if (!main) continue
-      // The folders whose sign-in moves, with the subscription each becomes.
-      const sources = new Map<string, string>()
-      for (const [sub, { configDir }] of Object.entries(record.accounts?.[cli] ?? {})) {
-        if (configDir === main || loginFolder(cli, configDir)) sources.set(configDir, sub)
-      }
-      for (const space of spaces) {
-        if (space.use) continue
-        const use = chosen.get(space.id) ?? { claude: null, codex: null, qwen: null }
-        chosen.set(space.id, use)
-        const heldSpace = held.get(space.id)
-        const loginId = heldSpace?.logins[1] ?? space.login ?? home.defaultLogin
-        const alternate = !stepped.has(id) && (heldSpace || (loginId !== record.login && loginFolder(cli, main)))
-        const legacy = alternate ? migratedChoices(home.choices, loginId).use : record.use
-        const selected = legacy[cli]
-        const folder = sourceOf(space, cli)
-        if (selected && selected !== OWN && known.get(selected)?.cli === cli) { use[cli] = selected; continue }
-        // Once the step ran for the agent, its main folder is fresh: on macOS it would still answer through the
-        // keychain entry of the folder that left. The space runs on nothing until one is picked.
-        if (selected !== OWN || !folder || stepped.has(id)) continue
-        const adopted = sources.get(folder)
-        if (adopted) { use[cli] = adopted; continue }
-        const account = probe(cli, folder)
-        if (account === null) continue
-        const subscription = subscriptionFor(cli, folder, account)
-        sources.set(folder, subscription.id)
-        use[cli] = subscription.id
-      }
-      for (const [folder, sub] of sources) {
-        const target = accountFolderOf(home.agentsDir, id, sub, cli)
-        if (folder === target) continue
-        const name = known.get(sub)?.name ?? sub
-        const entry = { agent: id, agentName: homeAgent.name, cli, subscription: sub, name, from: folder, to: target }
-        nextAccounts[cli] = { ...nextAccounts[cli], [sub]: { configDir: target } }
-        if (owners.has(folder) && owners.get(folder) !== id) {
-          if (!existing.has(target)) push({ op: 'mkdir', agent: id, provider: cli, dir: target })
-          accounts.push({ ...entry, moved: false, signInNeeded: true })
-          notes.push(`${homeAgent.name}: the ${cli === 'claude' ? 'Claude Code' : 'Codex'} folder ${folder} belongs to agent "${owners.get(folder)}"; sign in once more to “${name}”.`)
-          continue
+    for (const space of home.spaces.filter((item) => item.agent === id && !item.onboarding)) {
+      if (space.use) {
+        for (const cli of PROVIDER_IDS) {
+          const sub = space.use[cli]
+          if (sub && known.get(sub)?.cli === cli) addSource(sub, record.accounts?.[cli]?.[sub]?.configDir ?? record.harnesses[cli]?.configDir)
         }
-        if (existing.has(target)) {
-          accounts.push({ ...entry, moved: false, signInNeeded: false })
-          notes.push(`${homeAgent.name}: the account folder ${target} is there already; the chats move there, and the old sign-in stays in its main folder, unused.`)
-          continue
-        }
-        push({ op: 'account-folder', agent: id, provider: cli, subscription: sub, from: folder, to: target })
-        renamed.set(folder, target)
-        accounts.push({ ...entry, moved: true, signInNeeded: cli === 'claude' && home.os === 'darwin' })
-        if (folder === main) {
-          const fresh = path.join(home.agentsDir, id, `${cli}-config`)
-          push({ op: 'main-folder', agent: id, provider: cli, dir: fresh, account: target })
-          push({ op: 'copy-config', provider: cli, from: target, to: fresh })
-          harnesses[cli] = { configDir: fresh }
-        }
+        continue
       }
-    }
-    return [{ record, spaces, chosen, nextAccounts, harnesses, sourceOf }]
-  })
-
-  // Then every chat of each agent's spaces to the folder its space's choice names, read where the renames put it.
-  for (const { record, spaces, chosen, nextAccounts, harnesses, sourceOf } of planned) {
-    for (const space of spaces) {
-      const use = space.use ?? chosen.get(space.id) ?? { claude: null, codex: null, qwen: null }
-      const from: Partial<Record<ProviderId, string>> = {}
-      const to: Partial<Record<ProviderId, string>> = {}
+      const use: SpaceUse = { ...NO_USE }
+      const heldSpace = held.get(space.id)
+      const loginId = heldSpace?.logins[1] ?? space.login ?? home.defaultLogin
       for (const cli of PROVIDER_IDS) {
-        const sub = use[cli]
-        const target = (sub ? nextAccounts[cli]?.[sub]?.configDir : undefined) ?? harnesses[cli]?.configDir
-        from[cli] = sourceOf(space, cli)
-        to[cli] = target
-        if (!target) continue
-        for (const session of home.sessions.filter((item) => (item.spaceId ?? mainSpace) === space.id && item.provider === cli)) {
-          const source = sourceOf(space, cli, session)
-          if (source && where(source) !== target) push({ op: 'move-session', ...session, from: where(source), to: target })
-          if (session.loginId !== null) push({ op: 'ledger', sessionId: session.sessionId, loginId: null })
+        const alternate = !stepped.has(id) && (heldSpace || (loginId !== record.login && loginFolder(cli, record.harnesses[cli]?.configDir ?? '')))
+        const selected = (alternate ? migratedChoices(home.choices, loginId).use : record.use)[cli]
+        const folder = sourceOf(space, cli)
+        if (selected && selected !== OWN && known.get(selected)?.cli === cli) {
+          use[cli] = selected
+          addSource(selected, folder)
+          continue
         }
+        // Once the alpha.1 step ran for the agent, its main folder is fresh: on macOS it would still answer through the
+        // keychain entry of the folder that left. The space runs on nothing until one is picked.
+        if (selected !== OWN || !folder || stepped.has(id) || !BROWSER_CLIS.includes(cli as BrowserProvider)) continue
+        const account = probe(cli as BrowserProvider, folder)
+        if (account === null) continue
+        const subscription = subscriptionFor(cli as BrowserProvider, folder, account)
+        use[cli] = subscription.id
+        addSource(subscription.id, folder)
       }
-      if (!space.use) push({ op: 'space-use', space: space.id, use, before: from, after: to })
+      const before: Partial<Record<ProviderId, string>> = {}
+      const after: Partial<Record<ProviderId, string>> = {}
+      for (const cli of PROVIDER_IDS) {
+        const was = sourceOf(space, cli)
+        if (was) { before[cli] = was; left.add(sharedKey(cli, was)) }
+        const sub = use[cli]
+        if (sub) after[cli] = subscriptionFolderOf(cockpitHome, sub, cli)
+      }
+      push({ op: 'space-use', space: space.id, use, before, after })
     }
-    const next: AgentRecordV2 = { ...record, harnesses, ...(Object.keys(nextAccounts).length > 0 ? { accounts: nextAccounts } : {}) }
-    if (JSON.stringify(next) !== JSON.stringify(record)) push({ op: 'record', record: next })
+  }
+
+  const needs: SubscriptionFolderNeed[] = []
+  for (const id of order) {
+    const sub = known.get(id)!
+    const dir = subscriptionFolderOf(cockpitHome, id, sub.cli)
+    if (existing.has(dir)) continue
+    const configFrom = sources.get(id) ?? []
+    const signInFrom = sub.kind === 'signin'
+      ? freshestCredential(configFrom.flatMap((folder) => { const found = facts(sub.cli, folder); return found ? [{ folder, facts: found }] : [] }))
+      : null
+    push({ op: 'subscription-folder', subscription: id, provider: sub.cli, dir, signInFrom, configFrom })
+    needs.push({ subscription: id, name: sub.name, cli: sub.cli, dir, signInNeeded: sub.kind === 'signin' && (signInFrom === null || (sub.cli === 'claude' && home.os === 'darwin')) })
+  }
+
+  // Every old folder: the logins', each agent's main and account folders, and account folders found on disk.
+  const old: Array<[ProviderId, string]> = [
+    ...home.logins.flatMap((login) => PROVIDER_IDS.map((cli): [ProviderId, string] => [cli, login.configDirs[cli]])),
+    ...home.agents.flatMap(({ record }) => (record ? PROVIDER_IDS.flatMap((cli): Array<[ProviderId, string]> => [
+      ...(record.harnesses[cli] ? [[cli, record.harnesses[cli].configDir] as [ProviderId, string]] : []),
+      ...(record.version === 2 ? Object.values(record.accounts?.[cli] ?? {}).map(({ configDir }): [ProviderId, string] => [cli, configDir]) : []),
+    ]) : [])),
+    ...home.existing.flatMap((dir): Array<[ProviderId, string]> => {
+      const cli = accountFolderCli(home.agentsDir, dir)
+      return cli ? [[cli, dir]] : []
+    }),
+  ]
+  const planned = new Set<string>()
+  for (const [cli, folder] of old) {
+    const key = sharedKey(cli, folder)
+    if (planned.has(key) || !existing.has(folder) || !SHARED_CHAT_DIRS[cli].some((name) => existing.has(path.join(folder, name)))) continue
+    if (shared.has(key) && !left.has(key)) continue
+    planned.add(key)
+    push({ op: 'share-chats', provider: cli, from: folder })
   }
 
   return {
-    ops: STEP_BUCKETS.flatMap((b) => buckets.get(b)!),
-    agents: [], held: [], orphans: [], problems: [], waits: [], notes,
-    ...(accounts.length > 0 ? { accounts } : {}),
+    ops: FOLDER_BUCKETS.flatMap((b) => buckets.get(b)!),
+    agents: [], held: [], orphans: [], problems: [], waits: [], notes: [],
+    ...(needs.length > 0 ? { subscriptions: needs } : {}),
   }
+}
+
+/** The CLI of an alpha.1 account folder (<agents>/<id>/accounts/<sub>/<cli>-config); null for any other path. */
+function accountFolderCli(agentsDir: string, dir: string): ProviderId | null {
+  const parts = path.relative(agentsDir, dir).split(path.sep)
+  if (parts.length !== 4 || parts[1] !== 'accounts' || parts[0].startsWith('..')) return null
+  const cli = PROVIDER_IDS.find((id) => parts[3] === `${id}-config`)
+  return cli ?? null
 }
 
 /** The report the UI and the CLI show (GET /api/runtime-migration). */
@@ -546,8 +562,10 @@ export interface MigrationReport {
   agents: Array<{ id: string; name: string; kind: MigrationKind; from: string; to: string; signInNeeded: string[] }>
   /** Always empty: no space waits for an answer any more. */
   held: Array<{ space: string; spaceName: string; logins: string[] }>
-  /** The browser sign-ins the step to subscriptions per space moved into account folders. */
+  /** The browser sign-ins the alpha.1 step moved into account folders. */
   accounts: MovedAccount[]
+  /** The subscription folders the layout run made, and which need a sign-in. */
+  subscriptions: SubscriptionFolderNeed[]
   memoryNotes: number
   unmatched: string[]
   problems: string[]
@@ -568,6 +586,7 @@ export function migrationReport(input: {
     // Nothing waits for an answer any more; the field stays for the readers of 0.26/0.27's shape.
     held: [],
     accounts: plan?.accounts ?? [],
+    subscriptions: plan?.subscriptions ?? [],
     memoryNotes: input.memory?.notes ?? 0,
     unmatched: input.memory?.unmatched ?? [],
     problems: [...(plan?.problems ?? []), ...(plan?.waits ?? []), ...(input.problems ?? []), ...(plan?.notes ?? [])],

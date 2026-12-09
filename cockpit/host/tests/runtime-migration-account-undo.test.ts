@@ -9,12 +9,13 @@ import {
   type RunFile,
 } from '../src/application/runtime-migration.js'
 import { newAgentRecord, type AgentRecordV2 } from '../src/domain/agent-runtime.js'
-import { planSpaceSubscriptions, type HomeLogin, type HomeSession, type HomeSpace, type MigrationAccount, type MigrationHome } from '../src/domain/runtime-migration.js'
+import { type HomeLogin, type HomeSession, type HomeSpace, type MigrationAccount, type MigrationHome } from '../src/domain/runtime-migration.js'
 import type { SpaceUse } from '../src/domain/space-use.js'
 import type { Subscription } from '../src/domain/subscription.js'
+import { planSpaceSubscriptions } from './helpers/alpha1-step-plan.js'
 
-// The undo of the step to subscriptions per space (application/runtime-migration.ts rehomeAccounts, undoChain) on a
-// home in memory with several agents: every chat goes to the folder its space runs in after the undo, read through
+// The undo of alpha.1's step to account folders (application/runtime-migration.ts rehomeAccounts) on a home in memory
+// with several agents, its run as alpha.1 planned it (tests/helpers/alpha1-step-plan.ts): every chat goes to the folder its space runs in after the undo, read through
 // every rename of the run; a space the run did not touch stays where it is; a choice that names what the run added
 // is reset, so the space runs on its agent again.
 
@@ -136,11 +137,14 @@ function world(input: {
     input.signedIn[folder] && paths.has(`${folder}/.credentials.json`) ? { email: input.signedIn[folder], plan: 'max' } : null
   const service = () => createRuntimeMigration({
     runs, effects, home: async () => homeNow(),
-    spaceSubscriptions: async (held, stepped) => planSpaceSubscriptions({ ...homeNow(), held, stepped }, [...subs.values()], probe, SINCE),
     memory: null, appVersion: '0.28.0', now: () => new Date('2026-12-09T10:00:00.000Z'), running: () => false, log: () => {},
   })
+  /** The run alpha.1 wrote before it applied anything: the next start of this version applies it. */
+  const step = () => {
+    runs.create({ version: 1, stamp: '20261209T090000Z', appVersion: '0.28.0-alpha.1', at: SINCE, mainSpace: spaces.find((s) => s.main)?.id ?? null, plan: planSpaceSubscriptions(homeNow(), [...subs.values()], probe, SINCE), decisions: {}, kind: 'space-subscriptions' })
+  }
   return {
-    service, paths, uses, subs, records: (id: string) => JSON.parse(records.get(id)!) as AgentRecordV2,
+    service, step, paths, uses, subs, records: (id: string) => JSON.parse(records.get(id)!) as AgentRecordV2,
     /** A space made since the run, with a chat in `folder`. */
     addSpace: (s: HomeSpace, chatAt?: { id: string; folder: string }) => {
       spaces.push(s)
@@ -177,6 +181,7 @@ describe('the undo of the sign-in move', () => {
       chats: [chat('w1', 'wk', work, { loginId: 'work' }), chat('b1', 'b', work)],
       signedIn: { [work]: 'work@example.com', [homeLogin.configDirs.claude]: 'me@example.com' },
     })
+    w.step()
     await w.service().atStart()
     const bo = accountOf(w, 'bo')
     const ada = { dir: Object.values(w.records('ada').accounts?.claude ?? {}).map((e) => e.configDir).find((dir) => dir.includes(bo.sub))! }
@@ -206,6 +211,7 @@ describe('the undo of the sign-in move', () => {
       chats: [chat('w1', 'wk', work, { loginId: 'work' }), chat('m1', null, main)],
       signedIn: { [work]: 'work@example.com' },
     })
+    w.step()
     await w.service().atStart()
     const ada = accountOf(w, 'ada')
     expect(ada.dir).not.toBe(main)
@@ -224,6 +230,7 @@ describe('the undo of the sign-in move', () => {
       logins: [homeLogin], records: [record27('ada')], spaces: [space('m', 'ada', { main: true })],
       chats: [chat('m1', null, main)], signedIn: { [main]: 'me@example.com' },
     })
+    w.step()
     await w.service().atStart()
     const later: Subscription = { id: 'sub-later000001', cli: 'claude', kind: 'signin', name: 'B', label: null, who: 'b@example.com', since: SINCE }
     const b = `${A}/ada/accounts/${later.id}/claude-config`
@@ -243,6 +250,7 @@ describe('the undo of the sign-in move', () => {
       logins: [homeLogin], records: [record27('ada')], spaces: [space('m', 'ada', { main: true })],
       chats: [chat('m1', null, main)], signedIn: { [main]: 'me@example.com' },
     })
+    w.step()
     await w.service().atStart()
     const ada = accountOf(w, 'ada')
     w.addSpace(space('later', 'ada', { use: { claude: ada.sub, codex: null, qwen: null } }), { id: 'l1', folder: ada.dir })

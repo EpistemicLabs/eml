@@ -3,7 +3,6 @@ import {
   matchMemoryFiles,
   migrationReport,
   planRuntimeMigration,
-  planSpaceSubscriptions,
   type HomeAgent,
   type HomeLogin,
   type HomeSession,
@@ -12,6 +11,7 @@ import {
   type MigrationOp,
 } from '../src/domain/runtime-migration.js'
 import { DEFAULT_CHOICES, DEFAULT_CODEX, type AgentRecordV1, type AgentRecordV2 } from '../src/domain/agent-runtime.js'
+import { planSpaceSubscriptions } from './helpers/alpha1-step-plan.js'
 
 // The plan of the agent runtime migration (domain/runtime-migration.ts): which agent adopts which login's folders in
 // place, which gets new folders and its chats moved, which v1 record becomes v2, what is only noted; then the step to
@@ -81,7 +81,7 @@ describe('the runtime migration plan', () => {
     ])
   })
 
-  it('a chat that started on another login moves from that login\'s folder into the folders its agent adopts', () => {
+  it('a chat that started on another login stays where it is: the layout run shares it', () => {
     const work = added('work')
     const plan = planRuntimeMigration(home({
       logins: [homeLogin, work],
@@ -91,17 +91,15 @@ describe('the runtime migration plan', () => {
       sessions: [session('s1', null), session('s2', 'l', { loginId: 'home' })],
     }))
     expect(plan.agents.map((a) => [a.id, a.kind, a.login])).toEqual([['ada', 'A', 'work'], ['juno', 'B', 'home'], ['kira', 'B', 'home']])
-    // ada adopts work's folders; s1 ran on the home login, whose folders juno adopts where they are
-    expect(opsOf(plan.ops, 'move-session')).toEqual([
-      { op: 'move-session', sessionId: 's1', provider: 'claude', providerSessionId: 'p-s1', from: `${H}/claude-config`, to: `${H}/logins/work/claude-config` },
-    ])
+    // ada adopts work's folders; s1 ran on the home login, whose folders juno adopts where they are: no chat moves
+    expect(opsOf(plan.ops, 'move-session')).toEqual([])
     expect(opsOf(plan.ops, 'ledger')).toEqual([{ op: 'ledger', sessionId: 's2', loginId: null }])
-    // kira copies its config from the home login's folders
-    expect(opsOf(plan.ops, 'copy-config')).toEqual((['claude', 'codex', 'qwen'] as const).map((p) => ({ op: 'copy-config', provider: p, from: homeLogin.configDirs[p], to: `${H}/agents/kira/${p}-config` })))
-    // The folders and copies come before the moves, the moves before the records.
+    // kira gets the empty folders its record names; nothing is copied into them
+    expect(opsOf(plan.ops, 'copy-config')).toEqual([])
+    expect(opsOf(plan.ops, 'mkdir').map((o) => (o as { dir: string }).dir)).toEqual((['claude', 'codex', 'qwen'] as const).map((p) => `${H}/agents/kira/${p}-config`))
+    // The folders come before the records.
     const kinds = plan.ops.map((o) => o.op)
-    expect(kinds.lastIndexOf('copy-config')).toBeLessThan(kinds.indexOf('move-session'))
-    expect(kinds.lastIndexOf('move-session')).toBeLessThan(kinds.indexOf('record'))
+    expect(kinds.lastIndexOf('mkdir')).toBeLessThan(kinds.indexOf('record'))
   })
 
   it('kind A on an added login: it adopts the logins/<id> folders; a missing CLI folder is made there', () => {
@@ -122,24 +120,21 @@ describe('the runtime migration plan', () => {
     expect(opsOf(plan.ops, 'copy-config')).toEqual([])
   })
 
-  it("kind B: the main space's agent adopts the login's folders, the other gets new folders, its chats and a sign-in to do", () => {
+  it("kind B: the main space's agent adopts the login's folders, the other gets empty folders; no chat moves, nothing to sign in", () => {
     const plan = planRuntimeMigration(home({
       agents: [agent('juno'), agent('ada')],
       spaces: [space('m', 'ada', { main: true }), space('life', 'juno')],
       sessions: [session('s1', null), session('s2', 'life'), session('s3', 'life', { provider: 'codex' })],
     }))
-    expect(plan.agents.map((a) => [a.id, a.kind, a.signInNeeded])).toEqual([['ada', 'B', []], ['juno', 'B', ['claude', 'codex']]])
+    expect(plan.agents.map((a) => [a.id, a.kind, a.signInNeeded])).toEqual([['ada', 'B', []], ['juno', 'B', []]])
     expect(opsOf(plan.ops, 'mkdir')).toEqual([
       { op: 'mkdir', agent: 'juno', provider: 'claude', dir: `${H}/agents/juno/claude-config`, giveBackTo: `${H}/claude-config`, login: 'home' },
       { op: 'mkdir', agent: 'juno', provider: 'codex', dir: `${H}/agents/juno/codex-config`, giveBackTo: `${H}/codex-config`, login: 'home' },
       { op: 'mkdir', agent: 'juno', provider: 'qwen', dir: `${H}/agents/juno/qwen-config`, giveBackTo: `${H}/qwen-config`, login: 'home' },
     ])
-    expect(opsOf(plan.ops, 'copy-config')).toHaveLength(3)
-    // ada's chat stays in the folder it adopts; juno's move out of it into its own
-    expect(opsOf(plan.ops, 'move-session')).toEqual([
-      { op: 'move-session', sessionId: 's2', provider: 'claude', providerSessionId: 'p-s2', from: `${H}/claude-config`, to: `${H}/agents/juno/claude-config` },
-      { op: 'move-session', sessionId: 's3', provider: 'codex', providerSessionId: 'p-s3', from: `${H}/codex-config`, to: `${H}/agents/juno/codex-config` },
-    ])
+    // Every chat stays in the login's folders, juno's too: the layout run shares them (planSubscriptionFolders).
+    expect(opsOf(plan.ops, 'copy-config')).toEqual([])
+    expect(opsOf(plan.ops, 'move-session')).toEqual([])
     const records = new Map(opsOf(plan.ops, 'record').map((o) => [(o as { record: AgentRecordV2 }).record.agentId, (o as { record: AgentRecordV2 }).record]))
     expect(records.get('ada')?.harnesses.claude).toEqual({ configDir: `${H}/claude-config` })
     expect(records.get('juno')).toMatchObject({ login: 'home', harnesses: { claude: { configDir: `${H}/agents/juno/claude-config` } } })
@@ -158,7 +153,7 @@ describe('the runtime migration plan', () => {
     const records = new Map(opsOf(plan.ops, 'record').map((o) => [(o as { record: AgentRecordV2 }).record.agentId, (o as { record: AgentRecordV2 }).record]))
     expect(records.get('kira')?.harnesses.claude).toEqual({ configDir: work.configDirs.claude })
     expect(opsOf(plan.ops, 'mkdir').every((o) => (o as { agent: string }).agent === 'juno')).toBe(true)
-    expect(plan.agents.find((a) => a.id === 'juno')?.signInNeeded).toEqual(['claude'])
+    expect(plan.agents.find((a) => a.id === 'juno')?.signInNeeded).toEqual([])
   })
 
   it("kind C: a v1 record becomes v2 with its skills and chrome, its login 'home', with empty Codex and Qwen folders and no tools", () => {
@@ -212,9 +207,9 @@ describe('the runtime migration plan', () => {
     expect(plan.waits).toEqual([])
     // kira is the only agent whose first space runs on work: it adopts that login's folders
     expect(plan.agents.map((a) => [a.id, a.kind, a.login])).toEqual([['ada', 'A', 'home'], ['kira', 'A', 'work']])
-    // The space on the other login keeps its chats where they are: the move to subscriptions per space takes it.
+    // The space on the other login keeps its chats where they are: the layout run takes it.
     expect(plan.ops.some((o) => (o.op === 'ledger' || o.op === 'move-session') && o.sessionId === 'w1')).toBe(false)
-    expect(plan.notes).toEqual(['Space "Work" ran on login "Work", its agent on "My login"; the move to subscriptions per space takes its sign-in.'])
+    expect(plan.notes).toEqual(['Space "Work" ran on login "Work", its agent on "My login"; the move to one folder per subscription takes its sign-in.'])
   })
 
   it('refuses when a new folder is there already, and plans nothing', () => {
@@ -252,9 +247,9 @@ describe('the runtime migration plan', () => {
     expect(plan.ops.some((o) => o.op === 'ledger' && o.sessionId === 'gone1')).toBe(false)
   })
 
-  it('on macOS an adopted Claude folder needs no sign-in: it keeps its path, so the keychain finds it; a copy needs one', () => {
+  it('on macOS the records run asks no sign-in: the layout run says which subscription needs one', () => {
     const plan = planRuntimeMigration(home({ os: 'darwin', agents: [agent('ada'), agent('juno')], spaces: [space('m', 'ada', { main: true }), space('life', 'juno')] }))
-    expect(plan.agents.map((a) => [a.id, a.signInNeeded])).toEqual([['ada', []], ['juno', ['claude', 'codex']]])
+    expect(plan.agents.map((a) => [a.id, a.signInNeeded])).toEqual([['ada', []], ['juno', []]])
   })
 
   it('a second plan of a migrated home, and a fresh home, plan nothing', () => {
@@ -298,10 +293,11 @@ describe('the migration report', () => {
       at: '2026-12-06T10:00:00.000Z',
       agents: [
         { id: 'ada', name: 'Ada', kind: 'B', from: 'login "My login"', to: `${H}/agents/ada`, signInNeeded: [] },
-        { id: 'juno', name: 'Juno', kind: 'B', from: 'login "My login"', to: `${H}/agents/juno`, signInNeeded: ['claude', 'codex'] },
+        { id: 'juno', name: 'Juno', kind: 'B', from: 'login "My login"', to: `${H}/agents/juno`, signInNeeded: [] },
       ],
       held: [],
       accounts: [],
+      subscriptions: [],
       memoryNotes: 2,
       unmatched: ['x.md'],
       problems: [],
@@ -309,7 +305,8 @@ describe('the migration report', () => {
   })
 })
 
-describe('subscriptions per space migration', () => {
+// alpha.1's step to account folders, as the runs it left hold it (tests/helpers/alpha1-step-plan.ts).
+describe('subscriptions per space migration (alpha.1)', () => {
   it('moves the signed-in folders of two logins into two account folders of the same agent, one per space', () => {
     const work = added('work')
     const prior = home({

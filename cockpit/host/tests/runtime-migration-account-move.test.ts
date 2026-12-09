@@ -2,7 +2,6 @@ import { describe, it, expect } from 'vitest'
 import {
   migrationReport,
   planRuntimeMigration,
-  planSpaceSubscriptions,
   type HomeAgent,
   type HomeLogin,
   type HomeSession,
@@ -14,11 +13,12 @@ import {
 } from '../src/domain/runtime-migration.js'
 import { newAgentRecord, type AgentRecordV2 } from '../src/domain/agent-runtime.js'
 import type { Subscription } from '../src/domain/subscription.js'
+import { planSpaceSubscriptions } from './helpers/alpha1-step-plan.js'
 
-// The sign-in move (domain/runtime-migration.ts planSpaceSubscriptions): a browser sign-in in an agent's main folder
-// moves by rename into agents/<id>/accounts/<sub>/<cli>-config with its chats; the main folder starts fresh and serves
-// setup-token and API spaces only. Decided from the record and the spaces' choices; a probe is asked only for a space
-// that has no choice yet, never of the fresh main folder.
+// alpha.1's sign-in move (tests/helpers/alpha1-step-plan.ts, as alpha.1 planned it): a browser sign-in in an agent's main
+// folder moves by rename into agents/<id>/accounts/<sub>/<cli>-config with its chats; the main folder starts fresh and
+// serves setup-token and API spaces only. This version plans no such run any more; it resumes, takes back and undoes
+// the runs alpha.1 left, which the tests below make with that planner.
 
 const H = '/h'
 const A = `${H}/agents`
@@ -395,7 +395,6 @@ describe('the sign-in move: apply and undo on disk', () => {
         ledger: { sessions: () => sessions.map((s) => ({ ...s })), setLogin: (id, loginId) => { const s = sessions.find((x) => x.sessionId === id); if (s) s.loginId = loginId; writeLedger() } },
       },
       home: async () => homeNow(),
-      spaceSubscriptions: async (_held, stepped) => planSpaceSubscriptions({ ...homeNow(), stepped }, [...subs.values()], probe, SINCE),
       memory: null, appVersion: '0.28.0', now: () => new Date('2026-12-09T10:00:00.000Z'), running: () => false, log: () => {},
     })
     /** Every file under the agent's folder with its content, links shown as links. */
@@ -414,7 +413,13 @@ describe('the sign-in move: apply and undo on disk', () => {
       return out
     }
     const cleanup = () => fs.rmSync(root, { recursive: true, force: true })
-    return { fs, path, root, main, codexMain, agentsDir, service, runs, tree, config, useOf, sessions, subs, records, write, cleanup, writeLedger, later }
+    /** alpha.1's step as it planned it on this home. */
+    const planStep = () => planSpaceSubscriptions({ ...homeNow(), stepped: [] }, [...subs.values()], probe, SINCE)
+    /** The run alpha.1 wrote before it applied anything: the next start of this version applies it. */
+    const step = () => {
+      runs.create({ version: 1, stamp: '20261209T090000Z', appVersion: '0.28.0-alpha.1', at: '2026-12-09T09:00:00.000Z', mainSpace: 'm', plan: planStep(), decisions: {}, kind: 'space-subscriptions' })
+    }
+    return { fs, path, root, main, codexMain, agentsDir, service, runs, tree, config, useOf, sessions, subs, records, write, cleanup, writeLedger, later, step, planStep, preflight: base.preflight }
   }
 
   const accountOf = (d: Disk, cli: 'claude' | 'codex') => {
@@ -426,6 +431,7 @@ describe('the sign-in move: apply and undo on disk', () => {
   it('moves each sign-in with its chats into an account folder; the main folder starts fresh with the config and the skills', async () => {
     const d = await disk()
     try {
+      d.step()
       const report = await d.service().atStart()
       expect(report.accounts.map((a) => [a.cli, a.moved])).toEqual([['claude', true], ['codex', true]])
       const claude = accountOf(d, 'claude')
@@ -451,24 +457,12 @@ describe('the sign-in move: apply and undo on disk', () => {
     } finally { d.cleanup() }
   })
 
-  it('a space bound since, with no choice, on macOS: the next start probes and moves no main folder again', async () => {
-    const d = await disk({ keychain: true })
-    try {
-      await d.service().atStart()
-      const moved = d.tree()
-      d.later.push(space('x', 'ada'))
-      await d.service().atStart()
-      expect(d.tree()).toEqual(moved)
-      const steps = d.runs.list().filter((r) => r.file.kind === 'space-subscriptions')
-      expect(steps.at(-1)!.file.plan.ops).toEqual([expect.objectContaining({ op: 'space-use', space: 'x', use: { claude: null, codex: null, qwen: null } })])
-    } finally { d.cleanup() }
-  })
-
   it('a cut after any op, then a start, ends in the same state; an op run twice changes nothing more', async () => {
     const whole = await disk()
     let expected: Record<string, string>
     let count: number
     try {
+      whole.step()
       await whole.service().atStart()
       expected = whole.tree()
       count = whole.runs.list().find((r) => r.file.kind === 'space-subscriptions')!.file.plan.ops.length
@@ -478,6 +472,7 @@ describe('the sign-in move: apply and undo on disk', () => {
     for (let cut = 0; cut < count; cut++) {
       const d = await disk({ cutAt: cut })
       try {
+        d.step()
         await expect(d.service().atStart()).rejects.toThrow('the host died')
         await d.service().atStart()
         expect(subOf2(d.tree())).toBe(subOf2(expected))
@@ -489,6 +484,7 @@ describe('the sign-in move: apply and undo on disk', () => {
     const d = await disk({ failMainFolder: true })
     try {
       const before = d.tree()
+      d.step()
       await d.service().atStart()
       expect(d.tree()).toEqual(before)
       expect(d.useOf('m')).toBeUndefined()
@@ -496,23 +492,21 @@ describe('the sign-in move: apply and undo on disk', () => {
     } finally { d.cleanup() }
   })
 
-  it('a target on another disk is refused before anything changes', async () => {
+  it("a target on another disk: the preflight refuses the run's renames", async () => {
     const d = await disk({ otherDisk: true })
     try {
-      const before = d.tree()
-      await d.service().atStart()
-      expect(d.tree()).toEqual(before)
-      expect(d.runs.list()).toEqual([])
+      expect(d.preflight(d.planStep().ops).join(' ')).toMatch(/is on another disk than .*; the migration renames, it never copies a folder across disks\./)
     } finally { d.cleanup() }
   })
 
   it('the undo puts the folders back, skills a real folder again, every chat in the restored folder, later accounts kept', async () => {
     const d = await disk()
     try {
+      d.step()
       await d.service().atStart()
       const claude = accountOf(d, 'claude')
-      const { linkAgentSkills } = await import('../src/infrastructure/providers/claude/isolation.js')
-      linkAgentSkills(d.main, claude.dir)
+      // What alpha.1's boot made of the account folder: its skills folder a link to the main folder's.
+      d.fs.symlinkSync(d.path.join(d.main, 'skills'), d.path.join(claude.dir, 'skills'), process.platform === 'win32' ? 'junction' : 'dir')
       // Since the run: a chat started in the account folder, one in the main folder, and an account added with a chat.
       d.write(d.path.join(claude.dir, 'projects/p/n1.jsonl'), 'n1')
       d.write(d.path.join(d.main, 'projects/p/n2.jsonl'), 'n2')
@@ -538,15 +532,17 @@ describe('the sign-in move: apply and undo on disk', () => {
     } finally { d.cleanup() }
   })
 
-  it('a home undone for going back to an older version moves again at the next start', async () => {
+  it('a home undone for going back to an older version is not moved into account folders again: this version plans no such run', async () => {
     const d = await disk()
     try {
+      d.step()
       await d.service().atStart()
-      const moved = d.tree()
       await d.service().undo({ forRollback: true })
       expect(d.fs.existsSync(d.path.join(d.main, '.credentials.json'))).toBe(true)
+      const undone = d.tree()
       await d.service().atStart()
-      expect(d.tree()).toEqual(moved)
+      expect(d.tree()).toEqual(undone)
+      expect(d.runs.list().map((run) => run.file.kind)).toEqual(['space-subscriptions'])
     } finally { d.cleanup() }
   })
 })
