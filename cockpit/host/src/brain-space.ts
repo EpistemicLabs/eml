@@ -219,6 +219,8 @@ export interface OpenSpaceOptions {
   use?: SpaceUse
   /** What its session files get from the plugins on in it (application/space-plugins.ts); absent = none of them. */
   plugins?: SpacePluginFiles
+  /** Why it starts nothing when it opens unbound, after the agent upgrade's reason (a failed migration, unboundReasonOf). */
+  unboundReason?: string
 }
 
 /** Where a non-main space keeps its local state. */
@@ -250,7 +252,7 @@ export function openBrainSpace(opts: OpenSpaceOptions): BrainSpace {
   const registry = opts.main
     ? new ProjectRegistry(MAIN_REGISTRY_FILE, COCKPIT_FOLDERS_DIR)
     : new ProjectRegistry(path.join(spaceStateDir(opts.id), 'projects.json'), path.join(COCKPIT_FOLDERS_DIR, opts.id))
-  const unbound = (): SpaceRuntime => unboundSpaceRuntime(() => space.upgrade?.reason ?? UNBOUND_PROBLEM)
+  const unbound = (): SpaceRuntime => unboundSpaceRuntime(() => space.upgrade?.reason ?? opts.unboundReason ?? UNBOUND_PROBLEM)
   const space: BrainSpace = {
     id: opts.id,
     get use() { return use },

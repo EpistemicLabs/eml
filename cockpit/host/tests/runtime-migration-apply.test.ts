@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { createHash } from 'node:crypto'
 import {
   createRuntimeMigration,
+  unboundReasonOf,
   MigrationError,
   type JournalLine,
   type MemoryPorts,
@@ -400,6 +401,17 @@ describe('applying the runtime migration', () => {
     expect(report.state).toBe('failed')
     expect(report.problems[0]).toBe('marking juno: config locked')
     expect(w.state()).toEqual(before)
+  })
+
+  it('a failed base run leaves the snapshot state, and its spaces unbound with the reason', async () => {
+    const w = mixed()
+    const before = w.state()
+    w.failRuntime('juno')
+    const report = await w.service().atStart()
+    expect(w.state()).toEqual(before)
+    // What every space that opens without an agent of its own runtime says, in place of "bind an agent".
+    expect(unboundReasonOf(report)).toBe('The move of this agent to a runtime of its own failed and was taken back: marking juno: config locked. Restart the cockpit to try again.')
+    expect(unboundReasonOf({ state: 'applied', problems: [] })).toBeUndefined()
   })
 
   it('a fresh home plans nothing and writes no run', async () => {

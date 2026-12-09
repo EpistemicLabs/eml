@@ -225,6 +225,16 @@ export interface RuntimeMigration {
   migrated(): PlannedAgent[]
 }
 
+/**
+ * Why the spaces open unbound after a base run that failed and was taken back: the agents stayed without a runtime of
+ * their own. Undefined for any other outcome (then a space without one says to bind an agent).
+ */
+export function unboundReasonOf(report: Pick<MigrationReport, 'state' | 'problems'>): string | undefined {
+  if (report.state !== 'failed') return undefined
+  const why = report.problems.join(' ') || 'it was taken back'
+  return `The move of this agent to a runtime of its own failed and was taken back: ${why}. Restart the cockpit to try again.`
+}
+
 const stepsOf = (run: MigrationRun) => new Set(run.journal.flatMap((l) => ('step' in l ? [l.step] : [])))
 const undoneOf = (run: MigrationRun) => new Set(run.journal.flatMap((l) => ('undo' in l ? [l.undo] : [])))
 

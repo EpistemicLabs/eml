@@ -205,6 +205,13 @@ describe('brain spaces', () => {
     const upgraded = open({ reason: 'The agent upgrade could not bind this space: its brain is locked.', report: null })
     expect(mods.launchProblem(upgraded, 'claude')).toBe('The agent upgrade could not bind this space: its brain is locked.')
     expect(spaceView(upgraded).problem).toBe('The agent upgrade could not bind this space: its brain is locked.')
+    // A failed migration's reason, when the boot gives one; the agent upgrade's wins.
+    const failed = mods.openBrainSpace({
+      id: SPACE_ID, name: 'Main', agent: 'juno', main: true, url: 'http://127.0.0.1:60000', token: TOKEN, unboundReason: 'The move failed.',
+      turnHookConfig: isolation.turnHookConfig, mcpUrl: MCP_URL, hooksUrl: HOOKS_URL,
+    })
+    expect(mods.launchProblem(failed, 'claude')).toBe('The move failed.')
+    expect(spaceView(failed).problem).toBe('The move failed.')
   })
 
   it('lets a pane start a session only in the space the ledger keeps it in, and names where it moved', () => {

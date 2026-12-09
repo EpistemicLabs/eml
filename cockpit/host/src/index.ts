@@ -91,6 +91,7 @@ import { hostAgentPorts, hostAgents, prepareSpaceRuntime, type HostAgentPorts, t
 import { upgradeAtStart } from './agent-upgrade.js'
 import { runUpgradeAgentsCommand } from './agent-upgrade-cli.js'
 import { hostRuntimeMigration } from './runtime-migration-host.js'
+import { unboundReasonOf } from './application/runtime-migration.js'
 import { runMigrateRuntimesCommand } from './runtime-migration-cli.js'
 import { WAITING_STARTS_FILE, BACKUPS_DIR, CHANNEL_BRIDGE_ACCOUNTS_FILE, CHAT_MODELS_FILE, CONFIG_DIR, DATA_DIR, JOBS_MIGRATION_REPORT_FILE, PLUGINS_HOME } from './paths.js'
 import type { UpgradeState } from './brain-space.js'
@@ -347,6 +348,8 @@ async function main() {
     log(`runtime migration: ${migrated.state}${migrated.agents.length ? ` (${migrated.agents.map((a) => `${a.id} ${a.kind}`).join(', ')})` : ''}`)
     for (const problem of migrated.problems) log(`runtime migration: ${problem}`)
   }
+  // A base run that failed leaves the agents without a runtime of their own: their spaces open unbound and say why.
+  const unboundReason = migrated ? unboundReasonOf(migrated) : undefined
   // The config as (1) and (2) left it.
   const config = (await readCockpitConfig()) ?? upgradedConfig
 
@@ -444,6 +447,7 @@ async function main() {
     agent: config?.agent ?? null,
     ownRuntime: agents.expectsRuntime(config?.agent),
     upgrade: upgradeStateOf(row?.id ?? 'main', config?.agent),
+    ...(unboundReason && config?.agent ? { unboundReason } : {}),
     main: true,
     color: config?.mainColor,
     url: server.baseUrl,
@@ -461,7 +465,7 @@ async function main() {
     if (!extraRow) { log('space: a configured token matches no brain — skipped'); continue }
     spaces.add(openBrainSpace({
       use: extra.use,
-      id: extraRow.id, name: extra.name ?? extraRow.name, agent: extra.agent ?? null, upgrade: upgradeStateOf(extraRow.id, extra.agent), main: false, color: extra.color,
+      id: extraRow.id, name: extra.name ?? extraRow.name, agent: extra.agent ?? null, upgrade: upgradeStateOf(extraRow.id, extra.agent), ...(unboundReason && extra.agent ? { unboundReason } : {}), main: false, color: extra.color,
       url: server.baseUrl, token: extra.token, turnHookConfig: CLAUDE_TURN_HOOK_CONFIG, mcpUrl, hooksUrl, ownRuntime: agents.expectsRuntime(extra.agent),
       plugins: pluginFiles(extraRow.id),
     }))
