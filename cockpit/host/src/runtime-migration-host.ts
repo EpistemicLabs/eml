@@ -81,7 +81,12 @@ export async function readMigrationHome(ledger: HostMigrationDeps['ledger'], opt
   })
   const existing = presentPaths([
     ...logins.flatMap((l) => Object.values(l.configDirs)),
-    ...agents.flatMap((a) => [...PROVIDER_IDS.map((p) => path.join(AGENTS_DIR, a.id, `${p}-config`)), ...folderEntries(path.join(AGENTS_DIR, a.id))]),
+    ...agents.flatMap((a) => [
+      ...PROVIDER_IDS.map((p) => path.join(AGENTS_DIR, a.id, `${p}-config`)),
+      ...folderEntries(path.join(AGENTS_DIR, a.id)),
+      // Its account folders (agents/<id>/accounts/<sub>/<cli>-config): the step moves no folder onto one.
+      ...folderEntries(path.join(AGENTS_DIR, a.id, 'accounts')).flatMap((dir) => PROVIDER_IDS.map((p) => path.join(dir, `${p}-config`))),
+    ]),
   ])
   return {
     os: platform.os,
