@@ -180,6 +180,26 @@ const TASK_HOLD_INPUT = {
   wait_id: z.string().optional(),
 }
 
+export const ADD_MCP_SERVER_TOOL = 'add_mcp_server'
+// Agent-facing text: it tells an agent what it may do on its own and what it leaves to the user.
+const ADD_MCP_SERVER_DESCRIPTION = 'Add an MCP server for this session\'s space, when the user asks for one or the work needs one. It is on in this space at once, for sessions started from now on (not this one), and in no other space; the user can switch it off or remove it in Settings › EML Plugins, where it shows as added by an agent. '
+  + 'name: a short name (it becomes the plugin\'s id, lower case with dashes). Give either command (with args, env) for a server that runs on this machine, or url (with headers; transport sse only for an old server-sent-events one) for a remote server. '
+  + 'secrets: the names in env or headers whose value is a secret (an API key, a token): the cockpit keeps those values in the user\'s sign-ins, never in the plugin\'s file, and puts them back when a session starts. Never put a secret anywhere else. '
+  + 'A remote server without a key of its own signs in through the cockpit: the answer then says the user signs in under Settings › EML Plugins, which only they can do. '
+  + 'It runs a command with the user\'s rights, as a command you run yourself would: add only a server you know, from a source the user trusts. '
+  + 'The answer says whether it was added; when it was not, it says why.'
+const ADD_MCP_SERVER_INPUT = {
+  name: z.string().describe('A short name for the server, e.g. "Billing lookup".'),
+  description: z.string().optional().describe('One line: what the server is for.'),
+  command: z.string().optional().describe('The command of a local server, e.g. "npx".'),
+  args: z.array(z.string()).optional(),
+  env: z.record(z.string(), z.string()).optional().describe('Environment variables of a local server.'),
+  url: z.string().optional().describe('The address of a remote server.'),
+  transport: z.enum(['http', 'sse']).optional().describe('A remote server\'s transport: http (default) or sse.'),
+  headers: z.record(z.string(), z.string()).optional().describe('Headers sent to a remote server.'),
+  secrets: z.array(z.string()).optional().describe('Names in env or headers whose value is a secret.'),
+}
+
 export const SEND_FEEDBACK_TOOL = 'send_feedback'
 /** What a session may send: the like prompt's like and dislike are the page's own. */
 export const SEND_FEEDBACK_KINDS = ['bug', 'feature', 'feedback'] as const
@@ -263,4 +283,5 @@ export const SESSION_TOOLS = {
   listSessions: { name: LIST_SESSIONS_TOOL, description: () => LIST_SESSIONS_TOOL_DESCRIPTION, input: LIST_SESSIONS_TOOL_INPUT },
   sendFeedback: { name: SEND_FEEDBACK_TOOL, description: () => SEND_FEEDBACK_DESCRIPTION, input: SEND_FEEDBACK_INPUT },
   taskHold: { name: TASK_HOLD_TOOL, description: () => TASK_HOLD_DESCRIPTION, input: TASK_HOLD_INPUT },
+  addMcpServer: { name: ADD_MCP_SERVER_TOOL, description: () => ADD_MCP_SERVER_DESCRIPTION, input: ADD_MCP_SERVER_INPUT },
 } as const

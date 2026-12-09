@@ -25,6 +25,7 @@ import { readTerminalFallback } from './terminal-fallback.js'
 import { ReportedModels } from './reported-models.js'
 import { PtyBridge } from './pty-bridge.js'
 import { chatCaller, pluginCaller } from './plugin-caller.js'
+import { addMcpForSession } from './application/add-mcp-for-session.js'
 import { callerSigner, mcpRelay, onSignInRefused, pluginKeys, pluginRegistry, pluginStates, pluginStore, spacePlugins } from './plugins-api.js'
 import { importBridgeAccounts, ownsBridgeAccounts, writeBridgeAccounts } from './infrastructure/plugins/bridge-accounts.js'
 import { bridgeAccountsFor, localServersOf } from './domain/space-plugins.js'
@@ -1054,6 +1055,15 @@ async function main() {
     void taskBoard.refresh().catch(() => {})
     return submitted.ok ? null : submitted.message ?? HOLD_REFUSALS[submitted.refusal] ?? submitted.refusal.replace(/_/g, ' ')
   }
+  // The add_mcp_server tool: an MCP server for the calling session's own space, on there at once. The space comes from
+  // the ledger, the agent from the session's turn context; nothing the call says picks either.
+  const addMcpFor = async (sessionId: string, input: Record<string, unknown>) => {
+    const entry = ledger.get(sessionId)
+    if (!entry) return { text: 'Not added: this session is not known to the cockpit.', isError: true }
+    const space = spaces.resolve(entry.spaceId ?? null)
+    const agent = (await turnContexts.of(sessionId).catch(() => null))?.ctx.agent ?? space.agent ?? 'an agent'
+    return addMcpForSession({ registry: pluginRegistry, service: spacePlugins }, { spaceId: space.id, spaceName: space.name, agent, sessionId }, input)
+  }
   // The schedule tool (application/jobs.ts), for the session that calls it: its answer is the text the agent reads.
   const scheduleFor = async (sessionId: string, input: Record<string, unknown>): Promise<string> => {
     const caller = jobCaller(sessionId)
@@ -1121,6 +1131,7 @@ async function main() {
     readThread: (sessionId) => threadReader.read(sessionId),
     sendFeedback: feedbackToMakers,
     taskHold: holdFor,
+    addMcp: addMcpFor,
     onSessionEvent: (sessionId, event) => { threadCapture.onEvent(sessionId, event); threadReader.onEvent(sessionId, event) },
     endTurnTool,
     modelsOffered: (provider, models) => reportedModels.remember(provider, models),
@@ -1869,6 +1880,7 @@ async function main() {
     readThread: (sessionId) => threadReader.read(sessionId),
     sendFeedback: feedbackToMakers,
     taskHold: holdFor,
+    addMcp: addMcpFor,
     serverVersion: ABOUT.version,
   })
 

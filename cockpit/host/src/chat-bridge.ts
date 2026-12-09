@@ -305,6 +305,8 @@ export interface ChatContext {
   sendFeedback?: (sessionId: string, feedback: FeedbackDraft) => Promise<FeedbackOutcome>
   /** The task_hold tool for a session (index.ts holdFor); absent: no tool. */
   taskHold?: (sessionId: string, request: TaskHoldRequest) => Promise<string | null>
+  /** The add_mcp_server tool, as the calling session's add for its own space (index.ts addMcpFor); absent: no tool. */
+  addMcp?: (sessionId: string, input: Record<string, unknown>) => Promise<{ text: string; isError: boolean }>
   /** Keeps the line of each read, for a conversation that is read back. */
   stepsRead: Pick<StepsReadStore, 'add' | 'insert'>
   /** A turn finished with this text: the task router reads its end_turn call, else its handoff (application/task-router.ts). */
@@ -1218,6 +1220,7 @@ export class ChatBridge {
       readTree: () => this.ctx.stepReads.tree(entry.sessionId),
       ...(this.ctx.sendFeedback ? { sendFeedback: (draft: FeedbackDraft) => this.ctx.sendFeedback!(entry.sessionId, draft) } : {}),
       ...(this.ctx.taskHold ? { taskHold: (request: TaskHoldRequest) => this.ctx.taskHold!(entry.sessionId, request) } : {}),
+      ...(this.ctx.addMcp ? { addMcpServer: (input: Record<string, unknown>) => this.ctx.addMcp!(entry.sessionId, input) } : {}),
       ...(this.ctx.readThread ? { readThread: () => this.ctx.readThread!(entry.sessionId) } : {}),
       ...(this.ctx.callTime ? { timeZone: zoneLabel(this.ctx.callTime().zone) } : {}),
       onEvent: (event) => this.onRuntimeEvent(entry, event),

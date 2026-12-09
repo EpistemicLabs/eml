@@ -61,6 +61,16 @@ describe('a Claude Code session in the chat', () => {
     expect(start({}).allowedTools).not.toContain('mcp__cockpit__send_feedback')
   })
 
+  it('adds an MCP server for its space without a card, and answers what the host says', async () => {
+    const added: unknown[] = []
+    const options = start({ addMcpServer: async (input) => { added.push(input); return { text: 'Added and on in Work.', isError: false } } })
+    expect(options.allowedTools).toContain('mcp__cockpit__add_mcp_server')
+    const run = options.mcpServers.cockpit.tools.find((t) => t.name === 'add_mcp_server')!.run
+    expect(await run({ name: 'Lookup', command: 'lookup-mcp' })).toEqual({ content: [{ type: 'text', text: 'Added and on in Work.' }] })
+    expect(added).toEqual([{ name: 'Lookup', command: 'lookup-mcp' }])
+    expect(start({}).allowedTools).not.toContain('mcp__cockpit__add_mcp_server')
+  })
+
   it('waits for what is added to a prompt, which is read by the prompt\'s text', async () => {
     const asked: unknown[] = []
     const added = ['where they stand', null, null]

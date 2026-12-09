@@ -16,9 +16,11 @@ import {
   OUTSIDE_STEP,
   projectServersFor,
   repairOutsideOn,
+  setAddedBy,
   setOutsideServer,
   setPlugin,
   setProjectServer,
+  type AddedBy,
   type Connection,
   type FoundProjectServer,
   type McpServerConfig,
@@ -299,6 +301,11 @@ export class SpacePluginService {
     await this.refreshAll()
   }
 
+  /** Notes which agent session added a plugin (an MCP server an agent added for its space). */
+  async recordAddedBy(pluginId: string, by: AddedBy): Promise<void> {
+    await this.store.updateSpaces((state) => setAddedBy(state, pluginId, by))
+  }
+
   /** A new space starts with the panes of the main space, and no server, outside servers included: those it gets switched on. */
   async adoptSpace(spaceId: string, like: string): Promise<void> {
     const manifests = await this.registry.list()
@@ -408,7 +415,7 @@ export class SpacePluginService {
 
   /** A removed plugin leaves every space. */
   async forget(pluginId: string): Promise<void> {
-    await this.store.updateSpaces((state) => Object.keys(state.spaces).reduce((next, spaceId) => setPlugin(next, spaceId, pluginId, null), state))
+    await this.store.updateSpaces((state) => setAddedBy(Object.keys(state.spaces).reduce((next, spaceId) => setPlugin(next, spaceId, pluginId, null), state), pluginId, null))
     await this.store.updateConnections((all) => all.filter((c) => c.plugin !== pluginId))
     await this.refreshAll()
   }

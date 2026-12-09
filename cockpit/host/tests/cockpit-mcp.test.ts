@@ -53,6 +53,7 @@ const listed: string[] = []
 const checks: Array<[string, string | null]> = []
 const feedback: Array<[string, unknown]> = []
 const held: Array<[string, unknown]> = []
+const addedMcp: Array<[string, unknown]> = []
 /** The session's task has a next run from its schedule (application/turn-wake.ts settle). */
 let taskHasNextRun = false
 /** The sessions a message sent back would reach, as their providers say (index.ts receives). */
@@ -91,6 +92,7 @@ beforeAll(async () => {
     deliver: async (request) => { delivered.push(request); return 'resumed' },
     timeZone: () => ZONE,
     taskHold: async (sessionId, request) => { held.push([sessionId, request]); return null },
+    addMcp: async (sessionId, input) => { addedMcp.push([sessionId, input]); return { text: `Added and on in ${sessionId}'s space.`, isError: false } },
     sendFeedback: async (sessionId, f) => {
       if (f.text === 'fail') return { sent: false, why: 'The account service cannot be reached right now.', unsure: true }
       feedback.push([sessionId, f])
@@ -138,7 +140,7 @@ afterAll(async () => {
 })
 
 beforeEach(() => {
-  for (const list of [scheduled, delivered, listed, checks, saidInChat, feedback]) list.length = 0
+  for (const list of [scheduled, delivered, listed, checks, saidInChat, feedback, addedMcp]) list.length = 0
   taskHasNextRun = false
 })
 
@@ -226,7 +228,7 @@ describe('cockpit MCP endpoint access', () => {
 })
 
 describe('the tools a terminal session gets', () => {
-  it('lists exactly the eight session tools, as the shared definitions describe them, under the server name cockpit', async () => {
+  it('lists exactly the nine session tools, as the shared definitions describe them, under the server name cockpit', async () => {
     const { client } = await connect('term-1')
     expect(client.getServerVersion()?.name).toBe('cockpit')
     const { tools } = await client.listTools()
@@ -240,8 +242,9 @@ describe('the tools a terminal session gets', () => {
       [T.listSessions.name, T.listSessions.description()],
       [T.sendFeedback.name, T.sendFeedback.description()],
       [T.taskHold.name, T.taskHold.description()],
+      [T.addMcpServer.name, T.addMcpServer.description()],
     ])
-    expect(tools.map((t) => t.name)).toEqual(['end_turn', 'schedule', 'thread_read', 'read_tree', 'send_message', 'list_sessions', 'send_feedback', 'task_hold'])
+    expect(tools.map((t) => t.name)).toEqual(['end_turn', 'schedule', 'thread_read', 'read_tree', 'send_message', 'list_sessions', 'send_feedback', 'task_hold', 'add_mcp_server'])
     expect(Object.keys(tools[4].inputSchema.properties ?? {})).toEqual(['to', 'text'])
     await client.close()
   })
@@ -305,6 +308,23 @@ describe('the tools a terminal session gets', () => {
     expect(await call(client, 'task_hold', { action: 'park', task_id: 't1' })).toEqual({ text: 'The task is parked with no date.', isError: false })
     expect(held).toEqual([['term-2', { kind: 'park', taskId: 't1', until: 'open' }]])
     await client.close()
+  })
+
+  it('hands add_mcp_server to the host as the calling session, and reads no space from the input', async () => {
+    const { client } = await connect('term-1')
+    const answer = await call(client, 'add_mcp_server', { name: 'Lookup', command: 'lookup-mcp', args: ['--fast'], space: 'brain-other', spaceId: 'brain-other' })
+    expect(answer).toEqual({ text: 'Added and on in term-1\'s space.', isError: false })
+    expect(addedMcp).toEqual([['term-1', { name: 'Lookup', command: 'lookup-mcp', args: ['--fast'] }]])
+    await client.close()
+  })
+
+  it('refuses add_mcp_server without the space\'s token, and for a session of another space', async () => {
+    const call3 = { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'add_mcp_server', arguments: { name: 'Lookup', command: 'lookup-mcp' } } }
+    expect((await post({ 'x-eml-session': 'term-1' }, call3)).status).toBe(409)
+    expect((await post(as('term-1', 'd'.repeat(64)), call3)).status).toBe(409)
+    expect((await post(as('term-other'), call3)).status).toBe(409)
+    expect((await post(as('term-1', TOKEN_B), call3)).status).toBe(409)
+    expect(addedMcp).toEqual([])
   })
 
   it('closes the MCP sessions of a session that is gone', async () => {

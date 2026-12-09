@@ -370,6 +370,8 @@ export interface SessionRuntimeStart {
   sendFeedback?: (feedback: FeedbackDraft) => Promise<FeedbackOutcome>
   /** The task_hold tool, as this session's owner (index.ts holdFor); absent: no tool. */
   taskHold?: (request: TaskHoldRequest) => Promise<string | null>
+  /** The add_mcp_server tool, as this session's add for its own space (application/add-mcp-for-session.ts); absent: no tool. */
+  addMcpServer?: (input: Record<string, unknown>) => Promise<{ text: string; isError: boolean }>
   /** The user's time zone as the session's tools name it, "Asia/Bangkok (UTC+7)" (domain/schedule.ts zoneLabel). */
   timeZone?: string
 }
