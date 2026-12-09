@@ -40,14 +40,6 @@ export function partsInWords(plugin: PluginView): string {
   return plugin.parts.map((part) => (plugin.partsOff.includes(part) ? `${PART_WORD[part]} (off)` : PART_WORD[part])).join(', ');
 }
 
-/** Where a plugin is on: the spaces by name, "On in N spaces" past two, or "Off everywhere". */
-export function onInWords(plugin: PluginView, spaceNames: (id: string) => string): string {
-  const on = Object.keys(plugin.spaces);
-  if (on.length === 0) return 'Off everywhere';
-  if (on.length > 2) return `On in ${on.length} spaces`;
-  return `On in ${on.map(spaceNames).join(' and ')}`;
-}
-
 /** What a tier may do, in the words the detail page uses (decision cockpit-plugin-isolation). */
 export function trustNote(tier: PluginTier): string {
   switch (tier) {

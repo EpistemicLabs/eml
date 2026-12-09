@@ -82,16 +82,16 @@ export interface OutsideServerView {
   signIn?: 'signed-in' | 'needs-sign-in' | 'unknown';
 }
 
-const adminKey = ['plugins-admin'] as const;
+export const adminKey = ['plugins-admin'] as const;
 
-async function request<T>(url: string, init?: RequestInit): Promise<T> {
+export async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init && { ...init, headers: { 'Content-Type': 'application/json', ...init.headers } });
   const body = await res.json().catch(() => null);
   if (!res.ok) throw new Error(body?.error?.message ?? `Request failed (${res.status})`);
   return body as T;
 }
 
-const send = (method: string, body: unknown): RequestInit => ({ method, body: JSON.stringify(body) });
+export const send = (method: string, body: unknown): RequestInit => ({ method, body: JSON.stringify(body) });
 
 /** Per space, the claude.ai connectors and Claude Code servers the one-time repair switched on again there. */
 export interface RepairNotice {

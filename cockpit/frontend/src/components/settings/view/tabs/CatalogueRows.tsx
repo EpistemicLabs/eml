@@ -1,0 +1,88 @@
+// The pieces Settings › EML Plugins builds its lists from: an entry's tile, its row with the switch beside it, and the
+// flat group of rows between hairlines.
+import { Cloud, Download, Folder, Plug, SquareTerminal, type LucideIcon } from 'lucide-react';
+import { Fragment, type ReactNode } from 'react';
+
+import { ORIGIN_LABEL, stateIn, type CatalogueEntry } from '@/lib/plugin-catalogue';
+import type { PluginView } from '@/lib/plugins-admin';
+import { cn } from '@/lib/utils';
+import { FOCUS, Switch } from '@/shared/view/ui';
+
+import SettingsSign from '../SettingsSign';
+import { PART_WORD, PluginIcon, partsInWords } from './PluginShared';
+
+const ORIGIN_ICON: Partial<Record<CatalogueEntry['origin'], LucideIcon>> = {
+  connector: Cloud,
+  'claude-plugin': Download,
+  'claude-server': SquareTerminal,
+  project: Folder,
+};
+
+/** The entry's icon on a muted tile: a cockpit plugin's own, else its origin's; `small` beside a title. */
+export function EntryIcon({ entry, plugin, small }: { entry: CatalogueEntry; plugin?: PluginView; small?: boolean }) {
+  if (plugin) return <PluginIcon plugin={plugin} small={small} />;
+  const Icon = ORIGIN_ICON[entry.origin] ?? Plug;
+  return (
+    <span aria-hidden className={cn('grid shrink-0 place-items-center rounded-lg bg-muted text-foreground', small ? 'size-6' : 'size-8')}>
+      <Icon className="size-4" aria-hidden="true" />
+    </span>
+  );
+}
+
+/** The entry's parts in words; a cockpit plugin says which part is off. */
+export const entryParts = (entry: CatalogueEntry, plugin?: PluginView): string =>
+  plugin ? partsInWords(plugin) : entry.parts.map((part) => PART_WORD[part]).join(', ');
+
+/** What stops an entry from working in a space, in words; null when nothing does. */
+export function problemWords(entry: CatalogueEntry, spaceId: string): string | null {
+  const state = stateIn(entry, spaceId)?.state;
+  if (state === 'needs-sign-in') return 'Needs sign-in';
+  if (state === 'missing-in-account') return 'Missing in this account';
+  return null;
+}
+
+/** A group's rows between hairlines, no box. */
+export function Rows({ children }: { children: ReactNode }) {
+  return <div className="flex flex-col border-t border-border *:border-b *:border-border">{children}</div>;
+}
+
+/**
+ * One entry in a space: tile, name, a red sign for a problem, and under the name its origin, parts and what is wrong.
+ * The whole row opens the entry's page; the switch beside it does not.
+ */
+export function EntryRow({ entry, plugin, spaceId, spaceName, onOpen, onSwitch, busy }: {
+  entry: CatalogueEntry;
+  plugin?: PluginView;
+  spaceId: string;
+  spaceName: string;
+  onOpen: (entryId: string) => void;
+  onSwitch: (entryId: string, enabled: boolean) => void;
+  busy: boolean;
+}) {
+  const problem = problemWords(entry, spaceId);
+  const first = entry.scope.kind === 'project' ? `Only in ${entry.scope.projectName}` : ORIGIN_LABEL[entry.origin];
+  const pieces: ReactNode[] = [first, entryParts(entry, plugin), ...(problem ? [<span key="problem" className="text-stopped-ink">{problem}</span>] : [])];
+  return (
+    <div className="relative flex items-center gap-3 py-2.5">
+      <button type="button" onClick={() => onOpen(entry.id)} className={cn('group flex min-w-0 flex-1 items-center gap-3 text-left after:absolute after:inset-0', FOCUS)}>
+        <EntryIcon entry={entry} plugin={plugin} />
+        <span className="flex min-w-0 flex-col">
+          <span className="flex items-center gap-2 text-body font-medium text-foreground group-hover:underline group-hover:underline-offset-2">
+            <span className="truncate">{entry.name}</span>
+            {problem && <SettingsSign tone="stopped" label={problem}>!</SettingsSign>}
+          </span>
+          <span className="text-ui leading-4.5 text-(--color-v2-faint)">
+            {pieces.map((piece, index) => <Fragment key={index}>{index > 0 && ' · '}{piece}</Fragment>)}
+          </span>
+        </span>
+      </button>
+      <span className="relative flex shrink-0 items-center">
+        {entry.locked ? (
+          <span className="text-ui text-(--color-v2-faint)">Always on</span>
+        ) : (
+          <Switch checked={stateIn(entry, spaceId)?.on ?? false} disabled={busy} onChange={(enabled) => onSwitch(entry.id, enabled)} ariaLabel={`${entry.name} in ${spaceName}`} />
+        )}
+      </span>
+    </div>
+  );
+}

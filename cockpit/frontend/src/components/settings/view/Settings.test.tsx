@@ -18,7 +18,7 @@ vi.mock('../hooks/useSettingsController', () => ({
 let teams: Record<string, Team> = {};
 let connections: Partial<ConnectionView>[] = [];
 vi.mock('@/stores/useTeamStore', () => ({ useTeams: () => teams }));
-vi.mock('@/lib/plugins-admin', () => ({ useConnections: () => ({ data: connections }) }));
+vi.mock('@/lib/plugins-admin', async (importOriginal) => ({ ...(await importOriginal<object>()), useConnections: () => ({ data: connections }) }));
 // …and the agents, for one whose sessions can't start.
 let agents: Array<Record<string, unknown>> = [];
 vi.mock('../hooks/useAgents', async (importOriginal) => ({ ...(await importOriginal<object>()), useAgents: () => ({ agents, loaded: true }) }));
