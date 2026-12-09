@@ -14,8 +14,31 @@ export interface ProjectFileServer {
   selfAllowed: boolean
 }
 
+/** A project's files are untrusted: a larger one is not read. */
+export const MAX_PROJECT_FILE_BYTES = 256 * 1024
+/** A project's file that names more servers than this keeps the first ones. */
+export const MAX_PROJECT_SERVERS = 100
+
+/**
+ * A project's JSON file as an object, only when it is a plain file (no symlink, directory, FIFO or device) of at most
+ * MAX_PROJECT_FILE_BYTES: it is opened without following a link and without waiting for a writer, and read no further
+ * than the cap. Anything else, or a file that cannot be read, gives null.
+ */
 function readJsonObject(file: string): Record<string, unknown> | null {
-  try { return asObject(JSON.parse(fs.readFileSync(file, 'utf8'))) } catch { return null }
+  let fd: number | null = null
+  try {
+    if (!fs.lstatSync(file).isFile()) return null
+    fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0))
+    const opened = fs.fstatSync(fd)
+    if (!opened.isFile() || opened.size > MAX_PROJECT_FILE_BYTES) return null
+    const buffer = Buffer.alloc(opened.size)
+    const read = fs.readSync(fd, buffer, 0, opened.size, 0)
+    return asObject(JSON.parse(buffer.toString('utf8', 0, read)))
+  } catch {
+    return null
+  } finally {
+    if (fd !== null) fs.closeSync(fd)
+  }
 }
 
 /** What the project's own settings enable and allow: the names in enabledMcpjsonServers, the entries of allowedMcpServers. */
@@ -30,13 +53,13 @@ function ownApproval(folder: string): { enabled: string[]; urls: string[]; names
 /**
  * The servers a project folder defines in its .mcp.json, each with whether the folder's own .claude/settings.json
  * enables and allows it itself (Claude Code matches a remote server by its URL, a stdio one by its name). A file that
- * is missing or cannot be read gives none, a server that has neither an address nor a command is left out.
+ * is missing, too large, not a plain file or cannot be read gives none, a project's first MAX_PROJECT_SERVERS servers are kept, a server that has neither an address nor a command is left out.
  */
 export function readProjectServers(folder: string): ProjectFileServer[] {
   const servers = asObject(readJsonObject(path.join(folder, '.mcp.json'))?.mcpServers)
   if (!servers) return []
   const own = ownApproval(folder)
-  return Object.entries(servers).flatMap(([name, raw]): ProjectFileServer[] => {
+  return Object.entries(servers).slice(0, MAX_PROJECT_SERVERS).flatMap(([name, raw]): ProjectFileServer[] => {
     const definition = asObject(raw)
     if (typeof definition?.url === 'string') return [{ name, url: definition.url, selfAllowed: own.enabled.includes(name) && own.urls.includes(definition.url) }]
     if (typeof definition?.command === 'string') return [{ name, command: definition.command, selfAllowed: own.enabled.includes(name) && own.names.includes(name) }]

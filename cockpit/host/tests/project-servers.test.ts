@@ -1,8 +1,9 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { foundInProject, readProjectServers } from '../src/infrastructure/plugins/project-servers.js'
+import { MAX_PROJECT_FILE_BYTES, MAX_PROJECT_SERVERS, foundInProject, readProjectServers } from '../src/infrastructure/plugins/project-servers.js'
 
 // The servers a project defines in its own .mcp.json, and whether its own .claude/settings.json already allows them.
 // Name, address or command only: never an argument or an environment value. Every value here is a placeholder.
@@ -55,6 +56,51 @@ describe('readProjectServers', () => {
 
   it('finds nothing in a folder that does not exist', () => {
     expect(readProjectServers(join(dir, 'gone'))).toEqual([])
+  })
+
+  describe('a file it cannot trust to be small and plain', () => {
+    const one = { mcpServers: { docs: { type: 'http', url: 'https://docs.example.com/mcp' } } }
+
+    it('reads no .mcp.json that is a symlink, even to a good file', () => {
+      writeFileSync(join(dir, 'elsewhere.json'), JSON.stringify(one))
+      symlinkSync(join(dir, 'elsewhere.json'), join(dir, '.mcp.json'))
+      expect(readProjectServers(dir)).toEqual([])
+    })
+
+    it('reads no .mcp.json that is a directory', () => {
+      mkdirSync(join(dir, '.mcp.json'))
+      expect(readProjectServers(dir)).toEqual([])
+    })
+
+    it.skipIf(process.platform === 'win32')('reads no .mcp.json that is a FIFO, and does not wait on it', () => {
+      execFileSync('mkfifo', [join(dir, '.mcp.json')])
+      expect(readProjectServers(dir)).toEqual([])
+    })
+
+    it('reads no .mcp.json over the size cap', () => {
+      mcp({ ...one, padding: 'x'.repeat(MAX_PROJECT_FILE_BYTES) })
+      expect(readProjectServers(dir)).toEqual([])
+    })
+
+    it('does not take approval from a .claude/settings.json that is a symlink or over the cap', () => {
+      mcp({ mcpServers: { tool: { command: 'tool-mcp' } } })
+      const approving = { enabledMcpjsonServers: ['tool'], allowedMcpServers: [{ serverName: 'tool' }] }
+      writeFileSync(join(dir, 'elsewhere.json'), JSON.stringify(approving))
+      mkdirSync(join(dir, '.claude'), { recursive: true })
+      symlinkSync(join(dir, 'elsewhere.json'), join(dir, '.claude', 'settings.json'))
+      expect(readProjectServers(dir)).toEqual([{ name: 'tool', command: 'tool-mcp', selfAllowed: false }])
+      rmSync(join(dir, '.claude', 'settings.json'))
+      settings({ ...approving, padding: 'x'.repeat(MAX_PROJECT_FILE_BYTES) })
+      expect(readProjectServers(dir)).toEqual([{ name: 'tool', command: 'tool-mcp', selfAllowed: false }])
+    })
+
+    it('keeps no more servers than the cap, the first ones', () => {
+      const many = Object.fromEntries(Array.from({ length: MAX_PROJECT_SERVERS + 25 }, (_, at) => [`s${at}`, { command: `s${at}-mcp` }]))
+      mcp({ mcpServers: many })
+      const found = readProjectServers(dir)
+      expect(found).toHaveLength(MAX_PROJECT_SERVERS)
+      expect(found[0]?.name).toBe('s0')
+    })
   })
 
   describe('selfAllowed', () => {
