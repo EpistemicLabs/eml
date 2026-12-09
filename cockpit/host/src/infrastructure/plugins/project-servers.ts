@@ -1,6 +1,7 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import type { FoundProjectServer } from '../../domain/space-plugins.js'
+import { asObject } from './json-object.js'
 
 /** A server a project's own .mcp.json defines, as far as the cockpit may keep it: its name and where it goes, never how it is called. */
 export interface ProjectFileServer {
@@ -12,8 +13,6 @@ export interface ProjectFileServer {
   /** The project's own .claude/settings.json already enables and allows it, so it loads without the cockpit's say. */
   selfAllowed: boolean
 }
-
-const asObject = (value: unknown): Record<string, unknown> | null => (value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null)
 
 function readJsonObject(file: string): Record<string, unknown> | null {
   try { return asObject(JSON.parse(fs.readFileSync(file, 'utf8'))) } catch { return null }

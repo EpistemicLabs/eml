@@ -6,6 +6,7 @@ import type { SessionSpace } from '../../domain/agent-provider.js'
 import { folderFor } from '../../domain/folder-set.js'
 import type { OutsideOn } from '../../domain/space-plugins.js'
 import { COCKPIT_MCP_SERVER } from '../providers/shared.js'
+import { asObject } from './json-object.js'
 
 /** A server that loads in a Claude config folder without being a cockpit plugin. */
 export interface OutsideServer {
@@ -59,8 +60,6 @@ export function readLocalServers(configDir: string): Record<string, OutsideServe
     return servers.length > 0 ? [[projectPath, servers]] : []
   }))
 }
-
-const asObject = (value: unknown): Record<string, unknown> | null => (value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null)
 
 /** The cockpit's own servers' names: each space's mcp.json has them already. */
 const COCKPIT_OWN_NAMES = ['eml_brain', COCKPIT_MCP_SERVER]
