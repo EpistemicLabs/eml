@@ -50,6 +50,8 @@ let calls: Call[];
 let subs: unknown[];
 let suggestedName: string | null;
 /** What the host answers a space's PATCH, by space id; absent: done, no chat file kept. */
+/** What /api/spaces answers now. */
+let spacesNow: unknown[];
 let spaceAnswers: Record<string, { status: number; body: unknown }>;
 
 beforeEach(() => {
@@ -57,7 +59,7 @@ beforeEach(() => {
   subs = SUBS;
   suggestedName = null;
   spaceAnswers = {};
-  
+  spacesNow = SPACES;
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const method = init?.method ?? 'GET';
@@ -73,7 +75,7 @@ beforeEach(() => {
     if (url === '/api/subscriptions' && method === 'POST') return Response.json({ subscription: SUBS[1] }, { status: 201 });
     if (url.startsWith('/api/subscriptions/') && method === 'DELETE') return new Response(null, { status: 204 });
     if (url === '/api/agents') return Response.json({ agents: AGENTS });
-    if (url === '/api/spaces') return Response.json({ spaces: SPACES });
+    if (url === '/api/spaces') return Response.json({ spaces: spacesNow });
     if (url.startsWith('/api/spaces/') && method === 'PATCH') {
       const answer = spaceAnswers[decodeURIComponent(url.slice('/api/spaces/'.length))];
       return answer ? Response.json(answer.body, { status: answer.status }) : Response.json({ space: {}, kept: 0 });
@@ -152,29 +154,27 @@ describe('Settings › Subscriptions & APIs', () => {
     expect(within(claude).getByRole('button', { name: 'Use Private Pro in another space' }).textContent).toBe('Use in another space');
   });
 
-  it('adds Sign in to a chip only where the space is not signed in, one sign-in for spaces that share an agent, never naming the agent', async () => {
+  it('says on a chip that its space is not signed in, with no button in it but ×, never naming the agent', async () => {
     await renderTab();
     await waitFor(() => expect(calls.some((c) => c.url.includes('agent=juno&subscription=sub-lasse'))).toBe(true));
     for (const item of await chips('Lasse Max')) expect(within(item).queryByRole('button')).toBeNull();
     expect(document.body.textContent).not.toMatch(/Signed in|Checking sign-in/);
     const kevin = await chip('Lasse rpvibat', 'Kevin');
-    // A plain chip of the cockpit's chip row, with a small outlined Sign in.
     expect(kevin.className).toContain('rounded-lg');
-    const signIn = await within(kevin).findByRole('button', { name: 'Sign in to Lasse rpvibat for Kevin' });
-    await act(async () => { fireEvent.click(signIn); });
-    // The sign-in is the space's agent's, by its id.
-    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.url === '/api/providers/claude/sign-in?agent=atlas&subscription=sub-rp')).toBe(true));
-    expect(await screen.findByRole('link', { name: /Open the sign-in page/ })).toBeTruthy();
+    await waitFor(() => expect(kevin.textContent).toBe('Kevin· not signed in'));
+    expect(within(kevin).getByText('· not signed in').className).toContain('text-warn-ink');
+    expect(within(kevin).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Take Kevin off Lasse rpvibat']);
+    expect((await chips('Lasse Max')).map((c) => c.textContent)).toEqual(['Main', 'test 2']);
     const names = [...document.querySelectorAll('[aria-label]')].map((el) => el.getAttribute('aria-label')).join(' ');
     expect(`${document.body.textContent} ${names}`).not.toMatch(/Juno|Atlas|Vera|agent/i);
   });
 
   it('shows no sign-in state on a setup-token or an API', async () => {
     await renderTab();
-    await within(await chip('Lasse rpvibat', 'Kevin')).findByRole('button', { name: /^Sign in/ });
+    await within(await chip('Lasse rpvibat', 'Kevin')).findByText('· not signed in');
     for (const sub of ['Work Max', 'Azure OpenAI · gpt-5-codex', 'Qwen at MaaS']) {
       for (const item of await chips(sub)) {
-        expect(item.textContent).not.toMatch(/Sign/);
+        expect(item.textContent).not.toMatch(/sign/i);
         expect(within(item).queryByRole('button', { name: /^Sign in/ })).toBeNull();
       }
     }
@@ -271,7 +271,7 @@ describe('Settings › Subscriptions & APIs', () => {
     const used = within(claude).getByRole('button', { name: 'Remove Work Max' }) as HTMLButtonElement;
     expect(used.disabled).toBe(false);
     fireEvent.click(used);
-    const why = within(claude).getByRole('status');
+    const why = within(claude).getAllByRole('status').find((el) => el.textContent?.includes('still runs on'))!;
     expect(why.textContent).toBe('Tokens still runs on Work Max. Switch it to another subscription first.OK');
     fireEvent.click(within(why).getByRole('button', { name: 'OK' }));
     expect(within(claude).queryByText(/still runs on Work Max/)).toBeNull();
@@ -608,5 +608,54 @@ describe('Settings › Subscriptions & APIs › Use in another space', () => {
     fireEvent.click(box(list, 'Main'));
     await act(async () => { fireEvent.click(within(list).getByRole('button', { name: 'Switch 1 space' })); });
     expect(await screen.findByText('Some chat files of Main stayed in the folder of its previous subscription, because the new one already had them.')).toBeTruthy();
+  });
+});
+
+describe('Settings › Subscriptions & APIs › a sign-in missing', () => {
+  /** The status lines under a subscription's chips that say who can't start. */
+  const lines = async (sub: string) => {
+    const row = (await screen.findByRole('list', { name: `Spaces on ${sub}` })).closest('[data-subscription]') as HTMLElement;
+    return within(row).queryAllByRole('status').filter((el) => /can't start/.test(el.textContent ?? ''));
+  };
+  const on = (id: string, name: string, agent: string, use: Record<string, string | null>) => ({ id, name, main: false, shared: false, agent, agentName: agent, use: { ...NONE, ...use } });
+
+  it('says under the chips that the space can\'t start, with an icon and a Sign in for its agent', async () => {
+    await renderTab();
+    await waitFor(async () => expect(await lines('Lasse rpvibat')).toHaveLength(1));
+    const [line] = await lines('Lasse rpvibat');
+    expect(line.textContent).toBe("Kevin can't start until you sign in to Lasse rpvibat.Sign in");
+    expect(line.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
+    expect(line.querySelector('svg')?.getAttribute('class')).toContain('text-warn-ink');
+    await act(async () => { fireEvent.click(within(line).getByRole('button', { name: 'Sign in to Lasse rpvibat' })); });
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.url === '/api/providers/claude/sign-in?agent=atlas&subscription=sub-rp')).toBe(true));
+    expect(await lines('Lasse Max')).toEqual([]);
+  });
+
+  it('names the tool for Codex', async () => {
+    await renderTab();
+    await waitFor(async () => expect((await lines('ChatGPT Plus')).map((l) => l.firstElementChild?.nextElementSibling?.textContent)).toEqual(["Main can't start Codex sessions until you sign in to ChatGPT Plus."]));
+  });
+
+  it('names two and three spaces of one agent in one line, as the Remove sentence does', async () => {
+    spacesNow = [on('a', 'Kevin', 'atlas', { claude: 'sub-rp' }), on('b', 'Ebisu', 'atlas', { claude: 'sub-rp' })];
+    await renderTab();
+    await waitFor(async () => expect((await lines('Lasse rpvibat')).map((l) => l.textContent)).toEqual(["Kevin and Ebisu can't start until you sign in to Lasse rpvibat.Sign in"]));
+    cleanup();
+    spacesNow = [on('a', 'Kevin', 'atlas', { claude: 'sub-rp' }), on('b', 'Ebisu', 'atlas', { claude: 'sub-rp' }), on('c', 'Main', 'atlas', { claude: 'sub-rp' })];
+    await renderTab();
+    await waitFor(async () => expect((await lines('Lasse rpvibat')).map((l) => l.textContent)).toEqual(["Kevin, Ebisu and Main can't start until you sign in to Lasse rpvibat.Sign in"]));
+  });
+
+  it('gives each agent\'s spaces a line and a Sign in of their own, each signing in that agent', async () => {
+    spacesNow = [on('a', 'Kevin', 'atlas', { claude: 'sub-rp' }), on('b', 'Research', 'vera', { claude: 'sub-rp' }), on('c', 'Ebisu', 'atlas', { claude: 'sub-rp' })];
+    await renderTab();
+    await waitFor(async () => expect((await lines('Lasse rpvibat')).map((l) => l.textContent)).toEqual([
+      "Kevin and Ebisu can't start until you sign in to Lasse rpvibat.Sign in",
+      "Research can't start until you sign in to Lasse rpvibat.Sign in",
+    ]));
+    const second = (await lines('Lasse rpvibat'))[1];
+    await act(async () => { fireEvent.click(within(second).getByRole('button', { name: 'Sign in to Lasse rpvibat' })); });
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.url === '/api/providers/claude/sign-in?agent=vera&subscription=sub-rp')).toBe(true));
+    expect(calls.some((c) => c.method === 'POST' && c.url.includes('agent=atlas'))).toBe(false);
   });
 });

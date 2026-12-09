@@ -143,9 +143,10 @@ export function setSpaceSubscriptions(id: string, use: SpaceUse) {
   return request<{ kept: number }>(`/api/spaces/${encodeURIComponent(id)}`, send('PATCH', { use }));
 }
 
-export function useBrowserSubscriptionSignIn(cli: SubscriptionCli, agent: string | null, subscription: string | null) {
-  return useQuery({
-    queryKey: ['browser-subscription-sign-in', cli, agent, subscription],
+/** Whether an agent is signed in to a browser sign-in (its folder for it): one query, whoever asks (sign-in-needs.ts). */
+export function browserSignInQuery(cli: SubscriptionCli, agent: string | null, subscription: string | null) {
+  return {
+    queryKey: ['browser-subscription-sign-in', cli, agent, subscription] as const,
     enabled: !!agent && !!subscription,
     // account: who is signed in there; expected: who the subscription names (either null when unknown).
     queryFn: () => request<{ signedIn: boolean; account?: string | null; expected?: string | null }>(
@@ -153,5 +154,9 @@ export function useBrowserSubscriptionSignIn(cli: SubscriptionCli, agent: string
     ),
     staleTime: 0,
     retry: false,
-  });
+  };
+}
+
+export function useBrowserSubscriptionSignIn(cli: SubscriptionCli, agent: string | null, subscription: string | null) {
+  return useQuery(browserSignInQuery(cli, agent, subscription));
 }

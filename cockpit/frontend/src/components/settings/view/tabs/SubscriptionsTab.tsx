@@ -8,12 +8,13 @@
 // which the page never names. One a space runs on can't be removed.
 import { useEffect, useId, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { Plus, X } from 'lucide-react';
+import { Plus, TriangleAlert, X } from 'lucide-react';
 
 import AgentSignIn, { type SignInAttempt } from '@/components/sign-in/AgentSignIn';
+import { useSignInNeeds, type SignInNeed } from '@/lib/sign-in-needs';
 import { cn } from '@/lib/utils';
 import {
-  CLI_NAMES, HostError, endpointHost, planLine, setSpaceSubscriptions, subscriptionsKey, useAddSubscription, useBrowserSubscriptionSignIn,
+  CLI_NAMES, HostError, endpointHost, planLine, setSpaceSubscriptions, subscriptionsKey, useAddSubscription,
   useRemoveSubscription, useRenameSubscription, useSubscriptions,
   type ApiService, type NewSubscription, type SpaceUse, type Subscription, type SubscriptionCli,
 } from '@/lib/subscriptions';
@@ -86,52 +87,54 @@ function useRefresh() {
   return () => Promise.all([qc.invalidateQueries({ queryKey: subscriptionsKey }), loadSpaces()]);
 }
 
-/** A browser sign-in can be signed in per space: it has an agent of its own runtime. */
-const signsInHere = (sub: Subscription, space: SpaceInfo): sub is Subscription & { cli: 'claude' | 'codex' } =>
-  sub.kind === 'signin' && sub.cli !== 'qwen' && !!space.agent && spaceRuns(space);
-
 /**
- * The sign-in of a space on a browser sign-in, where it is missing: its agent's sign-in, so the spaces of one agent
- * share it. Nothing while it is checked, or once signed in.
+ * A space on a subscription: its name, "· not signed in" where it can't start for the missing sign-in (the line under
+ * the chips signs it in), and × to take it off, except on the tool its agent starts with (a setup-token or API says so
+ * in place of ×).
  */
-function SpaceSignIn({ sub, space, onOpenChange }: { sub: Subscription & { cli: 'claude' | 'codex' }; space: SpaceInfo; onOpenChange?: (open: boolean) => void }) {
-  const agent = space.agent ?? '';
-  const status = useBrowserSubscriptionSignIn(sub.cli, agent, sub.id);
-  if (!status.isSuccess || status.data.signedIn) return null;
-  return (
-    <AgentSignIn
-      provider={sub.cli}
-      agent={agent}
-      subscription={sub.id}
-      quiet
-      ariaLabel={`Sign in to ${sub.name} for ${space.name}`}
-      onOpenChange={onOpenChange}
-      onDone={() => void status.refetch()}
-    />
-  );
-}
-
-/**
- * A space on a subscription: its name, Sign in where its sign-in is missing, and × to take it off, except on the tool
- * its agent starts with (a setup-token or API says so in place of ×).
- */
-function SpaceChip({ sub, space, agent, busy, onTakeOff }: { sub: Subscription; space: SpaceInfo; agent: AgentInfo | undefined; busy: boolean; onTakeOff: () => void }) {
-  const [signingIn, setSigningIn] = useState(false);
+function SpaceChip({ sub, space, agent, unsigned, busy, onTakeOff }: { sub: Subscription; space: SpaceInfo; agent: AgentInfo | undefined; unsigned: boolean; busy: boolean; onTakeOff: () => void }) {
   const start = agent?.start ?? null;
   // Unknown while the agents load: no × until it is known.
   const startsHere = !start || start === sub.cli;
-  const signIn = signsInHere(sub, space);
   return (
-    <li className={cn(CHIP, 'hover:bg-card', signingIn ? 'basis-full flex-col items-stretch p-3' : (signIn || !startsHere) && 'pr-1')}>
+    <li className={cn(CHIP, 'hover:bg-card', !startsHere && 'pr-1')}>
       <span className="min-w-0 truncate">{space.name}</span>
-      {signIn && <SpaceSignIn sub={sub} space={space} onOpenChange={setSigningIn} />}
-      {!signIn && start && startsHere && <span className="text-muted-foreground">{`· starts with ${CLI_NAMES[start]}`}</span>}
-      {!startsHere && !signingIn && (
+      {unsigned && <span className="text-warn-ink">· not signed in</span>}
+      {sub.kind !== 'signin' && start && startsHere && <span className="text-muted-foreground">{`· starts with ${CLI_NAMES[start]}`}</span>}
+      {!startsHere && (
         <Button variant="ghost" size="icon-sm" aria-label={`Take ${space.name} off ${sub.name}`} disabled={busy} onClick={onTakeOff}>
           <X aria-hidden />
         </Button>
       )}
     </li>
+  );
+}
+
+/**
+ * Who can't start for a missing sign-in: one line per agent (its spaces share its sign-in), with the sign-in for that
+ * agent, which the page never names. Codex names itself; Claude Code is the plain form.
+ */
+function SignInNeeded({ need }: { need: SignInNeed }) {
+  const qc = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const sub = need.subscription;
+  const what = sub.cli === 'claude' ? "can't start" : `can't start ${CLI_NAMES[sub.cli]} sessions`;
+  return (
+    <div role="status" className="flex flex-wrap items-center gap-2 text-ui text-foreground">
+      <TriangleAlert aria-hidden className="size-3.5 flex-shrink-0 text-warn-ink" />
+      <span className="min-w-0">{`${namesInWords(need.spaces.map((space) => space.name))} ${what} until you sign in to ${sub.name}.`}</span>
+      <div className={cn(open && 'basis-full')}>
+        <AgentSignIn
+          provider={sub.cli as 'claude' | 'codex'}
+          agent={need.agent}
+          subscription={sub.id}
+          quiet
+          ariaLabel={`Sign in to ${sub.name}`}
+          onOpenChange={setOpen}
+          onDone={() => void qc.invalidateQueries({ queryKey: ['browser-subscription-sign-in'] })}
+        />
+      </div>
+    </div>
   );
 }
 
@@ -281,7 +284,7 @@ function RenameForm({ sub, onClose }: { sub: Subscription; onClose: () => void }
 const keptNote = (names: string[]): string =>
   `Some chat files of ${namesInWords(names)} stayed in the folder of ${names.length === 1 ? 'its' : 'their'} previous subscription, because the new one already had them.`;
 
-function SubscriptionRow({ sub, subs, spaces, agents }: { sub: Subscription; subs: Subscription[]; spaces: SpaceInfo[]; agents: AgentInfo[] }) {
+function SubscriptionRow({ sub, subs, spaces, agents, needs }: { sub: Subscription; subs: Subscription[]; spaces: SpaceInfo[]; agents: AgentInfo[]; needs: SignInNeed[] }) {
   const remove = useRemoveSubscription();
   const refresh = useRefresh();
   const [asking, setAsking] = useState(false);
@@ -313,7 +316,7 @@ function SubscriptionRow({ sub, subs, spaces, agents }: { sub: Subscription; sub
   };
 
   return (
-    <div className="pb-2.5">
+    <div data-subscription className="pb-2.5">
       <SettingsRow label={sub.name} description={howItSignsIn(sub)} inline>
         {!renaming && !asking && (
           <button type="button" className={LINK} aria-label={`Rename ${sub.name}`} onClick={() => setRenaming(true)}>Rename</button>
@@ -355,6 +358,7 @@ function SubscriptionRow({ sub, subs, spaces, agents }: { sub: Subscription; sub
                   sub={sub}
                   space={space}
                   agent={agents.find((agent) => agent.id === space.agent)}
+                  unsigned={needs.some((need) => need.spaces.some((item) => item.id === space.id))}
                   busy={takingOff !== null}
                   onTakeOff={() => void takeOff(space)}
                 />
@@ -367,6 +371,7 @@ function SubscriptionRow({ sub, subs, spaces, agents }: { sub: Subscription; sub
             </Button>
           )}
         </div>
+        {needs.map((need) => <SignInNeeded key={need.agent} need={need} />)}
         {takeOffProblem && <Problem>{takeOffProblem}</Problem>}
         {kept.length > 0 && <p role="status" className="text-ui leading-4.5 text-muted-foreground">{keptNote(kept)}</p>}
         {adding && <AddSpaces sub={sub} subs={subs} spaces={spaces} onClose={() => setAdding(false)} onKept={setKept} />}
@@ -661,6 +666,7 @@ export default function SubscriptionsTab() {
   const { data: subs, isError } = useSubscriptions();
   const spaces = useSpaces();
   const { agents } = useAgents();
+  const needs = useSignInNeeds();
   const [adding, setAdding] = useState<Adding>(takeAddForSettings);
   useEffect(() => { void loadSpaces(); }, []);
 
@@ -676,7 +682,9 @@ export default function SubscriptionsTab() {
       <Button variant="outline" size="sm" onClick={() => setAdding(cli)}><Plus aria-hidden />{label}</Button>
     </div>
   );
-  const row = (sub: Subscription) => <SubscriptionRow key={sub.id} sub={sub} subs={subs} spaces={spaces} agents={agents} />;
+  const row = (sub: Subscription) => (
+    <SubscriptionRow key={sub.id} sub={sub} subs={subs} spaces={spaces} agents={agents} needs={needs.filter((need) => need.subscription.id === sub.id)} />
+  );
 
   const claude = of('claude');
   const codex = of('codex');
