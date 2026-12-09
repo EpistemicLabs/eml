@@ -336,15 +336,12 @@ describe('a reply, more closely', () => {
     expect(String(socket.sends()[0].text)).toContain('Comment 1:\n   > the release\n   Only the frontend.');
   });
 
-  it('without an end_turn call, takes the blocks ending in "?" for the questions once the turn is over', async () => {
-    const socket = await openPane(turn('idle').filter((event) => !('toolId' in event)));
+  it('without an end_turn call, takes the blocks ending in "?" for the questions once the turn is over, with Comment alone', async () => {
+    await openPane(turn('idle').filter((event) => !('toolId' in event)));
     expect([1, 2, 3].map((n) => question(n).getAttribute('aria-label'))).toEqual([1, 2, 3].map((n) => `Question ${n}, needs your answer`));
-    answer(1, 'Yes');
-    expect(screen.getByText('2 questions open')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-    expect(String(socket.sends()[0].text)).toContain(
-      'Not answered yet: question 2 ("Keep the old changelog format?"), question 3 ("Publish the notes to the wiki?").',
-    );
+    // A guessed question may be an open one: no Yes or No, no You decide or Ignore.
+    for (const word of ['Yes', 'No', 'You decide', 'Ignore']) expect(within(question(1)).queryByRole('button', { name: word })).toBeNull();
+    expect(within(question(1)).getByRole('button', { name: 'Comment' })).toBeTruthy();
   });
 
   it('offers nothing to answer or comment on while the message still streams in', async () => {

@@ -15,6 +15,11 @@ export const BLOCK_ATTR = 'data-reply-block';
 export const QUESTION_ATTR = 'data-reply-question';
 /** The attribute of a question the agent gave answer options for: the options' labels, as a JSON array. */
 export const OPTIONS_ATTR = 'data-reply-options';
+/**
+ * The attribute of a question the chat only guessed from its "?" (the turn named no questions): it is not known to be a
+ * yes/no question, so it offers Comment only (Dominik, onboarding test 2026-12-09).
+ */
+export const GUESSED_ATTR = 'data-reply-guessed';
 /** The attribute of the list under the message that holds the questions no block matches. */
 export const UNPLACED_ATTR = 'data-reply-unplaced';
 
@@ -23,6 +28,7 @@ const BLOCK_PROP = 'dataReplyBlock';
 const QUESTION_PROP = 'dataReplyQuestion';
 const OPTIONS_PROP = 'dataReplyOptions';
 const UNPLACED_PROP = 'dataReplyUnplaced';
+const GUESSED_PROP = 'dataReplyGuessed';
 
 /** Copied or read as they are: no block inside. */
 const SKIPPED = new Set(['pre', 'table']);
@@ -78,7 +84,7 @@ export function rehypeReplyBlocks(questions: AskedQuestion[] | null | undefined)
     if (questions === undefined) return;
     const texts = blocks.map(ownText);
     if (questions === null) {
-      fallbackQuestions(texts).forEach((block, index) => stamp(blocks[block], { [QUESTION_PROP]: String(index + 1) }));
+      fallbackQuestions(texts).forEach((block, index) => stamp(blocks[block], { [QUESTION_PROP]: String(index + 1), [GUESSED_PROP]: '' }));
       return;
     }
     const placed = matchQuestions(questions.map((question) => question.text), texts);
