@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { readAttachments } from './attachments'
 import { decodeText, formatMessage, mentionedUserIds, permalinkOf, utcTime, type NameOf, type SlackMessage } from './mrkdwn'
 import { refusalText, type ApiResult, type Refusal, type SlackMethod, type SlackWebApi } from './slack-web-api'
 
@@ -13,7 +14,7 @@ const messageSchema = z.looseObject({
   text: z.string().optional(),
   thread_ts: z.string().optional(),
   reply_count: z.number().optional(),
-  files: z.array(z.looseObject({ name: z.string().optional(), title: z.string().optional(), permalink: z.string().optional() })).optional(),
+  files: z.array(z.looseObject({ name: z.string().optional(), title: z.string().optional(), permalink: z.string().optional(), id: z.string().optional() })).optional(),
 })
 const messagesSchema = z.looseObject({ messages: z.array(messageSchema), has_more: z.boolean().optional(), response_metadata: next })
 const userSchema = z.looseObject({
@@ -53,6 +54,8 @@ const channelsSchema = z.looseObject({
   })),
   response_metadata: next,
 })
+const uploadUrlSchema = z.object({ upload_url: z.string().min(1), file_id: z.string().min(1) })
+const completedSchema = z.looseObject({ files: z.array(z.looseObject({ id: z.string().optional() })).optional() })
 const postedSchema = z.object({ channel: z.string().min(1), ts: z.string().regex(/^\d{10}\.\d{6}$/) })
 
 const THREAD_TS = /^\d{10}\.\d{6}$/
@@ -60,6 +63,11 @@ const USER_ID = /^[UW][A-Z0-9]+$/
 const PAGE_SIZE = 200
 const MAX_PAGES = 5
 export const MAX_MESSAGE_LENGTH = 12_000
+// Slack does not say when a message with files shows up in a channel; this is how long the lookup waits for it.
+const LOOKUP_WAITS_MS = [0, 500, 1000, 2000, 3000]
+const LOOKUP_THREAD_WINDOW_SECONDS = 300
+const LOOKUP_CHANNEL_LIMIT = 20
+const LOOKUP_THREAD_LIMIT = 100
 
 type Identity = z.infer<typeof authSchema>
 
@@ -74,7 +82,10 @@ export class Workspace {
   private readonly names = new Map<string, string>()
   private readonly unknownUsers = new Set<string>()
 
-  constructor(private readonly api: SlackWebApi) {}
+  constructor(
+    private readonly api: SlackWebApi,
+    private readonly sleep: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  ) {}
 
   private call<T>(method: SlackMethod, params: Record<string, string | number | boolean | undefined>, schema: z.ZodType<T>): Promise<ApiResult<T>> {
     return this.api.call(method, params, schema)
@@ -218,20 +229,78 @@ export class Workspace {
     return out.join('\n')
   }
 
-  /** Posts a message as the token's owner; answers with the link and where it went, or why it did not. */
-  async sendMessage(args: { channel_id: string; message: string; thread_ts?: string }): Promise<string> {
+  /** Posts a message as the token's owner, with files when asked; answers with the link and where it went, or why it did not. */
+  async sendMessage(args: { channel_id: string; message: string; thread_ts?: string; file_paths?: string[] }): Promise<string> {
     if (!args.channel_id) return 'channel_id is missing: nothing was sent.'
     if (args.message.length === 0) return 'The message is empty: nothing was sent.'
     if (args.message.length > MAX_MESSAGE_LENGTH) return `The message is longer than ${MAX_MESSAGE_LENGTH} characters: nothing was sent.`
     if (args.thread_ts !== undefined && !THREAD_TS.test(args.thread_ts)) return 'thread_ts must look like 1764480000.000100 (the ts of the thread\'s first message): nothing was sent.'
+    if (args.file_paths !== undefined) return this.sendWithFiles({ ...args, file_paths: args.file_paths })
     const who = await this.identity()
     if (!who.ok) return refusalText(who)
     const posted = await this.call('chat.postMessage', { channel: args.channel_id, markdown_text: args.message, thread_ts: args.thread_ts }, postedSchema)
     if (!posted.ok) return refusalText(posted)
+    return this.sentAnswer(who.value, posted.value.channel, posted.value.ts, args.thread_ts)
+  }
+
+  private sentAnswer(who: Identity, channel: string, ts: string, threadTs: string | undefined): string {
     return JSON.stringify({
-      message_link: permalinkOf(who.value.url, posted.value.channel, posted.value.ts, args.thread_ts),
-      message_context: { message_ts: posted.value.ts, channel_id: posted.value.channel },
-      sent_as: `${who.value.user} (${who.value.user_id})`,
+      message_link: permalinkOf(who.url, channel, ts, threadTs),
+      message_context: { message_ts: ts, channel_id: channel },
+      sent_as: `${who.user} (${who.user_id})`,
     }, null, 2)
+  }
+
+  /**
+   * One message with files. The paths are checked and each file is uploaded before anything is visible in
+   * Slack, so a failure up to there leaves nothing and is safe to repeat. The message itself is made by one
+   * completeUploadExternal, which is never repeated once it was tried.
+   */
+  private async sendWithFiles(args: { channel_id: string; message: string; thread_ts?: string; file_paths: string[] }): Promise<string> {
+    const attachments = await readAttachments(args.file_paths)
+    if (!attachments.ok) return attachments.text
+    try {
+      const who = await this.identity()
+      if (!who.ok) return refusalText(who)
+      const uploaded: Array<{ id: string; title: string }> = []
+      for (const file of attachments.files) {
+        const bytes = await file.read()
+        const address = await this.call('files.getUploadURLExternal', { filename: file.name, length: bytes.length }, uploadUrlSchema)
+        if (!address.ok) return `${refusalText(address)} Nothing was sent.`
+        const stored = await this.api.upload(address.value.upload_url, bytes)
+        if (!stored.ok) return `The file "${file.name}" could not be uploaded to Slack: nothing was sent, safe to call again.`
+        uploaded.push({ id: address.value.file_id, title: file.name })
+      }
+      const done = await this.call('files.completeUploadExternal', {
+        files: JSON.stringify(uploaded),
+        channel_id: args.channel_id,
+        thread_ts: args.thread_ts,
+        blocks: JSON.stringify([{ type: 'markdown', text: args.message }]),
+      }, completedSchema)
+      if (!done.ok) return refusalText(done)
+      const ts = await this.findPosted(args.channel_id, args.thread_ts, new Set(uploaded.map((file) => file.id)))
+      if (ts === null) return `The files were posted to ${args.channel_id} as ${who.value.user} (${who.value.user_id}), but Slack has not shown the message yet, so its link is not known. Do not send again: read the channel or thread to find it. Answers in its thread will not wake this task.`
+      return this.sentAnswer(who.value, args.channel_id, ts, args.thread_ts)
+    } finally {
+      await attachments.close()
+    }
+  }
+
+  /**
+   * The ts of the message that carries these files. Slack's answer to the upload names no message, so the
+   * channel (or the thread) is read until a message with one of the files shows up; null when it does not
+   * or the lookup is refused.
+   */
+  private async findPosted(channel: string, threadTs: string | undefined, fileIds: ReadonlySet<string>): Promise<string | null> {
+    for (const wait of LOOKUP_WAITS_MS) {
+      if (wait > 0) await this.sleep(wait)
+      const found = threadTs === undefined
+        ? await this.call('conversations.history', { channel, limit: LOOKUP_CHANNEL_LIMIT }, messagesSchema)
+        : await this.call('conversations.replies', { channel, ts: threadTs, oldest: `${Math.floor(Date.now() / 1000) - LOOKUP_THREAD_WINDOW_SECONDS}.000000`, limit: LOOKUP_THREAD_LIMIT }, messagesSchema)
+      if (!found.ok) return null
+      const ours = found.value.messages.find((m) => THREAD_TS.test(m.ts) && m.files?.some((file) => file.id !== undefined && fileIds.has(file.id)))
+      if (ours) return ours.ts
+    }
+    return null
   }
 }

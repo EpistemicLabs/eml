@@ -10,6 +10,8 @@ export type SlackMethod =
   | 'users.info'
   | 'users.list'
   | 'chat.postMessage'
+  | 'files.getUploadURLExternal'
+  | 'files.completeUploadExternal'
 
 /**
  * Why Slack gave no answer the tools can use. `unclear` is only for a send: the message may or may not
@@ -42,9 +44,21 @@ const REVOKED = new Set(['invalid_auth', 'not_authed', 'account_inactive', 'toke
 const NOT_FOUND = new Set(['channel_not_found', 'thread_not_found', 'message_not_found', 'user_not_found', 'users_not_found', 'is_archived'])
 const SLACK_DOWN = new Set(['internal_error', 'fatal_error', 'service_unavailable', 'request_timeout'])
 /** The methods that post something: their outcome can be unclear, and they are never sent again. */
-const SENDS = new Set<SlackMethod>(['chat.postMessage'])
+const SENDS = new Set<SlackMethod>(['chat.postMessage', 'files.completeUploadExternal'])
 const MAX_WAIT_SECONDS = 10
 const MAX_RETRIES = 2
+const SLACK_HOST_SUFFIX = '.slack.com'
+
+/** Whether bytes may be sent to this address: an https Slack host, or the address of the API itself (a fake in tests). */
+export function isUploadAddress(address: string, base: string): boolean {
+  try {
+    const url = new URL(address)
+    if (url.protocol === 'https:' && url.hostname.toLowerCase().endsWith(SLACK_HOST_SUFFIX)) return true
+    return url.origin === new URL(base).origin
+  } catch {
+    return false
+  }
+}
 
 /** The seconds a Retry-After header asks for; null when it is absent, empty or not a number. */
 const secondsIn = (header: string | null): number | null => {
@@ -71,6 +85,7 @@ export class SlackWebApi {
     private readonly base = 'https://slack.com/api',
     private readonly sleep: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     private readonly timeoutMs = 15_000,
+    private readonly uploadTimeoutMs = 120_000,
   ) {}
 
   /** The scopes of the token, from the header of Slack's last answer; null while none has said. */
@@ -103,6 +118,28 @@ export class SlackWebApi {
       const parsed = schema.safeParse(json)
       if (parsed.success) return { ok: true, value: parsed.data }
       return sending ? unsure : { ok: false, reason: 'bad_answer' }
+    }
+  }
+
+  /**
+   * Sends the bytes of a file to the address Slack gave for it. This request never carries the token: it has
+   * its own headers, and only a Slack address (or the API's own, for a fake) is accepted. A failure is a
+   * refusal; nothing has been posted at this point, so the caller may try again.
+   */
+  async upload(address: string, bytes: Buffer): Promise<{ ok: true } | Refusal> {
+    if (!isUploadAddress(address, this.base)) return { ok: false, reason: 'bad_answer' }
+    try {
+      const response = await fetch(address, {
+        method: 'POST',
+        headers: { 'content-type': 'application/octet-stream' },
+        body: bytes,
+        redirect: 'error',
+        signal: AbortSignal.timeout(this.uploadTimeoutMs),
+      })
+      await response.arrayBuffer()
+      return response.status === 200 ? { ok: true } : { ok: false, reason: 'unreachable' }
+    } catch {
+      return { ok: false, reason: 'unreachable' }
     }
   }
 

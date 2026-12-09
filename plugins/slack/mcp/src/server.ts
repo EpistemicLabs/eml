@@ -1,5 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
+import { MAX_ATTACHMENTS } from './attachments'
 import { SlackWebApi } from './slack-web-api'
 import { MAX_MESSAGE_LENGTH, Workspace } from './tools'
 
@@ -99,11 +100,12 @@ export function createSlackServer(env: NodeJS.ProcessEnv, api?: SlackWebApi): Mc
 
   server.registerTool('slack_send_message', {
     title: 'Send a message',
-    description: 'Posts a message to a Slack channel, DM or thread under your user\'s own name, as if they typed it, not as a bot. It leaves at once and cannot be taken back with this tool: call it only when your user asked you to send, with words they agreed to. Standard markdown. Sent from a task, answers in its thread wake the task. To reply in a thread, thread_ts must be the parent message\'s ts (the thread_ts shown on a reply), not a reply\'s own ts.',
+    description: 'Posts a message to a Slack channel, DM or thread under your user\'s own name, as if they typed it, not as a bot. It leaves at once and cannot be taken back with this tool: call it only when your user asked you to send, with words they agreed to. Standard markdown. Sent from a task, answers in its thread wake the task. To reply in a thread, thread_ts must be the parent message\'s ts (the thread_ts shown on a reply), not a reply\'s own ts. file_paths attaches up to 10 local files (absolute paths, 100 MB each) to the message; files that look like keys or credentials are refused; the files leave this machine.',
     inputSchema: {
       channel_id: z.string().min(1).describe('The channel id (C…, G… or D…) to post in.'),
       message: z.string().min(1).max(MAX_MESSAGE_LENGTH).describe(`The text, standard markdown, up to ${MAX_MESSAGE_LENGTH} characters.`),
       thread_ts: threadTs.optional().describe('The ts of a thread\'s first message, to reply in that thread.'),
+      file_paths: z.array(z.string().min(1)).min(1).max(MAX_ATTACHMENTS).optional().describe(`Absolute paths of local files to attach to the message, up to ${MAX_ATTACHMENTS}, 100 MB each. They are uploaded to Slack as your user.`),
     },
     annotations: { readOnlyHint: false, openWorldHint: true },
   }, (args) => answer(() => workspace.sendMessage(args)))

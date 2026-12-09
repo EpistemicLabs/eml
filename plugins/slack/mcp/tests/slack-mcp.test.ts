@@ -1,4 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
@@ -61,6 +64,32 @@ describe('the MCP server', () => {
     await client.close()
   })
 
+  it('describes the files it attaches, the limits, and what is refused', async () => {
+    const client = await connectTo(createSlackServer({}, api()))
+    const send = (await client.listTools()).tools.find((t) => t.name === 'slack_send_message')
+    expect(send?.description).toContain('file_paths attaches up to 10 local files (absolute paths, 100 MB each) to the message; files that look like keys or credentials are refused; the files leave this machine.')
+    expect(JSON.stringify(send?.inputSchema)).toContain('file_paths')
+    await client.close()
+  })
+
+  it('sends a message with a file through the tools', async () => {
+    const folder = await mkdtemp(join(tmpdir(), 'slack-mcp-files-test-'))
+    try {
+      const path = join(folder, 'notes.txt')
+      await writeFile(path, 'notes')
+      fake.on('files.getUploadURLExternal', { ok: true, upload_url: fake.uploadUrl('F1'), file_id: 'F1' })
+      fake.on('files.completeUploadExternal', { ok: true, files: [{ id: 'F1' }] })
+      fake.on('conversations.history', { ok: true, messages: [{ type: 'message', user: 'U1', text: '', ts: '1764480000.000100', files: [{ id: 'F1' }] }], has_more: false })
+      const client = await connectTo(createSlackServer({}, api()))
+      const sent = texts(await client.callTool({ name: 'slack_send_message', arguments: { channel_id: 'C1', message: 'here', file_paths: [path] } }))
+      expect(JSON.parse(sent).message_context).toEqual({ message_ts: '1764480000.000100', channel_id: 'C1' })
+      expect(fake.callsTo('upload')[0].bytes).toEqual(Buffer.from('notes'))
+      await client.close()
+    } finally {
+      await rm(folder, { recursive: true, force: true })
+    }
+  })
+
   it('reads a channel and sends a message through the tools', async () => {
     const client = await connectTo(createSlackServer({}, api()))
     expect(texts(await client.callTool({ name: 'slack_read_channel', arguments: { channel_id: 'C1' } }))).toContain('Anna Example (U1)')
@@ -73,6 +102,9 @@ describe('the MCP server', () => {
     ['an empty message', 'slack_send_message', { channel_id: 'C1', message: '' }],
     ['a message over 12000 characters', 'slack_send_message', { channel_id: 'C1', message: 'x'.repeat(12001) }],
     ['a malformed thread_ts on send', 'slack_send_message', { channel_id: 'C1', message: 'hi', thread_ts: 'tomorrow' }],
+    ['eleven file paths', 'slack_send_message', { channel_id: 'C1', message: 'hi', file_paths: Array.from({ length: 11 }, (_, i) => `/tmp/file-${i}.txt`) }],
+    ['an empty list of file paths', 'slack_send_message', { channel_id: 'C1', message: 'hi', file_paths: [] }],
+    ['an empty file path', 'slack_send_message', { channel_id: 'C1', message: 'hi', file_paths: [''] }],
     ['a limit of 0', 'slack_read_channel', { channel_id: 'C1', limit: 0 }],
     ['a limit over 200', 'slack_read_thread', { channel_id: 'C1', thread_ts: '1764504000.000100', limit: 201 }],
     ['a malformed thread_ts on read', 'slack_read_thread', { channel_id: 'C1', thread_ts: '17645' }],

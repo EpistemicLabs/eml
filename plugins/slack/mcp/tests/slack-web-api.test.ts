@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest'
 import { z } from 'zod'
-import { SlackWebApi, refusalText } from '../src/slack-web-api'
+import { SlackWebApi, isUploadAddress, refusalText } from '../src/slack-web-api'
 import { FakeSlackWeb, SENTINEL } from './support/fake-slack-web'
 
 // The Slack Web API client against a local fake. The token is a sentinel: it may appear in one
@@ -8,7 +8,7 @@ import { FakeSlackWeb, SENTINEL } from './support/fake-slack-web'
 
 const fake = new FakeSlackWeb()
 let waits: number[]
-const api = (timeoutMs?: number) => new SlackWebApi(SENTINEL, fake.base, async (ms) => { waits.push(ms) }, timeoutMs)
+const api = (timeoutMs?: number, uploadTimeoutMs?: number) => new SlackWebApi(SENTINEL, fake.base, async (ms) => { waits.push(ms) }, timeoutMs, uploadTimeoutMs)
 const anything = z.looseObject({ ok: z.literal(true) })
 const refused = (result: Awaited<ReturnType<SlackWebApi['call']>>) => {
   if (result.ok) throw new Error('expected a refusal')
@@ -185,5 +185,106 @@ describe('posting a message', () => {
   it('is unclear when the answer cannot be read, since it may have gone out', async () => {
     fake.on('chat.postMessage', { body: 'not json' })
     expect(await api().call('chat.postMessage', {}, anything)).toEqual({ ok: false, reason: 'unclear' })
+  })
+})
+
+describe('completing an upload', () => {
+  const complete = (client = api()) => client.call('files.completeUploadExternal', { files: JSON.stringify([{ id: 'F1', title: 'a.txt' }]), channel_id: 'C1' }, anything)
+
+  it('is tried again after a rate limit, which means it was not posted', async () => {
+    fake.on('files.completeUploadExternal', { status: 429, headers: { 'retry-after': '1' }, body: { ok: false, error: 'ratelimited' } }, { ok: true })
+    expect((await complete()).ok).toBe(true)
+    expect(fake.callsTo('files.completeUploadExternal')).toHaveLength(2)
+    expect(waits).toEqual([1000])
+  })
+
+  it.each([
+    ['a bad gateway', { status: 502, body: 'bad gateway' }],
+    ['a closed socket', { destroy: true }],
+    ['an answer that is not JSON', { body: 'not json' }],
+    ['an internal error of Slack', { body: { ok: false, error: 'internal_error' } }],
+    ['a fatal error of Slack', { body: { ok: false, error: 'fatal_error' } }],
+    ['an unavailable Slack', { body: { ok: false, error: 'service_unavailable' } }],
+  ])('is unclear, and sent once, after %s', async (_name, reply) => {
+    fake.on('files.completeUploadExternal', reply)
+    expect(await complete()).toEqual({ ok: false, reason: 'unclear' })
+    expect(fake.callsTo('files.completeUploadExternal')).toHaveLength(1)
+  })
+
+  it('is unclear after a timeout, and sent once', async () => {
+    fake.on('files.completeUploadExternal', { delayMs: 300 })
+    expect(await complete(api(50))).toEqual({ ok: false, reason: 'unclear' })
+    expect(fake.callsTo('files.completeUploadExternal')).toHaveLength(1)
+  })
+
+  it('sends the form with the token in the authorization header only', async () => {
+    fake.on('files.completeUploadExternal', { ok: true })
+    await complete()
+    const [call] = fake.calls
+    expect(call.authorization).toBe(`Bearer ${SENTINEL}`)
+    expect(call.form).toEqual({ files: '[{"id":"F1","title":"a.txt"}]', channel_id: 'C1' })
+  })
+})
+
+describe('asking for an upload address', () => {
+  it('is unreachable, not unclear, after a bad gateway: nothing can have been posted', async () => {
+    fake.on('files.getUploadURLExternal', { status: 502, body: 'bad gateway' })
+    expect(await api().call('files.getUploadURLExternal', { filename: 'a.txt', length: 4 }, anything)).toEqual({ ok: false, reason: 'unreachable' })
+    expect(fake.callsTo('files.getUploadURLExternal')).toHaveLength(1)
+  })
+})
+
+describe('uploading bytes', () => {
+  const bytes = Buffer.from([0, 255, 1, 254, 10, 13, 0x80])
+
+  it('posts exactly the bytes as octet-stream, with no token', async () => {
+    const result = await api().upload(fake.uploadUrl('F1'), bytes)
+    expect(result).toEqual({ ok: true })
+    expect(fake.calls).toHaveLength(1)
+    const [call] = fake.calls
+    expect(call.method).toBe('upload')
+    expect(call.bytes).toEqual(bytes)
+    expect(call.contentType).toBe('application/octet-stream')
+    expect(call.authorization).toBeUndefined()
+    expect(call.url + call.contentType + call.rawBody).not.toContain(SENTINEL)
+  })
+
+  it.each([
+    ['another host', 'https://files.example.com/upload/v1/x'],
+    ['plain http on a Slack host', 'http://files.slack.com/upload/v1/x'],
+    ['a host that only ends like Slack', 'https://evilslack.com/upload/v1/x'],
+    ['a Slack name inside another host', 'https://files.slack.com.example.com/upload/v1/x'],
+    ['a Slack name as a user name', 'https://files.slack.com@example.com/upload/v1/x'],
+    ['the bare Slack host', 'https://slack.com/upload/v1/x'],
+    ['an address that is none', 'not a url'],
+  ])('refuses %s without any request', async (_name, url) => {
+    expect(await api().upload(url, bytes)).toEqual({ ok: false, reason: 'bad_answer' })
+    expect(fake.calls).toHaveLength(0)
+  })
+
+  it('names which addresses it would send to: https Slack hosts, and the address of the API it talks to', () => {
+    const base = 'http://127.0.0.1:1234/api'
+    expect(isUploadAddress('https://files.slack.com/upload/v1/x', base)).toBe(true)
+    expect(isUploadAddress('https://a.b.slack.com/upload/v1/x?y=1', base)).toBe(true)
+    expect(isUploadAddress('http://127.0.0.1:1234/upload/F1', base)).toBe(true)
+    expect(isUploadAddress('http://127.0.0.1:4321/upload/F1', base)).toBe(false)
+    expect(isUploadAddress('https://files.slack.com.example.com/x', base)).toBe(false)
+  })
+
+  it.each([
+    ['a server error', { status: 500, body: `down ${SENTINEL}` }],
+    ['a refusal', { status: 403, body: 'no' }],
+    ['a closed socket', { destroy: true }],
+    ['a redirect', { status: 302, headers: { location: 'https://example.com/elsewhere' }, body: '' }],
+  ])('is unreachable after %s, and sent once', async (_name, reply) => {
+    fake.on('upload', reply)
+    expect(await api().upload(fake.uploadUrl('F1'), bytes)).toEqual({ ok: false, reason: 'unreachable' })
+    expect(fake.callsTo('upload')).toHaveLength(1)
+  })
+
+  it('is unreachable after a timeout, and the API timeout does not apply to it', async () => {
+    fake.on('upload', { delayMs: 300 })
+    expect(await api(50, 50).upload(fake.uploadUrl('F1'), bytes)).toEqual({ ok: false, reason: 'unreachable' })
+    expect((await api(50, 2000).upload(fake.uploadUrl('F1'), bytes)).ok).toBe(true)
   })
 })

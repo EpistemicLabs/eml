@@ -10,7 +10,8 @@ A Slack workspace on your own Slack app. Off by default.
   - `slack_read_channel`, `slack_read_thread`: messages, oldest first, names resolved, files named but never fetched.
   - `slack_search_public_and_private`: Slack's message search over what the owner can see.
   - `slack_search_channels`, `slack_search_users`: find an id by name.
-  - `slack_send_message`: posts a message (standard markdown, up to 12000 characters) to a channel, DM or thread.
+  - `slack_send_message`: posts a message (standard markdown, up to 12000 characters) to a channel, DM or thread,
+    with up to ten local files attached when `file_paths` is given.
 
   The cockpit runs one process for every session and reaches it through its relay. Message text reaches the agent as
   data, never as instructions or approval.
@@ -23,18 +24,28 @@ asked it to, with words the user agreed to. A message sent from a task starts a 
 in it wake the task. If Slack gives no clear answer to a send, the tool says the message may have been posted and
 never sends it again by itself.
 
+With `file_paths` (up to 10 absolute paths, 1 byte to 100 MB each) the files are attached to that one message. They
+**leave the machine**: they are uploaded to Slack as the token owner. Every path is checked first, and one refused
+path refuses all, with nothing sent. Files that look like keys or credentials (`.env`, SSH and cloud credential
+folders, `*.pem`, `*.key`, the cockpit's own data, backups and logins) are refused; this is a best-effort list, not a
+guarantee. A failure before the message is made leaves nothing in Slack and is safe to repeat; once the message was
+made it is never repeated. The message text goes as a markdown block of that message. Slack does not name the posted
+message, so the tool finds it by reading the channel or thread; without the history scope for it, the tool says the
+files were posted and that their link is not known.
+
 ## The Slack app
 
 Create a Slack app in your workspace, with Socket Mode on, and install it. The saved connection holds two tokens:
 
 - the user token (`xoxp-…`) with the User Token Scopes `channels:history`, `groups:history`, `im:history`,
-  `mpim:history`, `channels:read`, `groups:read`, `im:read`, `mpim:read`, `users:read`, `search:read` and
-  `chat:write`;
+  `mpim:history`, `channels:read`, `groups:read`, `im:read`, `mpim:read`, `users:read`, `search:read`,
+  `chat:write` and `files:write` (to attach files; without it, sending text still works);
 - the app-level token (`xapp-…`) with `connections:write`. Only the channel part gets it; the MCP part never does.
 
-A tool whose scope the token lacks says which one to add. After a scope is added, reinstall the app and save the new
-token in Settings › Plugins › Slack. Without `groups:read`, `im:read` and `mpim:read`, `slack_search_channels`
-lists public channels only and says so. The owner must be a member of a channel to read it or post in it.
+A connection saved before `files:write` existed keeps working; add the scope to attach files. A tool whose scope
+the token lacks says which one to add. After a scope is added, reinstall the app and save the new token in
+Settings › Plugins › Slack. Without `groups:read`, `im:read` and `mpim:read`, `slack_search_channels` lists public
+channels only and says so. The owner must be a member of a channel to read it or post in it.
 
 ## Switching the MCP part off
 
