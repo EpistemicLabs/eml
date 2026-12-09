@@ -5,9 +5,13 @@
 #
 #   curl -fsSL https://account.eml-cockpit.com/install.sh | bash
 #
-# always runs the installer of the newest release. It needs only Node ≥ 22: no
-# git, no gh, no GitHub account. It needs an EML account: it asks for the email,
-# the account service mails a code, and with the account login it gets the
+# always runs the installer of the newest release. It needs nothing installed:
+# no Node, no git, no GitHub account. It brings the cockpit's own Node (the
+# newest of the major the CI tests, from nodejs.org, checked against its
+# SHASUMS256) into <home>/node/, never the user's Node, whose version or removal
+# must not break the cockpit. It needs an EML account: the one-time install code
+# from eml-cockpit.com/install (EML_INSTALL), or else it asks for the email, the
+# account service mails a code, and with the account login it gets the
 # release tarballs through the service, checks them against SHA256SUMS, installs
 # them into <home>/app/versions/<v>/ (the layout the in-app updater uses), keeps
 # the account login in <home>/account (so the cockpit starts signed in) and
@@ -23,7 +27,15 @@
 # EML_ACCOUNT_URL (the account service, default https://account.eml-cockpit.com),
 # EML_FROM (a folder with the release assets instead of downloading them; no
 # sign-in, as in CI), EML_INVITE (the code of the invite link someone sent:
-# it lets an email without an account sign up).
+# it lets an email without an account sign up), EML_INSTALL (the one-time install
+# code the website's install page puts into the command: it stands for the sign-in).
+#
+# Every way it can stop says, in one line, what happened and what to do next:
+# the people running it are not expected to know a terminal.
+
+# The Node major the cockpit runs on: the one the CI tests (node-version in
+# .github/workflows/ci.yml) and install.ps1's $NodeMajor. Change them together.
+NODE_MAJOR=22
 
 # Everything runs inside main, so a download cut off halfway through runs nothing.
 main() {
@@ -42,16 +54,60 @@ main() {
   say() { printf '\033[1m%s\033[0m\n' "$*"; }
   fail() { printf '\n\033[31mInstallation stopped:\033[0m %s\n' "$*" >&2; exit 1; }
 
-  [[ "$os" == "Darwin" || "$os" == "Linux" ]] || fail "this installer is for macOS and Linux. On Windows, run in PowerShell: irm $account_url/install.ps1 | iex"
-  (( EUID != 0 )) || fail "run the command without sudo. The cockpit installs into your own user account."
+  # Where to get help when a step fails that the person cannot fix by running the command again.
+  local help="write to hello@eml-cockpit.com and paste the lines above"
 
-  if ! command -v node >/dev/null 2>&1; then
-    fail "Node.js is not installed. Get version 22 or newer from https://nodejs.org (on Linux also from your package manager or nvm), then open a new terminal and run the command again."
-  fi
-  local node_major
-  node_major="$(node -p 'process.versions.node.split(".")[0]')"
-  (( node_major >= 22 )) || fail "Node.js $(node -v) is too old, the cockpit needs version 22 or newer. Get it from https://nodejs.org."
-  command -v npm >/dev/null 2>&1 || fail "npm is missing (it comes with Node.js). Reinstall Node.js from https://nodejs.org."
+  [[ "$os" == "Darwin" || "$os" == "Linux" ]] || fail "this installer is for Mac and Linux. On Windows, open PowerShell and run: irm $account_url/install.ps1 | iex"
+  (( EUID != 0 )) || fail "run the command again without \"sudo\" in front. EML Cockpit installs into your own user account."
+
+  # SHA-256 of a file, with whichever tool the system has.
+  sha256_of() {
+    if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1
+    else shasum -a 256 "$1" | cut -d' ' -f1; fi
+  }
+
+  # The cockpit's own Node in <home>/node/<version>, <home>/node/current a link to
+  # it, put first on PATH for the rest of this run: npm, the JSON helpers below
+  # and `service install`, whose unit then names <home>/node/current/bin/node.
+  # An old version's folder stays: <home>/bin/node may still point into it.
+  install_node() {
+    local arch platform node_root="$home_dir/node" sums name v dir staging expected
+    case "$(uname -m)" in
+      arm64|aarch64) arch=arm64 ;;
+      x86_64|amd64) arch=x64 ;;
+      *) fail "this computer's processor ($(uname -m)) is not supported. EML Cockpit needs a 64-bit Intel, AMD or ARM processor." ;;
+    esac
+    if [[ "$os" == "Darwin" ]]; then platform=darwin; else platform=linux; fi
+    sums="$(curl -fsSL -m 30 "https://nodejs.org/dist/latest-v$NODE_MAJOR.x/SHASUMS256.txt")" \
+      || fail "could not reach nodejs.org to download Node.js, which EML Cockpit runs on. Check your internet connection and run the command again."
+    name="$(awk -v re="^node-v[0-9.]+-$platform-$arch[.]tar[.]gz\$" '$2 ~ re { print $2; exit }' <<<"$sums")"
+    [[ -n "$name" ]] || fail "nodejs.org offers no Node.js $NODE_MAJOR for $platform $arch, so EML Cockpit can't run on this computer."
+    v="${name#node-}"; v="${v%%-$platform-*}"
+    dir="$node_root/$v"
+    if [[ ! -x "$dir/bin/node" ]]; then
+      echo "  downloading Node.js $v"
+      mkdir -p "$node_root"
+      staging="$(mktemp -d "$node_root/.staging-XXXXXX")"
+      if ! curl -fsSL -m 600 -o "$staging/$name" "https://nodejs.org/dist/$v/$name"; then
+        rm -rf "$staging"
+        fail "the download of Node.js stopped. Check your internet connection and run the command again."
+      fi
+      expected="$(awk -v n="$name" '$2 == n { print $1; exit }' <<<"$sums")"
+      if [[ -z "$expected" || "$(sha256_of "$staging/$name")" != "$expected" ]]; then
+        rm -rf "$staging"
+        fail "the downloaded Node.js does not match its published checksum. Nothing was installed. Run the command again."
+      fi
+      if ! tar -xzf "$staging/$name" -C "$staging"; then
+        rm -rf "$staging"
+        fail "could not unpack Node.js. Check that your disk has free space and run the command again."
+      fi
+      mv "$staging/${name%.tar.gz}" "$dir"
+      rm -rf "$staging"
+    fi
+    ln -sfn "$v" "$node_root/current"
+    export PATH="$node_root/current/bin:$PATH"
+    echo "  Node.js $v ready"
+  }
 
   # The service each OS registers, and how to ask for it.
   is_registered() {
@@ -74,16 +130,30 @@ main() {
   account_post() {
     local out
     out="$(curl -sS -m 30 -w '\n%{http_code}' -H 'content-type: application/json' --data-binary "$2" "$account_url$1")" \
-      || fail "could not reach the EML account service. Check your internet connection and try again."
+      || fail "could not reach the EML account service. Check your internet connection and run the command again."
     printf '%s %s' "${out##*$'\n'}" "${out%$'\n'*}"
   }
 
   # The account login: the email, a mailed code, and the session the service
   # hands out for them. The questions go to the terminal (/dev/tty), since the
   # script itself comes in on stdin with curl | bash.
-  local email="" session="${EML_ACCOUNT_SESSION:-}"
+  local email="" session="${EML_ACCOUNT_SESSION:-}" install_code="${EML_INSTALL:-}"
+  # The one-time install code from the website: the service trades it for the login once, within 30 minutes.
+  redeem_install_code() {
+    local reply status
+    reply="$(account_post /v1/install/redeem "$(json_object code "$install_code")")"
+    status="${reply%% *}"
+    if [[ "$status" == 200 ]]; then
+      session="$(printf '%s' "${reply#* }" | json_field session)"
+      email="$(printf '%s' "${reply#* }" | json_field email)"
+      [[ -n "$session" ]] && { echo "  signed in as $email"; return 0; }
+    fi
+    [[ "$status" != 5* && "$status" != 200 ]] || fail "the EML account service has a problem right now (error $status). Try again in a few minutes."
+    fail "this install command has expired or was already used. Get a new one at https://eml-cockpit.com/install and run that."
+  }
   account_signin() {
     [[ -z "$session" ]] || return 0
+    if [[ -n "$install_code" ]]; then redeem_install_code; return 0; fi
     { : </dev/tty; } 2>/dev/null || fail "the installer needs a terminal to ask for your EML account email. Without one, set EML_ACCOUNT_SESSION to an account login (the \"session\" in <home>/account of a signed-in cockpit)."
     say "Sign in with your EML account."
     echo "EML is in a closed beta: only invited email addresses get a sign-in code."
@@ -95,7 +165,7 @@ main() {
       echo "  That does not look like an email address."
     done
     reply="$(account_post /v1/signin "$(signin_body email "$email")")"
-    [[ "${reply%% *}" == 202 ]] || fail "the EML account service answered ${reply%% *}. Try again in a few minutes."
+    [[ "${reply%% *}" == 202 ]] || fail "the EML account service has a problem right now (error ${reply%% *}). Try again in a few minutes."
     echo "  If $email is invited, a 6-digit code is on its way (check the spam folder too)."
     local code tries=0
     while :; do
@@ -108,7 +178,7 @@ main() {
           [[ -n "$session" ]] && break
         fi
         [[ -z "$invite" || "${reply%% *}" != 403 ]] || fail "this invite is used up or not valid. Ask the person who invited you for a new link, then run the installer again with that EML_INVITE."
-        [[ "${reply%% *}" == 401 ]] || fail "the EML account service answered ${reply%% *}. Try again in a few minutes."
+        [[ "${reply%% *}" == 401 ]] || fail "the EML account service has a problem right now (error ${reply%% *}). Try again in a few minutes."
       fi
       tries=$((tries + 1))
       (( tries < 3 )) || fail "the code was not accepted. Run the command again for a new code; if no mail comes, ask us for an invitation."
@@ -120,8 +190,8 @@ main() {
   account_get() {
     local status
     status="$(curl -sS -m "${3:-60}" -L --retry 2 -o "$2" -w '%{http_code}' -H "Authorization: Bearer $session" "$account_url$1")" \
-      || fail "could not reach the EML account service. Check your internet connection and try again."
-    [[ "$status" != 401 ]] || fail "the EML account login is not valid (signed out, expired or the account was removed). Run the command again to sign in."
+      || fail "could not reach the EML account service. Check your internet connection and run the command again."
+    [[ "$status" != 401 ]] || fail "your EML sign-in is no longer valid. Get a new install command at https://eml-cockpit.com/install and run that."
     [[ "$status" == 200 ]] || return 1
   }
   # <home>/account: what the cockpit signs in with, owner-only from the first byte.
@@ -135,13 +205,10 @@ main() {
   # Checks the named files against their lines in SHA256SUMS, one by one: the
   # file lists every asset of the release, more than the two installed here.
   sha256_check() {
-    local name expected actual
+    local name expected
     for name in "$@"; do
       expected="$(awk -v n="$name" '$2 == n || $2 == "*" n { print $1; exit }' SHA256SUMS)"
-      [[ -n "$expected" ]] || return 1
-      if command -v sha256sum >/dev/null 2>&1; then actual="$(sha256sum "$name")"
-      else actual="$(shasum -a 256 "$name")"; fi
-      [[ "${actual%% *}" == "$expected" ]] || return 1
+      [[ -n "$expected" && "$(sha256_of "$name")" == "$expected" ]] || return 1
     done
   }
 
@@ -157,8 +224,10 @@ main() {
     exit 0
   fi
   if [[ -z "$registered" ]] && port_in_use; then
-    fail "port $port is already in use by another program (perhaps a cockpit started from a checkout). Stop it, then run the command again."
+    fail "another program already uses port $port, which EML Cockpit needs. If EML Cockpit is already running, open $url. Otherwise restart your computer and run the command again."
   fi
+
+  install_node
 
   if [[ -e "$app/current" ]]; then
     say "Found an installed EML Cockpit in $home_dir, registering it again …"
@@ -175,14 +244,14 @@ main() {
       if [[ -z "$tag" ]]; then
         local list
         list="$(mktemp)"
-        account_get "/v1/releases?channel=$channel" "$list" 30 || { rm -f "$list"; fail "could not get the list of releases from the EML account service. Try again in a few minutes."; }
+        account_get "/v1/releases?channel=$channel" "$list" 30 || { rm -f "$list"; fail "could not get the list of versions from the EML account service. Try again in a few minutes."; }
         tag="$(node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).releases;process.stdout.write(r&&r[0]?r[0].tag:"")' "$list")"
         rm -f "$list"
       fi
     fi
     [[ "$tag" == v* ]] || tag="v$tag"
     local v="${tag#v}"
-    [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]] || fail "could not find the newest release (got '$tag'). Check your internet connection."
+    [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]] || fail "could not find the newest version (got '$tag'). Check your internet connection and run the command again."
 
     say "Installing EML Cockpit v$v into $home_dir …"
     mkdir -p "$app/versions"
@@ -200,15 +269,15 @@ main() {
       fi
       echo "  downloading $name"
       # A redirect to the file's short-lived download link; curl does not send the login on to that other host.
-      account_get "/v1/releases/$tag/assets/$name" "$staging/tarballs/$name" 600 || fail "download of $name failed (no release $tag, or a network error). Try again in a few minutes."
+      account_get "/v1/releases/$tag/assets/$name" "$staging/tarballs/$name" 600 || fail "the download of $name stopped. Check your internet connection and run the command again."
     done
-    (cd "$staging/tarballs" && sha256_check "eml-cockpit-$v.tgz" "engramprotocol-mcp-server-$v.tgz") || fail "the downloaded files do not match their checksums. Nothing was installed."
+    (cd "$staging/tarballs" && sha256_check "eml-cockpit-$v.tgz" "engramprotocol-mcp-server-$v.tgz") || fail "the downloaded files do not match their checksums. Nothing was installed. Run the command again."
     echo "  checksums ok"
 
     echo "  installing (this takes a minute)"
     echo '{ "name": "eml-cockpit-app", "private": true }' > "$staging/package.json"
     (cd "$staging" && npm install --no-fund --no-audit --no-update-notifier --omit=dev --loglevel=error \
-      "./tarballs/engramprotocol-mcp-server-$v.tgz" "./tarballs/eml-cockpit-$v.tgz") || fail "npm install failed (see the messages above)."
+      "./tarballs/engramprotocol-mcp-server-$v.tgz" "./tarballs/eml-cockpit-$v.tgz") || fail "setting up EML Cockpit failed. Run the command again; if it stops here again, $help."
 
     rm -rf "$app/versions/$v"
     mv "$staging" "$app/versions/$v"
@@ -222,7 +291,7 @@ main() {
   fi
 
   EML_COCKPIT_HOME="$home_dir" COCKPIT_PORT="$port" node "$app/current/node_modules/eml-cockpit/dist/index.js" service install >/dev/null \
-    || fail "the cockpit is installed, but its login service could not be registered. Run the command again; if it stops here again, open an issue."
+    || fail "EML Cockpit is installed, but it could not set itself up to start on its own. Run the command again; if it stops here again, $help."
 
   echo "  starting"
   local i up=""
@@ -230,11 +299,12 @@ main() {
     curl -fs -o /dev/null "$url/health" && { up=1; break; }
     sleep 1
   done
-  [[ -n "$up" ]] || fail "the cockpit did not start within a minute. Its log is $home_dir/host.log, attach it when you open an issue."
+  [[ -n "$up" ]] || fail "EML Cockpit did not start within a minute. Write to hello@eml-cockpit.com and attach its log: $home_dir/host.log"
 
   echo
-  say "Done. The EML Cockpit runs at $url"
-  echo "It starts on its own at every login. Updates appear as a banner inside the cockpit."
+  say "Done. EML Cockpit runs at $url"
+  echo "Bookmark that address: EML Cockpit is a local app, and you use it in your browser."
+  echo "It starts on its own when you log in. Updates appear as a banner inside the cockpit."
   if [[ "$os" == "Linux" && "$(loginctl show-user "$USER" --property=Linger --value 2>/dev/null)" == "no" ]]; then
     echo "To start it at boot and keep it running after you log out (e.g. on a server): sudo loginctl enable-linger $USER"
   fi
