@@ -188,14 +188,23 @@ describe('a space\'s project servers (a project\'s own .mcp.json)', () => {
     expect(settings.allowedMcpServers).toEqual([{ serverUrl: host.mcpUrl }])
   })
 
-  it('keep today\'s output in a space whose carry is pending: no allowlist, the off outside servers denied by name', () => {
+  it('in a space whose carry is pending: no allowlist, the off outside servers denied by name, the project servers still enabled and disabled', () => {
     writeFileSync(join(home, 'turn-hook.json'), '{}')
     const files = writeSpaceFiles('space-11', join(home, 'turn-hook.json'), host, { mcpServers: {}, outsideOn: [], pendingOff: ['claude.ai Drive'], projectOn: [docs], projectOff: ['tool'] })
     const settings = settingsOf(files.settings)
     expect(settings).not.toHaveProperty('allowedMcpServers')
-    expect(settings).not.toHaveProperty('enabledMcpjsonServers')
-    expect(settings).not.toHaveProperty('disabledMcpjsonServers')
+    expect(settings.enabledMcpjsonServers).toEqual(['docs'])
+    expect(settings.disabledMcpjsonServers).toEqual(['tool'])
     expect(settings.deniedMcpServers).toEqual([{ serverName: 'claude.ai Drive' }])
+  })
+
+  it('in a pending space with nothing denied, a project server switched off is still disabled', () => {
+    writeFileSync(join(home, 'turn-hook.json'), '{}')
+    const files = writeSpaceFiles('space-13', join(home, 'turn-hook.json'), host, { mcpServers: {}, outsideOn: [], pendingOff: [], projectOn: [], projectOff: ['tool'] })
+    const settings = settingsOf(files.settings)
+    expect(settings.disabledMcpjsonServers).toEqual(['tool'])
+    expect(settings).not.toHaveProperty('deniedMcpServers')
+    expect(settings).not.toHaveProperty('allowedMcpServers')
   })
 
   it('reach an agent\'s own runtime the same way', () => {

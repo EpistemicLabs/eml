@@ -199,19 +199,23 @@ export interface SpaceServers {
 /**
  * Which MCP servers a space's sessions load, as settings.json says it: the allowlist, never left out (that would allow
  * every server); while the space's outside servers are not carried over yet, no allowlist and those switched off
- * denied by name, so what loads there stays as it is until its on list is written.
+ * denied by name, so what loads there stays as it is until its on list is written. The project servers' switches
+ * apply either way.
  */
 function mcpServerRules(host: SpaceHost, mcpServers: Record<string, unknown>, servers: SpaceServers): Record<string, unknown> {
-  if (servers.pendingOff) return servers.pendingOff.length > 0 ? { deniedMcpServers: servers.pendingOff.map((serverName) => ({ serverName })) } : {}
-  // Its problems (an outside server whose address is unknown) reach the log through the space's plugin files (space-plugins.ts).
   const projectOn = servers.projectOn ?? []
   const projectOff = servers.projectOff ?? []
-  return {
-    allowedMcpServers: allowlistFor({ brainUrl: host.mcpUrl, pluginServers: mcpServers, outsideOn: servers.outsideOn, projectOn }).entries,
+  const project = {
     // Claude Code asks the user to approve a project's .mcp.json server unless its name is enabled; the allowlist alone does not skip that.
     ...(projectOn.length > 0 ? { enabledMcpjsonServers: [...new Set(projectOn.map((server) => server.name))] } : {}),
     // Beats a project that allows its server itself, and touches .mcp.json servers only: a plugin of the same name stays.
     ...(projectOff.length > 0 ? { disabledMcpjsonServers: projectOff } : {}),
+  }
+  if (servers.pendingOff) return { ...(servers.pendingOff.length > 0 ? { deniedMcpServers: servers.pendingOff.map((serverName) => ({ serverName })) } : {}), ...project }
+  // Its problems (an outside server whose address is unknown) reach the log through the space's plugin files (space-plugins.ts).
+  return {
+    allowedMcpServers: allowlistFor({ brainUrl: host.mcpUrl, pluginServers: mcpServers, outsideOn: servers.outsideOn, projectOn }).entries,
+    ...project,
   }
 }
 
