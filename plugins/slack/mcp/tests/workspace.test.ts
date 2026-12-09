@@ -1,7 +1,11 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { SlackWebApi } from '../src/slack-web-api'
 import { Workspace } from '../src/tools'
 import { FakeSlackWeb, SENTINEL, type FakeCall } from './support/fake-slack-web'
+import { trackHandles } from './support/open-handles'
 import { sentMessage } from '../../../../cockpit/host/src/domain/sent-thread'
 
 // The tools of the Slack MCP part against a local fake of Slack's Web API. Every name, id and text
@@ -9,7 +13,8 @@ import { sentMessage } from '../../../../cockpit/host/src/domain/sent-thread'
 
 const fake = new FakeSlackWeb()
 let workspace: Workspace
-const ALL_SCOPES = 'channels:history,groups:history,im:history,mpim:history,channels:read,groups:read,im:read,mpim:read,users:read,search:read,chat:write'
+let waits: number[]
+const ALL_SCOPES = 'channels:history,groups:history,im:history,mpim:history,channels:read,groups:read,im:read,mpim:read,users:read,search:read,chat:write,files:write'
 
 const people: Record<string, { name: string; real: string; display?: string }> = {
   U1: { name: 'anna', real: 'Anna Example', display: 'Anna' },
@@ -27,7 +32,8 @@ beforeEach(() => {
   fake.scopes = ALL_SCOPES
   fake.on('auth.test', auth)
   fake.on('users.info', (call: FakeCall) => ({ body: people[call.form.user] ? { ok: true, user: user(call.form.user) } : { ok: false, error: 'user_not_found' } }))
-  workspace = new Workspace(new SlackWebApi(SENTINEL, fake.base, async () => {}))
+  waits = []
+  workspace = new Workspace(new SlackWebApi(SENTINEL, fake.base, async () => {}), async (ms) => { waits.push(ms) })
 })
 
 describe('slack_read_channel', () => {
@@ -297,6 +303,211 @@ describe('slack_send_message', () => {
     const text = await workspace.sendMessage({ channel_id: 'C1', message: 'hi' })
     expect(sentMessage(text)).toBeNull()
     expect(text).toMatch(/may have been posted/)
+  })
+})
+
+describe('slack_send_message with files', () => {
+  let folder: string
+  const fileAt = async (name: string, content: string | Buffer): Promise<string> => {
+    const path = join(folder, name)
+    await mkdir(join(path, '..'), { recursive: true })
+    await writeFile(path, content)
+    return path
+  }
+  const uploadAddresses = () => (call: FakeCall, index: number) => ({ body: { ok: true, upload_url: fake.uploadUrl(`F${index + 1}`), file_id: `F${index + 1}`, filename: call.form.filename } })
+  const withFiles = (ids: string[], ts = '1764480000.000100', extra: Record<string, unknown> = {}) => message(ts, 'U1', '', { files: ids.map((id) => ({ id })), ...extra })
+  const expectedAnswer = (channel: string, ts: string, link: string) => ({ message_link: link, message_context: { message_ts: ts, channel_id: channel }, sent_as: 'anna (U1)' })
+  const slackCalls = () => fake.calls.filter((call) => call.method !== 'auth.test' && call.method !== 'users.info').map((call) => call.method)
+
+  beforeAll(async () => { folder = await mkdtemp(join(tmpdir(), 'slack-send-files-test-')) })
+  afterAll(() => rm(folder, { recursive: true, force: true }))
+  beforeEach(() => {
+    fake.on('files.getUploadURLExternal', uploadAddresses())
+    fake.on('files.completeUploadExternal', { ok: true, files: [{ id: 'F1' }, { id: 'F2' }] })
+    fake.on('conversations.history', { ok: true, messages: [withFiles(['F1', 'F2'])], has_more: false })
+  })
+
+  it('attaches two files to one message, and answers as a plain send does', async () => {
+    const first = await fileAt('a/report.txt', 'hello')
+    const second = await fileAt('b/data.bin', Buffer.from([0, 1, 2, 255]))
+    const text = await workspace.sendMessage({ channel_id: 'C1', message: '**See** these', file_paths: [first, second] })
+    expect(fake.callsTo('files.getUploadURLExternal').map((c) => c.form)).toEqual([{ filename: 'report.txt', length: '5' }, { filename: 'data.bin', length: '4' }])
+    expect(fake.callsTo('upload').map((c) => c.bytes)).toEqual([Buffer.from('hello'), Buffer.from([0, 1, 2, 255])])
+    expect(fake.callsTo('files.completeUploadExternal')).toHaveLength(1)
+    const form = fake.callsTo('files.completeUploadExternal')[0].form
+    expect(form).toEqual({
+      files: JSON.stringify([{ id: 'F1', title: 'report.txt' }, { id: 'F2', title: 'data.bin' }]),
+      channel_id: 'C1',
+      blocks: JSON.stringify([{ type: 'markdown', text: '**See** these' }]),
+    })
+    expect(fake.callsTo('chat.postMessage')).toHaveLength(0)
+    expect(JSON.parse(text)).toEqual(expectedAnswer('C1', '1764480000.000100', 'https://team.slack.com/archives/C1/p1764480000000100'))
+    expect(Object.keys(JSON.parse(text))).toEqual(['message_link', 'message_context', 'sent_as'])
+    expect(sentMessage(text)).toEqual({ channelId: 'C1', ts: '1764480000.000100', threadTs: '1764480000.000100', url: 'https://team.slack.com/archives/C1/p1764480000000100' })
+    expect(fake.callsTo('conversations.history')[0].form).toEqual({ channel: 'C1', limit: '20' })
+  })
+
+  it('does the steps in order, one file at a time, and the upload carries no token', async () => {
+    const first = await fileAt('order/one.txt', 'one')
+    const second = await fileAt('order/two.txt', 'two')
+    await workspace.sendMessage({ channel_id: 'C1', message: 'hi', file_paths: [first, second] })
+    expect(slackCalls()).toEqual(['files.getUploadURLExternal', 'upload', 'files.getUploadURLExternal', 'upload', 'files.completeUploadExternal', 'conversations.history'])
+    for (const call of fake.callsTo('upload')) expect(call.authorization).toBeUndefined()
+  })
+
+  it('replies in a thread: the thread goes to Slack, the message is looked up in the thread, the link carries it', async () => {
+    fake.on('conversations.replies', { ok: true, messages: [message('1764480000.000100', 'U2', 'parent'), withFiles(['F1'], '1764480009.000100', { thread_ts: '1764480000.000100' })] })
+    const path = await fileAt('thread/a.txt', 'x')
+    const text = await workspace.sendMessage({ channel_id: 'C1', message: 'ok', thread_ts: '1764480000.000100', file_paths: [path] })
+    expect(fake.callsTo('files.completeUploadExternal')[0].form.thread_ts).toBe('1764480000.000100')
+    expect(fake.callsTo('conversations.history')).toHaveLength(0)
+    const lookup = fake.callsTo('conversations.replies')[0].form
+    expect(lookup).toMatchObject({ channel: 'C1', ts: '1764480000.000100', limit: '100' })
+    expect(Number(lookup.oldest)).toBeGreaterThan(Date.now() / 1000 - 400)
+    expect(Number(lookup.oldest)).toBeLessThan(Date.now() / 1000 - 200)
+    expect(JSON.parse(text)).toEqual(expectedAnswer('C1', '1764480009.000100', 'https://team.slack.com/archives/C1/p1764480009000100?thread_ts=1764480000.000100&cid=C1'))
+    expect(sentMessage(text)).toMatchObject({ channelId: 'C1', ts: '1764480009.000100', threadTs: '1764480000.000100' })
+  })
+
+  it('sends into a DM by the id it was given', async () => {
+    fake.on('conversations.history', { ok: true, messages: [withFiles(['F1'])], has_more: false })
+    const path = await fileAt('dm/a.txt', 'x')
+    const text = await workspace.sendMessage({ channel_id: 'D1', message: 'hi', file_paths: [path] })
+    expect(fake.callsTo('files.completeUploadExternal')[0].form.channel_id).toBe('D1')
+    expect(JSON.parse(text).message_context).toEqual({ message_ts: '1764480000.000100', channel_id: 'D1' })
+  })
+
+  it('finds its message among others by the file id, not by position', async () => {
+    fake.on('conversations.history', { ok: true, messages: [message('1764480100.000100', 'U2', 'newer'), withFiles(['F9']), withFiles(['F1'], '1764480050.000100'), message('1764480000.000100', 'U2', 'older')], has_more: false })
+    const path = await fileAt('find/a.txt', 'x')
+    const text = await workspace.sendMessage({ channel_id: 'C1', message: 'hi', file_paths: [path] })
+    expect(JSON.parse(text).message_context.message_ts).toBe('1764480050.000100')
+  })
+
+  it('looks again while Slack has not shown the message, and finds it on the third look', async () => {
+    const empty = { ok: true, messages: [], has_more: false }
+    fake.on('conversations.history', empty, empty, { ok: true, messages: [withFiles(['F1'])], has_more: false })
+    const path = await fileAt('poll/a.txt', 'x')
+    const text = await workspace.sendMessage({ channel_id: 'C1', message: 'hi', file_paths: [path] })
+    expect(fake.callsTo('conversations.history')).toHaveLength(3)
+    expect(waits).toEqual([500, 1000])
+    expect(fake.callsTo('files.completeUploadExternal')).toHaveLength(1)
+    expect(JSON.parse(text).message_context.message_ts).toBe('1764480000.000100')
+  })
+
+  it('says where the files went, and not to send again, when the message never shows', async () => {
+    fake.on('conversations.history', { ok: true, messages: [], has_more: false })
+    const path = await fileAt('lost/a.txt', 'x')
+    const text = await workspace.sendMessage({ channel_id: 'C1', message: 'hi', file_paths: [path] })
+    expect(text).toBe('The files were posted to C1 as anna (U1), but Slack has not shown the message yet, so its link is not known. Do not send again: read the channel or thread to find it. Answers in its thread will not wake this task.')
+    expect(fake.callsTo('conversations.history')).toHaveLength(5)
+    expect(waits).toEqual([500, 1000, 2000, 3000])
+    expect(fake.callsTo('files.completeUploadExternal')).toHaveLength(1)
+    expect(sentMessage(text)).toBeNull()
+  })
+
+  it('says the same when the lookup is refused, and never invents a ts', async () => {
+    fake.on('conversations.history', { ok: false, error: 'missing_scope', needed: 'im:history' })
+    const path = await fileAt('refused-lookup/a.txt', 'x')
+    const text = await workspace.sendMessage({ channel_id: 'D1', message: 'hi', file_paths: [path] })
+    expect(text).toMatch(/^The files were posted to D1 as anna \(U1\)/)
+    expect(text).not.toMatch(/\d{10}\.\d{6}/)
+    expect(sentMessage(text)).toBeNull()
+    expect(fake.callsTo('files.completeUploadExternal')).toHaveLength(1)
+  })
+
+  it('sends nothing, and calls Slack not at all, for a path that is refused', async () => {
+    const good = await fileAt('refuse/a.txt', 'x')
+    for (const paths of [['relative.txt'], [good, join(folder, 'refuse', 'missing.txt')], [await fileAt('refuse/.env', 'SECRET=1')], []]) {
+      const text = await workspace.sendMessage({ channel_id: 'C1', message: 'hi', file_paths: paths })
+      expect(text).toMatch(/nothing was sent/)
+      expect(text).not.toContain('SECRET=1')
+    }
+    expect(fake.calls).toHaveLength(0)
+  })
+
+  it('names the scope when Slack will not give an upload address, and uploads and posts nothing', async () => {
+    fake.on('files.getUploadURLExternal', { ok: false, error: 'missing_scope', needed: 'files:write' })
+    const path = await fileAt('scope/a.txt', 'x')
+    const text = await workspace.sendMessage({ channel_id: 'C1', message: 'hi', file_paths: [path] })
+    expect(text).toContain('"files:write"')
+    expect(text).toMatch(/nothing was sent/i)
+    expect(fake.callsTo('upload')).toHaveLength(0)
+    expect(fake.callsTo('files.completeUploadExternal')).toHaveLength(0)
+  })
+
+  it('posts nothing when the upload of the second file fails, and says it is safe to call again', async () => {
+    fake.on('upload', { body: 'OK' }, { status: 500, body: 'down' })
+    const first = await fileAt('fail/a.txt', 'a')
+    const second = await fileAt('fail/b.txt', 'b')
+    const text = await workspace.sendMessage({ channel_id: 'C1', message: 'hi', file_paths: [first, second] })
+    expect(text).toMatch(/b\.txt/)
+    expect(text).toMatch(/nothing was sent, safe to call again/)
+    expect(fake.callsTo('files.completeUploadExternal')).toHaveLength(0)
+    expect(fake.callsTo('conversations.history')).toHaveLength(0)
+  })
+
+  it('says the message may have been posted when the end is unclear, completes once and looks for nothing', async () => {
+    fake.on('files.completeUploadExternal', { status: 502, body: 'bad gateway' })
+    const path = await fileAt('unclear/a.txt', 'x')
+    const text = await workspace.sendMessage({ channel_id: 'C1', message: 'hi', file_paths: [path] })
+    expect(text).toMatch(/may have been posted/)
+    expect(sentMessage(text)).toBeNull()
+    expect(fake.callsTo('files.completeUploadExternal')).toHaveLength(1)
+    expect(fake.callsTo('conversations.history')).toHaveLength(0)
+  })
+
+  it('answers with the refusal text when Slack refuses the end cleanly', async () => {
+    fake.on('files.completeUploadExternal', { ok: false, error: 'not_in_channel' })
+    const path = await fileAt('refuse-end/a.txt', 'x')
+    const text = await workspace.sendMessage({ channel_id: 'C1', message: 'hi', file_paths: [path] })
+    expect(text).toMatch(/join/i)
+    expect(sentMessage(text)).toBeNull()
+    expect(fake.callsTo('conversations.history')).toHaveLength(0)
+  })
+
+  it('does not start when the identity cannot be known', async () => {
+    fake.on('auth.test', { ok: false, error: 'invalid_auth' })
+    const path = await fileAt('identity/a.txt', 'x')
+    expect(await workspace.sendMessage({ channel_id: 'C1', message: 'hi', file_paths: [path] })).toContain('Settings')
+    expect(fake.callsTo('files.getUploadURLExternal')).toHaveLength(0)
+  })
+
+  it('lets go of every file when the identity fails, when an upload fails, and when it works', async () => {
+    const probe = await fileAt('handles/probe.txt', 'p')
+    const first = await fileAt('handles/a.txt', 'a')
+    const second = await fileAt('handles/b.txt', 'b')
+    const handles = await trackHandles(probe)
+    try {
+      fake.on('auth.test', { ok: false, error: 'invalid_auth' })
+      await workspace.sendMessage({ channel_id: 'C1', message: 'hi', file_paths: [first, second] })
+      expect([handles.opened(), handles.open()]).toEqual([2, 0])
+      fake.on('auth.test', auth)
+      fake.on('upload', { body: 'OK' }, { status: 500, body: 'down' })
+      await workspace.sendMessage({ channel_id: 'C1', message: 'hi', file_paths: [first, second] })
+      expect([handles.opened(), handles.open()]).toEqual([4, 0])
+      fake.on('upload', { body: 'OK' })
+      await workspace.sendMessage({ channel_id: 'C1', message: 'hi', file_paths: [first, second] })
+      expect([handles.opened(), handles.open()]).toEqual([6, 0])
+    } finally {
+      handles.restore()
+    }
+  })
+
+  it('shows the token in no answer, whatever Slack sends back', async () => {
+    fake.on('files.getUploadURLExternal', (call, index) => ({ body: { ok: true, upload_url: fake.uploadUrl(`F${index + 1}`), file_id: `F${index + 1}`, token: SENTINEL } }))
+    fake.on('files.completeUploadExternal', { ok: true, files: [{ id: 'F1', url_private: SENTINEL }], token: SENTINEL })
+    fake.on('conversations.history', { ok: true, messages: [withFiles(['F1'], '1764480000.000100', { leaked: SENTINEL })], has_more: false })
+    const path = await fileAt('token/a.txt', 'x')
+    expect(await workspace.sendMessage({ channel_id: 'C1', message: 'hi', file_paths: [path] })).not.toContain(SENTINEL)
+    for (const call of fake.calls) expect(call.url + call.rawBody.slice(0, 200)).not.toContain(SENTINEL)
+  })
+
+  it('does nothing different without files: one chat.postMessage and no file call', async () => {
+    fake.on('chat.postMessage', { ok: true, channel: 'C1', ts: '1764480000.000100' })
+    await workspace.sendMessage({ channel_id: 'C1', message: 'hi' })
+    expect(slackCalls()).toEqual(['chat.postMessage'])
+    expect(fake.callsTo('chat.postMessage')[0].form).toEqual({ channel: 'C1', markdown_text: 'hi' })
   })
 })
 

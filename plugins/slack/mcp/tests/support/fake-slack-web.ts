@@ -25,23 +25,30 @@ export interface FakeCall {
   /** The form fields of the body. */
   form: Record<string, string>
   rawBody: string
+  /** The body as received, byte for byte (the file of an upload). */
+  bytes: Buffer
 }
 
 type Replier = FakeReply | ((call: FakeCall, index: number) => FakeReply)
 
 /**
  * A local HTTP fake of Slack's Web API. Each method answers from a queue of replies in order (the last
- * one repeats), or from a function; a method nobody set up answers `unknown_method`. Every call is
+ * one repeats), or from a function; a method nobody set up answers `unknown_method` (an upload answers 200). Every call is
  * recorded, with the headers and the form body, so a test can see what was sent where.
  */
 export class FakeSlackWeb {
   calls: FakeCall[] = []
   /** The x-oauth-scopes header of every answer; null leaves the header out. */
-  scopes: string | null = 'channels:history,groups:history,im:history,mpim:history,channels:read,groups:read,im:read,mpim:read,users:read,search:read,chat:write'
+  scopes: string | null = 'channels:history,groups:history,im:history,mpim:history,channels:read,groups:read,im:read,mpim:read,users:read,search:read,chat:write,files:write'
   private readonly repliers = new Map<string, Replier[]>()
   private readonly used = new Map<string, number>()
   private server: Server | null = null
   base = ''
+
+  /** The address a byte upload of this file id goes to; calls to it are recorded as the method `upload`. */
+  uploadUrl(id: string): string {
+    return `${new URL(this.base).origin}/upload/${id}`
+  }
 
   async start(): Promise<void> {
     this.server = createServer((req, res) => { void this.handle(req, res) })
@@ -73,21 +80,25 @@ export class FakeSlackWeb {
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const chunks: Buffer[] = []
     for await (const chunk of req) chunks.push(chunk as Buffer)
-    const rawBody = Buffer.concat(chunks).toString('utf8')
-    const method = (req.url ?? '').replace(/^\/api\//, '').split('?')[0]
+    const bytes = Buffer.concat(chunks)
+    const rawBody = bytes.toString('utf8')
+    const isUpload = (req.url ?? '').startsWith('/upload/')
+    const method = isUpload ? 'upload' : (req.url ?? '').replace(/^\/api\//, '').split('?')[0]
     const call: FakeCall = {
       method,
       url: req.url ?? '',
       authorization: req.headers.authorization,
       contentType: req.headers['content-type'],
-      form: Object.fromEntries(new URLSearchParams(rawBody)),
+      form: isUpload ? {} : Object.fromEntries(new URLSearchParams(rawBody)),
       rawBody,
+      bytes,
     }
     this.calls.push(call)
     const queue = this.repliers.get(method)
     const index = this.used.get(method) ?? 0
     this.used.set(method, index + 1)
-    const picked = queue ? queue[Math.min(index, queue.length - 1)] : { body: { ok: false, error: 'unknown_method' } }
+    const unset: FakeReply = isUpload ? { body: 'OK' } : { body: { ok: false, error: 'unknown_method' } }
+    const picked = queue ? queue[Math.min(index, queue.length - 1)] : unset
     const reply = typeof picked === 'function' ? picked(call, index) : picked
     if (reply.delayMs) await new Promise((resolve) => setTimeout(resolve, reply.delayMs))
     if (reply.destroy) return void req.socket.destroy()
