@@ -4,7 +4,7 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
-import { APP_DIR, CONFIG_FILE, HOST_ROOT } from './paths.js'
+import { APP_DIR, BACKUPS_DIR, CONFIG_FILE, HOST_ROOT } from './paths.js'
 import { AccountApiError, fetchWithLogin } from './account.js'
 import { platform } from './infrastructure/platform/index.js'
 import { SERVICE_ENV } from './domain/autostart.js'
@@ -379,12 +379,11 @@ export function readAppUpdateStatus(guard?: MigrationRollbackGuard): AppUpdateSt
   // A check that was still running when the user switched to stable may have stored an alpha build.
   const latest = state.channel === 'stable' && state.latest && isPrerelease(state.latest.version) ? null : state.latest
   const previousInstalled = !!state.previous && fs.existsSync(path.join(VERSIONS_DIR, state.previous, 'node_modules', 'eml-cockpit'))
-  let rollbackBlocked: string | null = null
-  if (previousInstalled && state.previous && minorOf(state.previous) !== minorOf(current) && compareVersions(state.previous, current) < 0) {
+  // What a guard would refuse is said before the click, before the schema: it names the way back there is.
+  let rollbackBlocked: string | null = previousInstalled && state.previous ? rollbackRefusal(state.previous, guard) : null
+  if (!rollbackBlocked && previousInstalled && state.previous && minorOf(state.previous) !== minorOf(current) && compareVersions(state.previous, current) < 0) {
     rollbackBlocked = `v${state.previous} uses an older brain schema — going back needs the brain backup from before the update.`
   }
-  // What a guard would refuse is said before the click.
-  if (previousInstalled && state.previous && !rollbackBlocked) rollbackBlocked = rollbackRefusal(state.previous, guard)
   return {
     managed,
     channel: state.channel,
@@ -474,28 +473,36 @@ const minorNumber = (version: string): number => {
   return Number(match[1]) > 0 ? Infinity : Number(match[2])
 }
 
-/** Whether the cockpit config picks subscriptions per space (mainUse, a space's use): a home on the model. */
-function choosesPerSpace(): boolean {
+/**
+ * Whether the home was set up on a version with the account folders: its main space picks per space (mainUse) and no
+ * run of the runtime migration was ever made in it (backups/agent-runtime/<stamp>/plan.json), so there is nothing to
+ * undo. A home that ran the migration and undid its step is not one, whatever choices its spaces made since keep.
+ */
+function setUpOnThisVersion(): boolean {
   try {
-    const config = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8')) as { mainUse?: unknown; spaces?: Array<{ use?: unknown }> }
-    return Boolean(config.mainUse) || (config.spaces ?? []).some((space) => Boolean(space?.use))
+    const config = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8')) as { mainUse?: unknown }
+    if (!config.mainUse) return false
   } catch {
     return false
   }
+  const runs = path.join(BACKUPS_DIR, 'agent-runtime')
+  let entries: string[] = []
+  try { entries = fs.readdirSync(runs) } catch { /* none */ }
+  return !entries.some((entry) => fs.existsSync(path.join(runs, entry, 'plan.json')))
 }
 
 /**
  * Why going back to v<previous> is refused on this home before anything is tried; null when it may go (after the
  * step's undo, for 0.26/0.27). Below 0.26 there is no way back at all. 0.26/0.27 do not know the account folders: the
  * step is undone first, which cannot happen while a run is cut off, and a home set up on this version (it picks per
- * space, with no step to undo) cannot be taken back.
+ * space, and no migration ever ran: nothing to undo) cannot be taken back.
  */
 export function rollbackRefusal(previous: string, guard: MigrationRollbackGuard | undefined): string | null {
   const minor = minorNumber(previous)
   if (minor >= ACCOUNT_FOLDERS_MINOR) return null
   if (minor < RUNTIME_MINOR) return NO_WAY_BACK
   if (guard?.state() === 'unfinished') return `v${previous} does not know the account folders, and the runtime migration is in the middle of a run; start the cockpit once so it finishes, then go back.`
-  if (!guard?.hasSpaceSubscriptions?.() && choosesPerSpace()) {
+  if (setUpOnThisVersion()) {
     return `v${previous} does not know the account folders this home was set up with, and there is nothing to undo; restore the home from a backup made before the update.`
   }
   return null
