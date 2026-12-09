@@ -146,6 +146,14 @@ export function accountName(cli: ProviderId, account: { email: string | null; pl
   return { name: nameOf(label, who) ?? `${CLI_NAMES[cli]} subscription`, label, who }
 }
 
+/**
+ * Whether Claude in Chrome (and the claude.ai connectors) can work for a session on this kind: only on a browser
+ * sign-in, or a folder's own one. A setup-token or an API has no claude.ai sign-in behind it.
+ */
+export function chromeWorksOn(kind: SubscriptionKind): boolean {
+  return kind === 'signin' || kind === 'own'
+}
+
 /** The name of a subscription kept before names, when nothing says more: what it is. */
 export const KIND_NAMES: Record<Exclude<SubscriptionKind, 'own'>, string> = { token: 'Claude Code subscription', api: 'Qwen Code API', signin: 'Browser sign-in' }
 

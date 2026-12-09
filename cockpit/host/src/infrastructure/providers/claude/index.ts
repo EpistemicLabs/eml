@@ -8,6 +8,7 @@ import { folderFor, type FolderSet } from '../../../domain/folder-set.js'
 import { loginById } from '../../../paths.js'
 import { makeTempDir } from '../../agent-folders.js'
 import { chromeByDefault } from './chrome-default.js'
+import { chromeWorksOn } from '../../../domain/subscription.js'
 import { targetFolder } from './folders.js'
 import { claudeApiEnv, invalidateAccountCache, loginAccountOf, permissionModeOf, readClaudeAccount, sessionToken } from './login.js'
 import { ensureApiKeyApproved, ensureProjectTrusted, writeIsolationFiles, writeLimitedMcpConfig, writeLimitedSettings, writeLoginFiles } from './isolation.js'
@@ -124,8 +125,11 @@ class ClaudeProvider implements AgentProvider {
     // The space's allowlist holds in a limited session too: servers it is given beside the space's are allowed in its own copy.
     const settings = extra ? writeLimitedSettings(req.space.files.settings, req.sessionId, extra) : req.space.files.settings
     // Browser control: a limited session's only when lent; an agent's own runtime as its record says; an agent not moved
-    // yet as its login folder still holds it (read only, until the migration carries it into the record).
-    const chrome = req.chrome === true || (!limitedMcp && (runtime ? runtime.chrome : chromeByDefault(configDir)))
+    // yet as its login folder still holds it (read only, until the migration carries it into the record). Never on a
+    // setup-token or an API, lent or not: Chrome works on the folder's sign-in only.
+    const credential = runtime?.credential?.('claude') ?? null
+    const signedInHere = !credential || chromeWorksOn(credential.kind)
+    const chrome = signedInHere && (req.chrome === true || (!limitedMcp && (runtime ? runtime.chrome : chromeByDefault(configDir))))
     const args = [
       // Every kind of space alike: the space's mcp.json (its brain and plugin servers), and its settings.json, whose
       // allowedMcpServers names the only servers that load — those, and the claude.ai connectors and Claude Code
@@ -149,7 +153,6 @@ class ClaudeProvider implements AgentProvider {
     // An agent's own runtime: the token or the API of the subscription its record names (Settings › Subscriptions &
     // APIs), or, on its own sign-in, none: Claude Code uses the sign-in stored in its folder. A space whose agent has
     // no runtime of its own: the home login's setup-token in token mode, else the sign-in in the login's folder.
-    const credential = runtime?.credential?.('claude') ?? null
     const oauthToken = runtime ? (credential?.kind === 'token' ? credential.token : null) : sessionToken(configDir)
     const api = credential?.kind === 'api' ? credential : null
     // An Anthropic API key in the environment opens with Claude Code's "use this API key?" question unless approved.

@@ -158,3 +158,13 @@ describe('the subscriptions', () => {
     expect(useProblem('qwen', 'Qwen Code', use, () => true)).toBe('it has no Qwen Code API; pick one in Settings › Agents')
   })
 })
+
+describe('Claude in Chrome by what a space runs on', () => {
+  it('works on a browser sign-in (or the folder\'s own) only, never on a setup-token or an API', async () => {
+    const { chromeWorksOn } = await import('../src/domain/subscription.js')
+    expect(chromeWorksOn('signin')).toBe(true)
+    expect(chromeWorksOn('own')).toBe(true)
+    expect(chromeWorksOn('token')).toBe(false)
+    expect(chromeWorksOn('api')).toBe(false)
+  })
+})

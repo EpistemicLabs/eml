@@ -420,6 +420,19 @@ describe('Claude Code provider', () => {
       expect(provider.launch(req(space)).args).toContain('--chrome')
     })
 
+    it('browser control only where the session runs on its folder\'s sign-in: a token or an API space starts without it, lent or not', () => {
+      mkdirSync(rtDir, { recursive: true })
+      const on = (credential: AgentCredential) => ({ ...ownSpace, runtime: { ...own, chrome: true, credential: () => credential } })
+      expect(provider.launch(req(on({ kind: 'own' }))).args).toContain('--chrome')
+      const token = provider.launch(req(on({ kind: 'token', token: 'sk-ant-oat-test' })))
+      expect(token.args).not.toContain('--chrome')
+      expect(token.chrome).toBeUndefined()
+      expect(provider.launch(req(on({ kind: 'api', baseUrl: 'https://api.example.com', model: 'm', apiKey: 'k' }))).args).not.toContain('--chrome')
+      const lent = provider.launch(req(on({ kind: 'token', token: 'sk-ant-oat-test' }), { chrome: true }))
+      expect(lent.args).not.toContain('--chrome')
+      expect(lent.chrome).toBeUndefined()
+    })
+
     it('a tool-profile session stays strict, connectors off, with the same switches, and its settings allow its extra servers', async () => {
       const { claudeStartOptions } = await import('../src/infrastructure/providers/claude/sdk-runtime.js')
       await writeSpace(space)
