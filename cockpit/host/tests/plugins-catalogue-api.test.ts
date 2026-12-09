@@ -120,7 +120,7 @@ describe('GET /api/v1/plugins/catalogue', () => {
     const body = await get()
     expect(new Set(body.entries.map((e: Entry) => e.origin))).toEqual(new Set(['official', 'custom', 'connector', 'claude-plugin', 'claude-server', 'project']))
     expect(entry(body, 'plugin:brain')).toMatchObject({ scope: { kind: 'space' }, locked: true })
-    expect(entry(body, 'outside:claude.ai Slack')?.spaces).toEqual({ a: { on: true, state: 'needs-sign-in' }, b: { on: false, state: 'not-on-token' } })
+    expect(entry(body, 'outside:claude.ai Slack')?.spaces).toEqual({ a: { on: true, state: 'needs-sign-in' }, b: null })
     expect(entry(body, 'outside:plugin:stripe:stripe')).toMatchObject({ version: '1.2.0', target: 'https://mcp.stripe.com' })
     expect(entry(body, 'project:p1:docs')).toMatchObject({ scope: { kind: 'project', projectId: 'p1', projectName: 'Shop', file: '/work/shop/.mcp.json' } })
     expect(entry(body, 'project:p1:docs')?.spaces).toEqual({ a: { on: true, state: 'on' }, b: { on: true, state: 'on' } })

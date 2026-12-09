@@ -159,6 +159,20 @@ describe('connectors and Claude Code plugin servers', () => {
     expect(entry(catalogueFor(input({ state: on(github), spaces: out, outside: { a: reading([github]) } })), 'outside:github').spaces.a?.state).toBe('on')
   })
 
+  it('are not offered in a space whose folder lists the others but not them, unless already on there', () => {
+    const spaces = [{ id: 'a', claude: signedIn }, { id: 'b', claude: signedIn }, { id: 'c', claude: signedIn }]
+    const state = setOutsideServer(on(slack), 'c', github, true)
+    const catalogue = catalogueFor(input({ state, spaces, outside: { a: reading([slack, github]), b: reading([]), c: reading([slack]) } }))
+    expect(entry(catalogue, 'outside:claude.ai Slack').spaces).toEqual({ a: { on: true, state: 'on' }, b: null, c: { on: false, state: 'off' } })
+    expect(entry(catalogue, 'outside:github').spaces).toEqual({ a: { on: false, state: 'off' }, b: null, c: { on: true, state: 'missing-in-account' } })
+  })
+
+  it('are offered in a space whose list is unknown or was never read', () => {
+    const spaces = [{ id: 'a', claude: signedIn }, { id: 'b', claude: signedIn }, { id: 'c', claude: signedIn }]
+    const catalogue = catalogueFor(input({ state: on(slack), spaces, outside: { a: reading([slack]), b: reading(null) } }))
+    expect(entry(catalogue, 'outside:claude.ai Slack').spaces).toEqual({ a: { on: true, state: 'on' }, b: { on: false, state: 'off' }, c: { on: false, state: 'off' } })
+  })
+
   it('a command is a target without its arguments', () => {
     const withArgs = { name: 'fs', kind: 'claude-server' as const, command: 'npx -y server-fs --token abc' }
     expect(entry(catalogueFor(input({ outside: { a: reading([withArgs]) } })), 'outside:fs').target).toBe('npx')

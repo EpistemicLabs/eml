@@ -211,10 +211,13 @@ function outsideEntries(input: CatalogueInput): CatalogueEntry[] {
       version: installed?.version ?? null,
       installedAt: installed?.installedAt ?? null,
       target: targetOf(server),
-      spaces: Object.fromEntries(input.spaces.map((space) => [
-        space.id,
-        outsideState(input, space, server.kind, name, outsideOnFor(space.id, input.state).some((on) => on.name === name)),
-      ])),
+      spaces: Object.fromEntries(input.spaces.map((space): [string, SpaceEntryState] => {
+        const on = outsideOnFor(space.id, input.state).some((kept) => kept.name === name)
+        // Another space's folder has it: a space whose own folder is known not to is not offered it, a switch there would fail (SERVER_UNKNOWN), unless it is on there already.
+        const listed = input.outside[space.id]?.listed
+        if (!on && listed && !listed.some((found) => found.name === name)) return [space.id, null]
+        return [space.id, outsideState(input, space, server.kind, name, on)]
+      })),
     }
   })
 }
