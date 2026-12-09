@@ -1021,6 +1021,9 @@ export class ChatBridge {
     const known = this.ctx.ledger.has(sessionId)
     const provider = known ? this.ctx.providers.forSession(sessionId) : this.ctx.providers.get(entry.provider)
     if (!provider) throw new Error('This session\'s agent is gone')
+    // As at every start: a space switching, without its runtime, or not signed in to what it runs on starts nothing.
+    const problem = launchProblem(space, provider.id)
+    if (problem) throw new Error(problem)
     this.startEntry(entry, provider, space, this.ctx.ledger.get(sessionId)?.paneId ?? null, known && provider.canResume(this.ctx.ledger.ref(sessionId, null, ownRuntimeOf(space))))
   }
 

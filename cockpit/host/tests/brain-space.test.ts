@@ -19,12 +19,15 @@ const HOOKS_URL = 'http://127.0.0.1:4318/hooks'
 
 
 
+import type { AgentProvider } from '../src/domain/agent-provider.js'
+
 describe('brain spaces', () => {
   let mods: {
     writeIsolationFiles: typeof import('../src/infrastructure/providers/claude/isolation.js')['writeIsolationFiles']
     openBrainSpace: typeof import('../src/brain-space.js')['openBrainSpace']
     BrainSpaces: typeof import('../src/brain-space.js')['BrainSpaces']
     launchProblem: typeof import('../src/brain-space.js')['launchProblem']
+    refreshSignIns: typeof import('../src/brain-space.js')['refreshSignIns']
     writeCockpitConfig: typeof import('../src/config.js')['writeCockpitConfig']
     readCockpitConfig: typeof import('../src/config.js')['readCockpitConfig']
     shellLine: typeof import('../src/infrastructure/providers/shared.js')['shellLine']
@@ -287,10 +290,14 @@ describe('brain spaces', () => {
     const spaces = new mods.BrainSpaces(space)
     const use = { claude: browser.id, codex: null, qwen: null }
 
+    // What Claude Code says of the agent's folder for Work.
+    let signedIn = true
+    const claude = { id: 'claude', label: 'Claude Code', auth: { signedIn: async () => signedIn, account: async () => null, invalidate: () => {} } } as unknown as AgentProvider
+    const providers = { get: (id: string) => (id === 'claude' ? claude : undefined) }
     const spaceUse = hostSpaceUse({
       spaces: () => spaces,
       store: subscriptionStore,
-      providers: { get: () => undefined },
+      providers,
       ledger: { list: () => [{ sessionId: 'chat', provider: 'claude', providerSessionId: null }] },
       running: () => false,
       plugins: async () => ({ mcpServers: {}, outsideOn: [], problems: [] }),
@@ -310,6 +317,12 @@ describe('brain spaces', () => {
     // Done: no intent is left, and the space is not locked.
     expect(existsSync(join(home, 'space-switch.json'))).toBe(false)
     expect(space.switching).toBe(false)
+    // The switch asked Claude Code about the agent's folder for Work: signed in, so starts go through.
+    expect(mods.launchProblem(space, 'claude')).toBeNull()
+    // Signed out there (in a session, say): once the host asks again, every start says where to sign in.
+    signedIn = false
+    await mods.refreshSignIns([space], providers)
+    expect(mods.launchProblem(space, 'claude')).toBe('Sign in to Work for this space in Settings › Subscriptions & APIs.')
   })
 
 })

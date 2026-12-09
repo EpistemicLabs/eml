@@ -12,7 +12,8 @@ import { agentTempDir } from './infrastructure/agent-folders.js'
 import { codexConfigFile } from './infrastructure/providers/codex/index.js'
 import { qwenSettingsFile } from './infrastructure/providers/qwen/index.js'
 import type { SpacePluginFiles } from './application/space-plugins.js'
-import type { AgentProvider, ProviderId, SessionSpace } from './domain/agent-provider.js'
+import { PROVIDER_IDS, type AgentProvider, type ProviderId, type SessionSpace } from './domain/agent-provider.js'
+import { subscriptionStore } from './infrastructure/subscription-store.js'
 import { DEFAULT_SPACE_COLOR, type SpaceColor } from './domain/space-color.js'
 import { chromeWorksOn } from './domain/subscription.js'
 import { COCKPIT_FOLDERS_DIR, COCKPIT_HOME, spaceConfigDir, spaceEmlDir } from './paths.js'
@@ -143,7 +144,44 @@ export async function signedInFor(space: Pick<BrainSpace, 'runtime'>, provider: 
   const credential = own.credential ? own.credential(provider.id) : { kind: 'own' as const }
   if (credential === null) return false
   if (credential.kind !== 'own') return true
-  return provider.auth.signedIn(own).catch(() => false)
+  const answer = await provider.auth.signedIn(own).catch(() => false)
+  const folder = own.configDirs[provider.id]
+  if (folder) signInStates.set(signInKey(provider.id, folder), answer)
+  return answer
+}
+
+/**
+ * What the host last found per sign-in folder (agent CLI and folder): signed in or not; absent while it has not asked.
+ * Every answer of signedInFor lands here, so the launch check (launchProblem) can stay synchronous: the CLI is asked
+ * at boot, after a sign-in, a switch and a session's end (refreshSignIns), and whenever the UI asks.
+ */
+const signInStates = new Map<string, boolean>()
+const signInKey = (provider: ProviderId, folder: string) => `${provider}\u0000${folder}`
+
+/** The browser sign-in a space runs on for a CLI: its id and its agent's folder for it; null on anything else. */
+function browserSignIn(space: Pick<BrainSpace, 'runtime' | 'use'>, provider: ProviderId): { id: string; folder: string } | null {
+  const own = ownRuntimeOf(space)
+  const id = space.use?.[provider]
+  if (!own || !id || id === 'own') return null
+  if (own.credential?.(provider)?.kind !== 'own') return null
+  const folder = own.configDirs[provider]
+  return folder ? { id, folder } : null
+}
+
+/**
+ * Asks the CLIs afresh whether the spaces' agents are signed in to the browser sign-ins the spaces run on, forgetting
+ * their cached answers first. Never rejects.
+ */
+export async function refreshSignIns(
+  spaces: Array<Pick<BrainSpace, 'runtime' | 'use'>>, providers: { get(id: ProviderId): AgentProvider | undefined }, only?: ProviderId,
+): Promise<void> {
+  await Promise.all(spaces.flatMap((space) => (only ? [only] : PROVIDER_IDS).map(async (id) => {
+    const provider = browserSignIn(space, id) ? providers.get(id) : undefined
+    const own = ownRuntimeOf(space)
+    if (!provider || !own) return
+    provider.auth.invalidate(own)
+    await signedInFor(space, provider).catch(() => false)
+  })))
 }
 
 /**
@@ -160,10 +198,19 @@ export async function signInProblem(
 /** Why a space without an agent of its own runtime starts nothing. */
 const UNBOUND_PROBLEM = 'Bind an agent with its own runtime in Settings › Spaces.'
 
-/** Why a session of this provider can't start in the space now: it switches its subscriptions, or its runtime's problem (an unbound one's reason); null when it can. */
-export function launchProblem(space: BrainSpace, provider: ProviderId): string | null {
+/**
+ * Why a session of this provider can't start in the space now: it switches its subscriptions, its runtime's problem (an
+ * unbound one's reason), or its agent is not signed in to the browser sign-in it runs on, as the host last found
+ * (signInStates; not asked yet counts as not signed in, so no start reaches the CLI unsigned); null when it can.
+ * Every start asks it: the pane, the chat, a worker, the runner and a resume.
+ */
+export function launchProblem(space: Pick<BrainSpace, 'switching' | 'runtime' | 'use'>, provider: ProviderId, store: SubscriptionNames = subscriptionStore): string | null {
   if (space.switching) return SWITCHING_PROBLEM
-  return space.runtime.problem(provider)
+  const problem = space.runtime.problem(provider)
+  if (problem) return problem
+  const signIn = browserSignIn(space, provider)
+  if (!signIn || signInStates.get(signInKey(provider, signIn.folder)) === true) return null
+  return signInHere(signIn.id, provider, store)
 }
 
 /** What the UI gets to see of a space (GET /api/spaces). */

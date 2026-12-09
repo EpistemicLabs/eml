@@ -4,7 +4,7 @@ import { createSpaceUse, settleSpaceSwitch, type SpaceSwitchIntents, type SpaceU
 import { readCockpitConfig } from './config.js'
 import { parseSpaceUse } from './domain/space-use.js'
 import type { SpacePluginFiles } from './application/space-plugins.js'
-import { foldersOnUse, ownRuntimeOf, type BrainSpaces } from './brain-space.js'
+import { foldersOnUse, ownRuntimeOf, refreshSignIns, type BrainSpaces } from './brain-space.js'
 import type { AgentProvider, ProviderId } from './domain/agent-provider.js'
 import type { SubscriptionStore } from './application/subscriptions.js'
 import { diskTranscripts } from './infrastructure/session-transcripts.js'
@@ -64,7 +64,11 @@ export function hostSpaceUse(deps: HostSpaceUseDeps): SpaceUseCase {
       },
       foldersFor: (id, use) => foldersOnUse(space(id), use),
       writeUse: (id, use) => deps.spaces().writeUse(space(id), use),
-      async reopen(id, use) { deps.spaces().reopenOnUse(space(id), use, await deps.plugins(id)) },
+      async reopen(id, use) {
+        deps.spaces().reopenOnUse(space(id), use, await deps.plugins(id))
+        // Its starts wait for what the CLI says of the sign-in it runs on now (brain-space.ts launchProblem).
+        await refreshSignIns([space(id)], deps.providers)
+      },
       lock(id, locked) {
         const found = deps.spaces().get(id)
         if (found) found.switching = locked

@@ -2976,6 +2976,17 @@ describe('a space whose agent\'s own runtime has a problem', () => {
     expect(bridge.startWorker({ id: 's2', projectId: 'p1', prompt: 'x', title: null, fromSessionId: 'r', createdAt: '' })).toBe(problem)
     expect(runtimes).toHaveLength(0)
   })
+  it('a read-only view whose space can no longer start says why on start or on a message, and starts nothing', async () => {
+    const problem = 'Sign in to Lasse rpvibat for this space in Settings › Subscriptions & APIs.'
+    const { bridge, runtimes, ownProblem } = setup()
+    const ws = connect(bridge, { readOnly: true })
+    await flush()
+    ownProblem.now = problem
+    ws.client({ type: 'start' })
+    ws.client({ type: 'send', text: 'hi' })
+    expect(runtimes).toHaveLength(0)
+    expect(ws.frames.filter((f) => JSON.stringify(f).includes(problem)).length).toBeGreaterThan(0)
+  })
 })
 
 // Sessions run in the agent's own folders, not on a login: the login a session's ledger entry names stops nothing.

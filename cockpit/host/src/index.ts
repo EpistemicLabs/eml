@@ -56,7 +56,7 @@ import { getFreePort } from './ports.js'
 import { TurnTracker, type TurnEvent } from './turn-state.js'
 import { TimeTracker } from './time-tracking.js'
 import { brainForLocalToken } from './brain-info.js'
-import { BrainSpaces, openBrainSpace, ownRuntimeOf, preferredStart, sessionSpaceOf, signedInFor, type BrainSpace } from './brain-space.js'
+import { BrainSpaces, openBrainSpace, ownRuntimeOf, preferredStart, refreshSignIns, sessionSpaceOf, signedInFor, type BrainSpace } from './brain-space.js'
 import { folderFor } from './domain/folder-set.js'
 import { HOOKS_PATH, MCP_PATH, boundAgent, createBrainMcpHandler, sessionClient } from './brain-mcp.js'
 import { COCKPIT_MCP_PATH, COCKPIT_MCP_SERVER, createCockpitMcpHandler, notServed } from './cockpit-mcp.js'
@@ -479,9 +479,12 @@ async function main() {
   // (3): Codex's config.toml and hooks, Qwen Code's settings.json (Claude Code's are written per space above).
   const prepareRuntime = (space: BrainSpace) => prepareSpaceRuntime(space, providers.all(), log)
   for (const space of spaces.list()) prepareRuntime(space)
-  spaces.onAdd(prepareRuntime)
+  // Whether each space's agent is signed in to the browser sign-in it runs on, known before anything starts: every
+  // start is refused until the host found it signed in (brain-space.ts launchProblem).
+  await refreshSignIns(spaces.list(), providers)
+  spaces.onAdd((space) => { prepareRuntime(space); void refreshSignIns([space], providers) })
   // A space opened on another agent's runtime (application/agents.ts) gets them as a space added does.
-  spaces.onRebind(prepareRuntime)
+  spaces.onRebind((space) => { prepareRuntime(space); void refreshSignIns([space], providers) })
   // After an answer or an undo over HTTP: the agents and spaces open on what the config and the records say now.
   const reloadRuntimes = async () => {
     const now = await readCockpitConfig()
@@ -961,6 +964,9 @@ async function main() {
   // process held on the cockpit endpoint go.
   const sessionGone = (sessionId: string) => {
     void cockpitMcp.close(sessionId)
+    // A session can sign out (or in) inside its CLI: the next start asks afresh.
+    const entry = ledger.get(sessionId)
+    if (entry) void refreshSignIns([spaces.resolve(entry.spaceId)], providers, entry.provider)
   }
   const sessionNamed = (sessionId: string, title: string) => {
     sessionTask.named(sessionId, title).catch((err) => log(`[task] naming the task of ${sessionId} failed: ${(err as Error).message}`))
@@ -1896,6 +1902,7 @@ async function main() {
   }) : undefined
   // A Claude Code sign-in from the page: the first run's is settled first, so the carry reads the main space's new folder.
   const afterSignIn = (provider: ProviderId) => {
+    void refreshSignIns(spaces.list(), providers, provider)
     if (provider !== 'claude') return
     void (firstRun?.settle() ?? Promise.resolve(false))
       .catch((err: Error) => { log(`first run: sign-in not settled — ${err.message}`); return false })
