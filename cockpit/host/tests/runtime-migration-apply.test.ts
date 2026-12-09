@@ -188,9 +188,11 @@ function world(shape: { agents: HomeAgent[]; spaces: HomeSpace[]; sessions: Arra
   let sessionsRunning = false
   let subscriptionsPlan: MigrationPlan | null = null
   let runningAsked = false
+  let settled = 0
   const runningIn = new Set<string>()
   const service = () => createRuntimeMigration({
     runs, effects, home, memory, appVersion: '0.27.0', now: () => new Date('2026-12-06T10:00:00.000Z'), running: (spaceId) => { runningAsked = true; return sessionsRunning || (spaceId !== undefined && runningIn.has(spaceId)) }, log: () => {},
+    settleChoices: async () => { settled += 1 },
     ...(subscriptionsPlan ? { spaceSubscriptions: async () => subscriptionsPlan! } : {}),
   })
   const state = () => ({
@@ -209,6 +211,7 @@ function world(shape: { agents: HomeAgent[]; spaces: HomeSpace[]; sessions: Arra
     running: (on: boolean) => { sessionsRunning = on },
     planSubscriptions: (plan: MigrationPlan) => { subscriptionsPlan = plan },
     runningAsked: () => runningAsked,
+    settled: () => settled,
     spaceUses,
     runningIn: (spaceId: string) => { runningIn.add(spaceId) },
     failProvision: () => { failProvision = true },
@@ -751,6 +754,26 @@ describe('an interrupted or failed run', () => {
     w.running(false)
     await w.service().apply()
     expect(w.spaceUses.has('life')).toBe(true)
+  })
+
+  it("settles the records' choices from before at every start, before any early return of the step", async () => {
+    const w = mixed()
+    // No step to plan on this home.
+    await w.service().atStart()
+    expect(w.settled()).toBe(1)
+    // A step with nothing to do.
+    w.planSubscriptions({ agents: [], held: [], ops: [], orphans: [], problems: [], waits: [], notes: [] })
+    await w.service().atStart()
+    expect(w.settled()).toBe(2)
+    // A step the user undid: it stays undone, and the choices are settled all the same.
+    w.planSubscriptions({ agents: [], held: [], ops: [{ op: 'space-use', space: 'life', use: { claude: null, codex: null, qwen: null } }], orphans: [], problems: [], waits: [], notes: [] })
+    await w.service().atStart()
+    expect(w.spaceUses.has('life')).toBe(true)
+    await w.service().undo()
+    const settledBefore = w.settled()
+    await w.service().atStart()
+    expect(w.settled()).toBe(settledBefore + 1)
+    expect(w.spaceUses.get('life')).toBeUndefined()
   })
 
   it('keeps a summary of the state for the way back and the installer', async () => {
