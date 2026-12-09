@@ -18,13 +18,14 @@ import { createSubscriptions } from './application/subscriptions.js'
 import { subscriptionStore } from './infrastructure/subscription-store.js'
 import { hostSpaceUse, settleHostSpaceSwitch } from './space-use-host.js'
 import { SetupTokenSignIn } from './infrastructure/providers/claude/setup-token.js'
-import { claudeTokenProfile, readClaudeAccount } from './infrastructure/providers/claude/login.js'
+import { claudeTokenProfile } from './infrastructure/providers/claude/login.js'
 import { SessionLedger } from './session-ledger.js'
 import { readDefaultProvider } from './provider-settings.js'
 import { readTerminalFallback } from './terminal-fallback.js'
 import { ReportedModels } from './reported-models.js'
 import { PtyBridge } from './pty-bridge.js'
 import { chatCaller, pluginCaller } from './plugin-caller.js'
+import { addMcpForSession } from './application/add-mcp-for-session.js'
 import { callerSigner, mcpRelay, onSignInRefused, pluginKeys, pluginRegistry, pluginStates, pluginStore, spacePlugins } from './plugins-api.js'
 import { importBridgeAccounts, ownsBridgeAccounts, writeBridgeAccounts } from './infrastructure/plugins/bridge-accounts.js'
 import { bridgeAccountsFor, localServersOf } from './domain/space-plugins.js'
@@ -163,8 +164,9 @@ import { ChatTools } from './application/chat-tools.js'
 import { DeviceLinks } from './application/device-links.js'
 import { bridgeFiles, renameBridgeJob } from './channel-bridge-api.js'
 import { createClaudeProvider } from './infrastructure/providers/claude/index.js'
-import { CLAUDE_BIN } from './infrastructure/providers/claude/runtime.js'
-import { asOutsideOn, isCockpitOwn, OutsideServers, outsideServersPerSpace, type OutsideServer } from './infrastructure/plugins/outside-servers.js'
+import { asOutsideOn, isCockpitOwn, type OutsideServer } from './infrastructure/plugins/outside-servers.js'
+import { claudeSideOf, outsideOfFolder } from './outside-host.js'
+import { foundInProject } from './infrastructure/plugins/project-servers.js'
 import type { Notifier } from './notifications.js'
 import { PushStore } from './push-store.js'
 import { PushNotifier, notifySessions } from './application/push-notifier.js'
@@ -582,6 +584,11 @@ async function main() {
     channelsChanged()
     return true
   })
+  // The servers the projects of a space define in their own .mcp.json: on in the space until it switches them off. Its
+  // files are made again when a project's file changed since (rediscover), also once now: they were first written
+  // before the spaces were open, so without the projects' servers.
+  spacePlugins.onProjectServers((spaceId) => spaces.get(spaceId)?.registry.list().flatMap((project) => foundInProject({ projectId: project.projectId, name: project.customName ?? project.displayName, path: project.path })) ?? [])
+  for (const space of spaces.list()) void spacePlugins.rediscover(space.id).catch((err: Error) => log(`plugins: project servers of ${space.name} — ${err.message}`))
   // Once per space, apart from the boot: the servers of Claude Code's own config its sessions load today are
   // switched on there (application/space-plugins.ts carryOutside): what `claude mcp list` reports for its login's
   // Claude folder (claude.ai connectors, Claude Code plugins' servers, `claude mcp add` ones in user scope) and the
@@ -589,7 +596,6 @@ async function main() {
   // cockpit's own. `claude mcp list` is asked once per Claude folder, the folders side by side; a space whose folder
   // gave no answer keeps loading what it loads today and is carried at a later try. So does a space that runs on its
   // folder's own sign-in while that folder is signed out: Claude Code lists no claude.ai connector there.
-  const outsideOfFolder = outsideServersPerSpace(CONFIG_DIR, (configDir) => new OutsideServers({ bin: CLAUDE_BIN, configDir }))
   const hostOrigin = new URL(mcpUrl).origin
   // A space of an agent the runtime migration took off a login reads that login's Claude folder where it is now.
   const fromLoginOf = (space: BrainSpace) => (space.agent ? fromLogin.get(space.agent) : undefined)
@@ -609,11 +615,8 @@ async function main() {
   const claudeSignInOf = async (known: { id: string }): Promise<ClaudeSignIn> => {
     const space = spaces.get(known.id)
     if (!space) return { kind: 'other' }
-    const own = ownRuntimeOf(space)
-    const credential = own?.credential ? own.credential('claude') : { kind: 'own' as const }
-    if (credential?.kind !== 'own') return { kind: 'other' }
-    const folder = (space.use && own?.configDirs.claude) || carryLogin(space).configDirs.claude
-    return { kind: 'folder', signedIn: (await readClaudeAccount(folder))?.loggedIn === true }
+    const side = await claudeSideOf(space, carryLogin(space))
+    return side.kind === 'account' ? { kind: 'folder', signedIn: side.signedIn } : { kind: 'other' }
   }
   const outsideKnown = whenSignedIn(async (known) => {
     const space = spaces.get(known.id)
@@ -1002,8 +1005,10 @@ async function main() {
   watchSpawnInbox({ spawns, spawnToken, spaces, ledger, deliver, sessionNamed, ...taskLease.spawn, jobs: { jobs: { handle: (caller, input) => scheduleTool.handle(caller, input) }, callerOf: (id) => jobCaller(id) } })
   // A conversation runs in one process, in the terminal or the chat view (session-handoff.ts).
   const handoff = (): SessionHandoff => sessionHandoff
+  // A session starting looks at its space's projects' .mcp.json again: the files it starts with follow (best effort, not awaited).
+  const rediscoverProjectServers = (spaceId: string) => { void spacePlugins.rediscover(spaceId).catch((err: Error) => log(`plugins: project servers — ${err.message}`)) }
   const bridge = new PtyBridge({
-    ledger, providers, spaces, sessionEnv, sessionTemp, handoff, chatHolds: (sessionId) => chat.isRunning(sessionId),
+    ledger, providers, spaces, sessionEnv, sessionTemp, handoff, rediscoverProjectServers, chatHolds: (sessionId) => chat.isRunning(sessionId),
     memory, sessionLimits: () => sessionLimits(readLimits()),
     onProcessEnd: (sessionId) => sessionGone(sessionId),
     // An agent session opens in a terminal only while the user has the fallback on.
@@ -1050,6 +1055,15 @@ async function main() {
     void taskBoard.refresh().catch(() => {})
     return submitted.ok ? null : submitted.message ?? HOLD_REFUSALS[submitted.refusal] ?? submitted.refusal.replace(/_/g, ' ')
   }
+  // The add_mcp_server tool: an MCP server for the calling session's own space, on there at once. The space comes from
+  // the ledger, the agent from the session's turn context; nothing the call says picks either.
+  const addMcpFor = async (sessionId: string, input: Record<string, unknown>) => {
+    const entry = ledger.get(sessionId)
+    if (!entry) return { text: 'Not added: this session is not known to the cockpit.', isError: true }
+    const space = spaces.resolve(entry.spaceId ?? null)
+    const agent = (await turnContexts.of(sessionId).catch(() => null))?.ctx.agent ?? space.agent ?? 'an agent'
+    return addMcpForSession({ registry: pluginRegistry, service: spacePlugins }, { spaceId: space.id, spaceName: space.name, agent, sessionId }, input)
+  }
   // The schedule tool (application/jobs.ts), for the session that calls it: its answer is the text the agent reads.
   const scheduleFor = async (sessionId: string, input: Record<string, unknown>): Promise<string> => {
     const caller = jobCaller(sessionId)
@@ -1077,7 +1091,7 @@ async function main() {
   const chat = new ChatBridge({
     cockpitMessages,
     chatFiles,
-    ledger, providers, spaces, sessionEnv, sessionTemp,
+    ledger, providers, spaces, sessionEnv, sessionTemp, rediscoverProjectServers,
     events: new InMemoryEventStore(),
     onTurn: (sessionId, state, settleMs) => turns.apply({ sessionId, state, settleMs }),
     onHelpers: (sessionId, helpers, workflows) => turns.waitOn(sessionId, helpers, workflows),
@@ -1117,6 +1131,7 @@ async function main() {
     readThread: (sessionId) => threadReader.read(sessionId),
     sendFeedback: feedbackToMakers,
     taskHold: holdFor,
+    addMcp: addMcpFor,
     onSessionEvent: (sessionId, event) => { threadCapture.onEvent(sessionId, event); threadReader.onEvent(sessionId, event) },
     endTurnTool,
     modelsOffered: (provider, models) => reportedModels.remember(provider, models),
@@ -1865,6 +1880,7 @@ async function main() {
     readThread: (sessionId) => threadReader.read(sessionId),
     sendFeedback: feedbackToMakers,
     taskHold: holdFor,
+    addMcp: addMcpFor,
     serverVersion: ABOUT.version,
   })
 

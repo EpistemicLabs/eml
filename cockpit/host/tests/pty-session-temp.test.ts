@@ -39,7 +39,7 @@ const PRINT_ENV = `for (const k of ${JSON.stringify(VARS)}) console.log(k + '=['
  * A new terminal session whose agent is node printing its temp variables; `launchEnv` is what its provider's launch
  * sets, `envOnly` the names it allows, `sessionEnv` what the host adds to every session.
  */
-const start = (opts: { launchEnv: Record<string, string>; sessionTemp?: SpawnContext['sessionTemp']; envOnly?: readonly string[]; sessionEnv?: Record<string, string> }) => {
+const start = (opts: { launchEnv: Record<string, string>; sessionTemp?: SpawnContext['sessionTemp']; envOnly?: readonly string[]; sessionEnv?: Record<string, string>; rediscoverProjectServers?: SpawnContext['rediscoverProjectServers'] }) => {
   const login = { id: 'home', label: 'My login', configDirs: { claude: '/h/claude', codex: '/h/codex', qwen: '/h/qwen' } }
   const provider = {
     id: 'claude', label: 'Claude Code',
@@ -72,6 +72,7 @@ const start = (opts: { launchEnv: Record<string, string>; sessionTemp?: SpawnCon
     spaces: { get: () => space, main: space, resolve: () => space, movedAway: () => null },
     sessionEnv: opts.sessionEnv ?? { COCKPIT_URL: 'http://host' },
     ...(opts.sessionTemp ? { sessionTemp: opts.sessionTemp } : {}),
+    ...(opts.rediscoverProjectServers ? { rediscoverProjectServers: opts.rediscoverProjectServers } : {}),
   }
   const bridge = new PtyBridge(ctx as unknown as SpawnContext)
   bridges.push(bridge)
@@ -127,5 +128,14 @@ describe('the PTY bridge and a launch that names the environment it allows', () 
       delete process.env.RANDOM_PARENT_VAR
       delete process.env.OPENAI_API_KEY_FAKE
     }
+  })
+})
+
+describe('the PTY bridge and the servers of its space\'s projects', () => {
+  it('looks at them again as a terminal session starts, in the space the session runs in', async () => {
+    const asked: string[] = []
+    const ws = start({ launchEnv: {}, rediscoverProjectServers: (spaceId) => { asked.push(spaceId) } })
+    await until(() => printed(ws, 'NODE_OPTIONS') !== null)
+    expect(asked).toEqual(['main'])
   })
 })

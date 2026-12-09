@@ -15,7 +15,7 @@ import type { SessionLedger } from './session-ledger.js'
 
 /**
  * The cockpit MCP endpoint: the cockpit's own session tools (domain/session-tools.ts:
- * end_turn, schedule, thread_read, read_tree, send_message, list_sessions, send_feedback, task_hold) over Streamable HTTP
+ * end_turn, schedule, thread_read, read_tree, send_message, list_sessions, send_feedback, task_hold, add_mcp_server) over Streamable HTTP
  * (/mcp/cockpit), for a session whose agent CLI gets them from an MCP server:
  * one that runs in a terminal, and a chat session of the same providers
  * (Codex through its app-server, providers/codex/chat-runtime.ts). Claude
@@ -96,6 +96,11 @@ export interface CockpitMcpDeps {
   sendFeedback?: (sessionId: string, feedback: FeedbackDraft) => Promise<FeedbackOutcome>
   /** Park a task, bring it back or remove a wait on someone outside, as the calling session's owner (index.ts holdFor); absent: no tool. */
   taskHold?: (sessionId: string, request: TaskHoldRequest) => Promise<string | null>
+  /**
+   * Adds an MCP server for the calling session's space, on there (application/add-mcp-for-session.ts); the space is the
+   * session's own, never one the call names. Absent: no tool.
+   */
+  addMcp?: (sessionId: string, input: Record<string, unknown>) => Promise<ToolAnswer>
   serverVersion?: string
 }
 
@@ -149,6 +154,11 @@ export function createCockpitMcpHandler(deps: CockpitMcpDeps) {
     if (hold) {
       server.registerTool(T.taskHold.name, { description: T.taskHold.description(), inputSchema: T.taskHold.input },
         async (input) => answered(await taskHold({ hold: (request) => hold(sessionId, request) }, input)))
+    }
+    const addMcp = deps.addMcp
+    if (addMcp) {
+      server.registerTool(T.addMcpServer.name, { description: T.addMcpServer.description(), inputSchema: T.addMcpServer.input },
+        async (input) => answered(await addMcp(sessionId, input)))
     }
     if (inChat(sessionId)) {
       // Change nothing: the chat renders the call as a card, and the user's choice comes back as a message.

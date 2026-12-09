@@ -603,7 +603,7 @@ export async function endTurnReply(worker: Pick<NonNullable<SessionRuntimeStart[
 }
 
 /** end_turn, the schedule tool and the check before a turn ends, in this process: no extra server per session. */
-function workerOptions(worker: NonNullable<SessionRuntimeStart['worker']>, jobs: SessionRuntimeStart['jobs'], zone?: string, readThread?: SessionRuntimeStart['readThread'], readTree?: SessionRuntimeStart['readTree'], send?: SessionRuntimeStart['sendFeedback'], hold?: SessionRuntimeStart['taskHold']) {
+function workerOptions(worker: NonNullable<SessionRuntimeStart['worker']>, jobs: SessionRuntimeStart['jobs'], zone?: string, readThread?: SessionRuntimeStart['readThread'], readTree?: SessionRuntimeStart['readTree'], send?: SessionRuntimeStart['sendFeedback'], hold?: SessionRuntimeStart['taskHold'], addMcp?: SessionRuntimeStart['addMcpServer']) {
   const said = (text: string) => ({ content: [{ type: 'text' as const, text }] })
   const answered = ({ text, isError }: ToolAnswer) => (isError ? { ...said(text), isError: true } : said(text))
   const T = SESSION_TOOLS
@@ -617,7 +617,8 @@ function workerOptions(worker: NonNullable<SessionRuntimeStart['worker']>, jobs:
   const treeRead = readTree && tool(T.readTree.name, T.readTree.description(), T.readTree.input, async () => answered(await readTree()))
   const feedbackTool = send && tool(T.sendFeedback.name, T.sendFeedback.description(), T.sendFeedback.input, async (input) => answered(await sendFeedback({ send }, input)))
   const holdTool = hold && tool(T.taskHold.name, T.taskHold.description(), T.taskHold.input, async (input) => answered(await taskHold({ hold }, input)))
-  const tools = [endTurnTool, offerSplit, proposeSort, ...(scheduleTool ? [scheduleTool] : []), ...(threadRead ? [threadRead] : []), ...(treeRead ? [treeRead] : []), ...(feedbackTool ? [feedbackTool] : []), ...(holdTool ? [holdTool] : [])]
+  const addMcpTool = addMcp && tool(T.addMcpServer.name, T.addMcpServer.description(), T.addMcpServer.input, async (input) => answered(await addMcp(input)))
+  const tools = [endTurnTool, offerSplit, proposeSort, ...(scheduleTool ? [scheduleTool] : []), ...(threadRead ? [threadRead] : []), ...(treeRead ? [treeRead] : []), ...(feedbackTool ? [feedbackTool] : []), ...(holdTool ? [holdTool] : []), ...(addMcpTool ? [addMcpTool] : [])]
   const server = createSdkMcpServer({ name: 'cockpit', tools })
   return {
     mcpServers: { cockpit: server },
@@ -699,7 +700,7 @@ class ClaudeSdkRuntime implements SessionRuntime {
         // Every change of a file can go back (rewindFiles), from any start on.
         enableFileCheckpointing: true,
         canUseTool: (toolName, input, options) => this.canUseTool(toolName, input, options),
-        ...(request.worker ? workerOptions(request.worker, request.jobs, request.timeZone, request.readThread, request.readTree, request.sendFeedback, request.taskHold) : {}),
+        ...(request.worker ? workerOptions(request.worker, request.jobs, request.timeZone, request.readThread, request.readTree, request.sendFeedback, request.taskHold, request.addMcpServer) : {}),
         ...(start.deniedTools.length ? { disallowedTools: start.deniedTools } : {}),
         // Our own spawn: the only way to know when the process has really exited.
         spawnClaudeCodeProcess: (options) => {

@@ -54,9 +54,9 @@ describe('the one-time repair of a carry from a signed-out folder', () => {
     await store.updateSpaces((state) => ({
       ...state,
       spaces: {
-        a: { plugins: {}, off: ['claude.ai Drive'], on: [] },
-        b: { plugins: {}, off: [], on: [slack] },
-        c: { plugins: {}, off: [], on: [] },
+        a: { plugins: {}, off: ['claude.ai Drive'], projectOff: [], on: [] },
+        b: { plugins: {}, off: [], projectOff: [], on: [slack] },
+        c: { plugins: {}, off: [], projectOff: [], on: [] },
       },
       done: [...state.done, OUTSIDE_STEP],
     }))
