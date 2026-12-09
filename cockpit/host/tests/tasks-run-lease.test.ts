@@ -14,7 +14,7 @@ process.env.EML_COCKPIT_HOME = home
 // A task run from the page without a desk (POST /api/tasks/run) keeps to one live session per task: a task with its
 // session gets the run's prompt there, a session still starting on it refuses the run, naming it. A holder whose
 // context is very long is put away and the run starts in its place. A queued runner request that went stale is
-// revoked when a tab claims it (spawn-api.ts).
+// revoked when a tab claims it (spawn-api.ts); one whose space is switching subscriptions stays queued.
 
 const ORIGIN = 'http://cockpit.test'
 
@@ -23,6 +23,7 @@ describe('a task run without a desk', () => {
   let base: string
   let ledger: import('../src/session-ledger.js').SessionLedger
   let spawns: import('../src/spawn-queue.js').SpawnQueue
+  let mainSpace: { switching?: boolean }
   const delivered: Array<{ target: string; text: string }> = []
   let outcome = 'delivered'
   const contextTokens = new Map<string, number>()
@@ -43,6 +44,7 @@ describe('a task run without a desk', () => {
       login: { id: 'home', label: 'My login', configDirs: { claude: '/c', codex: '/x', qwen: '/q' } }, loginProblem: null,
       registry: { get: (projectId: string) => ({ projectId, path: `/projects/${projectId}` }) }, notes: { subscribe: () => () => {} },
     })
+    mainSpace = space as { switching?: boolean }
     const deps = {
       spaces: new BrainSpaces(space as never),
       turns: new TurnTracker(),
@@ -138,6 +140,20 @@ describe('a task run without a desk', () => {
     expect(putAway).toEqual(['long-session'])
     expect(delivered).toEqual([])
     expect(spawns.list().filter((r) => r.taskId === 'long-task')).toHaveLength(1)
+  })
+
+  it('leaves a request queued while its space switches subscriptions: a later claim starts it', async () => {
+    const request = spawns.add({ projectId: 'bp-eml', prompt: 'Step', title: 'Step', fromSessionId: null, origin: 'runner', taskId: 'switching-task' })
+    mainSpace.switching = true
+    try {
+      const res = await fetch(`${base}/api/spawns/${request.id}/claim`, { method: 'POST', headers: { origin: ORIGIN } })
+      expect(res.status).toBe(409)
+      expect((await res.json() as { error: unknown }).error).toMatchObject({ code: 'SWITCHING', retry: true })
+      expect(spawns.list().some((r) => r.id === request.id)).toBe(true)
+    } finally {
+      mainSpace.switching = false
+      spawns.revoke(request.id, 'test done')
+    }
   })
 
   it('revokes a stale runner request a tab claims, and hands nothing out', async () => {
