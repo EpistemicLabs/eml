@@ -927,7 +927,10 @@ describe('the Codex chat runtime, a stored conversation', () => {
     expect(events).toEqual(historyEvents(turns))
     expect(events.filter((event) => event.kind === 'user_message')).toHaveLength(4)
     const [server] = servers
-    expect(methods(server)).toEqual(['initialize', 'initialized', 'thread/turns/list', 'thread/turns/list'])
+    // Opened first: a Codex home reads a thread's turns from its own database, which knows a thread run in another
+    // home (the shared sessions folder) only once it opened it.
+    expect(methods(server)).toEqual(['initialize', 'initialized', 'thread/resume', 'thread/turns/list', 'thread/turns/list'])
+    expect(server.requestsOf('thread/resume')).toEqual([{ threadId: 'thread-9', excludeTurns: true }])
     expect(server.requestsOf('thread/turns/list')).toEqual([
       { threadId: 'thread-9', itemsView: 'full', sortDirection: 'asc', limit: 50 },
       { threadId: 'thread-9', itemsView: 'full', sortDirection: 'asc', limit: 50, cursor: 'page-2' },
@@ -959,6 +962,20 @@ describe('the Codex chat runtime, a stored conversation', () => {
     expect(servers).toHaveLength(0)
     expect(await runtimes.history(ref)).toEqual([{ kind: 'history_end' }])
     expect(servers[0].exited).toBe(true)
+  })
+
+  it('still reads the turns of a thread another process writes to, and is empty for one nothing is stored under', async () => {
+    const open = fakeSpawn((server) => {
+      server.answer('thread/resume', () => { throw new RefusedRequest(-32600, 'thread thread-9 already has an active writer') })
+      server.answer('thread/turns/list', () => ({ data: turns, nextCursor: null, backwardsCursor: null }))
+    })
+    expect(await createCodexChatRuntimes(open.spawn).history(ref)).toEqual(historyEvents(turns))
+    const gone = fakeSpawn((server) => {
+      server.answer('thread/resume', () => { throw new RefusedRequest(-32600, 'no rollout found for thread id thread-9') })
+    })
+    expect(await createCodexChatRuntimes(gone.spawn).history(ref)).toEqual([{ kind: 'history_end' }])
+    expect(methods(gone.servers[0])).not.toContain('thread/turns/list')
+    expect(gone.servers[0].exited).toBe(true)
   })
 
   it('reports a history it could not read instead of showing an empty conversation', async () => {

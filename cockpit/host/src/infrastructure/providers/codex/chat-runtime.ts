@@ -649,6 +649,15 @@ async function readTurns(spawnProcess: SpawnAppServer, codexHome: string, thread
   try {
     await client.request('initialize', { clientInfo: CLIENT })
     client.notify('initialized')
+    // A home reads a thread's turns from its own database, which knows a thread run in another home (the shared
+    // sessions folder, a space that switched subscription) only once it opened it. One another process writes to is
+    // read as it is.
+    try {
+      await client.request('thread/resume', { threadId, excludeTurns: true })
+    } catch (error) {
+      if (!(error instanceof AppServerError)) throw error
+      if (notStored(error)) return null
+    }
     const turns: Turn[] = []
     let cursor: string | null = null
     do {
