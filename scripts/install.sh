@@ -42,6 +42,30 @@ runtime_migration_applied() {
   compgen -G "$root/*/plan.json" >/dev/null
 }
 
+# Whether v<version> may be installed into this home (the same rules as the way back in app-update.ts): below 0.26
+# never on a home the runtime model touched; 0.26/0.27 not while the home runs on the account folders of
+# subscriptions per space (undo that first) or a run is unfinished, and never on a home set up on the newer version.
+# Prints why not and fails; install.ps1 runs the same check.
+older_version_refusal() {
+  node -e '
+const fs = require(`fs`), p = require(`path`);
+const [home, v] = process.argv.slice(1);
+const m = /^(\d+)\.(\d+)\./.exec(v || ``);
+const minor = !m ? Infinity : Number(m[1]) > 0 ? Infinity : Number(m[2]);
+const read = (f) => { try { return JSON.parse(fs.readFileSync(f, `utf8`)) } catch { return null } };
+const config = read(p.join(home, `config`)) || {};
+const state = read(p.join(home, `backups`, `agent-runtime`, `state.json`)) || {};
+const chosen = Boolean(config.mainUse) || (config.spaces || []).some((s) => Boolean(s && s.use));
+const touched = chosen || fs.existsSync(p.join(home, `backups`, `agent-runtime`));
+if (minor >= 28 || !touched) process.exit(0);
+const say = (text) => { console.log(text); process.exit(1) };
+if (minor < 26) say(`There is no way back below 0.26; restore the home from a backup made before the update.`);
+if (state.inProgress === true) say(`A migration run of this home is unfinished; start the newer cockpit once so it finishes, then install v${v}.`);
+if (state.spaceSubscriptions === true) say(`v${v} does not know the account folders this home runs on; start the newer cockpit and undo that (eml-cockpit migrate-runtimes --undo), then install v${v}.`);
+if (chosen) say(`v${v} does not know the account folders this home was set up with, and there is nothing to undo; restore a backup from before the update.`);
+' "$1" "$2"
+}
+
 main() {
   set -euo pipefail
 
@@ -226,9 +250,9 @@ main() {
     (cd "$staging" && npm install --no-fund --no-audit --no-update-notifier --omit=dev --loglevel=error \
       "./tarballs/engramprotocol-mcp-server-$v.tgz" "./tarballs/eml-cockpit-$v.tgz") || fail "npm install failed (see the messages above)."
 
-    if [[ ! -e "$staging/node_modules/eml-cockpit/dist/domain/space-use.js" ]] &&
-      node -e 'try { process.exit(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).spaceSubscriptions === true ? 0 : 1) } catch { process.exit(1) }' "$home_dir/backups/agent-runtime/state.json"; then
-      fail "v$v predates subscriptions per space. Use the newer cockpit to roll back or restore a pre-migration backup. Nothing was installed."
+    local refusal
+    if ! refusal="$(older_version_refusal "$home_dir" "$v")"; then
+      fail "$refusal Nothing was installed."
     fi
     if [[ ! -e "$staging/node_modules/eml-cockpit/dist/domain/runtime-migration.js" ]] && runtime_migration_applied "$home_dir"; then
       fail "v$v does not know the agents' own runtimes, and this home was moved onto them. Start the newer cockpit and undo that in Settings › Agents (or run: eml-cockpit migrate-runtimes --undo), then install v$v. Nothing was installed."

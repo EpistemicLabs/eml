@@ -1310,7 +1310,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
     // back, and the update channel (stable | alpha, checked again right away).
     // The banner after an update reads the "What's new" of the releases it brought.
     if (resource === 'app-update') {
-      if (!id && method === 'GET') { json(res, 200, readAppUpdateStatus()); return true }
+      if (!id && method === 'GET') { json(res, 200, readAppUpdateStatus(rollbackGuard(deps))); return true }
       if (id === 'notes' && method === 'GET') {
         try {
           json(res, 200, await releaseNotesBetween(url.searchParams.get('from') ?? '', url.searchParams.get('to') ?? ''))

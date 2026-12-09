@@ -47,6 +47,27 @@ function VerifyRefusal($status, $invite) {
 }
 
 # Everything runs inside the function, so a download cut off halfway through runs nothing.
+# Whether v<version> may be installed into this home: below 0.26 never on a home the runtime model touched; 0.26/0.27
+# not while it runs on the account folders of subscriptions per space, a run is unfinished, or it was set up on the
+# newer version. The same script as install.sh older_version_refusal (no double quotes: it is passed as one argument).
+$olderVersionCheck = @'
+const fs = require(`fs`), p = require(`path`);
+const [home, v] = process.argv.slice(1);
+const m = /^(\d+)\.(\d+)\./.exec(v || ``);
+const minor = !m ? Infinity : Number(m[1]) > 0 ? Infinity : Number(m[2]);
+const read = (f) => { try { return JSON.parse(fs.readFileSync(f, `utf8`)) } catch { return null } };
+const config = read(p.join(home, `config`)) || {};
+const state = read(p.join(home, `backups`, `agent-runtime`, `state.json`)) || {};
+const chosen = Boolean(config.mainUse) || (config.spaces || []).some((s) => Boolean(s && s.use));
+const touched = chosen || fs.existsSync(p.join(home, `backups`, `agent-runtime`));
+if (minor >= 28 || !touched) process.exit(0);
+const say = (text) => { console.log(text); process.exit(1) };
+if (minor < 26) say(`There is no way back below 0.26; restore the home from a backup made before the update.`);
+if (state.inProgress === true) say(`A migration run of this home is unfinished; start the newer cockpit once so it finishes, then install v${v}.`);
+if (state.spaceSubscriptions === true) say(`v${v} does not know the account folders this home runs on; start the newer cockpit and undo that (eml-cockpit migrate-runtimes --undo), then install v${v}.`);
+if (chosen) say(`v${v} does not know the account folders this home was set up with, and there is nothing to undo; restore a backup from before the update.`);
+'@
+
 function Install-EmlCockpit {
   $ErrorActionPreference = 'Stop'
   $ProgressPreference = 'SilentlyContinue'  # Invoke-WebRequest is many times slower with the bar
@@ -255,6 +276,10 @@ function Install-EmlCockpit {
         & $node $npmCli install --no-fund --no-audit --omit=dev --loglevel=error ".\tarballs\engramprotocol-mcp-server-$v.tgz" ".\tarballs\eml-cockpit-$v.tgz"
         if ($LASTEXITCODE -ne 0) { Fail 'npm install failed (see the messages above).' }
       } finally { Pop-Location }
+
+      # The same rules as install.sh older_version_refusal and the way back (app-update.ts).
+      $refusal = & $node -e $olderVersionCheck $homeDir $v
+      if ($LASTEXITCODE -ne 0) { Fail "$refusal Nothing was installed." }
 
       $versionDir = Join-Path (Join-Path $app 'versions') $v
       if (Test-Path $versionDir) { Remove-Item -LiteralPath $versionDir -Recurse -Force }
