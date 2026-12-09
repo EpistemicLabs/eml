@@ -67,7 +67,7 @@ class Host {
     this.jobs = new JobRunner({
       store: this.store, now, me: 'member', spaces: () => [{ key: null, name: 'Main', shared: false }],
       openTasks: async () => [], sessionsOf: () => [], editSchedule: async () => {},
-      task: async (_space, id) => ({ id, title: id, content: 'x', status: 'active', scope: 'project.eml', properties: {} }) as never,
+      task: async (_space, id) => ({ id, title: id, content: 'x', status: 'active', scope: 'mission.eml', properties: {} }) as never,
       place: (run) => this.line.take(run), sessionState: (id) => (this.running.has(id) ? 'working' : 'queued'), sessionRuns: (id) => this.running.has(id),
       statusSince: () => null, deliver: async () => 'resumed', startWorker: (record, _task, id) => { this.running.add(id); this.started.push(record.id); return null },
       notify: () => {}, flag: () => {}, log, timeZone: () => 'UTC',

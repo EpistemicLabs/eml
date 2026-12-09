@@ -1,6 +1,7 @@
 // "Link them" from the folders banner: every folder-only project of the open space in one list, each with
 // what to do — join an existing brain project, a new one, leave the cockpit, or wait. Apply runs the rows
 // one by one; a row that fails stays with its error, one that worked says so.
+import { NO_QUICK_MISSION, type QuickMission, QuickMissionFields, quickMissionFields, quickMissionProblem } from './QuickMissionFields';
 import { useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Check, Link2, Loader2, X } from 'lucide-react';
@@ -22,6 +23,8 @@ type Row = {
   project: Project;
   choice: Choice;
   name: string;
+  /** What a new mission needs besides its name (brain schema 28). */
+  basics: QuickMission;
   state: 'idle' | 'running' | 'done' | 'error';
   message?: string;
 };
@@ -40,7 +43,7 @@ export default function LinkFoldersDialog({ space, projects, onClose, onChanged,
 }) {
   const queryClient = useQueryClient();
   const brain = useWritable(space);
-  const [rows, setRows] = useState<Row[]>(() => projects.map((project) => ({ project, choice: 'later', name: project.displayName, state: 'idle' })));
+  const [rows, setRows] = useState<Row[]>(() => projects.map((project) => ({ project, choice: 'later', name: project.displayName, basics: NO_QUICK_MISSION, state: 'idle' })));
   const [open, setOpen] = useState<{ brain: BrainProject[]; cockpit: Project[] } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -70,7 +73,7 @@ export default function LinkFoldersDialog({ space, projects, onClose, onChanged,
 
   const pending = rows.filter((row) => row.state !== 'done' && row.choice !== 'later');
   const canApply = !busy && open !== null && pending.length > 0
-    && pending.every((row) => row.choice !== 'new' || (row.name.trim() && brain.writable));
+    && pending.every((row) => row.choice !== 'new' || (row.name.trim() && brain.writable && quickMissionProblem(row.basics) === null));
 
   const apply = async () => {
     if (!canApply) return;
@@ -91,7 +94,7 @@ export default function LinkFoldersDialog({ space, projects, onClose, onChanged,
         }
         let name = '';
         if (choice === 'new') {
-          const made = await createBrainProject({ name: row.name }, { space });
+          const made = await createBrainProject({ name: row.name, ...quickMissionFields(row.basics) }, { space });
           invalidateBrainProjects(queryClient);
           name = row.name.trim();
           choice = `link:${made.id}`;
@@ -172,7 +175,7 @@ export default function LinkFoldersDialog({ space, projects, onClose, onChanged,
                           ))}
                         </optgroup>
                       )}
-                      <option value="new">New project</option>
+                      <option value="new">New mission</option>
                       <option value="remove">Remove from cockpit</option>
                       <option value="later">Later</option>
                     </Select>
@@ -180,13 +183,17 @@ export default function LinkFoldersDialog({ space, projects, onClose, onChanged,
                   {row.state === 'running' && <Loader2 aria-label="Working" className="size-4 animate-spin text-muted-foreground" />}
                 </div>
                 {row.choice === 'new' && row.state !== 'done' && (
-                  <Input
-                    aria-label={`New project name for ${project.displayName}`}
-                    value={row.name}
-                    disabled={locked}
-                    placeholder="Project name"
-                    onChange={(e) => update(project.projectId, { name: e.target.value })}
-                  />
+                  <>
+                    <Input
+                      aria-label={`New mission name for ${project.displayName}`}
+                      value={row.name}
+                      disabled={locked}
+                      placeholder="Mission name"
+                      onChange={(e) => update(project.projectId, { name: e.target.value })}
+                    />
+                    <QuickMissionFields idPrefix={`link-${project.projectId}`} of={project.displayName} value={row.basics} disabled={locked}
+                      onChange={(basics) => update(project.projectId, { basics })} />
+                  </>
                 )}
                 {row.choice === 'remove' && row.state === 'idle' && (
                   <p className="m-0 text-caption text-muted-foreground">The folder on disk stays. Its sessions are stopped and forgotten; transcripts are kept.</p>

@@ -36,7 +36,7 @@ const delegationOf = (t: T): Record<string, unknown> => {
 function brainOf(list: T[], runs: Array<Record<string, unknown>> = []) {
   const byId = new Map(list.map((t) => [t.id, t]))
   const view = (t: T) => ({
-    id: t.id, title: t.title ?? t.id, content: `do ${t.id}`, status: t.status, scope: t.scope ?? 'project.eml', parent_id: t.parent ?? null, ingested_by: t.author ?? null,
+    id: t.id, title: t.title ?? t.id, content: `do ${t.id}`, status: t.status, scope: t.scope ?? 'mission.eml', parent_id: t.parent ?? null, ingested_by: t.author ?? null,
     properties: { ...(t.goal ? { goal: t.goal } : {}), ...(t.checkpoint ? { checkpoint: t.checkpoint } : {}), ...(t.depends_on ? { depends_on: t.depends_on } : {}), ...(t.assignee_ids ? { assignee_ids: t.assignee_ids } : {}), ...delegationOf(t), ...(t.waiting_on ? { waiting_on: t.waiting_on } : {}), ...(t.waits ? { waits: t.waits } : {}), ...(t.provider ? { provider: t.provider } : {}) },
     relations: list.filter((o) => o.parent === t.id || t.parent === o.id).map((o) => (o.parent === t.id
       ? { source_id: o.id, target_id: t.id, relation: 'part_of' }

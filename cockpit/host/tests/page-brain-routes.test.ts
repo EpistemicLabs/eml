@@ -61,11 +61,11 @@ function send(method: string, path: string, body?: string): Promise<{ status: nu
 describe('host brain proxy: the page\'s routes only', () => {
   it('passes every route the page uses, with the query on a read', async () => {
     const passed: Array<[string, string]> = [
-      ['GET', '/list?type=task&limit=5'], ['GET', '/projects?status=active'], ['GET', '/stats'], ['GET', '/subjects'],
+      ['GET', '/list?type=task&limit=5'], ['GET', '/missions?status=active'], ['GET', '/stats'], ['GET', '/subjects'],
       ['GET', '/engram/0b5c6c1e-1111-4222-8333-944455556666?with_relations=true'],
-      ['GET', '/project/eml'], ['GET', '/project/eml-app/engrams?type=task'], ['GET', '/project/eml/relations'],
+      ['GET', '/mission/eml'], ['GET', '/mission/eml-app/engrams?type=task'], ['GET', '/mission/eml/relations'],
       ['POST', '/engram/task'], ['POST', '/recall'], ['POST', '/relate'], ['POST', '/update'],
-      ['POST', '/engram/abc-123/confirm-review'], ['POST', '/task/abc_123/track'], ['POST', '/object/project'], ['PUT', '/object/project/eml-app'],
+      ['POST', '/engram/abc-123/confirm-review'], ['POST', '/task/abc_123/track'], ['POST', '/object/mission'], ['PUT', '/object/mission/eml-app'],
     ]
     for (const [method, path] of passed) {
       seen.length = 0
@@ -85,7 +85,7 @@ describe('host brain proxy: the page\'s routes only', () => {
       ['GET', '/hygiene'], ['HEAD', '/stats'], ['DELETE', '/list'], ['POST', '/list'],
       ['POST', '/update?x=1'],
       // a path that would resolve to another route upstream
-      ['GET', '/engram/../team'], ['GET', '/engram/%2e%2e/team'], ['GET', '/engram/..%2Fteam'], ['GET', '/project/eml/../../team'],
+      ['GET', '/engram/../team'], ['GET', '/engram/%2e%2e/team'], ['GET', '/engram/..%2Fteam'], ['GET', '/mission/eml/../../team'],
       ['GET', ''], ['GET', '/'],
     ]
     seen.length = 0

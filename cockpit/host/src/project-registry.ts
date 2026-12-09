@@ -43,6 +43,8 @@ export interface ProjectEntry {
   starred: boolean
   hidden: boolean
   createdAt: string
+  /** Brain schema 28: the brain workspace this folder is on this device (workspace-registration.ts); absent until registered. */
+  workspaceId?: string | null
 }
 
 interface RegistryFile {
@@ -96,7 +98,7 @@ export const SPACE_TASK_SCOPE = 'global'
  */
 export function taskProjectId(scope: string | null | undefined): string | null {
   if (scope === SPACE_TASK_SCOPE) return SPACE_PROJECT_ID
-  return scope?.startsWith('project.') ? projectIdForBrain(scope.slice('project.'.length)) : null
+  return scope?.startsWith('mission.') ? projectIdForBrain(scope.slice('mission.'.length)) : null
 }
 
 export function projectIdForBrain(brainProjectId: string): string {
@@ -295,7 +297,10 @@ export class ProjectRegistry {
     if (patch.hidden !== undefined) project.hidden = patch.hidden
     if (patch.path !== undefined) {
       if (project.kind === 'folder') throw new ProjectPathError('A folder project keeps its folder', 'BAD_PATH')
-      project.path = patch.path === null ? null : requireDirectory(patch.path)
+      const next = patch.path === null ? null : requireDirectory(patch.path)
+      // another folder is another workspace (registered again when it is linked)
+      if (next !== project.path) delete project.workspaceId
+      project.path = next
     }
     this.persist()
     return project
@@ -318,6 +323,15 @@ export class ProjectRegistry {
     delete this.data.projects[folderProjectId]
     this.persist()
     return brain
+  }
+
+  /** The brain workspace the entry's folder is (workspace-registration.ts); null forgets it. */
+  setWorkspace(projectId: string, workspaceId: string | null): void {
+    const project = this.data.projects[projectId]
+    if (!project) return
+    if (workspaceId === null) delete project.workspaceId
+    else project.workspaceId = workspaceId
+    this.persist()
   }
 
   remove(projectId: string): boolean {

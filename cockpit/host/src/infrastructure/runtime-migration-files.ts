@@ -343,7 +343,7 @@ export function registryFolders(registries: Array<{ space: string; file: string 
   return registries.flatMap(({ space, file }) => {
     const parsed = readJson(file) as { projects?: Record<string, { path?: unknown; brainProjectId?: unknown }> } | null
     return Object.values(parsed?.projects ?? {}).flatMap((entry) => (typeof entry.path === 'string'
-      ? [{ space, folder: entry.path, scope: typeof entry.brainProjectId === 'string' ? `project.${entry.brainProjectId}` : null }]
+      ? [{ space, folder: entry.path, scope: typeof entry.brainProjectId === 'string' ? `mission.${entry.brainProjectId}` : null }]
       : []))
   })
 }

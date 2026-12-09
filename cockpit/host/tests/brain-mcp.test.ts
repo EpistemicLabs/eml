@@ -181,13 +181,13 @@ describe('hook routes', () => {
 
   it('proxies the reads the hooks make (project block, list) to the space with the query as given', async () => {
     seen.length = 0
-    expect((await hook('/project-block', TOKEN_A, { scope: 'project.demo', budget: 100 })).status).toBe(200)
-    expect((await hook('/list?scope=project.demo&type=note&limit=5', TOKEN_A)).status).toBe(200)
+    expect((await hook('/mission-block', TOKEN_A, { scope: 'mission.demo', budget: 100 })).status).toBe(200)
+    expect((await hook('/list?scope=mission.demo&type=note&limit=5', TOKEN_A)).status).toBe(200)
     expect(seen.map((s) => [s.method, s.path, s.auth])).toEqual([
-      ['POST', '/project-block', 'Bearer brain-token-brain-main'],
-      ['GET', '/list?scope=project.demo&type=note&limit=5', 'Bearer brain-token-brain-main'],
+      ['POST', '/mission-block', 'Bearer brain-token-brain-main'],
+      ['GET', '/list?scope=mission.demo&type=note&limit=5', 'Bearer brain-token-brain-main'],
     ])
-    expect(seen[0].body).toEqual({ scope: 'project.demo', budget: 100 })
+    expect(seen[0].body).toEqual({ scope: 'mission.demo', budget: 100 })
   })
 
   it('refuses a bad token (403), a space without an agent (503, with the reason), an unknown route and a bad body', async () => {

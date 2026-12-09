@@ -47,7 +47,7 @@ const key = (rest: string) => `hooks.state."${HOOKS_PATH}:${rest}"`
 const cockpitHooks = (bootCommand = 'node cli.js hook session-start --json'): CodexHooks => ({
   SessionStart: [
     { hooks: [{ type: 'command', command: bootCommand, timeout: 15, additionalContextLimit: 20000 }] },
-    { hooks: [{ type: 'command', command: 'node cli.js hook project-block --json', timeout: 15, additionalContextLimit: 20000 }] },
+    { hooks: [{ type: 'command', command: 'node cli.js hook mission-block --json', timeout: 15, additionalContextLimit: 20000 }] },
   ],
   Stop: [{ hooks: [{ type: 'command', command: 'node turn-hook.js', timeout: 5, async: true }, { type: 'command', command: 'node cli.js hook stop', timeout: 15 }] }],
 })

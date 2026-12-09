@@ -196,7 +196,7 @@ function AskAgentFooter({ id, onAsk }: { id: string; onAsk: () => void }) {
   if (!engram || engram.type === "task") return null;
   const ask = () => {
     onAsk();
-    const brainProject = engram.scope.startsWith("project.") ? engram.scope.slice("project.".length) : null;
+    const brainProject = engram.scope.startsWith("mission.") ? engram.scope.slice("mission.".length) : null;
     openNewTask({
       text: `Check this brain entry and correct or replace it if it is wrong or out of date: the ${engram.type} "${preview(engram)}" (id ${engram.id}, ${engram.scope}).`,
       ...(brainProject ? { projectId: projectIdOfBrain(brainProject) } : {}),

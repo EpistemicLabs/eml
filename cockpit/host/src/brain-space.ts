@@ -1,3 +1,4 @@
+import { BrainWorkspacesClient } from './workspace-registration.js'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
@@ -71,6 +72,8 @@ export interface BrainSpace {
   files: SpaceFiles
   /** The brain's project list (cached). */
   projects: BrainProjectsClient
+  /** Brain schema 28: the brain's workspaces (workspace-registration.ts). */
+  workspaces: BrainWorkspacesClient
   /** The cockpit's local project state for this space (folders, pins, …). */
   registry: ProjectRegistry
   /** Note changes of this brain for the UI's `notes` event. */
@@ -288,6 +291,7 @@ export function openBrainSpace(opts: OpenSpaceOptions): BrainSpace {
     mcpToken,
     files,
     projects: new BrainProjectsClient(opts.url, opts.token),
+    workspaces: new BrainWorkspacesClient(opts.url, opts.token),
     registry,
     notes: new NotesWatcher({ loopbackUrl: opts.url, brainToken: opts.token }),
     rewriteFiles: (plugins) => { write(plugins) },

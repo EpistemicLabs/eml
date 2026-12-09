@@ -312,7 +312,7 @@ describe('the tools a terminal session gets', () => {
 
   it('hands link_folder to the host as the calling session, the mission without its scope prefix', async () => {
     const { client } = await connect('term-2')
-    expect(await call(client, 'link_folder', { mission: 'project.acme', path: '/work/acme' })).toEqual({ text: 'Linked: the mission\'s new sessions start in /work/acme.', isError: false })
+    expect(await call(client, 'link_folder', { mission: 'mission.acme', path: '/work/acme' })).toEqual({ text: 'Linked: the mission\'s new sessions start in /work/acme.', isError: false })
     expect(linked).toEqual([['term-2', { mission: 'acme', path: '/work/acme' }]])
     await client.close()
   })

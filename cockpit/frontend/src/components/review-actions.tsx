@@ -54,7 +54,7 @@ export function ReviewActions({ engram }: { engram: Engram }) {
 
   // + New task: the New task window, linked derived_from this entry; the flag stays until it is confirmed or retired.
   function newTask() {
-    const brainProject = engram.scope.startsWith("project.") ? engram.scope.slice("project.".length) : null;
+    const brainProject = engram.scope.startsWith("mission.") ? engram.scope.slice("mission.".length) : null;
     openNewTask({ mode: "only", derivedFrom: { id: engram.id, name: preview(engram) }, ...(brainProject ? { projectId: projectIdOfBrain(brainProject) } : {}) });
   }
 

@@ -9,9 +9,9 @@
 // projects, not typed. A given folder is set after the project is made
 // (PATCH /api/projects/bp-<id> { path }); without one the cockpit makes a
 // folder on the first session.
-// From the Missions page ("New mission") it speaks of a mission and takes an
-// optional KPI, kept in the project's metadata as the Missions page reads it
-// (lib/missions kpiOf). The Space chip at the top shows where it is made: the
+// From the Missions page ("New mission") it speaks of a mission. Brain schema
+// 28: every mission needs a goal (≤ 100 characters), a KPI (a target, a target
+// date, or both) and a mode (ends · grows), so the form asks for them. The Space chip at the top shows where it is made: the
 // asked-for space, else the space active when the dialog opened (lib/create-space).
 // Every call goes to that space, never to the one active when it is sent.
 import { useCallback, useEffect, useState } from 'react';
@@ -21,7 +21,8 @@ import { Brain, X } from 'lucide-react';
 import { Button, Dialog, DialogContent, DialogTitle, HUE, Input, PickChip, StaticChip, Textarea } from '@/shared/view/ui';
 import { brainGet } from '@/lib/api';
 import { initialCreateSpace } from '@/lib/create-space';
-import { kpiMetadata, type KpiFields, NO_KPI } from '@/lib/missions';
+import { GOAL_MAX, kpiValue, type KpiFields, NO_KPI } from '@/lib/missions';
+import { KpiInputs, ModeChoice } from '@/components/missions/MissionActions';
 import { hostErrorMessage } from '@/lib/host-error';
 import { projectIdOfBrain } from '@/lib/project-lead';
 import { getActiveSpaceId } from '@/stores/usePaneStore';
@@ -29,7 +30,7 @@ import { paneSpaceKey, useSpaces, type SpaceInfo } from '@/stores/useSpaceStore'
 import { getTaskFilter, setTaskFilter } from '@/stores/useTaskFilterStore';
 import { useWritable } from '@/stores/useTeamStore';
 import { cn } from '@/lib/utils';
-import type { ProjectsResponse } from '@/lib/types';
+import type { MissionsResponse } from '@/lib/types';
 import { api } from '@/utils/api';
 import { createBrainProject, errorText, invalidateBrainProjects, slugify, uniqueId } from '@/components/projects/brainLink';
 
@@ -66,18 +67,18 @@ export default function ProjectCreationWizard({ space, mission = false, onClose,
 
   const [brainName, setBrainName] = useState('');
   const [brainGoal, setBrainGoal] = useState('');
-  const [brainDescription, setBrainDescription] = useState('');
+  const [brainIntent, setBrainIntent] = useState('');
+  const [mode, setMode] = useState<'ends' | 'grows'>('ends');
   const [folderPath, setFolderPath] = useState('');
   const [kpi, setKpi] = useState<KpiFields>(NO_KPI);
-  const setKpiField = (field: keyof KpiFields) => (event: React.ChangeEvent<HTMLInputElement>) => setKpi((k) => ({ ...k, [field]: event.target.value }));
   // Ids the brain already has (all statuses), read per space — the minted id steps around them. Until the chosen
   // space's ids are in, none are known, and Create leaves the read to createBrainProject.
   const [taken, setTaken] = useState<{ space: string; ids: ReadonlySet<string> } | null>(null);
   useEffect(() => {
     if (spaceId === null) return;
     let cancelled = false;
-    brainGet<ProjectsResponse>('/projects', undefined, spaceId)
-      .then((res) => { if (!cancelled) setTaken({ space: spaceId, ids: new Set(res.projects.map((p) => p.id)) }); })
+    brainGet<MissionsResponse>('/missions', undefined, spaceId)
+      .then((res) => { if (!cancelled) setTaken({ space: spaceId, ids: new Set(res.missions.map((p) => p.id)) }); })
       .catch(() => { /* unreachable brain: the server's 400 ("already exists") still guards the id */ });
     return () => { cancelled = true; };
   }, [spaceId]);
@@ -103,16 +104,25 @@ export default function ProjectCreationWizard({ space, mission = false, onClose,
       setError(`Please provide a ${noun} name.`);
       return;
     }
-    const kpiResult = mission ? kpiMetadata(kpi) : {};
-    if (kpiResult.error) {
-      setError(kpiResult.error);
+    const goal = brainGoal.trim();
+    if (!goal) {
+      setError(`A ${noun} needs a goal: one line, what is true when it is reached.`);
+      return;
+    }
+    if (goal.length > GOAL_MAX) {
+      setError(`The goal is ${goal.length} characters; keep it to ${GOAL_MAX}.`);
+      return;
+    }
+    const kpiResult = kpiValue(kpi);
+    if (kpiResult.error || !kpiResult.kpi) {
+      setError(kpiResult.error ?? 'The KPI is not complete.');
       return;
     }
     setIsCreating(true);
     let made: { id: string; project: Record<string, unknown> } | null = null;
     try {
       // v0.19: projects are created through the object routes (core objects.ts).
-      made = await createBrainProject({ name, goal: brainGoal, description: brainDescription, metadata: kpiResult.metadata }, { space: spaceId, taken: takenIds });
+      made = await createBrainProject({ name, goal, kpi: kpiResult.kpi, mode, intent: brainIntent }, { space: spaceId, taken: takenIds });
       invalidateBrainProjects(queryClient);
       // Missions filtered to another single space would not list the new mission: show its space instead.
       if (mission) {
@@ -136,7 +146,7 @@ export default function ProjectCreationWizard({ space, mission = false, onClose,
     } finally {
       setIsCreating(false);
     }
-  }, [brainDescription, brainGoal, brainId, brainName, close, created, folderPath, kpi, mission, noun, onClose, onProjectCreated, queryClient, shownSpace, spaceId, takenIds]);
+  }, [brainIntent, brainGoal, brainId, brainName, close, created, folderPath, kpi, mission, mode, noun, onClose, onProjectCreated, queryClient, shownSpace, spaceId, takenIds]);
 
   // A brain project is a write; a shared brain that is not live takes none (useTeamStore).
   const brain = useWritable(spaceId ?? undefined);
@@ -184,28 +194,28 @@ export default function ProjectCreationWizard({ space, mission = false, onClose,
               onKeyDown={submitOnEnter}
             />
             <p className="text-ui text-muted-foreground">
-              Engrams live under <span className="font-code">project.{brainId || '…'}</span>
+              Engrams live under <span className="font-code">mission.{brainId || '…'}</span>
             </p>
           </div>
           <div className="space-y-1.5">
-            <label htmlFor="add-project-goal" className="text-ui font-medium text-foreground">Goal (optional)</label>
+            <label htmlFor="add-project-goal" className="text-ui font-medium text-foreground">Goal</label>
             <Input
               id="add-project-goal"
               type="text"
               value={brainGoal}
               onChange={(event) => setBrainGoal(event.target.value)}
-              placeholder={`What this ${noun} is for`}
+              placeholder="One line: what is true when it is reached"
               disabled={locked}
               onKeyDown={submitOnEnter}
             />
           </div>
           <div className="space-y-1.5">
-            <label htmlFor="add-project-description" className="text-ui font-medium text-foreground">Description (optional)</label>
+            <label htmlFor="add-project-description" className="text-ui font-medium text-foreground">Why (optional)</label>
             <Textarea
               id="add-project-description"
-              value={brainDescription}
-              onChange={(event) => setBrainDescription(event.target.value)}
-              placeholder="1–2 sentences of context"
+              value={brainIntent}
+              onChange={(event) => setBrainIntent(event.target.value)}
+              placeholder="1–2 sentences: why it matters"
               rows={2}
               disabled={locked}
               className="resize-none"
@@ -225,23 +235,11 @@ export default function ProjectCreationWizard({ space, mission = false, onClose,
             </p>
           </div>
 
-          {mission && (
-            <fieldset className="m-0 min-w-0 space-y-1.5 border-0 p-0">
-              <legend className="p-0 text-ui font-medium text-foreground">KPI (optional)</legend>
-              <div className="grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)] gap-2">
-                <Input aria-label="KPI name" type="text" value={kpi.label} onChange={setKpiField('label')} placeholder="e.g. Paying customers" disabled={locked} onKeyDown={submitOnEnter} />
-                <Input aria-label="KPI unit" type="text" value={kpi.unit} onChange={setKpiField('unit')} placeholder="Unit, e.g. % or k€" disabled={locked} onKeyDown={submitOnEnter} />
-              </div>
-              <div className="grid grid-cols-3 gap-2">
-                <Input aria-label="KPI start" type="text" inputMode="decimal" value={kpi.start} onChange={setKpiField('start')} placeholder="Start (0)" disabled={locked} onKeyDown={submitOnEnter} />
-                <Input aria-label="KPI current value" type="text" inputMode="decimal" value={kpi.value} onChange={setKpiField('value')} placeholder="Now (= start)" disabled={locked} onKeyDown={submitOnEnter} />
-                <Input aria-label="KPI target" type="text" inputMode="decimal" value={kpi.target} onChange={setKpiField('target')} placeholder="Target" disabled={locked} onKeyDown={submitOnEnter} />
-              </div>
-              <p className="text-ui text-muted-foreground">
-                Saved only with a target. It shows on the mission; an agent keeps the current value up to date.
-              </p>
-            </fieldset>
-          )}
+          <ModeChoice mode={mode} disabled={locked} onChange={setMode} />
+          <fieldset className="m-0 min-w-0 space-y-1.5 border-0 p-0">
+            <legend className="p-0 text-ui font-medium text-foreground">KPI</legend>
+            <KpiInputs kpi={kpi} onChange={setKpi} disabled={locked} onEnter={submitOnEnter} />
+          </fieldset>
 
           {error && (
             <div role="alert" className={cn('rounded-lg border px-3 py-2 text-body', HUE.stopped.tint, HUE.stopped.edge, HUE.stopped.ink)}>

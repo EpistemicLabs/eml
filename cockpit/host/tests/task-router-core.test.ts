@@ -30,8 +30,8 @@ describe('the router on a real brain', () => {
   const world = (bringsBack?: Parameters<Router['createTaskRouter']>[0]['bringsBack']) => {
     const eml = new core.EML({ dbPath: ':memory:', namespace: 'test' })
     const run = (name: string, input: unknown) => eml.apply({ name, input })
-    run('object.create', { object: 'project', fields: { id: 'eml', name: 'EML' } })
-    const task = run('engram.create', { type: 'task', title: 'router-core-task', content: 'a task', scope: 'project.eml', status: 'active', properties: {} })
+    run('object.create', { object: 'mission', fields: { goal: 'g', kpi: { due: '2027-06-30' }, mode: 'grows', id: 'eml', name: 'EML' } })
+    const task = run('engram.create', { type: 'task', title: 'router-core-task', content: 'a task', scope: 'mission.eml', status: 'active', properties: {} })
     let before: (() => void) | null = null
     const brain = {
       async get(path: string) { return eml.engrams.getRaw(path.split('/')[2]) },

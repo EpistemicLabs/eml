@@ -347,7 +347,7 @@ class CodexProvider implements AgentProvider {
       // its guess from the working directory.
       SessionStart: [
         eml('session-start', true, { additionalContextLimit: BOOT_CONTEXT_LIMIT }),
-        eml('project-block', true, { additionalContextLimit: BOOT_CONTEXT_LIMIT }),
+        eml('mission-block', true, { additionalContextLimit: BOOT_CONTEXT_LIMIT }),
         // The session's task (task-hook.ts).
         entry(taskHookCommand(), { ...TASK_HOOK_OPTIONS, additionalContextLimit: BOOT_CONTEXT_LIMIT }),
       ],

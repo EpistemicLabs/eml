@@ -13,7 +13,7 @@ this one session.
 ## Start
 
 1. `eml_get <task id>` — content, stage, status, journal, the decisions and
-   notes bound to it. Then `eml_show <the task's scope>` for the project
+   notes bound to it. Then `eml_show <the task's scope>` for the mission
    around it.
 2. If the task is resolved or invalidated: say so and stop.
 3. `eml_track_task` with text "Task run started." — and status `active` if it

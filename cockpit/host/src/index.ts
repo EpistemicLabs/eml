@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // First: a host without a console sends its output to its log file from here on (log-file.ts).
+import { registerWorkspaces } from './workspace-registration.js'
 import './log-file.js'
 import { timeLogLines } from './log-times.js'
 import { randomBytes, randomUUID } from 'node:crypto'
@@ -495,6 +496,16 @@ async function main() {
   const prepareRuntime = (space: BrainSpace) => prepareSpaceRuntime(space, providers.all(), log)
   for (const space of spaces.list()) prepareRuntime(space)
   spaces.onAdd(prepareRuntime)
+  // Brain schema 28: the folders the spaces' missions run in become workspaces in the brain, once each
+  // (workspace-registration.ts) — after the update that brought it, and for a space added later. A space whose
+  // brain takes no write yet (a shared one not live) is tried again at the next start.
+  const register = (space: BrainSpace) => {
+    void registerWorkspaces(space)
+      .then((n) => { if (n > 0) log(`space ${space.name}: ${n} folder${n === 1 ? '' : 's'} registered as workspace${n === 1 ? '' : 's'}`) })
+      .catch((err: Error) => log(`space ${space.name}: workspaces not registered: ${err.message}`))
+  }
+  for (const space of spaces.list()) register(space)
+  spaces.onAdd(register)
   // A space opened on another agent's runtime (application/agents.ts) gets them as a space added does.
   spaces.onRebind(prepareRuntime)
   // A space the runtime migration holds runs no session until the user answers split or merge (Settings › Agents).
@@ -1693,7 +1704,7 @@ async function main() {
     if (!brain) return []
     const lists = await Promise.all(['planned', 'active'].map((status) => brain.get('/list', { type: 'task', status, limit: 200 }).catch(() => ({ engrams: [] }))))
     return lists.flatMap((l) => ((l as { engrams?: Array<{ id: string; title: string | null; scope: string }> }).engrams ?? []))
-      .map((t) => ({ id: t.id, title: t.title ?? t.id, project: t.scope.startsWith('project.') ? t.scope.slice('project.'.length) : null }))
+      .map((t) => ({ id: t.id, title: t.title ?? t.id, project: t.scope.startsWith('mission.') ? t.scope.slice('mission.'.length) : null }))
   }
   // A session's earlier conversation, read through its provider's chat runtime: only a provider with a chat
   // has one there. Null when it has none, or it could not be read.

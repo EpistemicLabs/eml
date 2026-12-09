@@ -20,7 +20,7 @@ describe('notes api: save on rev', () => {
   beforeAll(async () => {
     mods = { ...await import('../src/notes-api.js'), ...await import('../src/project-registry.js') }
     note = {
-      id: 'n1', type: 'note', scope: 'project.p', status: 'active', origin: mods.NOTES_ORIGIN,
+      id: 'n1', type: 'note', scope: 'mission.p', status: 'active', origin: mods.NOTES_ORIGIN,
       content: 'v1', created_at: '2026-10-23T08:00:00.000Z', updated_at: '2026-10-23T08:00:00.000Z', rev: 1, properties: {},
     }
     // the brain: GET /engram/n1 and POST /update with its base_rev check

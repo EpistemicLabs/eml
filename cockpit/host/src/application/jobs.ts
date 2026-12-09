@@ -492,7 +492,7 @@ export class Jobs {
     // A session never widens what the task's sessions may use: the record keeps the narrowest of what it had, what the caller has, and what the call denies.
     const toolProfile = narrowedProfile(before ? before.toolProfile : undefined, caller.toolProfile, settings.deny) as ToolProfile | null
     // A task without a project of its own starts its sessions where its maker works.
-    const ownProject = task.scope?.startsWith('project.') === true
+    const ownProject = task.scope?.startsWith('mission.') === true
     let next: Job = {
       ...base, toolProfile,
       projectId: settings.projectId ?? base.projectId ?? (ownProject ? null : caller.projectId),

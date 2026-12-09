@@ -37,10 +37,10 @@ describe('memory notes in a space\'s brain', () => {
 
   it('writes a note the brain has no note of that title for', async () => {
     seen.length = 0
-    expect(await write()({ space: 'm', scope: 'project.p1', title: 'Claude memory: new', file })).toBe(true)
+    expect(await write()({ space: 'm', scope: 'mission.p1', title: 'Claude memory: new', file })).toBe(true)
     expect(seen.map((r) => r.method)).toEqual(['GET', 'POST'])
     expect(seen[0].url).toBe('/list?type=note&title=Claude+memory%3A+new&limit=1')
-    expect(seen[1]).toMatchObject({ url: '/engram/note', auth: 'Bearer space-token', body: { scope: 'project.p1', title: 'Claude memory: new', content: '# kept\n- the build runs with pnpm' } })
+    expect(seen[1]).toMatchObject({ url: '/engram/note', auth: 'Bearer space-token', body: { scope: 'mission.p1', title: 'Claude memory: new', content: '# kept\n- the build runs with pnpm' } })
     expect(seen[1].body).not.toHaveProperty('origin')
   })
 

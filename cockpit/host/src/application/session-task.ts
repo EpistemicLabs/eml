@@ -258,7 +258,7 @@ export function createSessionTask(deps: SessionTaskDeps): SessionTask {
       ...(handed ? handed.fields : agent ? { agent, mode: 'with_you' } : {}),
     }
     const post = (scope: string) => brain.post('/engram/task', { ...body, scope }) as Promise<Task>
-    const own = brainId ? `project.${brainId}` : null
+    const own = brainId ? `mission.${brainId}` : null
     const fallback = projectScope(origin?.scope)
     const task = own
       ? await post(own).catch((err) => { if (fallback && fallback !== own) return post(fallback); throw err })

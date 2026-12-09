@@ -1,8 +1,9 @@
 // What you can do to a mission from its page (decisions brain-page-purpose: mission management lives on Missions):
-// the ··· menu in the mission's header with Goal and description, KPI, Folder, Move to shared space and Archive,
+// the ··· menu in the mission's header with Goal and why, KPI, Folder, Move to shared space and Archive,
 // and renaming in place in its title (MissionDetail). Pin, hide and "Remove from cockpit" are left out (Dominik,
-// 8 Dec). Goal, description, KPI and archive write the brain project (PUT /object/project/:id through the host's
-// proxy); the name, the folder and the move go through the host's own project routes.
+// 8 Dec). Goal, why, mode, KPI and archive write the brain mission (PUT /object/mission/:id through the host's
+// proxy); the name, the folder and the move go through the host's own project routes. Brain schema 28: a mission's
+// goal (≤ 100 characters) and KPI (a target, a target date, or both) are required — they change, never go empty.
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Archive, ArrowRightLeft, Folder, Target, TrendingUp, X } from 'lucide-react';
@@ -12,7 +13,7 @@ import ProjectFolderDialog from '@/components/project-creation-wizard/ProjectFol
 import { errorText } from '@/components/projects/brainLink';
 import { hostErrorMessage } from '@/lib/host-error';
 import { canOfferMove } from '@/lib/move';
-import { kpiFieldsOf, type KpiFields, kpiMetadata, type Mission, updateMission, withKpi } from '@/lib/missions';
+import { GOAL_MAX, kpiFieldsOf, type KpiFields, kpiValue, type Mission, updateMission } from '@/lib/missions';
 import { projectIdOfBrain } from '@/lib/project-lead';
 import { SPACE_HEADER } from '@/lib/space-header';
 import { cn } from '@/lib/utils';
@@ -51,7 +52,7 @@ export function MissionMenu({ mission, onRename }: { mission: Mission; onRename:
 
   const items: MenuItem[] = [
     { label: 'Rename', icon: PencilIcon, onSelect: onRename, disabled: !brain.writable },
-    { label: 'Goal and description…', icon: Target, onSelect: () => setOpen('goal'), disabled: !brain.writable },
+    { label: 'Goal and why…', icon: Target, onSelect: () => setOpen('goal'), disabled: !brain.writable },
     { label: 'KPI…', icon: TrendingUp, onSelect: () => setOpen('kpi'), disabled: !brain.writable },
     { label: 'Folder…', icon: Folder, onSelect: () => setOpen('folder') },
     ...(canOfferMove(space, spaces) ? [{ label: 'Move to shared space…', icon: ArrowRightLeft, onSelect: () => setOpen('move') }] : []),
@@ -128,69 +129,97 @@ function useSave(onSaved: () => void, onClose: () => void) {
   return { busy, error, setError, save };
 }
 
-/** A goal fits the two lines the Missions overview gives it. The cockpit's own limit; the brain does not enforce it yet. */
-const GOAL_MAX = 100;
-
 function GoalDialog({ mission, onClose, onSaved }: { mission: Mission; onClose: () => void; onSaved: () => void }) {
   const [goal, setGoal] = useState(mission.goal ?? '');
-  const [description, setDescription] = useState(mission.description ?? '');
+  const [intent, setIntent] = useState(mission.intent ?? '');
+  const [mode, setMode] = useState<'ends' | 'grows'>(mission.mode ?? 'grows');
   const { busy, error, save } = useSave(onSaved, onClose);
   const length = goal.trim().length;
   const over = Math.max(0, length - GOAL_MAX);
+  const empty = length === 0;
   const submit = () => {
-    if (over > 0) return;
-    void save(() => updateMission(mission, { goal: goal.trim() || null, description: description.trim() || null }), 'The goal was not saved');
+    if (over > 0 || empty) return;
+    void save(() => updateMission(mission, { goal: goal.trim(), intent: intent.trim() || null, mode }), 'The goal was not saved');
   };
   return (
-    <MissionDialog title="Goal and description" titleId="mission-goal-title" busy={busy} error={error} action="Save" disabled={over > 0} onClose={onClose} onAction={submit}>
+    <MissionDialog title="Goal and why" titleId="mission-goal-title" busy={busy} error={error} action="Save" disabled={over > 0 || empty} onClose={onClose} onAction={submit}>
       <div className="space-y-1.5">
         <label htmlFor="mission-goal" className="text-ui font-medium text-foreground">Goal</label>
         <Input id="mission-goal" type="text" value={goal} autoFocus disabled={busy} onChange={(e) => setGoal(e.target.value)}
           aria-describedby="mission-goal-hint" aria-invalid={over > 0 || undefined}
           onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); submit(); } }} />
         <p id="mission-goal-hint" className={cn('flex justify-between gap-3 text-ui', over > 0 ? 'text-warn-ink' : 'text-muted-foreground')}>
-          <span>{over > 0 ? `${over} character${over === 1 ? '' : 's'} too long; shorten it to save.` : 'One line: what done looks like. Shown under the mission’s name.'}</span>
+          <span>{over > 0 ? `${over} character${over === 1 ? '' : 's'} too long; shorten it to save.` : 'One line: what is true when it is reached. Shown under the mission’s name.'}</span>
           <span className="flex-none tabular-nums">{length} / {GOAL_MAX}</span>
         </p>
       </div>
+      <ModeChoice mode={mode} disabled={busy} onChange={setMode} />
       <div className="space-y-1.5">
-        <label htmlFor="mission-description" className="text-ui font-medium text-foreground">Description</label>
-        <Textarea id="mission-description" value={description} rows={3} disabled={busy} className="resize-none" onChange={(e) => setDescription(e.target.value)} />
-        <p className="text-ui text-muted-foreground">1–2 sentences of context for people and agents.</p>
+        <label htmlFor="mission-intent" className="text-ui font-medium text-foreground">Why</label>
+        <Textarea id="mission-intent" value={intent} rows={3} disabled={busy} className="resize-none" onChange={(e) => setIntent(e.target.value)} />
+        <p className="text-ui text-muted-foreground">1–2 sentences: why this mission matters, for people and agents.</p>
       </div>
     </MissionDialog>
   );
 }
 
-function KpiDialog({ mission, onClose, onSaved }: { mission: Mission; onClose: () => void; onSaved: () => void }) {
-  const [kpi, setKpi] = useState<KpiFields>(() => kpiFieldsOf(mission.metadata));
-  const set = (field: keyof KpiFields) => (e: React.ChangeEvent<HTMLInputElement>) => setKpi((k) => ({ ...k, [field]: e.target.value }));
-  const { busy, error, setError, save } = useSave(onSaved, onClose);
-  const submit = () => {
-    const result = kpiMetadata(kpi);
-    if (result.error) { setError(result.error); return; }
-    void save(() => updateMission(mission, { metadata: withKpi(mission.metadata, result.metadata) }), 'The KPI was not saved');
-  };
-  const onEnter = (e: React.KeyboardEvent) => { if (e.key === 'Enter') { e.preventDefault(); submit(); } };
-  const field = (id: keyof KpiFields, label: string, placeholder: string, decimal = false, autoFocus = false) => (
+/** Ends or grows (brain schema 28): a mission that ends is done when its goal is reached; one that grows moves on. */
+export function ModeChoice({ mode, disabled, onChange }: { mode: 'ends' | 'grows'; disabled?: boolean; onChange: (mode: 'ends' | 'grows') => void }) {
+  return (
+    <fieldset className="m-0 min-w-0 space-y-1.5 border-0 p-0">
+      <legend className="p-0 text-ui font-medium text-foreground">The mission</legend>
+      <div className="flex flex-wrap gap-4 text-body">
+        {([['ends', 'Ends when the goal is reached'], ['grows', 'Grows: the next milestone after this one']] as const).map(([value, label]) => (
+          <label key={value} className="flex items-center gap-2">
+            <input type="radio" name="mission-mode" value={value} checked={mode === value} disabled={disabled} onChange={() => onChange(value)} />
+            {label}
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
+/** The KPI's fields: name and unit, start, now and target, and the target date. Used by the KPI dialog and New mission. */
+export function KpiInputs({ kpi, onChange, disabled, onEnter, autoFocus }: {
+  kpi: KpiFields; onChange: (kpi: KpiFields) => void; disabled?: boolean; onEnter?: (e: React.KeyboardEvent) => void; autoFocus?: boolean;
+}) {
+  const field = (id: keyof KpiFields, label: string, placeholder: string, opts: { decimal?: boolean; focus?: boolean; type?: string } = {}) => (
     <div className="min-w-0 space-y-1.5">
       <label htmlFor={`mission-kpi-${id}`} className="text-ui font-medium text-foreground">{label}</label>
-      <Input id={`mission-kpi-${id}`} type="text" inputMode={decimal ? 'decimal' : undefined} value={kpi[id]} placeholder={placeholder}
-        autoFocus={autoFocus} disabled={busy} onChange={set(id)} onKeyDown={onEnter} />
+      <Input id={`mission-kpi-${id}`} type={opts.type ?? 'text'} inputMode={opts.decimal ? 'decimal' : undefined} value={kpi[id]} placeholder={placeholder}
+        autoFocus={opts.focus} disabled={disabled} onChange={(e) => onChange({ ...kpi, [id]: e.target.value })} onKeyDown={onEnter} />
     </div>
   );
   return (
-    <MissionDialog title="KPI" titleId="mission-kpi-title" busy={busy} error={error} action="Save" onClose={onClose} onAction={submit}>
+    <>
       <div className="grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)] gap-2">
-        {field('label', 'Name', 'e.g. Paying customers', false, true)}
+        {field('label', 'KPI name', 'e.g. Paying customers', { focus: autoFocus })}
         {field('unit', 'Unit', 'e.g. % or k€')}
       </div>
       <div className="grid grid-cols-3 gap-2">
-        {field('start', 'Start', '0', true)}
-        {field('value', 'Now', '= start', true)}
-        {field('target', 'Target', 'Target', true)}
+        {field('start', 'Start', '0', { decimal: true })}
+        {field('value', 'Now', '= start', { decimal: true })}
+        {field('target', 'Target', 'Target', { decimal: true })}
       </div>
-      <p className="text-ui text-muted-foreground">Plain numbers, like 40 or 99.5. An agent can keep “Now” up to date. With every field empty the mission has no KPI.</p>
+      {field('due', 'Target date', 'YYYY-MM-DD', { type: 'date' })}
+      <p className="text-ui text-muted-foreground">A target to reach, a target date, or both. Plain numbers, like 40 or 99.5; an agent can keep “Now” up to date.</p>
+    </>
+  );
+}
+
+function KpiDialog({ mission, onClose, onSaved }: { mission: Mission; onClose: () => void; onSaved: () => void }) {
+  const [kpi, setKpi] = useState<KpiFields>(() => kpiFieldsOf(mission.kpi));
+  const { busy, error, setError, save } = useSave(onSaved, onClose);
+  const submit = () => {
+    const result = kpiValue(kpi);
+    if (result.error || !result.kpi) { setError(result.error ?? 'The KPI is not complete.'); return; }
+    void save(() => updateMission(mission, { kpi: result.kpi }), 'The KPI was not saved');
+  };
+  const onEnter = (e: React.KeyboardEvent) => { if (e.key === 'Enter') { e.preventDefault(); submit(); } };
+  return (
+    <MissionDialog title="KPI" titleId="mission-kpi-title" busy={busy} error={error} action="Save" onClose={onClose} onAction={submit}>
+      <KpiInputs kpi={kpi} onChange={setKpi} disabled={busy} onEnter={onEnter} autoFocus />
     </MissionDialog>
   );
 }
