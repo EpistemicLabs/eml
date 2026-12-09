@@ -78,6 +78,7 @@ describe('a space and its agent over HTTP', () => {
         list: () => [],
       },
       agentAdmin: admin,
+      spaceUse: { choose: async (spaceId: string, use: unknown) => { calls.push(['use', spaceId, use]) }, apply: async () => {} },
       mcpUrl: 'http://127.0.0.1:1/mcp',
       hooksUrl: 'http://127.0.0.1:1/hooks',
       spawns: { on: () => {}, off: () => {}, list: () => [] },
@@ -138,6 +139,25 @@ describe('a space and its agent over HTTP', () => {
     // Agents no longer run on logins (subscription per space): the login the body names never reaches the agent.
     expect(calls.at(-1)).toEqual(['create', { name: 'Nova' }])
     expect(provisioned.at(-1)).toEqual(['Garden', 'nova'])
+  })
+
+  it('makes the folder of every subscription a new space runs on, of any kind, so it starts without a restart', async () => {
+    const { existsSync } = await import('node:fs')
+    const { subscriptionStore } = await import('../src/infrastructure/subscription-store.js')
+    const token = subscriptionStore.add({ cli: 'claude', kind: 'token', name: 'Max', label: null, who: null }, { token: 'sk-ant-oat01-test' })
+    const made = await call('POST', '/api/spaces', { name: 'Tokens' })
+    expect(made.status).toBe(201)
+    expect(existsSync(join(home, 'subscriptions', token.id, 'claude-config', 'projects'))).toBe(true)
+    subscriptionStore.remove(token.id)
+  })
+
+  it('answers a switch of its subscriptions with the space and kept 0: no chat is kept behind any more', async () => {
+    const switched = await call('PATCH', '/api/spaces/life', { use: { claude: null, codex: null, qwen: null } })
+    expect(switched.status).toBe(200)
+    expect(Object.keys(switched.body ?? {}).sort()).toEqual(['kept', 'space'])
+    expect(switched.body?.kept).toBe(0)
+    expect(switched.body?.space).toMatchObject({ id: 'life' })
+    expect(calls.at(-1)).toEqual(['use', 'life', { claude: null, codex: null, qwen: null }])
   })
 
   it('moves a space to another agent, and says why it cannot', async () => {

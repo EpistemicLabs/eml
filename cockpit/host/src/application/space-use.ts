@@ -9,8 +9,8 @@ import { moveSessionChats, type SessionTranscripts, type SpaceSession } from './
  * the same chat folders (infrastructure/subscription-folders.ts), so the space finds its chats in the folder it runs
  * in next.
  *
- *   choose   the user's choice: every subscription it names is there for its CLI; a browser sign-in it newly picks
- *            gets its folder, signed in or not (a start waits for the sign-in).
+ *   choose   the user's choice: every subscription it names is there for its CLI; one it newly picks gets its
+ *            folder (a browser sign-in signed in or not: a start waits for the sign-in).
  *   apply    the switch itself; the first run calls it for a subscription it has just seen signed in.
  *
  * The switch runs in this order: lock the space (every start in it is refused, brain-space.ts launchProblem; a second
@@ -70,8 +70,8 @@ export interface SpaceUseDeps {
   spaces: SpaceUseSpaces
   subscriptions: { get(id: string): Pick<Subscription, 'cli' | 'kind' | 'name'> | undefined }
   /**
-   * Makes a browser subscription's folder, where it signs in; the space is put on it before anyone signed in there,
-   * and its starts are refused until someone did (brain-space.ts signInProblem).
+   * Makes a subscription's folder, where the space runs on it; a browser sign-in's space is put on it before anyone
+   * signed in there, and its starts are refused until someone did (brain-space.ts signInProblem).
    */
   subscriptionFolder(provider: ProviderId, subscriptionId: string): void
   /** The space's current selection (its `use`), undefined when it has none. */
@@ -159,7 +159,7 @@ export function createSpaceUse(deps: SpaceUseDeps): SpaceUseCase {
         if (subscription?.cli !== provider) {
           throw new SpaceUseError('NO_SUCH_SUBSCRIPTION', 'Choose a subscription for the matching CLI.')
         }
-        if (subscription.kind !== 'signin' || id === selected?.[provider]) continue
+        if (id === selected?.[provider]) continue
         deps.subscriptionFolder(provider, id)
       }
       try {

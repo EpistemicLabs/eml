@@ -17,6 +17,7 @@ afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: 
 const NONE: SpaceUse = { claude: null, codex: null, qwen: null }
 const SUB_A = 'sub-aaaaaaaaaaaa'
 const SUB_B = 'sub-bbbbbbbbbbbb'
+const SUB_T = 'sub-tttttttttttt'
 
 /** Every file under a folder, by its path relative to it. */
 const files = (dir: string): string[] => readdirSync(dir, { recursive: true, withFileTypes: true })
@@ -51,7 +52,7 @@ function setup(opts: { running?: string[]; failWrite?: boolean; failReopen?: boo
       lock: (id, locked) => { locks.push([id, locked]) },
     },
     subscriptions: {
-      get: (id) => (id === SUB_A || id === SUB_B ? { cli: 'claude', kind: 'signin', name: id === SUB_A ? 'Work' : 'Home' } : undefined),
+      get: (id) => (id === SUB_A || id === SUB_B ? { cli: 'claude', kind: 'signin', name: id === SUB_A ? 'Work' : 'Home' } : id === SUB_T ? { cli: 'codex', kind: 'api', name: 'Azure' } : undefined),
     },
     subscriptionFolder: (provider, subscription) => { folderFor.push([provider, subscription]) },
     selected: () => use,
@@ -91,6 +92,12 @@ describe('the space switch', () => {
     await useCase.choose('life', { ...NONE, claude: SUB_A })
     expect(folderFor).toEqual([['claude', SUB_A]])
     expect(writes).toEqual([{ ...NONE, claude: SUB_A }])
+  })
+
+  it('makes the folder of a setup-token or an API it newly picks too: it runs there as well', async () => {
+    const { useCase, folderFor } = setup()
+    await useCase.choose('life', { ...NONE, claude: SUB_A, codex: SUB_T })
+    expect(folderFor).toEqual([['claude', SUB_A], ['codex', SUB_T]])
   })
 
   it('changes nothing when the config cannot be written', async () => {

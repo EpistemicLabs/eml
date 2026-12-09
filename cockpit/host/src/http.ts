@@ -28,7 +28,8 @@ import { sessionAddress } from './session-address.js'
 import type { SpawnQueue, SpawnRequest } from './spawn-queue.js'
 import type { Place } from './application/start-line.js'
 import type { LineRoom, LineRow } from './domain/waiting-line.js'
-import { CONFIG_DIR, FRONTEND_DIST, HOST_ROOT, COCKPIT_FOLDERS_DIR } from './paths.js'
+import { CONFIG_DIR, FRONTEND_DIST, HOST_ROOT, COCKPIT_FOLDERS_DIR, COCKPIT_HOME } from './paths.js'
+import { subscriptionFolders } from './infrastructure/subscription-folders.js'
 import type { PtyBridge } from './pty-bridge.js'
 import { SAFE_MODEL, type ChatBridge } from './chat-bridge.js'
 import { spaceView, openBrainSpace, ownRuntimeOf, signInProblem, signedInFor, type BrainSpace, type BrainSpaces, sessionSpaceOf } from './brain-space.js'
@@ -805,10 +806,9 @@ async function newSpaceBinding(deps: HostDeps, agentId?: string): Promise<{ agen
 async function openNewSpace(deps: HostDeps, opts: { id: string; name: string; agent: string; token: string; shared: boolean }): Promise<BrainSpace> {
   const subscriptions = subscriptionStore.list()
   const { use } = usualChoices(subscriptions, deps.spaces.list().map((space) => ({ use: space.use ?? null })), false)
+  // The folder of every subscription it runs on, of any kind: its files are written there once it opens (onAdd).
   for (const sub of subscriptions) {
-    if (sub.kind === 'signin' && use[sub.cli] === sub.id) {
-      agentSignInTarget(opts.agent, { provider: sub.cli, id: sub.id, create: true })
-    }
+    if (use[sub.cli] === sub.id) subscriptionFolders(COCKPIT_HOME).ensureSubscriptionFolder(sub.id, sub.cli)
   }
   await updateCockpitConfig((config) => config && ({
     ...config, spaces: config.spaces?.map((item) => item.token === opts.token ? { ...item, use } : item),
