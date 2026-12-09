@@ -783,7 +783,13 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
       return migrationReport({
         state: 'applied',
         at: runsInForce[0].file.at,
-        plan: { ...now.file.plan, agents: runsInForce.flatMap((run) => run.file.plan.agents) },
+        // What each run in force did: a later run that made no folder keeps the sign-ins an earlier one asks for.
+        plan: {
+          ...now.file.plan,
+          agents: runsInForce.flatMap((run) => run.file.plan.agents),
+          accounts: runsInForce.flatMap((run) => run.file.plan.accounts ?? []),
+          subscriptions: runsInForce.flatMap((run) => run.file.plan.subscriptions ?? []),
+        },
         memory: { notes: memory.reduce((n, m) => n + m.notes, 0), unmatched: memory.flatMap((m) => m.unmatched) },
         problems: failedSince,
       })

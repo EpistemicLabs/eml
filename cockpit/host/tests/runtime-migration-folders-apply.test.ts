@@ -156,7 +156,7 @@ function world(options: { failConfig?: boolean } = {}) {
     },
     record: () => JSON.parse(records.get('ada')!) as AgentRecordV2,
     /** A space of ada made since, on `use`. */
-    addSpace: (id: string, use: SpaceUse) => { spaces.push(space(id)); uses.set(id, use) },
+    addSpace: (id: string, use: SpaceUse | undefined) => { spaces.push(space(id)); uses.set(id, use) },
     state: () => ({ paths: [...paths].sort(), uses: Object.fromEntries(uses), subs: [...subs.keys()].sort() }),
     oldFolder: () => under(`${A}/ada`).sort(),
   }
@@ -184,6 +184,16 @@ describe('the layout run', () => {
     // A second start plans nothing more.
     await w.service().atStart()
     expect(w.stored).toHaveLength(1)
+  })
+
+  it('reports the subscription folders of every run in force: a later run without one keeps them in the report', async () => {
+    const w = world()
+    await w.service().atStart()
+    w.addSpace('later', undefined)
+    const report = await w.service().atStart()
+    expect(w.stored).toHaveLength(2)
+    expect(w.stored[1].file.plan.subscriptions ?? []).toEqual([])
+    expect(report.subscriptions.map((s) => s.subscription)).toEqual([subOf(w)])
   })
 
   it('cut after any op, then started again: the same end as a run without a cut', async () => {
