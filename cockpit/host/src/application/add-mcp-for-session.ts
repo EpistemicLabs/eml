@@ -49,6 +49,10 @@ export async function addMcpForSession(ports: AddMcpPorts, caller: AddMcpCaller,
   if (input.env !== undefined && !isStringMap(input.env)) return refused('env maps names to strings')
   if (input.headers !== undefined && !isStringMap(input.headers)) return refused('headers maps names to strings')
   if (input.secrets !== undefined && !isStrings(input.secrets)) return refused('secrets is a list of the env or header names whose value is a secret')
+  // What belongs to the other kind of server would be dropped without a word: say so instead (an empty list or map is nothing given).
+  const given = (value: unknown): boolean => value !== undefined && !(Array.isArray(value) && value.length === 0) && !(isStringMap(value) && Object.keys(value).length === 0)
+  const foreign = (command !== null ? ['headers', 'transport'] : ['env', 'args']).find((field) => given(input[field]))
+  if (foreign) return refused(`${foreign} does not apply to a ${command !== null ? 'local server (command)' : 'remote server (url)'}; leave it out`)
   const secrets = (input.secrets as string[] | undefined) ?? []
   const values = (command !== null ? input.env : input.headers) as Record<string, string> | undefined ?? {}
   const missing = secrets.filter((secret) => !(secret in values))
@@ -63,7 +67,8 @@ export async function addMcpForSession(ports: AddMcpPorts, caller: AddMcpCaller,
   if (!added.ok) return refused(added.reason)
   try {
     // A remote server without a key of its own signs in through the cockpit, once for every model and space.
-    const remoteSignIn = needsCockpitSignIn(added.manifest) && await ports.registry.setCustomAuth(id, { kind: 'mcp-oauth', scopes: [] })
+    const remoteSignIn = needsCockpitSignIn(added.manifest)
+    if (remoteSignIn && !(await ports.registry.setCustomAuth(id, { kind: 'mcp-oauth', scopes: [] }))) throw new Error('the cockpit could not set up its sign-in for this server')
     const picked: string[] = []
     if (secrets.length > 0) {
       const connection = `${id}-${randomUUID().slice(0, 8)}`

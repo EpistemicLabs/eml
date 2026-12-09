@@ -128,6 +128,35 @@ describe('addMcpForSession', () => {
     expect(await registry.custom()).toEqual([])
   })
 
+  it('refuses an input that does not apply to the chosen kind, naming the field, instead of dropping it', async () => {
+    const refusals: Array<[Record<string, unknown>, string]> = [
+      [{ name: 'A', url: 'https://a.example.com/mcp', env: { MODE: 'fast' } }, 'env'],
+      [{ name: 'A', url: 'https://a.example.com/mcp', args: ['--fast'] }, 'args'],
+      [{ name: 'A', command: 'x-mcp', headers: { Authorization: 'Bearer placeholder' } }, 'headers'],
+      [{ name: 'A', command: 'x-mcp', transport: 'sse' }, 'transport'],
+    ]
+    for (const [input, field] of refusals) {
+      const answer = await add(input)
+      expect(answer.isError).toBe(true)
+      expect(answer.text).toMatch(/^Not added: /)
+      expect(answer.text).toContain(field)
+    }
+    expect(await registry.custom()).toEqual([])
+    expect(await service.connections()).toEqual([])
+  })
+
+  it('names a secret that sits in the other kind\'s map in the refusal', async () => {
+    const answer = await add({ name: 'A', url: 'https://a.example.com/mcp', env: { API_KEY: 'sk-placeholder-123' }, secrets: ['API_KEY'] })
+    expect(answer.isError).toBe(true)
+    expect(answer.text).toContain('env')
+    expect(await registry.custom()).toEqual([])
+  })
+
+  it('takes empty leftovers of the other kind as nothing given', async () => {
+    expect((await add({ name: 'A', url: 'https://a.example.com/mcp', env: {}, args: [] })).isError).toBe(false)
+    expect((await add({ name: 'B', command: 'x-mcp', headers: {}, args: [] })).isError).toBe(false)
+  })
+
   it('adds a remote server on the sse transport when asked, and on http otherwise', async () => {
     expect((await add({ name: 'Events', url: 'https://events.example.com/sse', transport: 'sse' })).isError).toBe(false)
     expect((await add({ name: 'Plain', url: 'https://plain.example.com/mcp', transport: 'websocket' })).isError).toBe(false)
@@ -155,6 +184,19 @@ describe('addMcpForSession', () => {
       const answer = await addWith({ setPlugin: async () => ({ ok: false, reason: 'no room in this space' }) }, { name: 'Lookup', command: 'lookup-mcp', env: { API_KEY: 'sk-placeholder-123' }, secrets: ['API_KEY'] })
       expect(answer).toEqual({ text: 'Not added: no room in this space.', isError: true })
       await nothingLeft('lookup')
+    })
+
+    it('takes the server back when the cockpit sign-in could not be set on a remote server', async () => {
+      const failing = {
+        get: registry.get.bind(registry),
+        addCustom: registry.addCustom.bind(registry),
+        removeCustom: registry.removeCustom.bind(registry),
+        setCustomAuth: async () => false,
+      }
+      const answer = await addMcpForSession({ registry: failing, service: withService({}) }, caller, { name: 'Docs', url: 'https://docs.example.com/mcp' }, () => new Date('2026-12-09T10:00:00Z'))
+      expect(answer.isError).toBe(true)
+      expect(answer.text).toMatch(/^Not added: .*sign-in/)
+      await nothingLeft('docs')
     })
 
     it('takes the server back when keeping its sign-in fails', async () => {
