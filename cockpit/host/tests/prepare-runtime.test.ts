@@ -115,3 +115,22 @@ describe('the chat links of the folders a space runs in', () => {
     expect(fs.readdirSync(claude).sort()).toEqual(['file-history', 'projects', 'projects.before-link'])
   })
 })
+
+// A space moved to another agent (application/agents.ts moveSpaceToAgent): on a subscription of any kind it runs in
+// the subscription's folder before and after, so no chat moves; a CLI it names nothing for moves to the agent's folder.
+describe('the folders of a space moved to another agent', () => {
+  it('are the subscription folders for every kind it names, its new agent\'s record folder for the rest', async () => {
+    const { destinationFolders } = await import('../src/host-agents.js')
+    const kinds: Record<string, { cli: 'claude' | 'codex' | 'qwen'; kind: 'signin' | 'token' | 'api' }> = {
+      'sub-signin000001': { cli: 'claude', kind: 'signin' }, 'sub-api000000001': { cli: 'codex', kind: 'api' },
+    }
+    const store = { get: (id: string) => kinds[id] }
+    const to = destinationFolders({ claude: join(home, 'agents', 'b', 'claude-config'), codex: join(home, 'agents', 'b', 'codex-config'), qwen: join(home, 'agents', 'b', 'qwen-config') },
+      { claude: 'sub-signin000001', codex: 'sub-api000000001', qwen: null }, store)
+    expect(to).toEqual({
+      claude: join(home, 'subscriptions', 'sub-signin000001', 'claude-config'),
+      codex: join(home, 'subscriptions', 'sub-api000000001', 'codex-config'),
+      qwen: join(home, 'agents', 'b', 'qwen-config'),
+    })
+  })
+})

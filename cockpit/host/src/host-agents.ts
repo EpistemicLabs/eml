@@ -16,6 +16,9 @@ import { COCKPIT_HOME, CORE_INDEX } from './paths.js'
 import { isPresent } from './infrastructure/agent-folders.js'
 import { subscriptionFolders } from './infrastructure/subscription-folders.js'
 import type { FolderSet } from './domain/folder-set.js'
+import type { SpaceUse } from './domain/space-use.js'
+import type { Subscription } from './domain/subscription.js'
+import { subscriptionFolderOf } from './domain/subscription-folders.js'
 import { bundledCore, forgetAgent, homeHuman, provisionAgent, type Core } from './provision.js'
 import type { SessionLedger } from './session-ledger.js'
 
@@ -105,6 +108,19 @@ export function hostAgentPorts(deps: HostAgentsDeps): HostAgentPorts {
   return { brains, live, subscriptionAgents: recordSubscriptionAgents({ records: diskAgentRecords, brains, live }) }
 }
 
+/**
+ * The folders a space runs in on another agent: the subscription's folder for every CLI it names one for, of any kind
+ * (the same as before the move, so no chat moves), else that agent's record folder.
+ */
+export function destinationFolders(record: FolderSet['configDirs'], use: SpaceUse, store: { get(id: string): Pick<Subscription, 'cli'> | undefined }): FolderSet['configDirs'] {
+  const configDirs = { ...record }
+  for (const provider of PROVIDER_IDS) {
+    const id = use[provider]
+    if (id && store.get(id)?.cli === provider) configDirs[provider] = subscriptionFolderOf(COCKPIT_HOME, id, provider)
+  }
+  return configDirs
+}
+
 /** Every folder of a set that is there links its chat folders to the shared ones (subscription-folders.ts ensureChatLinks). */
 function linkChats(set: FolderSet, log: (line: string) => void): void {
   for (const provider of PROVIDER_IDS) {
@@ -135,19 +151,9 @@ export function hostAgents(deps: HostAgentsDeps, ports: HostAgentPorts): Agents 
       const space = deps.spaces().get(spaceId)
       const current = space && ownRuntimeOf(space)
       if (!space?.use || !current) return null
-      const use = space.use
       const runtime = agentSignInTarget(agentId).runtime
       if (!deps.agents.expectsRuntime(agentId) || !runtime) throw new Error('The destination agent needs its own runtime.')
-      const configDirs = { ...runtime.configDirs }
-      for (const provider of PROVIDER_IDS) {
-        const id = use[provider]
-        if (!id || subscriptionStore.get(id)?.kind !== 'signin') continue
-        const target = agentSignInTarget(agentId, { provider, id, create: true }).runtime
-        const folder = target?.configDirs[provider]
-        if (!folder) throw new Error(`The destination agent has no account folder for ${provider}.`)
-        configDirs[provider] = folder
-      }
-      return { from: { configDirs: current.configDirs }, to: { configDirs } }
+      return { from: { configDirs: current.configDirs }, to: { configDirs: destinationFolders(runtime.configDirs, space.use, subscriptionStore) } }
     },
     async bind(spaceId, agentId) {
       const space = deps.spaces().get(spaceId)
