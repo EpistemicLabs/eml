@@ -1,4 +1,5 @@
 import { JOB_LIMITS } from './job.js'
+import type { TaskMode } from './task-mode.js'
 import type { TurnResult } from './task-turn.js'
 
 /**
@@ -19,7 +20,8 @@ import type { TurnResult } from './task-turn.js'
  *
  * A step can still stall: it is open, nothing works on it, nothing will start it at a time, it waits on nobody, and
  * nothing happened on it for STALL_MS, or its due date has passed. A stalled step counts as not covered, and puts one row on
- * the owner's Inbox ("Step <name> stalled").
+ * the owner's Inbox ("Step <name> stalled"). Only an autonomous step stalls: one its owner works on with an agent
+ * (with_you) is theirs to move, and keeps its cover; one of their own is no cover, so its main task stays in their view.
  */
 
 export type StepHow = 'working' | 'checks_back' | 'runner' | 'waits' | 'parked' | 'asked' | 'steps'
@@ -54,6 +56,8 @@ export interface StepFacts {
   id: string
   name: string
   turn: TurnResult
+  /** Its mode (domain/task-mode.ts modeOf): a step with you never stalls. */
+  mode: TaskMode
   agent?: string
   waitingOn?: { who?: string }
   nextRunAt: string | null
@@ -80,8 +84,9 @@ export function coverOf(step: Pick<StepFacts, 'turn' | 'nextRunAt'>, now: number
   return turn === 'waiting_on_others' ? 'waits' : null
 }
 
-/** The step stalled: why, or null. A step an agent works on, or one the owner has a row on, never stalls. */
+/** The step stalled: why, or null. A step with you, one an agent works on, or one the owner has a row on, never stalls. */
 export function stallOf(step: StepFacts, now: number): Stall | null {
+  if (step.mode === 'with_you') return null
   const how = coverOf(step, now)
   if (how === 'working' || how === 'asked' || how === 'steps') return null
   const since = step.lastActivity ?? null
