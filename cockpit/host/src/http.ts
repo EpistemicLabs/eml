@@ -1086,8 +1086,8 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
         return true
       }
       try {
-        const { kept } = await deps.spaceUse.choose(target.id, use)
-        json(res, 200, { space: spaceView(target), kept })
+        await deps.spaceUse.choose(target.id, use)
+        json(res, 200, { space: spaceView(target) })
       } catch (err) {
         const code = err instanceof SpaceUseError ? err.code : 'RUNTIME_PROBLEM'
         json(res, SPACE_USE_STATUS[code], { error: { code, message: (err as Error).message } })

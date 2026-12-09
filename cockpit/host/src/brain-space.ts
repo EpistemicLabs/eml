@@ -132,11 +132,6 @@ function generatedFile(spaceId: string) {
   }
 }
 
-/** The folders a space's sessions would run in per CLI on `use`: its agent's own runtime opened on it. */
-export function foldersOnUse(space: Pick<BrainSpace, 'id' | 'agent'>, use: SpaceUse): Partial<Record<ProviderId, string>> {
-  return space.agent ? openSpaceRuntime(space.agent, generatedFile(space.id), undefined, undefined, use).configDirs : {}
-}
-
 /**
  * Whether a session of this provider can talk to its model in the space now: on what its agent's runtime names (a
  * subscription that is there, an API, or the sign-in in its folder). An unbound space: never.

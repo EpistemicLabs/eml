@@ -266,19 +266,18 @@ describe('brain spaces', () => {
     await expect(spaces.remove(main)).rejects.toThrow('the main space is not removed')
   })
 
-  it('moves chat files into the selected account and preserves the selection on disk', async () => {
+  it('runs the space in the subscription\'s folder after a switch, moves no chat, and keeps the selection on disk', async () => {
     const { newAgentRecord } = await import('../src/domain/agent-runtime.js')
     const { writeAgentRuntime } = await import('../src/infrastructure/agent-records.js')
     const { subscriptionStore } = await import('../src/infrastructure/subscription-store.js')
     const { hostSpaceUse } = await import('../src/space-use-host.js')
     const browser = subscriptionStore.add({ cli: 'claude', kind: 'signin', name: 'Work', who: null, label: null }, {})
     const record = newAgentRecord({ agentId: 'atlas', folder: join(home, 'agents', 'atlas'), skills: 'all' })
-    const accountFolder = join(home, 'work-claude-config')
-    writeAgentRuntime({ ...record, accounts: { claude: { [browser.id]: { configDir: accountFolder } } } })
+    const accountFolder = join(home, 'subscriptions', browser.id, 'claude-config')
+    writeAgentRuntime(record)
     const oldFolder = record.harnesses.claude!.configDir
     const chat = join('projects', 'example', 'chat.jsonl')
     mkdirSync(join(oldFolder, 'projects', 'example'), { recursive: true })
-    mkdirSync(accountFolder, { recursive: true })
     writeFileSync(join(oldFolder, chat), '{}')
     await mods.writeCockpitConfig({ token: TOKEN, agent: 'atlas' })
     const hook = mods.writeIsolationFiles(HOOK_URL, HOOK_TOKEN, [])
@@ -308,16 +307,17 @@ describe('brain spaces', () => {
     const during: Array<string | null> = []
     spaces.onRebind((s) => { during.push(mods.launchProblem(s, 'claude')) })
 
-    expect(await spaceUse.apply(space.id, use)).toEqual({ kept: 0 })
+    await spaceUse.choose(space.id, use)
     expect(during).toEqual(['This space is switching subscriptions; try again in a moment.'])
-    expect(existsSync(join(oldFolder, chat))).toBe(false)
-    expect(readFileSync(join(accountFolder, chat), 'utf8')).toBe('{}')
+    // No chat moved (the layout run shares the old folders' chats); the subscription's folder is made, with its chat links.
+    expect(readFileSync(join(oldFolder, chat), 'utf8')).toBe('{}')
+    expect(existsSync(join(accountFolder, 'projects'))).toBe(true)
     expect((await mods.readCockpitConfig())?.mainUse).toEqual(use)
     expect(space.runtime.configDirs.claude).toBe(accountFolder)
-    // Done: no intent is left, and the space is not locked.
+    // Done: no intent was written, and the space is not locked.
     expect(existsSync(join(home, 'space-switch.json'))).toBe(false)
     expect(space.switching).toBe(false)
-    // The switch asked Claude Code about the agent's folder for Work: signed in, so starts go through.
+    // The switch asked Claude Code about the folder of Work: signed in, so starts go through.
     expect(mods.launchProblem(space, 'claude')).toBeNull()
     // Signed out there (in a session, say): once the host asks again, every start says where to sign in.
     signedIn = false

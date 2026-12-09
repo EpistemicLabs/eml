@@ -1,13 +1,14 @@
 import { createHash } from 'node:crypto'
-import { agentSignInTarget } from './agent-runtime.js'
 import { createSpaceUse, settleSpaceSwitch, type SpaceSwitchIntents, type SpaceUseCase } from './application/space-use.js'
 import { readCockpitConfig } from './config.js'
 import { parseSpaceUse } from './domain/space-use.js'
 import type { SpacePluginFiles } from './application/space-plugins.js'
-import { foldersOnUse, ownRuntimeOf, refreshSignIns, type BrainSpaces } from './brain-space.js'
+import { ownRuntimeOf, refreshSignIns, type BrainSpaces } from './brain-space.js'
 import type { AgentProvider, ProviderId } from './domain/agent-provider.js'
 import type { SubscriptionStore } from './application/subscriptions.js'
 import { diskTranscripts } from './infrastructure/session-transcripts.js'
+import { subscriptionFolders } from './infrastructure/subscription-folders.js'
+import { COCKPIT_HOME } from './paths.js'
 import { fileSpaceSwitchIntents } from './infrastructure/space-switch-intents.js'
 import type { LedgerEntry } from './session-ledger.js'
 
@@ -21,6 +22,7 @@ export interface HostSpaceUseDeps {
   /** What a space's plugins give its session files now. */
   plugins: (spaceId: string) => Promise<SpacePluginFiles>
   log: (line: string) => void
+  /** Where alpha.1 kept a switch under way (settleHostSpaceSwitch). */
   intents?: SpaceSwitchIntents
 }
 
@@ -29,7 +31,7 @@ export function spaceConfigKey(space: { main: boolean; token: string }): string 
   return space.main ? 'main' : `token:${createHash('sha256').update(space.token).digest('hex')}`
 }
 
-/** At start, before the spaces open: settle a switch a crash cut off (application/space-use.ts settleSpaceSwitch). */
+/** At start, before the spaces open: settle a switch of alpha.1 a crash cut off (application/space-use.ts settleSpaceSwitch). */
 export function settleHostSpaceSwitch(deps: Pick<HostSpaceUseDeps, 'ledger' | 'log' | 'intents'>): Promise<'none' | 'cleared' | 'moved-back'> {
   return settleSpaceSwitch({
     intents: deps.intents ?? fileSpaceSwitchIntents(),
@@ -47,7 +49,7 @@ export function settleHostSpaceSwitch(deps: Pick<HostSpaceUseDeps, 'ledger' | 'l
 const sessionsOf = (ledger: HostSpaceUseDeps['ledger'], ledgerKey: string | null) => ledger.list(undefined, ledgerKey)
   .map((s) => ({ sessionId: s.sessionId, provider: s.provider, providerSessionId: s.providerSessionId, loginId: s.loginId ?? null }))
 
-/** The space switch (application/space-use.ts) on this home's spaces, cockpit config, ledger and transcripts. */
+/** The space switch (application/space-use.ts) on this home's spaces, cockpit config, ledger and subscription folders. */
 export function hostSpaceUse(deps: HostSpaceUseDeps): SpaceUseCase {
   const space = (id: string) => {
     const found = deps.spaces().get(id)
@@ -59,10 +61,8 @@ export function hostSpaceUse(deps: HostSpaceUseDeps): SpaceUseCase {
       get(id) {
         const found = deps.spaces().get(id)
         if (!found) return null
-        const own = ownRuntimeOf(found)
-        return { id: found.id, ledgerKey: found.ledgerKey, agent: found.agent, ownRecord: Boolean(own?.record), folders: own?.configDirs ?? {}, configKey: spaceConfigKey(found) }
+        return { id: found.id, ledgerKey: found.ledgerKey, agent: found.agent, ownRecord: Boolean(ownRuntimeOf(found)?.record) }
       },
-      foldersFor: (id, use) => foldersOnUse(space(id), use),
       writeUse: (id, use) => deps.spaces().writeUse(space(id), use),
       async reopen(id, use) {
         deps.spaces().reopenOnUse(space(id), use, await deps.plugins(id))
@@ -75,13 +75,11 @@ export function hostSpaceUse(deps: HostSpaceUseDeps): SpaceUseCase {
       },
     },
     subscriptions: { get: (id) => deps.store.get(id) },
-    accountFolder(agentId, provider, subscriptionId) {
-      agentSignInTarget(agentId, { provider, id: subscriptionId, create: true })
+    subscriptionFolder(provider, subscriptionId) {
+      subscriptionFolders(COCKPIT_HOME).ensureSubscriptionFolder(subscriptionId, provider)
     },
     selected: (id) => deps.spaces().get(id)?.use,
     sessions: { list: (ledgerKey) => sessionsOf(deps.ledger, ledgerKey), running: deps.running },
-    transcripts: diskTranscripts,
-    intents: deps.intents ?? fileSpaceSwitchIntents(),
     log: deps.log,
   })
 }
