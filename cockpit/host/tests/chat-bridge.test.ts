@@ -2871,7 +2871,8 @@ describe('parseAnswer', () => {
 describe('ChatBridge with a Codex session in the chat', () => {
   const settle = async () => { for (let i = 0; i < 10; i += 1) await flush() }
   /** The process that runs the session: not the one that read its stored conversation. */
-  const sessionServer = (servers: FakeAppServer[]) => servers.find((server) => server.requestsOf('thread/start').length + server.requestsOf('thread/resume').length > 0)
+  // The session's own process; one that reads a stored conversation (it opens the thread too, then lists its turns) is not it.
+  const sessionServer = (servers: FakeAppServer[]) => servers.find((server) => server.requestsOf('thread/turns/list').length === 0 && server.requestsOf('thread/start').length + server.requestsOf('thread/resume').length > 0)
 
   it('starts a worker on app-server in the mode workers run in, its prompt as the first turn', async () => {
     const { spawn, servers } = fakeSpawn((server) => { server.turnsEnd = false })
