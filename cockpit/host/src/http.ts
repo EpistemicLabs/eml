@@ -79,8 +79,7 @@ import { accountRequired } from './domain/account-gate.js'
 import { handleNotesApi, type NotesChange } from './notes-api.js'
 import { projectKey, type TimeTracker } from './time-tracking.js'
 import { handlePluginsApi, mcpRelay, spacePlugins, type PluginsApiDeps, type TimeNames, type PortSession } from './plugins-api.js'
-import { OutsideServers, outsideServersPerSpace } from './infrastructure/plugins/outside-servers.js'
-import { CLAUDE_BIN } from './infrastructure/providers/claude/runtime.js'
+import { outsideOfFolder } from './outside-host.js'
 import { readCockpitConfig, updateCockpitConfig } from './config.js'
 import type { BrainHygiene } from './brain-hygiene.js'
 import { HOOKS_PATH, MCP_PATH, sessionModel } from './brain-mcp.js'
@@ -568,9 +567,6 @@ function directoryAnswer(deps: HostDeps, callerId: string, url: URL): string {
 }
 
 /** What the cockpit's own plugins read from the host (plugins-api.ts). */
-/** The claude.ai connectors and Claude Code plugin servers (names only) of the Claude config each space's sessions run in. */
-const outsideServersOf = outsideServersPerSpace(CONFIG_DIR, (configDir) => new OutsideServers({ bin: CLAUDE_BIN, configDir }))
-
 function pluginsDeps(deps: HostDeps, space: BrainSpace): PluginsApiDeps {
   return {
     projectFolder: (projectId) => space.registry.get(projectId)?.path ?? null,
@@ -592,10 +588,10 @@ function pluginsDeps(deps: HostDeps, space: BrainSpace): PluginsApiDeps {
     endShell: (id) => deps.bridge.endShell(id),
     endShells: () => deps.bridge.endShells(),
     spaceIds: () => deps.spaces.list().map((s) => s.id),
-    get outside() { return outsideServersOf(sessionSpaceOf(space)) },
+    get outside() { return outsideOfFolder(sessionSpaceOf(space)) },
     outsideIn: (spaceId) => {
       const target = deps.spaces.get(spaceId)
-      return target ? outsideServersOf(sessionSpaceOf(target)) : null
+      return target ? outsideOfFolder(sessionSpaceOf(target)) : null
     },
     time: deps.time,
     sessionName: (sessionId) => {

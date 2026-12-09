@@ -18,7 +18,7 @@ import { createSubscriptions } from './application/subscriptions.js'
 import { subscriptionStore } from './infrastructure/subscription-store.js'
 import { hostSpaceUse, settleHostSpaceSwitch } from './space-use-host.js'
 import { SetupTokenSignIn } from './infrastructure/providers/claude/setup-token.js'
-import { claudeTokenProfile, readClaudeAccount } from './infrastructure/providers/claude/login.js'
+import { claudeTokenProfile } from './infrastructure/providers/claude/login.js'
 import { SessionLedger } from './session-ledger.js'
 import { readDefaultProvider } from './provider-settings.js'
 import { readTerminalFallback } from './terminal-fallback.js'
@@ -163,8 +163,8 @@ import { ChatTools } from './application/chat-tools.js'
 import { DeviceLinks } from './application/device-links.js'
 import { bridgeFiles, renameBridgeJob } from './channel-bridge-api.js'
 import { createClaudeProvider } from './infrastructure/providers/claude/index.js'
-import { CLAUDE_BIN } from './infrastructure/providers/claude/runtime.js'
-import { asOutsideOn, isCockpitOwn, OutsideServers, outsideServersPerSpace, type OutsideServer } from './infrastructure/plugins/outside-servers.js'
+import { asOutsideOn, isCockpitOwn, type OutsideServer } from './infrastructure/plugins/outside-servers.js'
+import { claudeSideOf, outsideOfFolder } from './outside-host.js'
 import type { Notifier } from './notifications.js'
 import { PushStore } from './push-store.js'
 import { PushNotifier, notifySessions } from './application/push-notifier.js'
@@ -589,7 +589,6 @@ async function main() {
   // cockpit's own. `claude mcp list` is asked once per Claude folder, the folders side by side; a space whose folder
   // gave no answer keeps loading what it loads today and is carried at a later try. So does a space that runs on its
   // folder's own sign-in while that folder is signed out: Claude Code lists no claude.ai connector there.
-  const outsideOfFolder = outsideServersPerSpace(CONFIG_DIR, (configDir) => new OutsideServers({ bin: CLAUDE_BIN, configDir }))
   const hostOrigin = new URL(mcpUrl).origin
   // A space of an agent the runtime migration took off a login reads that login's Claude folder where it is now.
   const fromLoginOf = (space: BrainSpace) => (space.agent ? fromLogin.get(space.agent) : undefined)
@@ -609,11 +608,8 @@ async function main() {
   const claudeSignInOf = async (known: { id: string }): Promise<ClaudeSignIn> => {
     const space = spaces.get(known.id)
     if (!space) return { kind: 'other' }
-    const own = ownRuntimeOf(space)
-    const credential = own?.credential ? own.credential('claude') : { kind: 'own' as const }
-    if (credential?.kind !== 'own') return { kind: 'other' }
-    const folder = (space.use && own?.configDirs.claude) || carryLogin(space).configDirs.claude
-    return { kind: 'folder', signedIn: (await readClaudeAccount(folder))?.loggedIn === true }
+    const side = await claudeSideOf(space, carryLogin(space))
+    return side.kind === 'account' ? { kind: 'folder', signedIn: side.signedIn } : { kind: 'other' }
   }
   const outsideKnown = whenSignedIn(async (known) => {
     const space = spaces.get(known.id)
