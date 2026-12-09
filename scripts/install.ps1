@@ -26,7 +26,11 @@
 # (the account service, default https://account.eml-cockpit.com), EML_FROM (a
 # folder with the release assets instead of downloading them; no sign-in, as
 # in CI), EML_INVITE (the code of the invite link someone sent: it lets an
-# email without an account sign up).
+# email without an account sign up), EML_INSTALL (the one-time install code the
+# website's install page puts into the command: it stands for the sign-in).
+#
+# Every way it can stop says, in one line, what happened and what to do next:
+# the people running it are not expected to know a console.
 
 # The Node major the cockpit runs on Windows: the one the CI tests
 # (node-version in .github/workflows/ci.yml). Change both together.
@@ -42,8 +46,15 @@ function SignInBody($fields, $invite) {
 # person types it again. A network error (status 0) is the caller's.
 function VerifyRefusal($status, $invite) {
   if ($invite -and $status -eq 403) { return 'this invite is used up or not valid. Ask the person who invited you for a new link, then run the installer again with that EML_INVITE.' }
-  if ($status -ne 401) { return "the EML account service answered $status. Try again in a few minutes." }
+  if ($status -ne 401) { return "the EML account service has a problem right now (error $status). Try again in a few minutes." }
   return $null
+}
+
+# Why redeeming the website's install code failed with this status (anything but 200). A network error (status 0)
+# is the caller's.
+function InstallCodeRefusal($status) {
+  if ($status -ge 500) { return "the EML account service has a problem right now (error $status). Try again in a few minutes." }
+  return 'this install command has expired or was already used. Get a new one at https://eml-cockpit.com/install and run that.'
 }
 
 # Everything runs inside the function, so a download cut off halfway through runs nothing.
@@ -74,16 +85,34 @@ function Install-EmlCockpit {
     $response = $err.Exception.Response
     if ($response) { return [int]$response.StatusCode } else { return 0 }
   }
-  function AccountUnreachable { Fail 'could not reach the EML account service. Check your internet connection and try again.' }
-  function LoginInvalid { Fail 'the EML account login is not valid (signed out, expired or the account was removed). Run the command again to sign in.' }
+  function AccountUnreachable { Fail 'could not reach the EML account service. Check your internet connection and run the command again.' }
+  function LoginInvalid { Fail 'your EML sign-in is no longer valid. Get a new install command at https://eml-cockpit.com/install and run that.' }
+  # Where to get help when a step fails that the person cannot fix by running the command again.
+  $help = 'write to hello@eml-cockpit.com and paste the lines above'
 
   # The account login: the email, a mailed code, and the session the service
   # hands out for them. Sets $script:email and $script:session.
   $script:email = ''
   $script:session = $env:EML_ACCOUNT_SESSION
   $invite = $env:EML_INVITE
+  $installCode = $env:EML_INSTALL
   function Connect-Account {
     if ($script:session) { return }
+    # The one-time install code from the website: the service trades it for the login once, within 30 minutes.
+    if ($installCode) {
+      try {
+        $reply = Invoke-RestMethod -UseBasicParsing -Method Post -Uri "$accountUrl/v1/install/redeem" -ContentType 'application/json' -Body (@{ code = $installCode } | ConvertTo-Json -Compress)
+      } catch {
+        $status = StatusOf $_
+        if ($status -eq 0) { AccountUnreachable }
+        Fail (InstallCodeRefusal $status)
+      }
+      if (-not $reply.session) { Fail (InstallCodeRefusal 200) }
+      $script:session = [string]$reply.session
+      $script:email = [string]$reply.email
+      Write-Host "  signed in as $($script:email)"
+      return
+    }
     if (-not [Environment]::UserInteractive) { Fail 'the installer needs a console to ask for your EML account email. Without one, set EML_ACCOUNT_SESSION to an account login (the "session" in <home>\account of a signed-in cockpit).' }
     Say 'Sign in with your EML account.'
     Write-Host 'EML is in a closed beta: only invited email addresses get a sign-in code.'
@@ -96,7 +125,7 @@ function Install-EmlCockpit {
       Invoke-RestMethod -UseBasicParsing -Method Post -Uri "$accountUrl/v1/signin" -ContentType 'application/json' -Body (SignInBody (@{ email = $script:email }) $invite) | Out-Null
     } catch {
       if ((StatusOf $_) -eq 0) { AccountUnreachable }
-      Fail "the EML account service answered $(StatusOf $_). Try again in a few minutes."
+      Fail "the EML account service has a problem right now (error $(StatusOf $_)). Try again in a few minutes."
     }
     Write-Host "  If $($script:email) is invited, a 6-digit code is on its way (check the spam folder too)."
     for ($tries = 1; ; $tries++) {
@@ -142,7 +171,7 @@ function Install-EmlCockpit {
     $arch = switch ($cpu) { 'AMD64' { 'x64' } 'ARM64' { 'arm64' } default { $null } }
     if (-not $arch) { Fail "this Windows ($cpu) is not supported. The cockpit needs 64-bit Windows (x64 or ARM64)." }
     try { $index = Invoke-RestMethod -UseBasicParsing -Uri 'https://nodejs.org/dist/index.json' }
-    catch { Fail 'could not reach nodejs.org to get Node.js. Check your internet connection and try again.' }
+    catch { Fail 'could not reach nodejs.org to download Node.js, which EML Cockpit runs on. Check your internet connection and run the command again.' }
     $release = $index | Where-Object { $_.version -like "v$NodeMajor.*" -and $_.files -contains "win-$arch-zip" } | Select-Object -First 1
     if (-not $release) { Fail "nodejs.org lists no Node.js $NodeMajor for Windows $arch." }
     $v = $release.version
@@ -213,13 +242,13 @@ function Install-EmlCockpit {
       Connect-Account
       if (-not $tag) {
         try { $list = Get-FromAccount "/v1/releases?channel=$channel" $null }
-        catch { Fail 'could not get the list of releases from the EML account service. Try again in a few minutes.' }
+        catch { Fail 'could not get the list of versions from the EML account service. Try again in a few minutes.' }
         if ($list.releases -and $list.releases.Count -gt 0) { $tag = [string]$list.releases[0].tag } else { $tag = '' }
       }
     }
     if (-not $tag.StartsWith('v')) { $tag = "v$tag" }
     $v = $tag.Substring(1)
-    if ($v -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$') { Fail "could not find the newest release (got '$tag'). Check your internet connection." }
+    if ($v -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$') { Fail "could not find the newest version (got '$tag'). Check your internet connection and run the command again." }
 
     Say "Installing EML Cockpit v$v into $homeDir ..."
     New-Item -ItemType Directory -Force -Path (Join-Path $app 'versions') | Out-Null
@@ -235,7 +264,7 @@ function Install-EmlCockpit {
         } else {
           Write-Host "  downloading $name"
           try { Get-FromAccount "/v1/releases/$tag/assets/$name" $target | Out-Null }
-          catch { Fail "download of $name failed (no release $tag, or a network error). Try again in a few minutes." }
+          catch { Fail "the download of $name stopped. Check your internet connection and run the command again." }
         }
       }
       $sums = @{}
@@ -244,7 +273,7 @@ function Install-EmlCockpit {
       }
       foreach ($name in $names[0..1]) {
         $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $tarballs $name)).Hash.ToLower()
-        if ($sums[$name] -ne $hash) { Fail 'the downloaded files do not match their checksums. Nothing was installed.' }
+        if ($sums[$name] -ne $hash) { Fail 'the downloaded files do not match their checksums. Nothing was installed. Run the command again.' }
       }
       Write-Host '  checksums ok'
 
@@ -253,7 +282,7 @@ function Install-EmlCockpit {
       Push-Location $staging
       try {
         & $node $npmCli install --no-fund --no-audit --omit=dev --loglevel=error ".\tarballs\engramprotocol-mcp-server-$v.tgz" ".\tarballs\eml-cockpit-$v.tgz"
-        if ($LASTEXITCODE -ne 0) { Fail 'npm install failed (see the messages above).' }
+        if ($LASTEXITCODE -ne 0) { Fail "setting up EML Cockpit failed. Run the command again; if it stops here again, $help." }
       } finally { Pop-Location }
 
       $versionDir = Join-Path (Join-Path $app 'versions') $v
@@ -283,7 +312,7 @@ function Install-EmlCockpit {
   $env:COCKPIT_PORT = "$port"
   & $node (Join-Path $current 'node_modules\eml-cockpit\dist\index.js') service install | Out-Null
   if ($LASTEXITCODE -ne 0) {
-    Fail 'the cockpit is installed, but its autostart could not be registered. Run the command again; if it stops here again, open an issue.'
+    Fail "EML Cockpit is installed, but it could not set itself up to start on its own. Run the command again; if it stops here again, $help."
   }
 
   Write-Host '  starting'
@@ -291,11 +320,12 @@ function Install-EmlCockpit {
   for ($i = 0; $i -lt 90 -and -not $up; $i++) {
     try { $up = (Invoke-WebRequest -UseBasicParsing -Uri "$url/health" -TimeoutSec 2).StatusCode -eq 200 } catch { Start-Sleep -Seconds 1 }
   }
-  if (-not $up) { Fail "the cockpit did not start within a minute and a half. Its log is $homeDir\host.log, attach it when you open an issue." }
+  if (-not $up) { Fail "EML Cockpit did not start within a minute and a half. Write to hello@eml-cockpit.com and attach its log: $homeDir\host.log" }
 
   Write-Host ''
-  Say "Done. The EML Cockpit runs at $url"
-  Write-Host 'It starts on its own at every login. Updates appear as a banner inside the cockpit.'
+  Say "Done. EML Cockpit runs at $url"
+  Write-Host 'Bookmark that address: EML Cockpit is a local app, and you use it in your browser.'
+  Write-Host 'It starts on its own when you log in. Updates appear as a banner inside the cockpit.'
   if (-not $env:EML_NO_OPEN) { Start-Process $url }
 }
 

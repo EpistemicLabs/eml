@@ -42,8 +42,12 @@ if ((SignInBody (@{ email = 'friend@example.com' }) 'K7M2Q9XA' | ConvertFrom-Jso
 # invite is used up or not valid, any other status ends the install with it.
 if ($null -ne (VerifyRefusal 401 'K7M2Q9XA')) { throw 'a wrong code ends the install instead of asking again' }
 if ((VerifyRefusal 403 'K7M2Q9XA') -notmatch '^this invite is used up or not valid\. Ask the person who invited you for a new link') { throw 'a used-up or unknown invite does not say so' }
-if ((VerifyRefusal 403 $null) -notmatch 'answered 403') { throw 'a 403 without an invite is not reported as the status' }
-if ((VerifyRefusal 500 'K7M2Q9XA') -notmatch 'answered 500') { throw 'another status is not reported' }
+if ((VerifyRefusal 403 $null) -notmatch 'error 403') { throw 'a 403 without an invite is not reported as the status' }
+if ((VerifyRefusal 500 'K7M2Q9XA') -notmatch 'error 500') { throw 'another status is not reported' }
+# A refused install code (install.ps1 InstallCodeRefusal): expired or used says where to get a new one; a server
+# error says to try again.
+if ((InstallCodeRefusal 410) -notmatch '^this install command has expired or was already used') { throw 'an expired install code does not say so' }
+if ((InstallCodeRefusal 503) -notmatch 'error 503') { throw 'a server error on the install code is not reported as one' }
 
 try {
   # A machine without Node: nothing node-like on PATH for the installer.
