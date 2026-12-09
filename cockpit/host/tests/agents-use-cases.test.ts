@@ -229,7 +229,7 @@ describe('what an agent runs on', () => {
 
   it('refuses a subscription for an agent: those are picked per space', async () => {
     for (const use of [{ claude: 'sub-claude' }, { qwen: null }, {}]) {
-      await expect(f.uses.setAgentChoices('juno', { use, start: 'codex' })).rejects.toThrow(new AgentError('INVALID_INPUT', 'Subscriptions are picked per space, in Settings › Spaces.'))
+      await expect(f.uses.setAgentChoices('juno', { use, start: 'codex' })).rejects.toThrow(new AgentError('INVALID_INPUT', 'Subscriptions are picked per space, in Settings › Subscriptions & APIs.'))
     }
     expect(f.records.get('juno')).toMatchObject({ use: { claude: 'own', codex: 'own', qwen: 'sub-qwen01' }, start: 'claude' })
     expect(f.log).toEqual([])

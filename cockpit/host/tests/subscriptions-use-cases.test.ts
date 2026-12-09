@@ -28,7 +28,7 @@ describe('the subscriptions', () => {
     let using: string[] = ['Main', 'test 2']
     const { subscriptions } = setup([], {}, undefined, () => using)
     const made = await subscriptions.addBrowserSignIn('claude', 'Lasse Max')
-    expect(made).toMatchObject({ spaces: ['Main', 'test 2'], removable: false, removalProblem: 'To remove it, add Main and test 2 to another subscription first.' })
+    expect(made).toMatchObject({ spaces: ['Main', 'test 2'], removable: false, removalProblem: 'Main and test 2 still run on Lasse Max. Switch them to another subscription first.' })
     await expect(subscriptions.remove(made.id)).rejects.toMatchObject({ code: 'IN_USE' })
     using = []
     expect((await subscriptions.list()).find((s) => s.id === made.id)).toMatchObject({ spaces: [], removable: true, removalProblem: null })
@@ -39,9 +39,9 @@ describe('the subscriptions', () => {
     let using: string[] = ['Main']
     const { subscriptions } = setup([], {}, undefined, () => using)
     const made = await subscriptions.addBrowserSignIn('claude', 'Lasse Max')
-    expect(made.removalProblem).toBe('To remove it, add Main to another subscription first.')
+    expect(made.removalProblem).toBe('Main still runs on Lasse Max. Switch it to another subscription first.')
     using = ['Main', 'test 2', 'Research']
-    expect((await subscriptions.list()).find((s) => s.id === made.id)?.removalProblem).toBe('To remove it, add Main, test 2 and Research to another subscription first.')
+    expect((await subscriptions.list()).find((s) => s.id === made.id)?.removalProblem).toBe('Main, test 2 and Research still run on Lasse Max. Switch them to another subscription first.')
   })
 
   it('adds a Claude Code subscription from a setup-token under the name given, without the token in the view', async () => {

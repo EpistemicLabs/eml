@@ -5,12 +5,12 @@ import type { Subscription } from '../domain/subscription.js'
 import { moveSessionChats, type MovedChat, type SessionTranscripts, type SpaceSession } from './agents.js'
 
 /**
- * A space switches what its CLIs run on (Settings › Spaces › "Runs on", and the first run's sign-in): its chats move
+ * A space switches what its CLIs run on (Settings › Subscriptions & APIs, and the first run's sign-in): its chats move
  * from the folders it runs in now to the ones of the new choice, the cockpit config keeps the choice, and the space is
  * opened again on it.
  *
- *   choose   the user's choice: every subscription it names is there for its CLI, and a browser sign-in it newly
- *            picks is signed in in the agent's account folder for it.
+ *   choose   the user's choice: every subscription it names is there for its CLI; a browser sign-in it newly picks
+ *            gets the agent's account folder for it, signed in or not (a start waits for the sign-in).
  *   apply    the switch itself; the first run calls it for a subscription it has just seen signed in.
  *
  * A chat moves by rename on the same disk, never as a copy (SessionTranscripts). A file the target has already stays
@@ -78,8 +78,11 @@ export interface SpaceUseSessions {
 export interface SpaceUseDeps {
   spaces: SpaceUseSpaces
   subscriptions: { get(id: string): Pick<Subscription, 'cli' | 'kind' | 'name'> | undefined }
-  /** Whether the agent is signed in in its account folder for this browser subscription. */
-  signedIn(agentId: string, provider: ProviderId, subscriptionId: string): Promise<boolean>
+  /**
+   * Makes the agent's folder for a browser subscription, where it signs in and its chats move to; the space is put on
+   * it before the agent signed in there, and its starts are refused until it did (brain-space.ts signInProblem).
+   */
+  accountFolder(agentId: string, provider: ProviderId, subscriptionId: string): void
   /** The space's current selection (its `use`), undefined when it has none. */
   selected(spaceId: string): SpaceUse | undefined
   sessions: SpaceUseSessions
@@ -205,10 +208,8 @@ export function createSpaceUse(deps: SpaceUseDeps): SpaceUseCase {
         if (subscription?.cli !== provider) {
           throw new SpaceUseError('NO_SUCH_SUBSCRIPTION', 'Choose a subscription for the matching CLI.')
         }
-        if (subscription.kind !== 'signin' || id === selected?.[provider]) continue
-        if (!space.agent || !await deps.signedIn(space.agent, provider, id).catch(() => false)) {
-          throw new SpaceUseError('RUNTIME_PROBLEM', `Sign in to “${subscription.name}” before saving.`)
-        }
+        if (subscription.kind !== 'signin' || id === selected?.[provider] || !space.agent) continue
+        deps.accountFolder(space.agent, provider, id)
       }
       try {
         return await apply(spaceId, use)

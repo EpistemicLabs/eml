@@ -7,7 +7,7 @@ import { ProjectRegistry, MAIN_REGISTRY_FILE } from './project-registry.js'
 import { removeSpaceFiles, runtimeMcpConfigPath, writeRuntimeFiles, writeSpaceFiles, type SpaceFiles } from './infrastructure/providers/claude/isolation.js'
 import type { SpaceUse } from './domain/space-use.js'
 import { SWITCHING_PROBLEM } from './application/space-use.js'
-import { openSpaceRuntime, unboundSpaceRuntime, type OwnSpaceRuntime, type SpaceRuntime } from './agent-runtime.js'
+import { openSpaceRuntime, signInHere, unboundSpaceRuntime, type OwnSpaceRuntime, type SpaceRuntime, type SubscriptionNames } from './agent-runtime.js'
 import { agentTempDir } from './infrastructure/agent-folders.js'
 import { codexConfigFile } from './infrastructure/providers/codex/index.js'
 import { qwenSettingsFile } from './infrastructure/providers/qwen/index.js'
@@ -144,6 +144,17 @@ export async function signedInFor(space: Pick<BrainSpace, 'runtime'>, provider: 
   if (credential === null) return false
   if (credential.kind !== 'own') return true
   return provider.auth.signedIn(own).catch(() => false)
+}
+
+/**
+ * Why a session of this provider can't start in the space for want of a sign-in: on a browser sign-in its agent has
+ * not signed in to, that sign-in and where to do it (agent-runtime.ts signInHere); null when it is signed in.
+ */
+export async function signInProblem(
+  space: Pick<BrainSpace, 'runtime' | 'use'>, provider: AgentProvider, store: SubscriptionNames,
+): Promise<string | null> {
+  if (await signedInFor(space, provider)) return null
+  return signInHere(space.use?.[provider.id], provider.id, store)
 }
 
 /** Why a space without an agent of its own runtime starts nothing. */

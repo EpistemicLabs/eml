@@ -363,7 +363,7 @@ export function createAgents(deps: AgentsDeps): Agents {
 
     async setAgentChoices(agentId, choices) {
       const { use, start, ask, codex } = choices
-      if (use !== undefined) throw new AgentError('INVALID_INPUT', 'Subscriptions are picked per space, in Settings › Spaces.')
+      if (use !== undefined) throw new AgentError('INVALID_INPUT', 'Subscriptions are picked per space, in Settings › Subscriptions & APIs.')
       if (start === undefined && ask === undefined && codex === undefined) throw new AgentError('INVALID_INPUT', 'Give start, ask, codex or more.')
       if (start !== undefined && !(PROVIDER_IDS as readonly unknown[]).includes(start)) throw new AgentError('INVALID_INPUT', `start must be one of ${PROVIDER_IDS.join(', ')}.`)
       if (ask !== undefined && typeof ask !== 'boolean') throw new AgentError('INVALID_INPUT', 'ask must be true or false.')

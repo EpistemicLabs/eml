@@ -284,7 +284,7 @@ describe('a space\'s runtime', () => {
     writeFileSync(mcpFile, JSON.stringify({ mcpServers: {} }))
     writeFileSync(generated('qwen', qwenDir), '{}')
     const runtime = openSpaceRuntime(AGENT, generated)
-    expect(runtime.problem('qwen')).toBe(stop('Qwen Code runs on an API only; pick one for this space in Settings › Spaces'))
+    expect(runtime.problem('qwen')).toBe(stop('Qwen Code runs on an API only; pick one for this space in Settings › Subscriptions & APIs'))
     expect(runtime.credential?.('qwen')).toEqual({ kind: 'own' })
   })
 
@@ -420,4 +420,12 @@ it('allocates a browser account folder once without touching the agent’s main 
   expect(agentSignInTarget(AGENT, { ...account, create: false }).runtime?.configDirs.claude).toBe(expected)
   expect(agentSignInTarget(AGENT).runtime?.configDirs.claude).toBe(configDir)
   expect(existsSync(configDir)).toBe(false)
+})
+
+it('refuses a start on a browser sign-in the agent has no folder for yet with the sign-in to do, unwrapped', () => {
+  const store = fileSubscriptionStore(join(dir, 'subscriptions.json'))
+  const rp = store.add({ cli: 'claude', kind: 'signin', name: 'Lasse rpvibat', who: null, label: null }, {})
+  writeAgentRuntime(v2())
+  const runtime = openSpaceRuntime(AGENT, (_p, folder) => join(folder, 'mcp.json'), store, undefined, { claude: rp.id, codex: null, qwen: null })
+  expect(runtime.problem('claude')).toBe('Sign in to Lasse rpvibat for this space in Settings › Subscriptions & APIs.')
 })

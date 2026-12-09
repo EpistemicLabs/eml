@@ -18,7 +18,7 @@ const NONE: SpaceUse = { claude: null, codex: null, qwen: null }
 const SUB_A = 'sub-aaaaaaaaaaaa'
 const SUB_B = 'sub-bbbbbbbbbbbb'
 
-function setup(opts: { running?: string[]; signedIn?: boolean; failWrite?: boolean; failReopen?: boolean; failMoveAt?: number; transcripts?: SessionTranscripts } = {}) {
+function setup(opts: { running?: string[]; failWrite?: boolean; failReopen?: boolean; failMoveAt?: number; transcripts?: SessionTranscripts } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'cockpit-space-use-'))
   roots.push(root)
   const main = join(root, 'agents/juno/claude-config')
@@ -34,6 +34,7 @@ function setup(opts: { running?: string[]; signedIn?: boolean; failWrite?: boole
     { sessionId: 's2', provider: 'claude', providerSessionId: 'c2' },
   ]
   let use: SpaceUse | undefined
+  const folderFor: Array<[string, string, string]> = []
   const folders = (u: SpaceUse | undefined): FolderMap => ({ claude: u?.claude === SUB_A ? account : main })
   const writes: Array<SpaceUse | undefined> = []
   const reopened: Array<SpaceUse | undefined> = []
@@ -67,7 +68,7 @@ function setup(opts: { running?: string[]; signedIn?: boolean; failWrite?: boole
     subscriptions: {
       get: (id) => (id === SUB_A || id === SUB_B ? { cli: 'claude', kind: 'signin', name: id === SUB_A ? 'Work' : 'Home' } : undefined),
     },
-    signedIn: async () => opts.signedIn ?? true,
+    accountFolder: (agent, provider, subscription) => { folderFor.push([agent, provider, subscription]) },
     selected: () => use,
     sessions: { list: () => sessions, running: (id) => (opts.running ?? []).includes(id) },
     transcripts,
@@ -78,7 +79,7 @@ function setup(opts: { running?: string[]; signedIn?: boolean; failWrite?: boole
     },
     log: () => {},
   }
-  return { deps, useCase: createSpaceUse(deps), main, account, chat, writes, reopened, locks, intents, selected: () => use }
+  return { deps, useCase: createSpaceUse(deps), folderFor, main, account, chat, writes, reopened, locks, intents, selected: () => use }
 }
 
 describe('the space switch', () => {
@@ -115,10 +116,11 @@ describe('the space switch', () => {
     await expect(useCase.choose('gone', NONE)).rejects.toMatchObject({ code: 'NO_SUCH_SPACE' })
   })
 
-  it('asks for the sign-in before a browser subscription is picked', async () => {
-    const { useCase, writes } = setup({ signedIn: false })
-    await expect(useCase.choose('life', { ...NONE, claude: SUB_A })).rejects.toMatchObject({ code: 'RUNTIME_PROBLEM', message: 'Sign in to “Work” before saving.' })
-    expect(writes).toEqual([])
+  it('puts a space on a browser sign-in its agent has not signed in to yet, with the agent\'s folder for it made first', async () => {
+    const { useCase, writes, folderFor } = setup()
+    expect(await useCase.choose('life', { ...NONE, claude: SUB_A })).toEqual({ kept: 0 })
+    expect(folderFor).toEqual([['juno', 'claude', SUB_A]])
+    expect(writes).toEqual([{ ...NONE, claude: SUB_A }])
   })
 
   it('moves the chats back when the config cannot be written', async () => {

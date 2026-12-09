@@ -69,7 +69,7 @@ export interface SubscriptionView {
   label: string | null
   who: string | null
   agents: Array<{ id: string; name: string }>
-  /** The spaces that select it in Settings › Spaces, by name. */
+  /** The spaces that run on it, by name. */
   spaces: string[]
   removable: boolean
   removalProblem: string | null
@@ -122,15 +122,16 @@ const namesInWords = (names: string[]): string =>
   names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names.join('')
 
 export function createSubscriptions(deps: SubscriptionsDeps): Subscriptions {
-  const removalProblem = (id: string, agents: SubscriptionAgentView[]): string | null => {
+  const removalProblem = (s: Pick<Subscription, 'id' | 'name'>, agents: SubscriptionAgentView[]): string | null => {
+    const id = s.id
     const spaces = deps.spacesUsing?.(id) ?? []
     return spaces.length
-      ? `To remove it, add ${namesInWords(spaces)} to another subscription first.`
+      ? `${namesInWords(spaces)} still ${spaces.length === 1 ? 'runs' : 'run'} on ${s.name}. Switch ${spaces.length === 1 ? 'it' : 'them'} to another subscription first.`
       : subscriptionRemovalProblem(agentsUsing(id, agents).map((agent) => agent.name))
   }
   const view = (s: Subscription, agents: SubscriptionAgentView[]): SubscriptionView => {
     const on = agentsUsing(s.id, agents)
-    const problem = removalProblem(s.id, agents)
+    const problem = removalProblem(s, agents)
     return {
       id: s.id, cli: s.cli, kind: s.kind, name: s.name, label: s.label, who: s.who,
       agents: on.map((a) => ({ id: a.id, name: a.name })),
@@ -282,7 +283,7 @@ export function createSubscriptions(deps: SubscriptionsDeps): Subscriptions {
     async remove(id) {
       const s = deps.store.get(id)
       if (!s) throw new SubscriptionError('NO_SUCH_SUBSCRIPTION', 'There is no such subscription.')
-      const problem = removalProblem(id, await deps.agents.list())
+      const problem = removalProblem(s, await deps.agents.list())
       if (problem) throw new SubscriptionError('IN_USE', problem)
       deps.store.remove(id)
     },

@@ -30,7 +30,7 @@ import type { LineRoom, LineRow } from './domain/waiting-line.js'
 import { CONFIG_DIR, FRONTEND_DIST, HOST_ROOT, COCKPIT_FOLDERS_DIR } from './paths.js'
 import type { PtyBridge } from './pty-bridge.js'
 import { SAFE_MODEL, type ChatBridge } from './chat-bridge.js'
-import { spaceView, openBrainSpace, ownRuntimeOf, signedInFor, type BrainSpace, type BrainSpaces, sessionSpaceOf } from './brain-space.js'
+import { spaceView, openBrainSpace, ownRuntimeOf, signInProblem, signedInFor, type BrainSpace, type BrainSpaces, sessionSpaceOf } from './brain-space.js'
 import { agentSignInTarget } from './agent-runtime.js'
 import { SpaceUseError, type SpaceUseCase, type SpaceUseErrorCode } from './application/space-use.js'
 import { isSpaceColor } from './domain/space-color.js'
@@ -297,8 +297,8 @@ async function notOfferedIn(space: BrainSpace, provider: AgentProvider): Promise
     return { code: 'NOT_OFFERED', message: own.problem(provider.id) ?? `This agent has no ${provider.label} folder of its own.` }
   }
   if (!own) return { code: 'NOT_OFFERED', message: space.upgrade?.reason ?? 'Bind an agent with its own runtime in Settings › Spaces.' }
-  if (await signedInFor(space, provider)) return null
-  return { code: 'NOT_SIGNED_IN', message: `${provider.label} is not signed in for this space. Sign it in under Settings › Spaces.` }
+  const problem = await signInProblem(space, provider, subscriptionStore)
+  return problem ? { code: 'NOT_SIGNED_IN', message: problem } : null
 }
 
 
@@ -1389,7 +1389,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
       }
       if (url.searchParams.has('login') || url.searchParams.has('agent')) {
         json(res, attempt ? 404 : 400, attempt ? SIGN_IN_GONE : {
-          error: { code: 'INVALID_INPUT', message: 'Choose a browser subscription and sign in in Settings › Spaces.' },
+          error: { code: 'INVALID_INPUT', message: 'Choose a browser subscription and sign in in Settings › Subscriptions & APIs.' },
         })
         return true
       }

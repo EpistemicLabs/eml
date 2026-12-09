@@ -71,11 +71,8 @@ export function hostSpaceUse(deps: HostSpaceUseDeps): SpaceUseCase {
       },
     },
     subscriptions: { get: (id) => deps.store.get(id) },
-    async signedIn(agentId, provider, subscriptionId) {
-      const cli = deps.providers.get(provider)
-      const account = agentSignInTarget(agentId, { provider, id: subscriptionId, create: false })
-      if (!cli || !account.runtime?.configDirs[provider]) return false
-      return cli.auth.signedIn(account.runtime)
+    accountFolder(agentId, provider, subscriptionId) {
+      agentSignInTarget(agentId, { provider, id: subscriptionId, create: true })
     },
     selected: (id) => deps.spaces().get(id)?.use,
     sessions: { list: (ledgerKey) => sessionsOf(deps.ledger, ledgerKey), running: deps.running },

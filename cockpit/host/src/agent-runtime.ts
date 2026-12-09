@@ -81,6 +81,22 @@ export interface OwnSpaceRuntime extends SessionAgentRuntime {
   record: AgentRecord | null
 }
 
+/** Where a subscription's name is looked up by its id. */
+export interface SubscriptionNames { get(id: string): { name: string } | undefined }
+
+/** What a start in a space not signed in to its browser sign-in is told: the sign-in to do, and where. */
+export function signInHere(id: string | null | undefined, provider: ProviderId, store: SubscriptionNames): string {
+  let name: string | undefined
+  try {
+    name = id ? store.get(id)?.name : undefined
+  } catch {
+    name = undefined
+  }
+  return name
+    ? `Sign in to ${name} for this space in Settings › Subscriptions & APIs.`
+    : `${CLI_LABEL[provider]} is not signed in for this space. Sign in in Settings › Subscriptions & APIs.`
+}
+
 const stop = (agentId: string, why: string) => `Agent "${agentId}": ${why}. The session did not start; it never falls back to the shared config.`
 
 /**
@@ -144,18 +160,17 @@ export function openSpaceRuntime(
       const selected = useNow()
       const choice = spaceUse
         ? (selected?.[provider] === null
-            ? `it has no ${CLI_LABEL[provider]} subscription in this space; pick one in Settings › Spaces`
-            : choiceProblem(selected, provider, store)?.replace('Settings › Agents', 'Settings › Spaces'))
+            ? `it has no ${CLI_LABEL[provider]} subscription in this space; pick one in Settings › Subscriptions & APIs`
+            : choiceProblem(selected, provider, store)?.replace('Settings › Agents', 'Settings › Subscriptions & APIs'))
         : choiceProblem(selected, provider, store)
       if (choice) return stop(agentId, choice)
       // A CLI without a sign-in of its own (Qwen Code) runs on an API only: one with nothing named (a v1 record) has none.
       if (!KINDS[provider].includes('own') && credentialOf(selected, provider, store)?.kind !== 'api') {
-        return stop(agentId, `${CLI_LABEL[provider]} runs on an API only; pick one for this space in Settings › Spaces`)
+        return stop(agentId, `${CLI_LABEL[provider]} runs on an API only; pick one for this space in Settings › Subscriptions & APIs`)
       }
       const configDir = configDirFor(provider)
-      if (!configDir) return stop(agentId, spaceUse
-        ? `sign in to the selected ${CLI_LABEL[provider]} subscription in Settings › Spaces`
-        : `it has no config folder for ${provider}`)
+      if (!configDir && spaceUse) return signInHere(spaceUse[provider], provider, store)
+      if (!configDir) return stop(agentId, `it has no config folder for ${provider}`)
       if (!isPresent(configDir)) return stop(agentId, `its config folder ${configDir} is missing`)
       // Only a v1 record keeps MCP definitions of its own; a v2 record's tools are the space's plugins.
       if (record?.version === 1 && !isPresent(agentMcpFile(agentId))) return stop(agentId, `its MCP file ${agentMcpFile(agentId)} is missing`)
