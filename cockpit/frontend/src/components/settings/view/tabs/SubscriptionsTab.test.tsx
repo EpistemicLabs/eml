@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { SETTINGS_MAIN_TABS } from '../../constants/constants';
 import { showAddInSettings } from '../../hooks/useAgents';
 import SubscriptionsTab from './SubscriptionsTab';
 
@@ -12,15 +13,16 @@ import SubscriptionsTab from './SubscriptionsTab';
 // signing in per space, never naming an agent.
 
 const SUBS = [
-  { id: 'sub-max', cli: 'claude', kind: 'token', name: 'Work Max', label: 'Claude Max', who: 'ada@example.com', agents: [], spaces: ['Tokens'], removable: false, removalProblem: 'To remove it, add Tokens to another subscription first.' },
+  { id: 'sub-max', cli: 'claude', kind: 'token', name: 'Work Max', label: 'Claude Max', who: 'ada@example.com', agents: [], spaces: ['Tokens'], removable: false, removalProblem: 'Tokens still runs on Work Max. Switch it to another subscription first.' },
   { id: 'sub-pro', cli: 'claude', kind: 'token', name: 'Private Pro', label: 'Claude Pro', who: 'private@example.com', agents: [], spaces: [], removable: true, removalProblem: null },
   { id: 'own:claude:sachi', cli: 'claude', kind: 'own', name: "Claude Max · sachi@example.com · Sachi's own sign-in", label: 'Claude Max', who: 'sachi@example.com', agents: [{ id: 'sachi', name: 'Sachi' }], removable: false, removalProblem: null },
   { id: 'own:codex:go@example.com', cli: 'codex', kind: 'own', name: 'ChatGPT Go · go@example.com', label: 'ChatGPT Go', who: 'go@example.com', agents: [{ id: 'atlas', name: 'atlas' }, { id: 'nova', name: 'Nova' }], removable: false, removalProblem: null },
-  { id: 'sub-qwen', cli: 'qwen', kind: 'api', name: 'Qwen at MaaS', label: 'qwen3.8-27b', who: 'maas.example.com', agents: [], spaces: ['test 2'], removable: false, removalProblem: 'To remove it, add test 2 to another subscription first.', endpoint: { baseUrl: 'https://maas.example.com/v1', model: 'qwen3.8-27b' } },
-  { id: 'sub-lasse', cli: 'claude', kind: 'signin', name: 'Lasse Max', label: null, who: null, agents: [], spaces: ['Main', 'test 2'], removable: false, removalProblem: 'To remove it, add Main and test 2 to another subscription first.' },
-  { id: 'sub-rp', cli: 'claude', kind: 'signin', name: 'Lasse rpvibat', label: null, who: 'rp@example.com', agents: [], spaces: ['Kevin'], removable: false, removalProblem: 'To remove it, add Kevin to another subscription first.' },
-  { id: 'sub-gpt', cli: 'codex', kind: 'signin', name: 'ChatGPT Plus', label: null, who: null, agents: [], spaces: ['Main'], removable: false, removalProblem: 'To remove it, add Main to another subscription first.' },
-  { id: 'sub-azure', cli: 'codex', kind: 'api', name: 'Azure OpenAI · gpt-5-codex', label: 'gpt-5-codex', who: 'my-res.openai.azure.com', agents: [], spaces: ['Kevin'], removable: false, removalProblem: 'To remove it, add Kevin to another subscription first.', endpoint: { baseUrl: 'my-res', model: 'gpt-5-codex', service: 'azure' } },
+  { id: 'sub-qwen', cli: 'qwen', kind: 'api', name: 'Qwen at MaaS', label: 'qwen3.8-27b', who: 'maas.example.com', agents: [], spaces: ['test 2'], removable: false, removalProblem: 'test 2 still runs on Qwen at MaaS. Switch it to another subscription first.', endpoint: { baseUrl: 'https://maas.example.com/v1', model: 'qwen3.8-27b' } },
+  { id: 'sub-lasse', cli: 'claude', kind: 'signin', name: 'Lasse Max', label: null, who: null, agents: [], spaces: ['Main', 'test 2'], removable: false, removalProblem: 'Main and test 2 still run on Lasse Max. Switch them to another subscription first.' },
+  { id: 'sub-rp', cli: 'claude', kind: 'signin', name: 'Lasse rpvibat', label: null, who: 'rp@example.com', agents: [], spaces: ['Kevin'], removable: false, removalProblem: 'Kevin still runs on Lasse rpvibat. Switch it to another subscription first.' },
+  { id: 'sub-gpt', cli: 'codex', kind: 'signin', name: 'ChatGPT Plus', label: null, who: null, agents: [], spaces: ['Main'], removable: false, removalProblem: 'Main still runs on ChatGPT Plus. Switch it to another subscription first.' },
+  { id: 'sub-found', cli: 'claude', kind: 'api', name: 'Foundry Sonnet', label: 'claude-sonnet', who: 'my-res.services.ai.azure.com', agents: [], spaces: [], removable: true, removalProblem: null, endpoint: { baseUrl: 'my-res', model: 'claude-sonnet', service: 'foundry' } },
+  { id: 'sub-azure', cli: 'codex', kind: 'api', name: 'Azure OpenAI · gpt-5-codex', label: 'gpt-5-codex', who: 'my-res.openai.azure.com', agents: [], spaces: ['Kevin'], removable: false, removalProblem: 'Kevin still runs on Azure OpenAI · gpt-5-codex. Switch it to another subscription first.', endpoint: { baseUrl: 'my-res', model: 'gpt-5-codex', service: 'azure' } },
 ];
 
 const NONE = { claude: null, codex: null, qwen: null };
@@ -31,6 +33,8 @@ const SPACES = [
   { id: 'kevin-id', name: 'Kevin', main: false, shared: false, agent: 'atlas', agentName: 'Atlas', use: { ...NONE, claude: 'sub-rp', codex: 'sub-azure' } },
   { id: 'tokens-id', name: 'Tokens', main: false, shared: false, agent: 'juno', agentName: 'Juno', use: { ...NONE, claude: 'sub-max' } },
   { id: 'research-id', name: 'Research', main: false, shared: false, agent: 'vera', agentName: 'Vera', use: NONE },
+  // Still on its agent's old sign-in for Claude Code.
+  { id: 'oldie-id', name: 'Oldie', main: false, shared: false, agent: 'vera', agentName: 'Vera', use: { ...NONE, claude: 'own' } },
   { id: 'lost-id', name: 'Lost', main: false, shared: false, agent: null, agentName: null, problem: 'Bind an agent with its own runtime in Settings › Spaces.' },
 ];
 const AGENTS = [
@@ -47,14 +51,13 @@ let subs: unknown[];
 let suggestedName: string | null;
 /** What the host answers a space's PATCH, by space id; absent: done, no chat file kept. */
 let spaceAnswers: Record<string, { status: number; body: unknown }>;
-let signedAs: Record<string, { account: string; expected: string }>;
 
 beforeEach(() => {
   calls = [];
   subs = SUBS;
   suggestedName = null;
   spaceAnswers = {};
-  signedAs = {};
+  
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const method = init?.method ?? 'GET';
@@ -78,7 +81,7 @@ beforeEach(() => {
     const check = /^\/api\/providers\/(claude|codex)\/sign-in\?agent=([^&]+)&subscription=(.+)$/.exec(url);
     if (check && method === 'GET') {
       const key = `${check[2]}/${check[3]}`;
-      return Response.json(signedAs[key] ? { signedIn: true, ...signedAs[key] } : { signedIn: SIGNED_IN.has(key) });
+      return Response.json({ signedIn: SIGNED_IN.has(key) });
     }
     if (/^\/api\/providers\/(claude|codex)\/sign-in\?/.test(url) && method === 'POST') {
       return Response.json({ id: 'p1', state: 'waiting', url: 'https://claude.example/oauth', userCode: null, takesCode: true, error: null });
@@ -118,32 +121,42 @@ const openToken = (claude: HTMLElement) => {
 };
 
 describe('Settings › Subscriptions & APIs', () => {
-  it('lists each CLI\'s subscriptions by name, with how each signs in and a chip per space on it', async () => {
+  it('heads the page with what the spaces run on, one subscription of each tool per space', () => {
+    expect(SETTINGS_MAIN_TABS.find((tab) => tab.id === 'subscriptions')?.blurb).toBe('What your spaces run on: one Claude Code, one Codex and one Qwen Code subscription each.');
+  });
+
+  it('lists each subscription by name, with how it signs in and "Used in" its spaces as chips', async () => {
     await renderTab();
     const claude = await screen.findByRole('region', { name: 'Claude Code subscriptions' });
     expect(within(claude).getByText('Work Max')).toBeTruthy();
-    expect(within(claude).getAllByText('Setup-token · no claude.ai connectors or Claude in Chrome')).toHaveLength(2);
+    expect(within(claude).getAllByText('Setup-token · without claude.ai connectors and Claude in Chrome')).toHaveLength(2);
+    expect(within(claude).getByText('Microsoft Foundry · without claude.ai connectors and Claude in Chrome')).toBeTruthy();
     expect(within(claude).getAllByText('Browser sign-in')).toHaveLength(2);
-    expect((await chips('Lasse Max')).map((c) => c.firstElementChild?.textContent)).toEqual(['Main', 'test 2']);
+    expect(within(section('Codex subscriptions')).getByText('API · billed per token by Azure')).toBeTruthy();
+    expect(within(section('Qwen Code APIs')).getByText('API')).toBeTruthy();
+    expect(within(claude).getAllByText('Used in').length).toBeGreaterThan(0);
+    expect((await chips('Lasse Max')).map((c) => c.textContent)).toEqual(['Main', 'test 2']);
     expect((await chips('Work Max')).map((c) => c.textContent)).toEqual(['Tokens· starts with Claude Code']);
-    expect(document.body.textContent).not.toMatch(/Used in|agent uses/);
+    expect(document.body.textContent).not.toMatch(/agent uses|\bCLI\b/);
     expect(within(claude).queryByText("Claude Max · sachi@example.com · Sachi's own sign-in")).toBeNull();
     const qwen = section('Qwen Code APIs');
     expect(within(qwen).getByText('Qwen at MaaS')).toBeTruthy();
     expect((await chips('Qwen at MaaS')).map((c) => c.textContent)).toEqual(['test 2']);
   });
 
-  it('says no space uses a subscription yet, and offers to add spaces to it', async () => {
+  it('says "Used in no space yet" for an unused subscription, and offers to use it in another space', async () => {
     await renderTab();
     const claude = await screen.findByRole('region', { name: 'Claude Code subscriptions' });
-    expect(within(claude).getByText('No space uses it yet.')).toBeTruthy();
+    expect(within(claude).getAllByText('no space yet')).toHaveLength(2);
     expect(within(claude).queryByRole('list', { name: 'Spaces on Private Pro' })).toBeNull();
-    expect(within(claude).getByRole('button', { name: 'Add spaces to Private Pro' })).toBeTruthy();
+    expect(within(claude).getByRole('button', { name: 'Use Private Pro in another space' }).textContent).toBe('Use in another space');
   });
 
-  it('shows per space whether it is signed in to a browser sign-in, one sign-in for spaces that share an agent, and never names the agent', async () => {
+  it('adds Sign in to a chip only where the space is not signed in, one sign-in for spaces that share an agent, never naming the agent', async () => {
     await renderTab();
-    await waitFor(async () => expect((await chips('Lasse Max')).map((c) => c.textContent)).toEqual(['Main· Signed in', 'test 2· Signed in']));
+    await waitFor(() => expect(calls.some((c) => c.url.includes('agent=juno&subscription=sub-lasse'))).toBe(true));
+    for (const item of await chips('Lasse Max')) expect(within(item).queryByRole('button')).toBeNull();
+    expect(document.body.textContent).not.toMatch(/Signed in|Checking sign-in/);
     const kevin = await chip('Lasse rpvibat', 'Kevin');
     // A plain chip of the cockpit's chip row, with a small outlined Sign in.
     expect(kevin.className).toContain('rounded-lg');
@@ -158,7 +171,7 @@ describe('Settings › Subscriptions & APIs', () => {
 
   it('shows no sign-in state on a setup-token or an API', async () => {
     await renderTab();
-    await waitFor(async () => expect((await chips('Lasse Max'))[0].textContent).toContain('Signed in'));
+    await within(await chip('Lasse rpvibat', 'Kevin')).findByRole('button', { name: /^Sign in/ });
     for (const sub of ['Work Max', 'Azure OpenAI · gpt-5-codex', 'Qwen at MaaS']) {
       for (const item of await chips(sub)) {
         expect(item.textContent).not.toMatch(/Sign/);
@@ -168,14 +181,7 @@ describe('Settings › Subscriptions & APIs', () => {
     expect(calls.some((c) => c.url.includes('subscription=sub-azure') || c.url.includes('subscription=sub-max'))).toBe(false);
   });
 
-  it('says when a space is signed in as someone other than the subscription names', async () => {
-    signedAs = { 'atlas/sub-rp': { account: 'me@example.com', expected: 'rp@example.com' } };
-    await renderTab();
-    const kevin = await chip('Lasse rpvibat', 'Kevin');
-    expect(await within(kevin).findByText('· Signed in as me@example.com, not rp@example.com')).toBeTruthy();
-  });
-
-  it('offers × only on a CLI the space\'s agent does not start with, and says which one it starts with otherwise', async () => {
+  it('offers × only where the space\'s agent does not start with that tool, and says which one it starts with otherwise', async () => {
     await renderTab();
     // Kevin's agent starts with Codex: its Codex API has no ×, its Claude Code sign-in has one.
     const azure = await chip('Azure OpenAI · gpt-5-codex', 'Kevin');
@@ -197,6 +203,22 @@ describe('Settings › Subscriptions & APIs', () => {
     await waitFor(() => expect(calls.filter((c) => c.url === '/api/spaces').length).toBeGreaterThan(before));
   });
 
+  it('does not send an old sign-in back when it takes a space off, and says what to do first', async () => {
+    const spaces = SPACES.map((s) => (s.id === 'oldie-id' ? { ...s, use: { ...NONE, claude: 'own', codex: 'sub-gpt' } } : s));
+    vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      calls.push({ url, method: init?.method ?? 'GET', body: init?.body ? JSON.parse(String(init.body)) : null });
+      if (url === '/api/spaces') return Response.json({ spaces });
+      if (url === '/api/agents') return Response.json({ agents: AGENTS });
+      if (url === '/api/subscriptions') return Response.json({ subscriptions: subs });
+      return Response.json({ signedIn: true });
+    });
+    await renderTab();
+    await act(async () => { fireEvent.click(within(await chip('ChatGPT Plus', 'Oldie')).getByRole('button', { name: 'Take Oldie off ChatGPT Plus' })); });
+    expect((await screen.findByRole('alert')).textContent).toBe('Oldie still has an old sign-in for Claude Code. Pick a Claude Code subscription for it first.');
+    expect(patches()).toEqual([]);
+  });
+
   it('says in plain words why a space could not be taken off', async () => {
     spaceAnswers = { 'main-id': { status: 409, body: { error: { code: 'SESSIONS_RUNNING', message: 'Stop this space’s sessions before changing its subscriptions.' } } } };
     await renderTab();
@@ -208,7 +230,7 @@ describe('Settings › Subscriptions & APIs', () => {
     await renderTab();
     const claude = await screen.findByRole('region', { name: 'Claude Code subscriptions' });
     // An agent's own sign-in is named by what Claude Code says; only the kept ones are renamed.
-    expect(within(claude).getAllByRole('button', { name: /^Rename/ })).toHaveLength(4);
+    expect(within(claude).getAllByRole('button', { name: /^Rename/ })).toHaveLength(5);
     fireEvent.click(within(claude).getByRole('button', { name: 'Rename Private Pro' }));
     const field = within(claude).getByRole('textbox', { name: 'Name of Private Pro' }) as HTMLInputElement;
     expect(field.value).toBe('Private Pro');
@@ -225,7 +247,9 @@ describe('Settings › Subscriptions & APIs', () => {
   it('says a setup-token or an API key runs without the claude.ai connectors and Claude in Chrome', async () => {
     await renderTab();
     const claude = await screen.findByRole('region', { name: 'Claude Code subscriptions' });
-    expect(claude.textContent).toContain('A browser sign-in brings your claude.ai connectors (Slack, Google Drive and others) and Claude in Chrome. A setup-token or an API key runs without them; the cockpit\'s plugins and MCP servers work on all of them.');
+    expect(claude.textContent).toContain('A browser sign-in includes your claude.ai connectors and Claude in Chrome.');
+    expect(section('Codex subscriptions').querySelector('h3 + p')).toBeNull();
+    expect(section('Qwen Code APIs').querySelector('h3 + p')).toBeNull();
     expect(document.body.textContent).not.toContain('Settings › Spaces');
     fireEvent.click(within(claude).getByRole('button', { name: 'Add a Claude Code subscription' }));
     fireEvent.click(within(claude).getByRole('button', { name: 'Use a setup-token instead' }));
@@ -240,13 +264,18 @@ describe('Settings › Subscriptions & APIs', () => {
     expect(document.body.textContent).not.toMatch(/\blogins?\b|\baccounts?\b/i);
   });
 
-  it('greys out Remove with the reason while spaces use one, and removes an unused one after a confirm', async () => {
+  it('says which spaces still run on a subscription when Remove is clicked, and removes an unused one after a confirm', async () => {
     await renderTab();
     const claude = await screen.findByRole('region', { name: 'Claude Code subscriptions' });
+    expect(within(claude).queryByText(/Switch (it|them) to another subscription first/)).toBeNull();
     const used = within(claude).getByRole('button', { name: 'Remove Work Max' }) as HTMLButtonElement;
-    expect(used.disabled).toBe(true);
-    expect(within(claude).getByText('To remove it, add Tokens to another subscription first.')).toBeTruthy();
-    expect(used.getAttribute('aria-describedby')).toBeTruthy();
+    expect(used.disabled).toBe(false);
+    fireEvent.click(used);
+    const why = within(claude).getByRole('status');
+    expect(why.textContent).toBe('Tokens still runs on Work Max. Switch it to another subscription first.OK');
+    fireEvent.click(within(why).getByRole('button', { name: 'OK' }));
+    expect(within(claude).queryByText(/still runs on Work Max/)).toBeNull();
+    expect(calls.some((c) => c.method === 'DELETE')).toBe(false);
     fireEvent.click(within(claude).getByRole('button', { name: 'Remove Private Pro' }));
     expect(calls.some((c) => c.method === 'DELETE')).toBe(false);
     await act(async () => { fireEvent.click(within(claude).getByRole('button', { name: 'Remove' })); });
@@ -454,52 +483,63 @@ describe('Settings › Subscriptions & APIs', () => {
   });
 });
 
-describe('Settings › Subscriptions & APIs › Add spaces', () => {
-  /** Opens the add list of a subscription. */
+describe('Settings › Subscriptions & APIs › Use in another space', () => {
+  /** Opens the list of spaces for a subscription. */
   const openAdd = async (sub: string) => {
-    fireEvent.click(await screen.findByRole('button', { name: `Add spaces to ${sub}` }));
-    return screen.getByRole('group', { name: `Add spaces to ${sub}` });
+    fireEvent.click(await screen.findByRole('button', { name: `Use ${sub} in another space` }));
+    return screen.getByRole('group', { name: `Use ${sub} in another space` });
   };
   const box = (list: HTMLElement, space: string) => within(list).getByRole('checkbox', { name: new RegExp(`^${space}`) }) as HTMLInputElement;
+  const effect = (list: HTMLElement) => [...list.querySelectorAll('[data-effect] p')].map((p) => p.textContent);
 
-  it('lists every space that can run, with where it runs on that CLI now', async () => {
+  it('asks which spaces should run on it, listing the other spaces that can run with what they run on now', async () => {
     await renderTab();
     const list = await openAdd('Lasse rpvibat');
+    expect(within(list).getByText('Which spaces should run on Lasse rpvibat?')).toBeTruthy();
     expect(within(list).getAllByRole('checkbox').map((b) => b.closest('label')?.textContent)).toEqual([
-      'Main · now on Lasse Max',
-      'test 2 · now on Lasse Max',
-      'Kevin · on it',
-      'Tokens · now on Work Max',
-      'Research · no Claude Code subscription yet',
+      'Main· runs on Lasse Max',
+      'test 2· runs on Lasse Max',
+      'Tokens· runs on Work Max',
+      'Research· no Claude Code subscription yet',
+      'Oldie· runs on its old sign-in',
     ]);
-    expect(box(list, 'Kevin').checked).toBe(true);
-    expect(box(list, 'Kevin').disabled).toBe(true);
-    // A space without an agent of its own runtime is not offered.
+    // A space on it already, and one without an agent of its own runtime, are not offered.
+    expect(within(list).queryByRole('checkbox', { name: /^Kevin/ })).toBeNull();
     expect(within(list).queryByRole('checkbox', { name: /^Lost/ })).toBeNull();
   });
 
-  it('says a checked space moves here, and counts the spaces Add adds', async () => {
+  it('says what checking a space does, and names the button by it', async () => {
     await renderTab();
     const list = await openAdd('Lasse rpvibat');
-    expect((within(list).getByRole('button', { name: 'Add spaces' }) as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.click(box(list, 'Main'));
-    expect(box(list, 'Main').closest('label')?.textContent).toBe('Main · moves here from Lasse Max');
-    expect(within(list).getByRole('button', { name: 'Add 1 space' })).toBeTruthy();
+    expect((within(list).getByRole('button', { name: 'Use in spaces' }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(box(list, 'Research'));
-    expect(box(list, 'Research').closest('label')?.textContent).toBe('Research · no Claude Code subscription yet');
-    expect(within(list).getByRole('button', { name: 'Add 2 spaces' })).toBeTruthy();
+    expect(box(list, 'Research').closest('label')?.textContent).toBe('Research· no Claude Code subscription yet');
+    expect(effect(list)).toEqual(['Research starts running on Lasse rpvibat.']);
+    expect(list.querySelector('[data-effect] strong')?.textContent).toBe('Research');
+    expect(within(list).getByRole('button', { name: 'Use in 1 space' })).toBeTruthy();
+    fireEvent.click(box(list, 'Main'));
+    expect(box(list, 'Main').closest('label')?.textContent).toBe('Main· switches from Lasse Max');
+    expect(effect(list)).toEqual(['Main switches from Lasse Max to Lasse rpvibat.', 'Research starts running on Lasse rpvibat.']);
+    expect(within(list).getByRole('button', { name: 'Switch 2 spaces' })).toBeTruthy();
     fireEvent.click(within(list).getByRole('button', { name: 'Cancel' }));
-    expect(screen.queryByRole('group', { name: 'Add spaces to Lasse rpvibat' })).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Use Lasse rpvibat in another space' })).toBeNull();
     expect(patches()).toEqual([]);
   });
 
-  it('adds each checked space with one change of that space, keeping its other CLIs, then reads both lists again', async () => {
+  it('says API for a Qwen Code API', async () => {
+    subs = SUBS.map((s) => (s.id === 'sub-qwen' ? { ...s, spaces: [] } : s));
+    await renderTab();
+    const list = await openAdd('Qwen at MaaS');
+    expect(box(list, 'Main').closest('label')?.textContent).toBe('Main· no Qwen Code API yet');
+  });
+
+  it('switches each checked space with one change of that space, keeping its other subscriptions, then reads both lists again', async () => {
     await renderTab();
     const list = await openAdd('Lasse rpvibat');
     fireEvent.click(box(list, 'Main'));
     fireEvent.click(box(list, 'test 2'));
     const before = { subs: calls.filter((c) => c.url === '/api/subscriptions' && c.method === 'GET').length, spaces: calls.filter((c) => c.url === '/api/spaces').length };
-    await act(async () => { fireEvent.click(within(list).getByRole('button', { name: 'Add 2 spaces' })); });
+    await act(async () => { fireEvent.click(within(list).getByRole('button', { name: 'Switch 2 spaces' })); });
     await waitFor(() => expect(patches()).toEqual([
       { url: '/api/spaces/main-id', method: 'PATCH', body: { use: { claude: 'sub-rp', codex: 'sub-gpt', qwen: null } } },
       { url: '/api/spaces/test2-id', method: 'PATCH', body: { use: { claude: 'sub-rp', codex: null, qwen: 'sub-qwen' } } },
@@ -508,7 +548,27 @@ describe('Settings › Subscriptions & APIs › Add spaces', () => {
       expect(calls.filter((c) => c.url === '/api/subscriptions' && c.method === 'GET').length).toBeGreaterThan(before.subs);
       expect(calls.filter((c) => c.url === '/api/spaces').length).toBeGreaterThan(before.spaces);
     });
-    await waitFor(() => expect(screen.queryByRole('group', { name: 'Add spaces to Lasse rpvibat' })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('group', { name: 'Use Lasse rpvibat in another space' })).toBeNull());
+  });
+
+  it('puts a space on the old sign-in\'s own tool in place of the old sign-in', async () => {
+    await renderTab();
+    const list = await openAdd('Lasse rpvibat');
+    fireEvent.click(box(list, 'Oldie'));
+    expect(effect(list)).toEqual(['Oldie switches from its old sign-in to Lasse rpvibat.']);
+    await act(async () => { fireEvent.click(within(list).getByRole('button', { name: 'Switch 1 space' })); });
+    await waitFor(() => expect(patches()).toEqual([{ url: '/api/spaces/oldie-id', method: 'PATCH', body: { use: { claude: 'sub-rp', codex: null, qwen: null } } }]));
+  });
+
+  it('never sends an old sign-in back: a space still on one elsewhere is refused next to its name', async () => {
+    await renderTab();
+    const list = await openAdd('ChatGPT Plus');
+    fireEvent.click(box(list, 'Oldie'));
+    fireEvent.click(box(list, 'Research'));
+    await act(async () => { fireEvent.click(within(list).getByRole('button', { name: 'Use in 2 spaces' })); });
+    await waitFor(() => expect(patches()).toEqual([{ url: '/api/spaces/research-id', method: 'PATCH', body: { use: { claude: null, codex: 'sub-gpt', qwen: null } } }]));
+    const open = screen.getByRole('group', { name: 'Use ChatGPT Plus in another space' });
+    expect(within(open).getByRole('alert').textContent).toBe('Oldie still has an old sign-in for Claude Code. Pick a Claude Code subscription for it first.');
   });
 
   it('says per space what went wrong, in plain words, and keeps the list open for those', async () => {
@@ -521,28 +581,24 @@ describe('Settings › Subscriptions & APIs › Add spaces', () => {
     fireEvent.click(box(list, 'Main'));
     fireEvent.click(box(list, 'test 2'));
     fireEvent.click(box(list, 'Tokens'));
-    await act(async () => { fireEvent.click(within(list).getByRole('button', { name: 'Add 3 spaces' })); });
+    await act(async () => { fireEvent.click(within(list).getByRole('button', { name: 'Switch 3 spaces' })); });
     await waitFor(() => expect(patches()).toHaveLength(3));
-    const open = screen.getByRole('group', { name: 'Add spaces to Lasse rpvibat' });
+    const open = screen.getByRole('group', { name: 'Use Lasse rpvibat in another space' });
     expect(within(open).getAllByRole('alert').map((a) => a.textContent)).toEqual([
       'Sessions are running in test 2. Stop them first, then try again.',
       'Tokens is switching subscriptions. Try again in a moment.',
     ]);
-    // Main went through; the two that did not stay checked.
     expect(box(open, 'test 2').checked).toBe(true);
     expect(box(open, 'Tokens').checked).toBe(true);
-    expect(box(open, 'Main').checked).toBe(false);
   });
 
-  it('offers the sign-in for a space the host refuses until it is signed in to a browser sign-in', async () => {
-    spaceAnswers = { 'research-id': { status: 409, body: { error: { code: 'RUNTIME_PROBLEM', message: 'Sign in to “Lasse rpvibat” before saving.' } } } };
+  it('puts a space on a browser sign-in before it is signed in; its chip then offers the sign-in', async () => {
     await renderTab();
     const list = await openAdd('Lasse rpvibat');
     fireEvent.click(box(list, 'Research'));
-    await act(async () => { fireEvent.click(within(list).getByRole('button', { name: 'Add 1 space' })); });
-    const open = screen.getByRole('group', { name: 'Add spaces to Lasse rpvibat' });
-    expect((await within(open).findByRole('alert')).textContent).toBe('Sign in for Research first, then add it again.');
-    expect(await within(open).findByRole('button', { name: 'Sign in to Lasse rpvibat for Research' })).toBeTruthy();
+    await act(async () => { fireEvent.click(within(list).getByRole('button', { name: 'Use in 1 space' })); });
+    await waitFor(() => expect(patches()).toEqual([{ url: '/api/spaces/research-id', method: 'PATCH', body: { use: { claude: 'sub-rp', codex: null, qwen: null } } }]));
+    expect(screen.queryByText(/first, then add it again/)).toBeNull();
   });
 
   it('says when chat files stayed in the folder of the previous subscription', async () => {
@@ -550,7 +606,7 @@ describe('Settings › Subscriptions & APIs › Add spaces', () => {
     await renderTab();
     const list = await openAdd('Lasse rpvibat');
     fireEvent.click(box(list, 'Main'));
-    await act(async () => { fireEvent.click(within(list).getByRole('button', { name: 'Add 1 space' })); });
+    await act(async () => { fireEvent.click(within(list).getByRole('button', { name: 'Switch 1 space' })); });
     expect(await screen.findByText('Some chat files of Main stayed in the folder of its previous subscription, because the new one already had them.')).toBeTruthy();
   });
 });

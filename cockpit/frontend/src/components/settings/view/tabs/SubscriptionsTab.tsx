@@ -38,19 +38,39 @@ function Problem({ children }: { children: React.ReactNode }) {
   return <p role="alert" className="text-ui leading-4.5 text-stopped-ink">{children}</p>;
 }
 
-/** How a subscription signs in: a browser sign-in, a setup-token, or the service of an API. */
+/** What a Claude Code setup-token or API runs without, after how it signs in. */
+const WITHOUT = 'without claude.ai connectors and Claude in Chrome';
+/** Who bills a Codex API per token. */
+const BILLED_BY: Partial<Record<ApiService, string>> = { azure: 'Azure', openai: 'OpenAI' };
+
+/** How a subscription signs in: a browser sign-in, a setup-token, or an API (its service, who bills it). */
 function howItSignsIn(sub: Subscription): string {
   if (sub.kind === 'signin') return 'Browser sign-in';
-  if (sub.kind === 'token') return 'Setup-token · no claude.ai connectors or Claude in Chrome';
-  return sub.endpoint?.service ? API_SERVICES[sub.endpoint.service].title : 'API';
+  if (sub.kind === 'token') return `Setup-token · ${WITHOUT}`;
+  const service = sub.endpoint?.service;
+  if (sub.cli === 'claude') return `${service ? API_SERVICES[service].title : 'API'} · ${WITHOUT}`;
+  if (sub.cli === 'codex' && service && BILLED_BY[service]) return `API · billed per token by ${BILLED_BY[service]}`;
+  return 'API';
 }
+
+/** What a space runs on for a tool, as the add list says it ("no Claude Code subscription yet"). */
+const SUB_WORD: Record<SubscriptionCli, string> = { claude: 'Claude Code subscription', codex: 'Codex subscription', qwen: 'Qwen Code API' };
 
 /** Names as a sentence says them: "Main", "Main and test 2", "Main, test 2 and Research". */
 const namesInWords = (names: string[]): string =>
   names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names.join('');
 
-/** A space's subscriptions with one CLI's changed: what the host is sent. */
+/** A space's subscriptions with one tool's changed: what the host is sent. */
 const withUse = (space: SpaceInfo, cli: SubscriptionCli, id: string | null): SpaceUse => ({ ...EMPTY_USE, ...space.use, [cli]: id });
+
+/**
+ * Why a space's subscriptions can't be sent as they are: the host takes the whole choice, and an old sign-in of its
+ * agent ('own') on another tool is never sent back; null when they can.
+ */
+function oldSignInProblem(space: SpaceInfo, cli: SubscriptionCli): string | null {
+  const old = (Object.keys(CLI_NAMES) as SubscriptionCli[]).find((other) => other !== cli && space.use?.[other] === 'own');
+  return old ? `${space.name} still has an old sign-in for ${CLI_NAMES[old]}. Pick a ${SUB_WORD[old]} for it first.` : null;
+}
 
 /** Why the host refused a change of a space's subscriptions, in plain words. */
 function changeProblem(space: string, err: unknown): string {
@@ -71,37 +91,29 @@ const signsInHere = (sub: Subscription, space: SpaceInfo): sub is Subscription &
   sub.kind === 'signin' && sub.cli !== 'qwen' && !!space.agent && spaceRuns(space);
 
 /**
- * Whether a space is signed in to a browser sign-in: its agent's sign-in, so the spaces of one agent share it. Not
- * signed in, the sign-in right here; signed in as someone else than the subscription names, it says so.
+ * The sign-in of a space on a browser sign-in, where it is missing: its agent's sign-in, so the spaces of one agent
+ * share it. Nothing while it is checked, or once signed in.
  */
 function SpaceSignIn({ sub, space, onOpenChange }: { sub: Subscription & { cli: 'claude' | 'codex' }; space: SpaceInfo; onOpenChange?: (open: boolean) => void }) {
   const agent = space.agent ?? '';
   const status = useBrowserSubscriptionSignIn(sub.cli, agent, sub.id);
-  if (status.isPending) return <span role="status" className="text-muted-foreground">· Checking sign-in…</span>;
-  if (status.isError) return <span role="status" className="text-muted-foreground">· Could not check sign-in</span>;
-  if (!status.data.signedIn) {
-    return (
-      <AgentSignIn
-        provider={sub.cli}
-        agent={agent}
-        subscription={sub.id}
-        quiet
-        ariaLabel={`Sign in to ${sub.name} for ${space.name}`}
-        onOpenChange={onOpenChange}
-        onDone={() => void status.refetch()}
-      />
-    );
-  }
-  const { account, expected } = status.data;
-  if (account && expected && account.toLowerCase() !== expected.toLowerCase()) {
-    return <span role="status" className="text-warn-ink">{`· Signed in as ${account}, not ${expected}`}</span>;
-  }
-  return <span role="status" className="text-muted-foreground">· Signed in</span>;
+  if (!status.isSuccess || status.data.signedIn) return null;
+  return (
+    <AgentSignIn
+      provider={sub.cli}
+      agent={agent}
+      subscription={sub.id}
+      quiet
+      ariaLabel={`Sign in to ${sub.name} for ${space.name}`}
+      onOpenChange={onOpenChange}
+      onDone={() => void status.refetch()}
+    />
+  );
 }
 
 /**
- * A space on a subscription: its sign-in for a browser sign-in, and × to take it off, except on the CLI its agent
- * starts with (it says so where nothing else follows its name).
+ * A space on a subscription: its name, Sign in where its sign-in is missing, and × to take it off, except on the tool
+ * its agent starts with (a setup-token or API says so in place of ×).
  */
 function SpaceChip({ sub, space, agent, busy, onTakeOff }: { sub: Subscription; space: SpaceInfo; agent: AgentInfo | undefined; busy: boolean; onTakeOff: () => void }) {
   const [signingIn, setSigningIn] = useState(false);
@@ -110,7 +122,7 @@ function SpaceChip({ sub, space, agent, busy, onTakeOff }: { sub: Subscription; 
   const startsHere = !start || start === sub.cli;
   const signIn = signsInHere(sub, space);
   return (
-    <li className={cn(CHIP, 'hover:bg-card', signingIn ? 'basis-full flex-col items-stretch p-3' : !startsHere && 'pr-1')}>
+    <li className={cn(CHIP, 'hover:bg-card', signingIn ? 'basis-full flex-col items-stretch p-3' : (signIn || !startsHere) && 'pr-1')}>
       <span className="min-w-0 truncate">{space.name}</span>
       {signIn && <SpaceSignIn sub={sub} space={space} onOpenChange={setSigningIn} />}
       {!signIn && start && startsHere && <span className="text-muted-foreground">{`· starts with ${CLI_NAMES[start]}`}</span>}
@@ -123,42 +135,35 @@ function SpaceChip({ sub, space, agent, busy, onTakeOff }: { sub: Subscription; 
   );
 }
 
-/** A space the host refused until it is signed in to a browser sign-in: the sign-in, with what to do after. */
-function SignInFirst({ sub, space, message }: { sub: Subscription & { cli: 'claude' | 'codex' }; space: SpaceInfo; message: string }) {
-  const status = useBrowserSubscriptionSignIn(sub.cli, space.agent ?? '', sub.id);
-  if (status.isPending) return <span role="status" className="text-ui text-muted-foreground">Checking sign-in…</span>;
-  if (status.isError || status.data.signedIn) return <Problem>{message}</Problem>;
-  return (
-    <>
-      <Problem>{`Sign in for ${space.name} first, then add it again.`}</Problem>
-      <SpaceSignIn sub={sub} space={space} />
-    </>
-  );
-}
-
-type Refusal = { message: string; code: string | null };
+type Refusal = { message: string };
 
 /**
- * The spaces that can run (an agent of their own runtime), to add to a subscription: one on it already is checked and
- * fixed, one on another subscription of the CLI says so, and moves here once checked. One change per checked space;
- * what the host refuses is said next to that space, which stays checked.
+ * Which spaces should run on a subscription: the other spaces that can run (an agent of their own runtime), each with
+ * what it runs on for that tool now, and under them what checking them does. One change per checked space; what the
+ * host refuses is said next to that space, which stays checked.
  */
 function AddSpaces({ sub, subs, spaces, onClose, onKept }: { sub: Subscription; subs: Subscription[]; spaces: SpaceInfo[]; onClose: () => void; onKept: (names: string[]) => void }) {
   const refresh = useRefresh();
   const cli = sub.cli;
-  const candidates = spaces.filter((space) => space.agent && spaceRuns(space));
+  const candidates = spaces.filter((space) => space.agent && spaceRuns(space) && space.use?.[cli] !== sub.id);
   const [checked, setChecked] = useState<ReadonlySet<string>>(new Set());
   const [refused, setRefused] = useState<Record<string, Refusal>>({});
   const [busy, setBusy] = useState(false);
-  const count = candidates.filter((space) => checked.has(space.id)).length;
+  const picked = candidates.filter((space) => checked.has(space.id));
 
-  const where = (space: SpaceInfo): string => {
+  /** What the space runs on for this tool now: a subscription's name, its old sign-in, or null for nothing. */
+  const runsOn = (space: SpaceInfo): string | null => {
     const now = space.use?.[cli] ?? null;
-    if (now === sub.id) return ' · on it';
-    const other = now === 'own' ? 'its own sign-in' : subs.find((item) => item.id === now)?.name;
-    if (!other) return ` · no ${CLI_NAMES[cli]} subscription yet`;
-    return checked.has(space.id) ? ` · moves here from ${other}` : ` · now on ${other}`;
+    return now === 'own' ? 'its old sign-in' : subs.find((item) => item.id === now)?.name ?? null;
   };
+  const hint = (space: SpaceInfo): string => {
+    const now = runsOn(space);
+    if (!now) return `· no ${SUB_WORD[cli]} yet`;
+    return checked.has(space.id) ? `· switches from ${now}` : `· runs on ${now}`;
+  };
+  const switching = picked.some((space) => runsOn(space) !== null);
+  const count = picked.length;
+  const label = count === 0 ? 'Use in spaces' : `${switching ? 'Switch' : 'Use in'} ${count} ${count === 1 ? 'space' : 'spaces'}`;
   const toggle = (id: string) => setChecked((now) => {
     const next = new Set(now);
     if (next.has(id)) next.delete(id); else next.add(id);
@@ -170,16 +175,18 @@ function AddSpaces({ sub, subs, spaces, onClose, onKept }: { sub: Subscription; 
     const refusals: Record<string, Refusal> = {};
     const added: string[] = [];
     const kept: string[] = [];
-    for (const space of candidates.filter((item) => checked.has(item.id))) {
+    for (const space of picked) {
+      const old = oldSignInProblem(space, cli);
+      if (old) { refusals[space.id] = { message: old }; continue; }
       try {
         const result = await setSpaceSubscriptions(space.id, withUse(space, cli, sub.id));
         added.push(space.id);
         if ((result?.kept ?? 0) > 0) kept.push(space.name);
       } catch (err) {
-        refusals[space.id] = { message: changeProblem(space.name, err), code: err instanceof HostError ? err.code : null };
+        refusals[space.id] = { message: changeProblem(space.name, err) };
       }
     }
-    await refresh();
+    if (added.length) await refresh();
     if (kept.length) onKept(kept);
     if (Object.keys(refusals).length === 0) { onClose(); return; }
     setBusy(false);
@@ -188,10 +195,10 @@ function AddSpaces({ sub, subs, spaces, onClose, onKept }: { sub: Subscription; 
   };
 
   return (
-    <div role="group" aria-label={`Add spaces to ${sub.name}`} className="flex max-w-full flex-col rounded-lg border border-border bg-card px-3 py-2.5 md:max-w-md">
-      {candidates.length === 0 && <p className="py-1 text-ui text-muted-foreground">No space can run yet: a space needs an agent with a runtime of its own.</p>}
+    <div role="group" aria-label={`Use ${sub.name} in another space`} className="flex max-w-full flex-col rounded-lg border border-border bg-card px-3 py-2.5 md:max-w-md">
+      <p className="pb-1 text-ui text-muted-foreground">{`Which spaces should run on ${sub.name}?`}</p>
+      {candidates.length === 0 && <p className="py-1 text-ui text-(--color-v2-faint)">No other space can run on it: a space needs an agent with a runtime of its own.</p>}
       {candidates.map((space) => {
-        const on = space.use?.[cli] === sub.id;
         const refusal = refused[space.id];
         return (
           <div key={space.id}>
@@ -199,26 +206,31 @@ function AddSpaces({ sub, subs, spaces, onClose, onKept }: { sub: Subscription; 
               <input
                 type="checkbox"
                 className="size-4 flex-shrink-0 accent-foreground"
-                checked={on || checked.has(space.id)}
-                disabled={on || busy}
+                checked={checked.has(space.id)}
+                disabled={busy}
                 onChange={() => toggle(space.id)}
               />
-              <span className="min-w-0">{space.name}<span className="text-(--color-v2-faint)">{where(space)}</span></span>
+              <span className="min-w-0">{space.name}<span className="ml-1.5 text-(--color-v2-faint)">{hint(space)}</span></span>
             </label>
-            {refusal && (
-              <div className="space-y-2 pb-1 pl-6.5">
-                {refusal.code === 'RUNTIME_PROBLEM' && signsInHere(sub, space)
-                  ? <SignInFirst sub={sub} space={space} message={refusal.message} />
-                  : <Problem>{refusal.message}</Problem>}
-              </div>
-            )}
+            {refusal && <div className="pb-1 pl-6.5"><Problem>{refusal.message}</Problem></div>}
           </div>
         );
       })}
+      {picked.length > 0 && (
+        <div data-effect className="space-y-0.5 pt-2 text-ui text-foreground">
+          {picked.map((space) => {
+            const now = runsOn(space);
+            return (
+              <p key={space.id}>
+                <strong className="font-semibold">{space.name}</strong>
+                {now ? ` switches from ${now} to ${sub.name}.` : ` starts running on ${sub.name}.`}
+              </p>
+            );
+          })}
+        </div>
+      )}
       <div className="flex items-center gap-2 pt-2">
-        <Button size="sm" disabled={count === 0} loading={busy} onClick={() => void add()}>
-          {count === 0 ? 'Add spaces' : `Add ${count} ${count === 1 ? 'space' : 'spaces'}`}
-        </Button>
+        <Button size="sm" disabled={count === 0} loading={busy} onClick={() => void add()}>{label}</Button>
         <Button variant="ghost" size="sm" disabled={busy} onClick={onClose}>Cancel</Button>
       </div>
     </div>
@@ -278,13 +290,18 @@ function SubscriptionRow({ sub, subs, spaces, agents }: { sub: Subscription; sub
   const [kept, setKept] = useState<string[]>([]);
   const [takingOff, setTakingOff] = useState<string | null>(null);
   const [takeOffProblem, setTakeOffProblem] = useState<string | null>(null);
-  const reasonId = useId();
+  // Remove on one still in use: why not, until OK.
+  const [inUse, setInUse] = useState(false);
   const on = spaces.filter((space) => space.use?.[sub.cli] === sub.id);
+  const stillUsed = sub.removalProblem
+    ?? `${namesInWords(on.map((space) => space.name))} still ${on.length === 1 ? 'runs' : 'run'} on ${sub.name}. Switch ${on.length === 1 ? 'it' : 'them'} to another subscription first.`;
 
   const takeOff = async (space: SpaceInfo) => {
-    setTakingOff(space.id);
     setTakeOffProblem(null);
     setKept([]);
+    const old = oldSignInProblem(space, sub.cli);
+    if (old) { setTakeOffProblem(old); return; }
+    setTakingOff(space.id);
     try {
       const result = await setSpaceSubscriptions(space.id, withUse(space, sub.cli, null));
       if ((result?.kept ?? 0) > 0) setKept([space.name]);
@@ -306,12 +323,16 @@ function SubscriptionRow({ sub, subs, spaces, agents }: { sub: Subscription; sub
             variant="ghost"
             size="sm"
             aria-label={`Remove ${sub.name}`}
-            disabled={!sub.removable}
-            aria-describedby={sub.removable ? undefined : reasonId}
-            onClick={() => { remove.reset(); setAsking(true); }}
+            onClick={() => { remove.reset(); if (sub.removable) setAsking(true); else setInUse(true); }}
           >Remove</Button>
         )}
       </SettingsRow>
+      {inUse && !sub.removable && (
+        <div role="status" className="mb-2.5 flex flex-wrap items-center gap-2 rounded-lg bg-(--color-v2-band) px-3 py-2 text-ui text-foreground">
+          <span className="min-w-0 flex-1">{stillUsed}</span>
+          <Button variant="ghost" size="sm" onClick={() => setInUse(false)}>OK</Button>
+        </div>
+      )}
       {renaming && <RenameForm sub={sub} onClose={() => setRenaming(false)} />}
       {asking && (
         <div className="space-y-3 pb-2.5">
@@ -325,6 +346,7 @@ function SubscriptionRow({ sub, subs, spaces, agents }: { sub: Subscription; sub
       )}
       <div className="space-y-2">
         <div className="flex flex-wrap items-center gap-2">
+          <span className="text-ui text-muted-foreground">Used in</span>
           {on.length > 0 ? (
             <ul role="list" aria-label={`Spaces on ${sub.name}`} className="contents">
               {on.map((space) => (
@@ -338,17 +360,16 @@ function SubscriptionRow({ sub, subs, spaces, agents }: { sub: Subscription; sub
                 />
               ))}
             </ul>
-          ) : <span className="text-ui text-(--color-v2-faint)">No space uses it yet.</span>}
+          ) : <span className="text-ui text-(--color-v2-faint)">no space yet</span>}
           {!adding && (
-            <Button variant="outline" size="sm" aria-label={`Add spaces to ${sub.name}`} onClick={() => { setKept([]); setAdding(true); }}>
-              <Plus aria-hidden />Add spaces
+            <Button variant="outline" size="sm" aria-label={`Use ${sub.name} in another space`} onClick={() => { setKept([]); setAdding(true); }}>
+              <Plus aria-hidden />Use in another space
             </Button>
           )}
         </div>
         {takeOffProblem && <Problem>{takeOffProblem}</Problem>}
         {kept.length > 0 && <p role="status" className="text-ui leading-4.5 text-muted-foreground">{keptNote(kept)}</p>}
         {adding && <AddSpaces sub={sub} subs={subs} spaces={spaces} onClose={() => setAdding(false)} onKept={setKept} />}
-        {!sub.removable && sub.removalProblem && <p id={reasonId} className="text-ui leading-4.5 text-(--color-v2-faint)">{sub.removalProblem}</p>}
       </div>
     </div>
   );
@@ -665,7 +686,7 @@ export default function SubscriptionsTab() {
     <>
       <SettingsSection
         title="Claude Code subscriptions"
-        description="A browser sign-in brings your claude.ai connectors (Slack, Google Drive and others) and Claude in Chrome. A setup-token or an API key runs without them; the cockpit's plugins and MCP servers work on all of them."
+        description="A browser sign-in includes your claude.ai connectors and Claude in Chrome."
       >
         <SettingsCard divided>
           {claude.length === 0 && <div className={QUIET}>No Claude Code subscription yet.</div>}
@@ -674,7 +695,7 @@ export default function SubscriptionsTab() {
         </SettingsCard>
       </SettingsSection>
 
-      <SettingsSection title="Codex subscriptions" description="A ChatGPT browser sign-in, or an API (Azure OpenAI, OpenAI API) billed per token.">
+      <SettingsSection title="Codex subscriptions">
         <SettingsCard divided>
           {codex.length === 0 && <div className={QUIET}>No Codex subscription yet.</div>}
           {codex.map(row)}
