@@ -8,7 +8,8 @@ import type { MemoryProject, MigrationOp, SpaceFolder } from '../domain/runtime-
 import { agentDirTaken } from './agent-folders.js'
 import { agentRuntimeFile, readAgentRuntime } from './agent-records.js'
 import { diskTranscripts } from './session-transcripts.js'
-import { CREDENTIALS, USER_CONFIG, userPart } from './subscription-folders.js'
+import { CREDENTIALS, USER_CONFIG, userPart, type SubscriptionFolders } from './subscription-folders.js'
+import { SHARED_CHAT_DIRS } from '../domain/subscription-folders.js'
 
 /**
  * The agent runtime migration on disk (application/runtime-migration.ts):
@@ -20,7 +21,9 @@ import { CREDENTIALS, USER_CONFIG, userPart } from './subscription-folders.js'
  *   <root>/state.json               the home's state in one file, replaced in one step (the installer reads it)
  *
  * Folders move by rename only, on one disk: the preflight refuses a rename or move across disks, or into a target
- * that is there, before anything changes. The user's config is copied by an explicit list, and never a sign-in.
+ * that is there, before anything changes. The user's config is copied by an explicit list, and never a sign-in. The
+ * layout run's folders, chat links and shared chats are infrastructure/subscription-folders.ts; its preflight refuses
+ * a run whose copies (chats on another disk than the shared ones, the user's config) do not fit on the disk.
  */
 
 const OWNER_ONLY = 0o700
@@ -59,11 +62,30 @@ function existingAncestor(file: string): string {
 export interface DiskEffectsOptions {
   /** The disk a path is on (tests pass a stand-in to show two disks). */
   deviceOf?: (file: string) => number
+  /** The subscription folders and shared chats of the home (the layout run's ops). */
+  folders?: SubscriptionFolders
+  /** The bytes free on the disk of a path (tests pass a stand-in). */
+  freeBytes?: (file: string) => number
+}
+
+/** The bytes of the files under a path (links not followed); none when it is not there. */
+function sizeOf(file: string): number {
+  let stat: fs.Stats
+  try { stat = fs.lstatSync(file) } catch { return 0 }
+  if (!stat.isDirectory()) return stat.isFile() ? stat.size : 0
+  return fs.readdirSync(file).reduce((sum, name) => sum + sizeOf(path.join(file, name)), 0)
+}
+
+const statfsFree = (file: string): number => {
+  const stats = fs.statfsSync(file)
+  return stats.bavail * stats.bsize
 }
 
 /** The file part of the effects: folders, copies, renames and records. */
-export function diskMigrationFiles(options: DiskEffectsOptions = {}): Pick<MigrationEffects, 'preflight' | 'exists' | 'mkdir' | 'rename' | 'copyConfig' | 'moveAside' | 'removeEmpty' | 'transcripts' | 'writeRecord' | 'restoreRecord' | 'readRecord' | 'freshMainFolder' | 'restoreMainFolder'> {
+export function diskMigrationFiles(options: DiskEffectsOptions = {}): Pick<MigrationEffects, 'preflight' | 'exists' | 'mkdir' | 'rename' | 'copyConfig' | 'moveAside' | 'removeEmpty' | 'transcripts' | 'writeRecord' | 'restoreRecord' | 'readRecord' | 'freshMainFolder' | 'restoreMainFolder' | 'ensureSubscriptionFolder' | 'carrySignIn' | 'carryConfig' | 'shareChats' | 'chatsDir' | 'linkChat'> {
   const deviceOf = options.deviceOf ?? ((file: string) => fs.statSync(file).dev)
+  const freeBytes = options.freeBytes ?? statfsFree
+  const folders = options.folders
   const moveAside = (dir: string, run: MigrationRun) => {
     const target = path.join(run.dir, 'aside', dir.replace(/^[/\\]+/, '').replace(/[:\\]/g, '_'))
     fs.mkdirSync(path.dirname(target), { recursive: true, mode: OWNER_ONLY })
@@ -97,6 +119,21 @@ export function diskMigrationFiles(options: DiskEffectsOptions = {}): Pick<Migra
         } else if (op.op === 'mkdir' && fs.existsSync(op.dir) && fs.readdirSync(op.dir).length > 0) {
           problems.push(`${op.dir} is there already and not empty.`)
         }
+      }
+      // What the layout run copies rather than links: chats on another disk than the shared ones, and the user's config.
+      if (folders) {
+        let copied = 0
+        for (const op of ops) {
+          if (op.op === 'share-chats') {
+            const chats = existingAncestor(folders.chatsDir(op.provider))
+            if (fs.existsSync(op.from) && deviceOf(op.from) !== deviceOf(chats)) copied += SHARED_CHAT_DIRS[op.provider].reduce((sum, name) => sum + sizeOf(path.join(op.from, name)), 0)
+          } else if (op.op === 'subscription-folder') {
+            for (const from of op.configFrom) copied += [...USER_CONFIG[op.provider].files, ...USER_CONFIG[op.provider].dirs].reduce((sum, name) => sum + sizeOf(path.join(from, name)), 0)
+          }
+        }
+        const at = existingAncestor(folders.chatsDir('claude'))
+        const free = copied > 0 ? freeBytes(at) : Infinity
+        if (copied > free) problems.push(`The move to one folder per subscription copies ${copied} bytes, and ${at} has ${free} free.`)
       }
       return [...new Set(problems)]
     },
@@ -166,6 +203,12 @@ export function diskMigrationFiles(options: DiskEffectsOptions = {}): Pick<Migra
       }
       if (fs.existsSync(dir)) moveAside(dir, run)
     },
+    ensureSubscriptionFolder: folders ? (provider, dir) => folders.ensureFolder(provider, dir) : undefined,
+    carrySignIn: folders?.carrySignIn,
+    carryConfig: folders?.carryConfig,
+    shareChats: folders?.shareChats,
+    chatsDir: folders?.chatsDir,
+    linkChat: folders?.linkChat,
     restoreRecord(agentId, raw) {
       const file = agentRuntimeFile(agentId)
       if (raw === null) { fs.rmSync(file, { force: true }); return }
