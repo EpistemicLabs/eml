@@ -16,7 +16,7 @@ import { registerTrackTaskTool } from './track-task'
 import { registerUpdateTool } from './update'
 import { registerRelateTool } from './relate'
 import { registerReadObjectTool, registerCreateObjectTool, registerUpdateObjectTool } from './objects'
-import { legacyNamesIn } from '@engramprotocol/core'
+import { legacyNamesIn } from '../aliases'
 
 /**
  * v0.28: the project names still work (core aliases.ts) — scope project.<id>,

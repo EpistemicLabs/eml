@@ -1,4 +1,4 @@
-import { aliasScope } from '@engramprotocol/core'
+import { aliasScope } from '../aliases'
 import * as fs from 'fs'
 import * as path from 'path'
 import { createHash } from 'crypto'

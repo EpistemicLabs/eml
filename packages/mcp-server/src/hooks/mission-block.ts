@@ -1,5 +1,5 @@
 import type { EmlConfig } from '../config'
-import { aliasScope } from '@engramprotocol/core'
+import { aliasScope } from '../aliases'
 
 /**
  * The mission block (core/mission-block.ts; note rule-delivery-model-draft,
