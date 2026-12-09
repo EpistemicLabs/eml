@@ -73,6 +73,16 @@ describe('the migration on disk', () => {
     expect(fs.existsSync(path.join(root, 'agents', 'ada'))).toBe(false)
   })
 
+  it('the preflight counts what the layout run copies, the config carried into an agent\'s folder too, against the free disk', async () => {
+    const { subscriptionFolders } = await import('../src/infrastructure/subscription-folders.js')
+    const login = path.join(root, 'claude-config')
+    write(path.join(login, 'CLAUDE.md'), 'x'.repeat(100))
+    const files = diskMigrationFiles({ folders: subscriptionFolders(root), freeBytes: () => 50 })
+    const to = path.join(root, 'agents', 'bo', 'claude-config')
+    expect(files.preflight([{ op: 'carry-config', provider: 'claude', from: [login], to }]).join(' ')).toMatch(/copies 100 bytes, and .* has 50 free/)
+    expect(diskMigrationFiles({ folders: subscriptionFolders(root), freeBytes: () => 500 }).preflight([{ op: 'carry-config', provider: 'claude', from: [login], to }])).toEqual([])
+  })
+
   it("the preflight takes an agent's folder that holds only its temp folder, and refuses one that holds more", async () => {
     const { AGENTS_DIR } = await import('../src/paths.js')
     fs.mkdirSync(path.join(AGENTS_DIR, 'ada', 'tmp'), { recursive: true })

@@ -127,8 +127,10 @@ export function diskMigrationFiles(options: DiskEffectsOptions = {}): Pick<Migra
           if (op.op === 'share-chats') {
             const chats = existingAncestor(folders.chatsDir(op.provider))
             if (fs.existsSync(op.from) && deviceOf(op.from) !== deviceOf(chats)) copied += SHARED_CHAT_DIRS[op.provider].reduce((sum, name) => sum + sizeOf(path.join(op.from, name)), 0)
-          } else if (op.op === 'subscription-folder') {
-            for (const from of op.configFrom) copied += [...USER_CONFIG[op.provider].files, ...USER_CONFIG[op.provider].dirs].reduce((sum, name) => sum + sizeOf(path.join(from, name)), 0)
+          } else if (op.op === 'subscription-folder' || op.op === 'carry-config') {
+            for (const from of op.op === 'carry-config' ? op.from : op.configFrom) {
+              copied += [...USER_CONFIG[op.provider].files, ...USER_CONFIG[op.provider].dirs].reduce((sum, name) => sum + sizeOf(path.join(from, name)), 0)
+            }
           }
         }
         const at = existingAncestor(folders.chatsDir('claude'))
