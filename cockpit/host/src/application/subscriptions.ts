@@ -117,11 +117,15 @@ export interface SubscriptionsDeps {
 /** Whether a name was given at all (a blank one is given, and refused). */
 const isGiven = (name: unknown): boolean => name !== undefined && name !== null
 
+/** Names as a sentence says them: "Main", "Main and test 2", "Main, test 2 and Research". */
+const namesInWords = (names: string[]): string =>
+  names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names.join('')
+
 export function createSubscriptions(deps: SubscriptionsDeps): Subscriptions {
   const removalProblem = (id: string, agents: SubscriptionAgentView[]): string | null => {
     const spaces = deps.spacesUsing?.(id) ?? []
     return spaces.length
-      ? `To remove it, choose another subscription in Settings › Spaces for ${spaces.join(', ')}.`
+      ? `To remove it, add ${namesInWords(spaces)} to another subscription first.`
       : subscriptionRemovalProblem(agentsUsing(id, agents).map((agent) => agent.name))
   }
   const view = (s: Subscription, agents: SubscriptionAgentView[]): SubscriptionView => {
