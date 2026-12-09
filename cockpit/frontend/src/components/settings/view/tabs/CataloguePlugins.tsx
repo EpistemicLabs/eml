@@ -5,7 +5,6 @@ import { useState } from 'react';
 
 import { groupEntries, type CatalogueEntry, type CatalogueSpace } from '@/lib/plugin-catalogue';
 import type { PluginView } from '@/lib/plugins-admin';
-import { ageOf } from '@/lib/time';
 import { cn } from '@/lib/utils';
 import { Button, Empty, FOCUS, Select } from '@/shared/view/ui';
 import type { SpaceInfo } from '@/stores/useSpaceStore';
@@ -14,15 +13,7 @@ import SettingsRow from '../SettingsRow';
 import { SettingsPanelLine } from '../SettingsPanel';
 import SettingsSection from '../SettingsSection';
 import SettingsSign from '../SettingsSign';
-import { EntryRow, Rows } from './CatalogueRows';
-
-/** Whether Claude Code was asked lately, as the line under the space picker says it. */
-function checkedWords(space: CatalogueSpace): string {
-  const account = space.claude.kind === 'account' && space.claude.signedIn && space.claude.label ? ` Claude account: ${space.claude.label}.` : '';
-  if (space.checking) return `Asking Claude Code…${account}`;
-  if (space.checkedAt) return `Checked ${ageOf(space.checkedAt)}.${account}`;
-  return `Claude Code could not be asked.${account}`;
-}
+import { checkedWords, EntryRow, Rows } from './CatalogueRows';
 
 const needsLabel = (count: number) => (count === 1 ? '1 needs you' : `${count} need you`);
 

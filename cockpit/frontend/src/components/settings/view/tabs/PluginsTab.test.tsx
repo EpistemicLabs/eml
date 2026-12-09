@@ -277,22 +277,21 @@ describe('Settings › Plugins', () => {
     await waitFor(() => expect(calls.some((c) => c.url === '/api/plugins/repair-notice' && c.method === 'DELETE')).toBe(true));
   });
 
-  it('adds a custom MCP server: the secret as a reference in the plugin, its value only in a sign-in', async () => {
+  it('opens Add plugin from the list, adds a plugin on in the space and opens its page', async () => {
     renderTab();
     fireEvent.click(await screen.findByRole('button', { name: 'Add plugin' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Add custom MCP…' }));
-    fireEvent.change(screen.getByPlaceholderText('e.g. Pipedrive'), { target: { value: 'Lookup' } });
-    fireEvent.change(screen.getByPlaceholderText('npx -y @vendor/mcp-server'), { target: { value: 'lookup-mcp --region eu' } });
-    fireEvent.change(screen.getByRole('textbox', { name: 'Variable name' }), { target: { value: 'API_KEY' } });
-    fireEvent.change(screen.getByLabelText('Secret value'), { target: { value: 'placeholder-value' } });
-    fireEvent.click(screen.getByRole('checkbox', { name: /Other/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'Add plugin' }));
-    await waitFor(() => expect(calls.some((c) => c.method === 'PATCH')).toBe(true));
-    const custom = calls.find((c) => c.url === '/api/plugins/custom');
-    expect(custom?.body).toEqual({ id: 'lookup', name: 'Lookup', parts: { mcp: { transport: 'stdio', command: 'lookup-mcp', args: ['--region', 'eu'], env: { API_KEY: { secret: 'API_KEY' } } } } });
-    expect(JSON.stringify(custom?.body)).not.toContain('placeholder-value');
-    expect(calls.find((c) => c.url === '/api/plugins/connections' && c.method === 'POST')?.body).toEqual({ plugin: 'lookup', label: 'Settings', values: { API_KEY: 'placeholder-value' } });
-    expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({ id: 'lookup', space: 'other-id', enabled: true, connections: ['lookup-1'] });
+    fireEvent.click(screen.getByRole('radio', { name: 'From the list' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Add Notion' }));
+    await waitFor(() => expect(patches()[0]?.body).toEqual({ space: 'main-id', entry: 'plugin:notion', enabled: true }));
+    expect(await screen.findByRole('heading', { name: 'Where it comes from' })).toBeTruthy();
+  });
+
+  it('offers a server of your own under Add plugin, in the space the list showed', async () => {
+    renderTab();
+    fireEvent.click(await screen.findByRole('button', { name: 'Add plugin' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Your own server' }));
+    expect(screen.getByPlaceholderText('e.g. Pipedrive')).toBeTruthy();
+    expect(patches()).toHaveLength(0);
   });
 
   it('lets a space use several Google accounts at once, each toggled on its own', async () => {

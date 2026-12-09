@@ -3,8 +3,9 @@
 import { Cloud, Download, Folder, Plug, SquareTerminal, type LucideIcon } from 'lucide-react';
 import { Fragment, type ReactNode } from 'react';
 
-import { ORIGIN_LABEL, stateIn, type CatalogueEntry } from '@/lib/plugin-catalogue';
+import { ORIGIN_LABEL, stateIn, type CatalogueEntry, type CatalogueSpace } from '@/lib/plugin-catalogue';
 import type { PluginView } from '@/lib/plugins-admin';
+import { ageOf } from '@/lib/time';
 import { cn } from '@/lib/utils';
 import { FOCUS, Switch } from '@/shared/view/ui';
 
@@ -39,6 +40,14 @@ export function problemWords(entry: CatalogueEntry, spaceId: string): string | n
   if (state === 'needs-sign-in') return 'Needs sign-in';
   if (state === 'missing-in-account') return 'Missing in this account';
   return null;
+}
+
+/** Whether Claude Code was asked lately, as the line under the space picker says it. */
+export function checkedWords(space: CatalogueSpace): string {
+  const account = space.claude.kind === 'account' && space.claude.signedIn && space.claude.label ? ` Claude account: ${space.claude.label}.` : '';
+  if (space.checking) return `Asking Claude Code…${account}`;
+  if (space.checkedAt) return `Checked ${ageOf(space.checkedAt)}.${account}`;
+  return `Claude Code could not be asked.${account}`;
 }
 
 /** A group's rows between hairlines, no box. */

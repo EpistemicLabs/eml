@@ -1,6 +1,6 @@
-// Settings › Plugins: the plugins, their switches per space, the user's
-// connections and the claude.ai connectors (host: plugins-api.ts). The pane
-// views read their own, smaller answer (pane-views.ts usePluginStates).
+// Settings › EML Plugins: the cockpit's plugins, their parts, the user's sign-ins and custom servers (host:
+// plugins-api.ts). The catalogue of every entry per space is in plugin-catalogue.ts. The pane views read
+// their own, smaller answer (pane-views.ts usePluginStates).
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 export type PluginPart = 'pane' | 'mcp' | 'channel';
@@ -70,18 +70,6 @@ export interface LinkStatus {
   phone?: string;
 }
 
-export interface OutsideServerView {
-  name: string;
-  /** A claude.ai connector, a Claude Code plugin's server, or a server added to Claude Code by hand (`claude mcp add`). */
-  kind: 'connector' | 'claude-plugin' | 'claude-server';
-  /** The spaces it is switched on in; a new server is on in none. Missing from an older host. */
-  on?: string[];
-  /** The spaces it is switched off in. */
-  off: string[];
-  /** Whether Claude Code holds a sign-in for it (host: outside-servers.ts readOutsideSignIns). */
-  signIn?: 'signed-in' | 'needs-sign-in' | 'unknown';
-}
-
 export const adminKey = ['plugins-admin'] as const;
 
 export async function request<T>(url: string, init?: RequestInit): Promise<T> {
@@ -93,17 +81,16 @@ export async function request<T>(url: string, init?: RequestInit): Promise<T> {
 
 export const send = (method: string, body: unknown): RequestInit => ({ method, body: JSON.stringify(body) });
 
-/** Per space, the claude.ai connectors and Claude Code servers the one-time repair switched on again there. */
+/** The notice about the claude.ai connectors and Claude Code servers the one-time repair switched on again, per space. */
 export interface RepairNotice {
   spaces: Array<{ id: string; servers: string[] }>;
 }
 
-/** The plugins, and the notices about the imported servers and the repaired connectors until the user has seen them. */
+/** The cockpit's plugins, each with its parts, sign-in kind and the spaces it is on in. */
 export function usePluginList() {
   return useQuery({
     queryKey: [...adminKey, 'list'],
-    queryFn: () => request<{ plugins: PluginView[]; importNotice?: { count: number } | null; repairNotice?: RepairNotice | null }>('/api/plugins')
-      .then((b) => ({ plugins: b.plugins, importNotice: b.importNotice ?? null, repairNotice: b.repairNotice ?? null })),
+    queryFn: () => request<{ plugins: PluginView[] }>('/api/plugins'),
   });
 }
 
@@ -122,11 +109,6 @@ export function useConnections() {
     queryFn: () => request<{ connections: ConnectionView[] }>('/api/plugins/connections').then((b) => b.connections),
     retry: false,
   });
-}
-
-export function useOutsideServers() {
-  // `claude mcp list` checks every connector: slow the first time, kept by the host for ten minutes.
-  return useQuery({ queryKey: [...adminKey, 'outside'], queryFn: () => request<{ servers: OutsideServerView[] }>('/api/plugins/outside').then((b) => b.servers), staleTime: 5 * 60_000 });
 }
 
 /** Every change invalidates the admin lists and the panes' own answer (pane-views.ts). */
@@ -201,11 +183,6 @@ export function useFinishMcpOAuth() {
 export function useSetPart() {
   return useChange(({ id, part, enabled }: { id: string; part: PluginPart; enabled: boolean }) =>
     request<{ note?: string }>('/api/plugins/parts', send('PATCH', { id, part, enabled })));
-}
-
-export function useSetOutside() {
-  return useChange(({ space, server, enabled }: { space: string; server: string; enabled: boolean }) =>
-    request('/api/plugins/outside', send('PATCH', { space, server, enabled })));
 }
 
 export function useAddConnection() {

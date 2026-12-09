@@ -16,7 +16,7 @@ import { Button } from '@/shared/view/ui';
 import { useSpaces, type SpaceInfo } from '@/stores/useSpaceStore';
 
 import SettingsTabs from '../SettingsTabs';
-import AddCustomMcp from './AddCustomMcp';
+import AddPlugin from './AddPlugin';
 import CataloguePlugins from './CataloguePlugins';
 import CatalogueSpaces from './CatalogueSpaces';
 import CatalogueDetail from './CatalogueDetail';
@@ -56,7 +56,19 @@ export default function PluginsTab() {
       />
     );
   }
-  if (adding) return <AddCustomMcp spaces={spaces} onAdded={(id) => { setAdding(false); setOpen(`plugin:${id}`); }} />;
+  if (adding && data && space) {
+    return (
+      <AddPlugin
+        entries={entries}
+        plugins={plugins}
+        spaces={spaces}
+        catalogueSpaces={data.spaces}
+        spaceId={space.id}
+        onBack={() => setAdding(false)}
+        onAdded={(entryId) => { setAdding(false); setOpen(entryId); }}
+      />
+    );
+  }
 
   const busy = (spaceId: string, entryId: string) => setEntry.isPending && setEntry.variables?.space === spaceId && setEntry.variables.entry === entryId;
   const onSwitch = (spaceId: string, entryId: string, enabled: boolean) => setEntry.mutate({ space: spaceId, entry: entryId, enabled });
