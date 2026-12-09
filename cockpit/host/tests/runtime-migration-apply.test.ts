@@ -14,7 +14,7 @@ import {
 } from '../src/application/runtime-migration.js'
 import { DEFAULT_CHOICES, DEFAULT_CODEX, newAgentRecord, type AgentRecordV1, type AgentRecordV2 } from '../src/domain/agent-runtime.js'
 import {
-  planSpaceSubscriptions,
+  planSubscriptionFolders,
   type HomeAgent,
   type HomeLogin,
   type HomeSession,
@@ -25,12 +25,14 @@ import {
   type MemoryNote,
 } from '../src/domain/runtime-migration.js'
 import type { SpaceUse } from '../src/domain/space-use.js'
+import type { ProviderId } from '../src/domain/agent-provider.js'
 import type { Subscription } from '../src/domain/subscription.js'
+import { planSpaceSubscriptions } from './helpers/alpha1-step-plan.js'
 
 // The runtime migration as use cases (application/runtime-migration.ts) on an in-memory home: the base run in the order
 // it applies, a restart after any journal line, a failing op; runs of 0.26/0.27 (cut off, undone, left undoing) that a
-// start finishes before the home migrates again; the undo, which takes back the step to subscriptions per space only;
-// the memory notes.
+// start finishes before the home migrates again; the layout run (one folder per subscription) and the undo, which takes
+// back the steps only (the layout run, and alpha.1's step to account folders); the memory notes.
 
 const H = '/h'
 const dirsOf = (base: string) => ({ claude: `${base}/claude-config`, codex: `${base}/codex-config`, qwen: `${base}/qwen-config` })
@@ -42,9 +44,13 @@ const harnessesOf = (base: string) => {
   const dirs = dirsOf(base)
   return { claude: { configDir: dirs.claude }, codex: { configDir: dirs.codex }, qwen: { configDir: dirs.qwen } }
 }
-/** The account folder the step moves ada's Claude Code sign-in into (its subscription's id is the email's hash). */
+/** ada's Claude Code subscription (its id is the email's hash), its alpha.1 account folder, and its folder now. */
 const SUB = 'sub-' + createHash('sha256').update('claude:ada@example.com').digest('hex').slice(0, 12)
 const ACCOUNT = `${H}/agents/ada/accounts/${SUB}/claude-config`
+const SUBDIR = `${H}/subscriptions/${SUB}/claude-config`
+/** Where the layout run keeps the chats and the subscriptions' folders: left in place by its undo, unread by older versions. */
+const LAYOUT = [`${H}/subscriptions`, `${H}/chats`]
+const inLayout = (p: string) => LAYOUT.some((dir) => p === dir || p.startsWith(`${dir}/`))
 
 class Crash extends Error {}
 
@@ -85,7 +91,7 @@ function world(shape: { agents: HomeAgent[]; spaces: HomeSpace[]; sessions: Arra
     },
     putSubscription: (subscription) => { subscriptions.set(subscription.id, subscription) },
     removeSubscription: async (id) => { subscriptions.delete(id) },
-    preflight: (ops) => (crossDevice ? ops.flatMap((o) => (o.op === 'move-session' || o.op === 'rename' || o.op === 'account-folder' ? [`${o.from} is on another disk than ${H}/agents.`] : [])) : []),
+    preflight: (ops) => (crossDevice ? ops.flatMap((o) => (o.op === 'move-session' || o.op === 'rename' || o.op === 'account-folder' ? [`${o.from} is on another disk than ${H}/agents.`] : o.op === 'mkdir' ? [`${o.dir} is on another disk than ${H}/agents.`] : [])) : []),
     exists: (p) => paths.has(p),
     mkdir: (dir) => { calls.push(`mkdir ${dir}`); paths.add(dir) },
     rename: (from, to) => { calls.push(`rename ${from} -> ${to}`); moveTree(from, to) },
@@ -94,6 +100,15 @@ function world(shape: { agents: HomeAgent[]; spaces: HomeSpace[]; sessions: Arra
     moveAside,
     freshMainFolder: (_provider, dir) => { calls.push(`main ${dir}`); paths.add(dir) },
     restoreMainFolder: (_provider, dir) => { moveAside(dir) },
+    ensureSubscriptionFolder: (_provider, dir) => { calls.push(`folder ${dir}`); paths.add(dir) },
+    carrySignIn: (_provider, from, to) => { if (paths.has(`${from}/.credentials.json`)) paths.add(`${to}/.credentials.json`) },
+    carryConfig: (provider, sources, to) => { calls.push(`config ${provider} ${sources.join(',')} -> ${to}`); return [] },
+    shareChats: (provider, from) => {
+      calls.push(`share ${provider} ${from}`)
+      for (const p of under(from)) if (p.endsWith('.jsonl')) paths.add(`${H}/chats/${provider}${p.slice(from.length)}`)
+    },
+    chatsDir: (provider: ProviderId) => `${H}/chats/${provider}`,
+    linkChat: (file, fromDir, toDir) => { calls.push(`link ${file} -> ${toDir}`); paths.add(toDir + file.slice(fromDir.length)) },
     transcripts: {
       find: (session, configDir) => under(configDir).filter((p) => p.endsWith(`/${session.providerSessionId ?? session.sessionId}.jsonl`)),
       move: (file, fromDir, toDir) => {
@@ -209,20 +224,26 @@ function world(shape: { agents: HomeAgent[]; spaces: HomeSpace[]; sessions: Arra
     }),
     sessions: [...ledger.values()],
     chrome: true,
-    existing: [...paths].filter((p) => !p.includes('.jsonl') && !p.endsWith('.json')),
+    // The folders there: every one a path is in, and those made.
+    existing: [...new Set([...paths].flatMap((p) => {
+      const out: string[] = []
+      for (let at = p; at !== '/' && at !== '.'; at = at.slice(0, at.lastIndexOf('/')) || '/') out.push(at)
+      return out
+    }))].filter((p) => !p.includes('.jsonl') && !p.endsWith('.json')),
     taken: [],
     held: [],
   })
   let sessionsRunning = false
-  let stepPlan: (() => MigrationPlan) | null = null
+  type LayoutInput = Pick<MigrationHome, 'held' | 'stepped' | 'fromLogin' | 'shared'>
+  let stepPlan: ((input: LayoutInput) => MigrationPlan) | null = null
   let runningAsked = false
   const service = () => createRuntimeMigration({
     runs, effects, home, memory, appVersion: '0.28.0', now: () => new Date('2026-12-06T10:00:00.000Z'), running: () => { runningAsked = true; return sessionsRunning }, log: () => {},
     settleChoices: async () => { settled += 1 },
-    ...(stepPlan ? { spaceSubscriptions: async () => stepPlan!() } : {}),
+    ...(stepPlan ? { subscriptionFolders: async (input: LayoutInput) => stepPlan!(input) } : {}),
   })
   const state = () => ({
-    paths: [...paths].filter((p) => !p.startsWith('/backup')).sort(),
+    paths: [...paths].filter((p) => !p.startsWith('/backup') && !inLayout(p)).sort(),
     records: Object.fromEntries(records),
     runtime: Object.fromEntries(runtime),
     bound: Object.fromEntries(bound),
@@ -241,12 +262,20 @@ function world(shape: { agents: HomeAgent[]; spaces: HomeSpace[]; sessions: Arra
     crashWhen: (when: (run: MigrationRun, line: JournalLine) => boolean) => { crashWhen = when },
     running: (on: boolean) => { sessionsRunning = on },
     runningAsked: () => runningAsked,
-    /** A fixed plan for the step to subscriptions per space. */
+    /** A fixed plan for the layout run. */
     planSubscriptions: (plan: MigrationPlan) => { stepPlan = () => plan },
-    /** The step planned from the home as it is (planSpaceSubscriptions); the CLI names ada@example.com for a Claude folder. */
+    /** The layout run planned from the home as it is (planSubscriptionFolders); the CLI names ada@example.com for a Claude folder. */
     step: () => {
-      stepPlan = () => planSpaceSubscriptions(homeNow(), [...subscriptions.values()], (cli) => (cli === 'claude' ? { email: 'ada@example.com', plan: null } : null), '2026-12-06T10:00:00.000Z')
+      stepPlan = (input) => planSubscriptionFolders({ ...homeNow(), ...input }, [...subscriptions.values()], (cli) => (cli === 'claude' ? { email: 'ada@example.com', plan: null } : null),
+        (_cli, folder) => (paths.has(`${folder}/.credentials.json`) ? { refreshedAt: null, mtime: 1 } : null), '2026-12-06T10:00:00.000Z')
     },
+    /** The run alpha.1 wrote for its step to account folders, before it applied anything: the next start applies it. */
+    alpha1: () => {
+      const plan = planSpaceSubscriptions(homeNow(), [...subscriptions.values()], (cli) => (cli === 'claude' ? { email: 'ada@example.com', plan: null } : null), '2026-12-06T09:00:00.000Z')
+      runs.create({ version: 1, stamp: '20261206T090000Z', appVersion: '0.28.0-alpha.1', at: '2026-12-06T09:00:00.000Z', mainSpace: 'm', plan, decisions: {}, kind: 'space-subscriptions' })
+    },
+    /** Every path of the layout run's folders. */
+    layout: () => [...paths].filter(inLayout).sort(),
     holdNotes: () => { const [p, open] = gate(); noteGate = p; return () => { noteGate = null; open() } },
     holdRuntime: () => { const [p, open] = gate(); runtimeGate = p; return () => { runtimeGate = null; open() } },
     summary: () => summary,
@@ -281,12 +310,23 @@ const mixed = () => world({
 /** One agent on the home login, signed in to Claude Code there, with one chat in Main. */
 const single = () => world({ agents: [agent('ada')], spaces: [space('m', 'ada', { main: true })], sessions: [chat('a1', null, `${H}/claude-config/projects/-x/a1.jsonl`)] })
 
-/** A home with the base run applied at one start and the step at the next: the state after each. */
+/** A home with the base run applied at one start and the layout run at the next: the state after each. */
 async function stepped() {
   const w = single()
   await w.service().atStart()
   const base = w.state()
   w.step()
+  await w.service().atStart()
+  const step = w.state()
+  return { w, base, step }
+}
+
+/** A home with the base run applied at one start and alpha.1's step at the next: the state after each. */
+async function alpha1Stepped() {
+  const w = single()
+  await w.service().atStart()
+  const base = w.state()
+  w.alpha1()
   await w.service().atStart()
   const step = w.state()
   return { w, base, step }
@@ -316,23 +356,20 @@ const renameRun = (): RunFile => oldRun([
 ])
 
 describe('applying the runtime migration', () => {
-  it("applies in order: new folders and copies, chats moved, records, config marks; the adopting agent's folders stay where they are", async () => {
+  it("applies in order: new folders, records, config marks; nothing copied or moved; the adopting agent's folders stay where they are", async () => {
     const w = mixed()
     const report = await w.service().atStart()
     expect(report.state).toBe('applied')
-    expect(report.agents.map((a) => [a.id, a.kind, a.signInNeeded])).toEqual([['ada', 'B', []], ['juno', 'B', ['claude']], ['bo', 'C', []]])
+    expect(report.agents.map((a) => [a.id, a.kind, a.signInNeeded])).toEqual([['ada', 'B', []], ['juno', 'B', []], ['bo', 'C', []]])
     const first = (prefix: string) => w.calls.findIndex((c) => c.startsWith(prefix))
     const last = (prefix: string) => w.calls.map((c) => c.startsWith(prefix)).lastIndexOf(true)
-    expect(w.calls.filter((c) => c.startsWith('rename'))).toEqual([])
-    expect(last('mkdir')).toBeLessThan(first('copy'))
-    expect(last('copy')).toBeLessThan(first('move'))
-    expect(last('move')).toBeLessThan(first('record'))
+    expect(w.calls.filter((c) => c.startsWith('rename') || c.startsWith('copy') || c.startsWith('move'))).toEqual([])
+    expect(last('mkdir')).toBeLessThan(first('record'))
     expect(last('record')).toBeLessThan(first('runtime'))
-    // ada adopted the login's folders: its chat and the sign-in stay there; juno's chat moved into its own folder.
+    // ada adopted the login's folders: its chat and the sign-in stay there; so does juno's chat, for the layout run.
     expect(w.paths.has(`${H}/claude-config/projects/-x/a1.jsonl`)).toBe(true)
     expect(w.paths.has(`${H}/claude-config/.credentials.json`)).toBe(true)
-    expect(w.paths.has(`${H}/agents/juno/claude-config/projects/-y/j1.jsonl`)).toBe(true)
-    expect(w.paths.has(`${H}/claude-config/projects/-y/j1.jsonl`)).toBe(false)
+    expect(w.paths.has(`${H}/claude-config/projects/-y/j1.jsonl`)).toBe(true)
     expect(w.paths.has(`${H}/agents/juno/claude-config/.credentials.json`)).toBe(false)
     expect(w.state().runtime).toEqual({ ada: true, juno: true, bo: true })
     expect(w.state().ledger).toEqual({ a1: null, j1: null })
@@ -345,10 +382,10 @@ describe('applying the runtime migration', () => {
   it('a restart after any journal line ends in the state of a run without one', async () => {
     const clean = mixed()
     await clean.service().atStart()
-    // every line up to `applied`: the mark before the first op, one per op (5 folders, 3 copies, 1 move, 3 records,
-    // 2 config marks, 1 ledger line), the mark after the last
+    // every line up to `applied`: the mark before the first op, one per op (5 folders, 3 records, 2 config marks,
+    // 1 ledger line), the mark after the last
     const total = clean.stored[0].journal.findIndex((l) => 'mark' in l && l.mark === 'applied') + 1
-    expect(total).toBe(17)
+    expect(total).toBe(13)
     for (let n = 1; n <= total; n++) {
       const w = mixed()
       w.crashAfter(n)
@@ -387,7 +424,7 @@ describe('applying the runtime migration', () => {
     w.crossDevice()
     const report = await w.service().atStart()
     expect(report.state).toBe('failed')
-    expect(report.problems[0]).toBe(`${H}/claude-config is on another disk than ${H}/agents.`)
+    expect(report.problems[0]).toBe(`${H}/agents/juno/claude-config is on another disk than ${H}/agents.`)
     expect(w.calls).toEqual([])
     expect(w.state()).toEqual(before)
     expect(w.stored).toEqual([])
@@ -519,13 +556,15 @@ describe('a base run of 0.26/0.27', () => {
   })
 })
 
-describe('the step to subscriptions per space and its undo', () => {
-  it('moves the sign-in into an account folder of its agent at the start after the base run', async () => {
+describe('the layout run and its undo', () => {
+  it('makes the subscription folder with the sign-in and shares the chats at the start after the base run; the old folders stay', async () => {
     const { w, base, step } = await stepped()
     expect(step).not.toEqual(base)
-    expect(w.stored.map((r) => r.file.kind)).toEqual(['migration', 'space-subscriptions'])
-    expect(w.paths.has(`${ACCOUNT}/.credentials.json`)).toBe(true)
-    expect(w.paths.has(`${ACCOUNT}/projects/-x/a1.jsonl`)).toBe(true)
+    expect(step.paths).toEqual(base.paths)
+    expect(w.stored.map((r) => r.file.kind)).toEqual(['migration', 'subscription-folders'])
+    expect(w.paths.has(`${SUBDIR}/.credentials.json`)).toBe(true)
+    expect(w.paths.has(`${H}/chats/claude/projects/-x/a1.jsonl`)).toBe(true)
+    expect(w.paths.has(`${H}/claude-config/projects/-x/a1.jsonl`)).toBe(true)
     expect(step.uses).toEqual({ m: { claude: SUB, codex: null, qwen: null } })
     expect(step.subscriptions).toEqual([SUB])
   })
@@ -541,8 +580,8 @@ describe('the step to subscriptions per space and its undo', () => {
     expect(w.service().migrated().map((a) => a.id)).toEqual(['ada'])
   })
 
-  it('an undo after the boot made the old folder again sets that folder aside and renames the account back', async () => {
-    const { w, base } = await stepped()
+  it("alpha.1's step: an undo after the boot made the old folder again sets that folder aside and renames the account back", async () => {
+    const { w, base } = await alpha1Stepped()
     // A version that wrote its own files into the home's folder made it again after the step.
     w.paths.add(`${H}/claude-config`)
     w.paths.add(`${H}/claude-config/turn-hook.json`)
@@ -592,8 +631,8 @@ describe('the step to subscriptions per space and its undo', () => {
     expect(w.state()).toEqual(step)
   })
 
-  it('gives back a chat started since in the fresh main folder and lists it; one in the account folder goes back with it', async () => {
-    const { w } = await stepped()
+  it("alpha.1's step: gives back a chat started since in the fresh main folder and lists it; one in the account folder goes back with it", async () => {
+    const { w } = await alpha1Stepped()
     // a2 started in the account folder; a3 in the fresh main folder (its space ran on a setup-token for a while)
     w.ledger.set('a2', chat('a2', 'm'))
     w.paths.add(`${ACCOUNT}/projects/-x/a2.jsonl`)
@@ -743,7 +782,7 @@ describe('an interrupted or failed run', () => {
     expect(lastMark(w.stored[0])).toMatchObject({ mark: 'applied' })
     expect(w.stored).toHaveLength(3)
     expect(lastMark(w.stored[2])).toMatchObject({ mark: 'applied' })
-    expect(w.paths.has(`${ACCOUNT}/.credentials.json`)).toBe(true)
+    expect(w.paths.has(`${SUBDIR}/.credentials.json`)).toBe(true)
     expect(w.service().rollbackState()).toBe('applied')
   })
 

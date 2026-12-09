@@ -3,7 +3,8 @@ import * as path from 'node:path'
 import { createRuntimeMigration, type MemoryPorts, type MigrationEffects, type RuntimeMigration } from './application/runtime-migration.js'
 import { PROVIDER_IDS } from './domain/agent-provider.js'
 import type { AgentRecord } from './domain/agent-runtime.js'
-import { planSpaceSubscriptions, type HomeSession, type MigrationAccount, type MigrationHome } from './domain/runtime-migration.js'
+import { planSubscriptionFolders, type HomeSession, type MigrationAccount, type MigrationHome } from './domain/runtime-migration.js'
+import { SHARED_CHAT_DIRS, subscriptionFolderOf } from './domain/subscription-folders.js'
 import { brainForLocalToken, readBrainInfo } from './brain-info.js'
 import { readCockpitConfig, readRawCockpitConfig, updateCockpitConfig, type CockpitConfig } from './config.js'
 import { platform } from './infrastructure/platform/index.js'
@@ -13,6 +14,7 @@ import { readClaudeAccount } from './infrastructure/providers/claude/login.js'
 import { readCodexAccount, spawnAccountServer } from './infrastructure/providers/codex/account.js'
 import { chromeByDefault } from './infrastructure/providers/claude/chrome-default.js'
 import { brainMemoryNotes } from './infrastructure/brain-memory-notes.js'
+import { subscriptionFolders } from './infrastructure/subscription-folders.js'
 import { diskMigrationFiles, diskMigrationRuns, folderEntries, memoryProjects, presentPaths, registryFolders, setLoginFoldersAside, signedInIn, snapshotFileList } from './infrastructure/runtime-migration-files.js'
 import { AGENTS_DIR, BACKUPS_DIR, COCKPIT_HOME, CONFIG_DIR, CONFIG_FILE, PLUGINS_HOME, SUBSCRIPTIONS_FILE } from './paths.js'
 import { HOME_LOGIN_ID, LOGINS_DIR, addLogin, carryOverChoices, loginBookOf, loginConfigDirs, loginsOf, removeLoginFromBook, settleAtBoot, spaceLoginsOf, type SpaceLogins } from './infrastructure/runtime-migration-legacy.js'
@@ -73,14 +75,22 @@ export async function readMigrationHome(ledger: HostMigrationDeps['ledger'], opt
     try { record = readAgentRuntime(a.id) } catch { /* none, or one that can't be read */ }
     return { id: a.id, name: nameOf(a.token, a.id), runtime: a.runtime === true, record }
   })
-  const existing = presentPaths([
-    ...logins.flatMap((l) => Object.values(l.configDirs)),
+  const folders = [
+    ...logins.flatMap((l) => PROVIDER_IDS.map((p) => [p, l.configDirs[p]] as const)),
     ...agents.flatMap((a) => [
-      ...PROVIDER_IDS.map((p) => path.join(AGENTS_DIR, a.id, `${p}-config`)),
-      ...folderEntries(path.join(AGENTS_DIR, a.id)),
-      // Its account folders (agents/<id>/accounts/<sub>/<cli>-config): the step moves no folder onto one.
-      ...folderEntries(path.join(AGENTS_DIR, a.id, 'accounts')).flatMap((dir) => PROVIDER_IDS.map((p) => path.join(dir, `${p}-config`))),
+      ...PROVIDER_IDS.map((p) => [p, path.join(AGENTS_DIR, a.id, `${p}-config`)] as const),
+      ...PROVIDER_IDS.flatMap((p) => (a.record?.harnesses[p] ? [[p, a.record.harnesses[p].configDir] as const] : [])),
+      // Its account folders of alpha.1 (agents/<id>/accounts/<sub>/<cli>-config): the layout run reads them where they are.
+      ...folderEntries(path.join(AGENTS_DIR, a.id, 'accounts')).flatMap((dir) => PROVIDER_IDS.map((p) => [p, path.join(dir, `${p}-config`)] as const)),
     ]),
+  ]
+  const existing = presentPaths([
+    ...folders.map(([, dir]) => dir),
+    ...agents.flatMap((a) => folderEntries(path.join(AGENTS_DIR, a.id))),
+    // Which of them hold chats: the layout run shares only those.
+    ...folders.flatMap(([p, dir]) => SHARED_CHAT_DIRS[p].map((name) => path.join(dir, name))),
+    // The subscriptions' folders there already: the layout run makes none again.
+    ...subscriptionStore.list().map((sub) => subscriptionFolderOf(COCKPIT_HOME, sub.id, sub.cli)),
   ])
   return {
     os: platform.os,
@@ -134,7 +144,8 @@ async function browserAccount(cli: 'claude' | 'codex', folder: string): Promise<
 }
 
 export function hostRuntimeMigration(deps: HostMigrationDeps): RuntimeMigration {
-  const files = diskMigrationFiles()
+  const folders = subscriptionFolders(COCKPIT_HOME)
+  const files = diskMigrationFiles({ folders })
   const runs = diskMigrationRuns({
     root: RUNTIME_MIGRATION_DIR,
     home: COCKPIT_HOME,
@@ -212,8 +223,8 @@ export function hostRuntimeMigration(deps: HostMigrationDeps): RuntimeMigration 
       const initial = await readMigrationHome(deps.ledger, { carry: true })
       if (initial.choices) settleAtBoot(initial.agents.map((agent) => agent.id), () => initial.choices!, deps.log)
     },
-    async spaceSubscriptions(held, stepped) {
-      const home = { ...await readMigrationHome(deps.ledger), held, stepped }
+    async subscriptionFolders({ held, stepped, fromLogin, shared }) {
+      const home = { ...await readMigrationHome(deps.ledger), held, stepped, fromLogin, shared }
       const cache = new Map<string, MigrationAccount | null | undefined>()
       const needed = new Map<string, { cli: 'claude' | 'codex'; folder: string }>()
       const subscriptions = subscriptionStore.list()
@@ -231,13 +242,14 @@ export function hostRuntimeMigration(deps: HostMigrationDeps): RuntimeMigration 
       }
       const stamp = new Date().toISOString()
       const keyOf = (cli: 'claude' | 'codex', folder: string) => `${cli}:${folder}`
-      // The same planner discovers exactly which legacy folders still need an account probe.
-      planSpaceSubscriptions(home, subscriptions, (cli, folder) => {
+      const facts = folders.credentialFacts
+      // The same planner discovers exactly which old folders still need an account probe.
+      planSubscriptionFolders(home, subscriptions, (cli, folder) => {
         needed.set(keyOf(cli, folder), { cli, folder })
         return undefined
-      }, stamp)
+      }, facts, stamp)
       for (const { cli, folder } of needed.values()) cache.set(keyOf(cli, folder), await browserAccount(cli, folder))
-      return planSpaceSubscriptions(home, subscriptions, (cli, folder) => cache.get(keyOf(cli, folder)), stamp)
+      return planSubscriptionFolders(home, subscriptions, (cli, folder) => cache.get(keyOf(cli, folder)), facts, stamp)
     },
     memory: memoryPorts(deps.brainUrl),
     appVersion: ownVersion(),

@@ -459,13 +459,21 @@ export interface MigrationRollbackGuard {
   /** clean: nothing of it is in force; applied: it is; unfinished: a run or an undo was cut off. */
   state(): 'clean' | 'applied' | 'unfinished'
   undo(): Promise<unknown>
+  /** A step (alpha.1's to account folders, or the layout run) is in force or cut off. */
   hasSpaceSubscriptions?(): boolean
+  /** The layout run (one folder per subscription) is in force or cut off. */
+  hasSubscriptionFolders?(): boolean
+  /** The layout run's undo alone, for going back to a version with the account folders but not the subscription folders. */
+  undoFolders?(): Promise<unknown>
 }
 
 /** The first minor with the agents' own runtimes, and the first with the account folders of subscriptions per space. */
 const RUNTIME_MINOR = 26
 const ACCOUNT_FOLDERS_MINOR = 28
 const NO_WAY_BACK = 'There is no way back below 0.26; restore the home from a backup made before the update.'
+/** The first version with one folder per subscription: one before it knows the account folders at most. */
+const SUBSCRIPTION_FOLDERS_VERSION = '0.28.0-alpha.2'
+const knowsSubscriptionFolders = (version: string): boolean => isAppVersion(version) && compareVersions(version, SUBSCRIPTION_FOLDERS_VERSION) >= 0
 
 const minorNumber = (version: string): number => {
   const match = /^(\d+)\.(\d+)\./.exec(version)
@@ -493,13 +501,17 @@ function setUpOnThisVersion(): boolean {
 
 /**
  * Why going back to v<previous> is refused on this home before anything is tried; null when it may go (after the
- * step's undo, for 0.26/0.27). Below 0.26 there is no way back at all. 0.26/0.27 do not know the account folders: the
- * step is undone first, which cannot happen while a run is cut off, and a home set up on this version (it picks per
- * space, and no migration ever ran: nothing to undo) cannot be taken back.
+ * steps' undo, for 0.26/0.27 and alpha.1). Below 0.26 there is no way back at all. 0.26/0.27 do not know the account
+ * folders, alpha.1 not the subscription folders: what they do not know is undone first, which cannot happen while a
+ * run is cut off, and a home set up on this version (it picks per space, and no migration ever ran: nothing to undo)
+ * cannot be taken back below 0.28.
  */
 export function rollbackRefusal(previous: string, guard: MigrationRollbackGuard | undefined): string | null {
   const minor = minorNumber(previous)
-  if (minor >= ACCOUNT_FOLDERS_MINOR) return null
+  if (minor >= ACCOUNT_FOLDERS_MINOR) {
+    if (knowsSubscriptionFolders(previous) || guard?.state() !== 'unfinished') return null
+    return `v${previous} does not know one folder per subscription, and the runtime migration is in the middle of a run; start the cockpit once so it finishes, then go back.`
+  }
   if (minor < RUNTIME_MINOR) return NO_WAY_BACK
   if (guard?.state() === 'unfinished') return `v${previous} does not know the account folders, and the runtime migration is in the middle of a run; start the cockpit once so it finishes, then go back.`
   if (setUpOnThisVersion()) {
@@ -510,13 +522,25 @@ export function rollbackRefusal(previous: string, guard: MigrationRollbackGuard 
 
 /**
  * Before going back to v<previous>: a version without the account folders would run the spaces on folders that are
- * gone. The step to subscriptions per space is undone first (for the way back: the next start of a version with the
- * model applies it again); anything rollbackRefusal names refuses.
+ * gone. The steps are undone first (for the way back: the next start of a version with the model applies them again),
+ * the layout run before alpha.1's step; for alpha.1, which knows the account folders, the layout run alone. Anything
+ * rollbackRefusal names refuses.
  */
 export async function beforeRollback(previous: string, guard: MigrationRollbackGuard | undefined): Promise<void> {
   const refusal = rollbackRefusal(previous, guard)
   if (refusal) throw new Error(refusal)
-  if (minorNumber(previous) >= ACCOUNT_FOLDERS_MINOR || !guard?.hasSpaceSubscriptions?.()) return
+  if (minorNumber(previous) >= ACCOUNT_FOLDERS_MINOR) {
+    // A version with the account folders but not the subscription folders: the layout run alone is undone.
+    if (knowsSubscriptionFolders(previous) || !guard?.hasSubscriptionFolders?.() || !guard.undoFolders) return
+    try {
+      await guard.undoFolders()
+    } catch (err) {
+      throw new Error(`v${previous} does not know one folder per subscription, and that move could not be undone: ${(err as Error).message}`)
+    }
+    if (guard.hasSubscriptionFolders()) throw new Error('The move to one folder per subscription could not be undone completely; start the cockpit once, then try again.')
+    return
+  }
+  if (!guard?.hasSpaceSubscriptions?.()) return
   try {
     await guard.undo()
   } catch (err) {

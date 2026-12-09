@@ -6,9 +6,10 @@ import { join, resolve } from 'node:path'
 
 // Going back to the previous version (app-update.ts) on a home the runtime migration changed:
 //   below 0.26   always refused, no undo tried, also on a home set up on this version;
-//   0.26/0.27    the step to subscriptions per space is undone first; refused while a run is unfinished, and on a home
-//                set up on this version (mainUse, and no migration run ever: nothing to undo);
-//   0.28 on      nothing to do.
+//   0.26/0.27    the steps are undone first, the layout run before alpha.1's step to account folders; refused while a run
+//                is unfinished, and on a home set up on this version (mainUse, and no migration run ever: nothing to undo);
+//   0.28 up to alpha.1   the layout run (one folder per subscription) is undone first, alpha.1's step stays;
+//   later        nothing to do.
 // The installers refuse to put such a version into such a home by the same rules, with the same script.
 
 const home = mkdtempSync(join(tmpdir(), 'cockpit-rollback-guard-test-'))
@@ -102,8 +103,26 @@ describe('the rollback guard', () => {
     })
   })
 
-  it('needs nothing for a version with the model, or a clean home', async () => {
-    await expect(mods.beforeRollback('0.28.0-alpha.1', { state: () => 'unfinished', hasSpaceSubscriptions: () => true, undo: NO_UNDO })).resolves.toBeUndefined()
+  it('undoes the layout run first for alpha.1, and only that one, then goes', async () => {
+    let folders = true
+    const undone: string[] = []
+    await mods.beforeRollback('0.28.0-alpha.1', {
+      state: () => 'applied', hasSpaceSubscriptions: () => true, hasSubscriptionFolders: () => folders,
+      undo: NO_UNDO, undoFolders: async () => { undone.push('folders'); folders = false },
+    })
+    expect(undone).toEqual(['folders'])
+  })
+
+  it('refuses alpha.1 when the layout run stays in force, and while a run is unfinished', async () => {
+    await expect(mods.beforeRollback('0.28.0-alpha.1', { state: () => 'applied', hasSpaceSubscriptions: () => true, hasSubscriptionFolders: () => true, undo: NO_UNDO, undoFolders: async () => {} }))
+      .rejects.toThrow(/could not be undone completely/)
+    await expect(mods.beforeRollback('0.28.0-alpha.1', { state: () => 'unfinished', hasSpaceSubscriptions: () => true, hasSubscriptionFolders: () => true, undo: NO_UNDO, undoFolders: NO_UNDO }))
+      .rejects.toThrow(/in the middle of a run/)
+  })
+
+  it('needs nothing for a version with the subscription folders, or a clean home', async () => {
+    await expect(mods.beforeRollback('0.28.0-alpha.2', { state: () => 'unfinished', hasSpaceSubscriptions: () => true, hasSubscriptionFolders: () => true, undo: NO_UNDO, undoFolders: NO_UNDO })).resolves.toBeUndefined()
+    await expect(mods.beforeRollback('0.28.0-alpha.1', { state: () => 'clean', hasSpaceSubscriptions: () => false, hasSubscriptionFolders: () => false, undo: NO_UNDO, undoFolders: NO_UNDO })).resolves.toBeUndefined()
     await expect(mods.beforeRollback('0.27.1', { state: () => 'clean', hasSpaceSubscriptions: () => false, undo: NO_UNDO })).resolves.toBeUndefined()
   })
 })

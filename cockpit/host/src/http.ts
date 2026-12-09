@@ -169,7 +169,7 @@ export interface HostDeps {
   setupToken: SubscriptionsApiDeps['setupToken']
   agentAdmin: Pick<Agents, 'details' | 'createAgent' | 'setAgentSwitches' | 'setAgentChoices' | 'moveSpaceToAgent'>
   /** The agent runtime migration (runtime-migration-api.ts) and how the running cockpit follows a change of it. */
-  runtimeMigration?: RuntimeMigrationApiDeps['migration'] & Pick<RuntimeMigration, 'rollbackState' | 'hasSpaceSubscriptions'>
+  runtimeMigration?: RuntimeMigrationApiDeps['migration'] & Pick<RuntimeMigration, 'rollbackState' | 'hasSpaceSubscriptions' | 'hasSubscriptionFolders'>
   afterRuntimeMigration?: RuntimeMigrationApiDeps['afterChange']
   /** A sign-in from the page took the user's code and ended signed in (index.ts: the connector carry waiting for a signed-in folder tries again). */
   signedIn?: (provider: ProviderId) => void
@@ -1937,9 +1937,17 @@ function rollbackGuard(deps: Pick<HostDeps, 'runtimeMigration' | 'afterRuntimeMi
   return {
     state: () => migration.rollbackState(),
     hasSpaceSubscriptions: () => migration.hasSpaceSubscriptions?.() ?? false,
+    hasSubscriptionFolders: () => migration.hasSubscriptionFolders?.() ?? false,
     async undo() {
       try {
         await migration.undo({ forRollback: true })
+      } finally {
+        await deps.afterRuntimeMigration?.('undone')
+      }
+    },
+    async undoFolders() {
+      try {
+        await migration.undo({ forRollback: true, only: 'subscription-folders' })
       } finally {
         await deps.afterRuntimeMigration?.('undone')
       }
