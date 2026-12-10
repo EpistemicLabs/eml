@@ -305,6 +305,7 @@ describe('Settings › Skills', () => {
     expect(within(row(/^review · Only in Voice/)).getByRole('switch', { name: 'review of Voice in Main' })).toBeTruthy();
     fireEvent.click(within(table).getByRole('switch', { name: 'review in Other' }));
     await waitFor(() => expect(patches()[0]?.body).toEqual({ space: 'other-id', skill: 'lib:review', enabled: true }));
+    await waitFor(() => expect(within(table).getByRole('switch', { name: 'review in Other' }).getAttribute('aria-checked')).toBe('true'));
   });
 
   it('keeps the search and the open EML group when going to a skill\'s page and back', async () => {
@@ -335,5 +336,10 @@ describe('Settings › Skills', () => {
     fireEvent.click(await screen.findByRole('button', { name: /^deploy/ }));
     expect(await screen.findByRole('heading', { name: 'Where it lives' })).toBeTruthy();
     expect(screen.getByRole('switch', { name: 'deploy in new spaces' }).getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(screen.getByRole('switch', { name: 'deploy in new spaces' }));
+    await waitFor(() => expect(patches('/api/v1/skills/new-spaces')[0]?.body).toEqual({ skill: 'lib:deploy', enabled: true }));
+    await waitFor(() => expect(screen.getByRole('switch', { name: 'deploy in new spaces' }).getAttribute('aria-checked')).toBe('true'));
+    fireEvent.click(screen.getByRole('switch', { name: 'deploy in Other' }));
+    await waitFor(() => expect(screen.getByRole('switch', { name: 'deploy in Other' }).getAttribute('aria-checked')).toBe('false'));
   });
 });
