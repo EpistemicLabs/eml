@@ -364,7 +364,8 @@ describe('applying the runtime migration', () => {
     expect(w.paths.has(`${H}/claude-config/projects/-y/j1.jsonl`)).toBe(true)
     expect(w.paths.has(`${H}/agents/juno/claude-config/.credentials.json`)).toBe(false)
     expect(w.state().runtime).toEqual({ ada: true, juno: true, bo: true })
-    expect(w.state().ledger).toEqual({ a1: null, j1: null })
+    // The ledger stays as it was: nothing reads a chat's login any more.
+    expect(w.state().ledger).toEqual({ a1: null, j1: 'home' })
     expect(w.state().book).toEqual(['home'])
     expect(JSON.parse(w.state().records.ada!)).toMatchObject({ version: 2, login: 'home', harnesses: harnessesOf(H) })
     expect(JSON.parse(w.state().records.juno!)).toMatchObject({ version: 2, login: 'home', harnesses: harnessesOf(`${H}/agents/juno`) })
@@ -374,10 +375,10 @@ describe('applying the runtime migration', () => {
   it('a restart after any journal line ends in the state of a run without one', async () => {
     const clean = mixed()
     await clean.service().atStart()
-    // every line up to `applied`: the mark before the first op, one per op (5 folders, 3 records, 2 config marks,
-    // 1 ledger line), the mark after the last
+    // every line up to `applied`: the mark before the first op, one per op (5 folders, 3 records, 2 config marks),
+    // the mark after the last
     const total = clean.stored[0].journal.findIndex((l) => 'mark' in l && l.mark === 'applied') + 1
-    expect(total).toBe(13)
+    expect(total).toBe(12)
     for (let n = 1; n <= total; n++) {
       const w = mixed()
       w.crashAfter(n)
@@ -544,7 +545,8 @@ describe('a base run of 0.26/0.27', () => {
     expect(JSON.parse(w.state().records.bo!)).toMatchObject({ version: 2, login: 'home', harnesses: { codex: { configDir: `${H}/agents/bo/codex-config` } } })
     expect(w.state().book).toEqual(['home'])
     expect(w.state().runtime).toEqual({ ada: true, bo: true })
-    expect(w.state().ledger).toEqual({ a1: null, c1: null, b1: null })
+    // The ledger keeps the login the undo gave the chats back to: nothing reads it any more.
+    expect(w.state().ledger).toEqual({ a1: 'home', c1: 'home', b1: null })
   })
 })
 

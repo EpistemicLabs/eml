@@ -71,12 +71,11 @@ describe('the runtime migration plan', () => {
     const record = (opsOf(plan.ops, 'record')[0] as { record: AgentRecordV2 }).record
     expect(record).toMatchObject({ version: 2, agentId: 'ada', login: 'home', skills: 'all', chrome: true, use: { claude: 'own', codex: 'own', qwen: null }, start: 'claude', ask: true })
     expect(record.harnesses).toEqual({ claude: { configDir: `${H}/claude-config` }, codex: { configDir: `${H}/codex-config` }, qwen: { configDir: `${H}/qwen-config` } })
-    // Its chats stay where they are; the ledger forgets the login that kept them (null: its own runtime). Records first,
-    // then the config's mark, the ledger last.
+    // Its chats stay where they are, and the ledger as it is: nothing reads a chat's login any more. The record first,
+    // then the config's mark.
     expect(plan.ops).toEqual([
       { op: 'record', record },
       { op: 'runtime', agent: 'ada' },
-      { op: 'ledger', sessionId: 's2', loginId: null },
     ])
   })
 
@@ -92,7 +91,7 @@ describe('the runtime migration plan', () => {
     expect(plan.agents.map((a) => [a.id, a.kind, a.login])).toEqual([['ada', 'A', 'work'], ['juno', 'B', 'home'], ['kira', 'B', 'home']])
     // ada adopts work's folders; s1 ran on the home login, whose folders juno adopts where they are: no chat moves
     expect(opsOf(plan.ops, 'move-session')).toEqual([])
-    expect(opsOf(plan.ops, 'ledger')).toEqual([{ op: 'ledger', sessionId: 's2', loginId: null }])
+    expect(opsOf(plan.ops, 'ledger')).toEqual([])
     // kira gets the empty folders its record names; nothing is copied into them
     expect(opsOf(plan.ops, 'copy-config')).toEqual([])
     expect(opsOf(plan.ops, 'mkdir').map((o) => (o as { dir: string }).dir)).toEqual((['claude', 'codex', 'qwen'] as const).map((p) => `${H}/agents/kira/${p}-config`))
@@ -189,7 +188,7 @@ describe('the runtime migration plan', () => {
     expect(opsOf(plan.ops, 'mkdir').map((o) => (o as { agent: string }).agent)).toEqual(['bo', 'bo', 'cy', 'cy', 'di', 'di'])
     expect(opsOf(plan.ops, 'record').map((o) => (o as { record: AgentRecordV2 }).record.login)).toEqual(['home', 'home', 'home', 'home'])
     expect(opsOf(plan.ops, 'move-session')).toEqual([])
-    expect(opsOf(plan.ops, 'ledger')).toEqual([{ op: 'ledger', sessionId: 'p1', loginId: null }])
+    expect(opsOf(plan.ops, 'ledger')).toEqual([])
     expect(plan.orphans).toEqual([])
   })
 

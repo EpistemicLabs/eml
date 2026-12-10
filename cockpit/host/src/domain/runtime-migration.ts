@@ -160,6 +160,7 @@ export type MigrationOp =
   | { op: 'runtime'; agent: string }
   | { op: 'subscription'; subscription: Subscription }
   | { op: 'space-use'; space: string; use: SpaceUse; before?: Partial<Record<ProviderId, string>>; after?: Partial<Record<ProviderId, string>> }
+  /** A chat's login in the ledger (runs of 0.26/0.27 and alpha.1; nothing reads it any more). */
   | { op: 'ledger'; sessionId: string; loginId: string | null }
   /** A browser sign-in's folder renamed into the agent's account folder for its subscription (same disk, never a copy). */
   | { op: 'account-folder'; agent: string; provider: ProviderId; subscription: string; from: string; to: string }
@@ -223,7 +224,7 @@ export interface SubscriptionFolderNeed {
 export const sharedKey = (provider: ProviderId, folder: string): string => `${provider}:${folder}`
 
 /** The order of a base run's ops. A run of 0.26/0.27 may hold more kinds (renames first); this version plans these. */
-const BUCKETS = ['mkdir', 'copy-config', 'move-session', 'record', 'runtime', 'ledger'] as const
+const BUCKETS = ['mkdir', 'copy-config', 'move-session', 'record', 'runtime'] as const
 
 /** The home login's id in the config, the ledger and the records of 0.26/0.27. */
 const HOME_LOGIN = 'home'
@@ -247,8 +248,6 @@ export function planRuntimeMigration(home: MigrationHome): MigrationPlan {
   const agentOf = new Map(home.agents.map((a) => [a.id, a]))
   const spaces = [...home.spaces].sort((a, b) => Number(b.main) - Number(a.main))
   const spaceById = new Map(spaces.map((s) => [s.id, s]))
-  const mainSpace = spaces.find((s) => s.main) ?? null
-  const sessionsOf = (spaceId: string) => home.sessions.filter((s) => (s.spaceId ?? mainSpace?.id ?? null) === spaceId)
   const spaceLogin = (s: HomeSpace) => s.login ?? home.defaultLogin
   const folderOf = (id: string) => path.join(home.agentsDir, id)
   const labelOf = (id: string) => loginOf.get(id)?.label ?? id
@@ -307,8 +306,7 @@ export function planRuntimeMigration(home: MigrationHome): MigrationPlan {
         add({ op: 'mkdir', agent: c.id, provider: p, dir: dirs[p], giveBackTo: login.configDirs[p], login: loginId })
       }
       for (const s of c.spaces) {
-        if (spaceLogin(s) !== loginId) { notes.push(`Space "${s.name}" ran on login "${labelOf(spaceLogin(s))}", its agent on "${labelOf(loginId)}"; the move to one folder per subscription takes its sign-in.`); continue }
-        for (const session of sessionsOf(s.id)) if (session.loginId !== null) add({ op: 'ledger', sessionId: session.sessionId, loginId: null })
+        if (spaceLogin(s) !== loginId) notes.push(`Space "${s.name}" ran on login "${labelOf(spaceLogin(s))}", its agent on "${labelOf(loginId)}"; the move to one folder per subscription takes its sign-in.`)
       }
       // The record keeps the login it came from: the step reads it to tell a space on another login apart.
       const record = newAgentRecord({ agentId: c.id, folder, skills: 'all', chrome: home.chrome, ...migratedChoices(home.choices, loginId) })
