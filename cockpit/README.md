@@ -460,16 +460,15 @@ What each agent's sessions run on, per agent CLI (`domain/subscription.ts`, deci
   folders (its refresh tokens are single-use). The page lists each ChatGPT account with the agents signed in to it.
 - **An agent's own sign-in** ('own'): the sign-in in its own folder, as before; shown as that agent's own.
 - **Kept** in `<home>/subscriptions.json` (0600) with their tokens and keys; no answer to the page carries one.
-  One is removed only when no agent runs on it.
+  One is removed only when no space runs on it; its folder goes into `<home>/backups/subscriptions/` with its sign-in.
 - **Per agent** (agent.json v2): `use` (per CLI a subscription's id, `own` or null), `start` (the CLI its new
   sessions start with), `ask` (Ask before risky actions: Claude Code auto/bypassPermissions, Codex and Qwen Code
   auto/off; workers always auto) and `codex` (its network in the sandbox and the reasoning effort a chat starts with,
   Settings › Agents › How it works). A CLI that names nothing, or a subscription that is gone, starts no session and
   says why. The boot, the migration and the first run fill them from the settings of before (the default CLI, the
   permission mode, Codex's network and effort, the home login's setup-token, each login's Qwen Code endpoint), once.
-- **An agent without its own environment** (the move not applied or held) runs on the sign-ins of its spaces'
-  folders and on the cockpit-wide start, permission modes and Codex settings. Settings › Agents shows them for it:
-  Sign in per CLI into those folders, Qwen Code's endpoint, and How it works, which holds for every such agent.
+- **An agent without its own environment** (the move not applied or held) starts nothing: its spaces' sessions are
+  refused with the reason until the move gives it one.
 - **Routes:** `GET`/`POST /api/subscriptions`, `PATCH`/`DELETE /api/subscriptions/:id`,
   `/api/subscriptions/claude/sign-in…` (the setup-token attempt), and `PATCH /api/agents/:id {use, start, ask, codex}`.
 

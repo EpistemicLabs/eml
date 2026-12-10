@@ -144,7 +144,7 @@ async function createThroughHost(port: number, opts: CreateOptions, definitions:
     if (!space) throw new Error(`agent create: no space "${opts.space}"`)
   }
   const agent = (await call('POST', '/api/agents', { name: opts.name })).agent as { id: string }
-  say(`agent ${agent.id}: created in the running cockpit, with its own folders for claude, codex, qwen`)
+  say(`agent ${agent.id}: created in the running cockpit`)
   if (opts.skills.length > 0) {
     await call('PATCH', `/api/agents/${encodeURIComponent(agent.id)}`, { skills: opts.skills })
     say(`agent ${agent.id}: ${SKILLS_SHARED}`)
@@ -216,7 +216,7 @@ async function createHere(opts: CreateOptions, definitions: Record<string, unkno
   } catch (err) {
     throw new Error(`agent create: ${(err as Error).message}`)
   }
-  say(`agent ${made.id}: created with its own folders for claude, codex, qwen`)
+  say(`agent ${made.id}: created`)
   if (opts.skills.length > 0) say(`agent ${made.id}: ${SKILLS_SHARED}`)
   if (space) {
     await importMcp(made.id, opts, definitions, space)

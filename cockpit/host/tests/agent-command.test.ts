@@ -39,7 +39,9 @@ describe('agent create', () => {
 
   it('makes a new agent with its own runtime, its brain and the space, with no cockpit running', async () => {
     const text = await said(() => run(['agent', 'create', 'Kira', '--space', 'Life'], core))()
-    expect(text).toContain('agent kira: created with its own folders for claude, codex, qwen\n')
+    // Its spaces run on their subscriptions' folders: no CLI folder of its own is made or announced.
+    expect(text).toContain('agent kira: created\n')
+    expect(text).not.toContain('own folders')
     expect(text).toContain('space Life: was bound to juno, now runs as kira')
     const config = await read()
     expect(config?.agents?.map((a) => [a.id, a.runtime])).toEqual([['juno', true], ['kira', true]])
@@ -49,7 +51,8 @@ describe('agent create', () => {
       version: 2, use: { claude: 'own', codex: 'own', qwen: null }, start: 'claude', ask: true, codex: { sandboxNetwork: false, reasoningEffort: 'default' }, agentId: 'kira', login: 'home', skills: 'all', chrome: true, tempDir: join(kira, 'tmp'),
       harnesses: { claude: { configDir: join(kira, 'claude-config') }, codex: { configDir: join(kira, 'codex-config') }, qwen: { configDir: join(kira, 'qwen-config') } },
     })
-    for (const folder of ['claude-config', 'codex-config', 'qwen-config', 'tmp']) expect(existsSync(join(kira, folder))).toBe(true)
+    expect(existsSync(join(kira, 'tmp'))).toBe(true)
+    for (const folder of ['claude-config', 'codex-config', 'qwen-config']) expect(existsSync(join(kira, folder))).toBe(false)
   })
 
   it('makes its --mcp servers plugins of the space, never part of the record', async () => {
@@ -85,7 +88,7 @@ describe('agent create', () => {
     mkdirSync(join(orla, 'tmp'), { recursive: true, mode: 0o755 })
     writeFileSync(join(orla, 'tmp', 'scratch.txt'), 'a session\'s temp file')
     const text = await said(() => run(['agent', 'create', 'Orla'], core))()
-    expect(text).toContain('agent orla: created with its own folders')
+    expect(text).toContain('agent orla: created\n')
     expect(readFileSync(join(orla, 'tmp', 'scratch.txt'), 'utf8')).toBe('a session\'s temp file')
     if (process.platform !== 'win32') expect(statSync(join(orla, 'tmp')).mode & 0o777).toBe(0o700)
   })
@@ -118,7 +121,7 @@ describe('agent create', () => {
     process.env.COCKPIT_PORT = String(port)
     try {
       const text = await said(() => run(['agent', 'create', 'Luna', '--space', 'Life'], core))()
-      expect(text).toContain('agent luna: created in the running cockpit')
+      expect(text).toContain('agent luna: created in the running cockpit\n')
       expect(text).toContain('space Life: now runs as luna')
     } finally {
       process.env.COCKPIT_PORT = before
