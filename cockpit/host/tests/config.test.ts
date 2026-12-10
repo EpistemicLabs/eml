@@ -107,6 +107,15 @@ describe('cockpit config writes', () => {
     expect(await config.readCockpitConfig()).toEqual({ token: 't', mainName: 'Work', spaces: [{ token: 'u' }] })
   })
 
+  it('never writes what is not a config: a change returning something without its token is refused, the file kept', async () => {
+    await config.writeCockpitConfig({ token: 't', mainName: 'Work' })
+    const before = readFileSync(join(home, 'config'), 'utf8')
+    // What a stale build once wrote: the carry's result in place of the config.
+    await expect(config.updateCockpitConfig((c) => ({ carried: 0, config: c }) as never)).rejects.toThrow('The cockpit config was not written: it has no token')
+    await expect(config.writeCockpitConfig({ token: '' })).rejects.toThrow('The cockpit config was not written: it has no token')
+    expect(readFileSync(join(home, 'config'), 'utf8')).toBe(before)
+  })
+
   it('leaves the file as it is when the change returns null', async () => {
     const before = readFileSync(join(home, 'config'), 'utf8')
     expect(await config.updateCockpitConfig(() => null)).toBeNull()

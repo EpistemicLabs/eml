@@ -46,6 +46,23 @@ describe('carrying the agents\' settings to their spaces at boot', () => {
     expect(config).not.toHaveProperty('spaceRunsCarried')
   })
 
+  it('on a config whose spaces have their settings already, writes the mark only: the file stays a config', async () => {
+    const { readCockpitConfig } = await import('../src/config.js')
+    const { carrySpaceRuns } = await import('../src/space-run-host.js')
+    // As on dev a at 04:10Z: every space carried by an earlier build, no mark yet.
+    const run = { start: 'claude', ask: true, chrome: true, codex: { sandboxNetwork: false, reasoningEffort: 'default' } }
+    const use = { claude: 'sub-aaaaaaaaaaaa', codex: 'sub-bbbbbbbbbbbb', qwen: null }
+    const before = { token: 'main-token', onboarding: 'done', handle: 'alex', name: 'Alex', agent: 'ada', mainColor: 'coral', mainUse: use, spaces: [{ token: 'u', name: 'Work', agent: 'ada', use, run }], agents: [{ id: 'ada', token: 'ada-token', runtime: true }], mainRun: run }
+    writeFileSync(join(home, 'config'), JSON.stringify(before))
+    const backups = readdirSync(join(home, 'backups', 'space-run')).length
+    await carrySpaceRuns(() => {}, { state: 'applied', problems: [] })
+    const raw = JSON.parse(readFileSync(join(home, 'config'), 'utf8')) as Record<string, unknown>
+    expect(raw).toEqual({ ...before, spaceRunsCarried: true })
+    expect(await readCockpitConfig()).toMatchObject({ token: 'main-token', spaceRunsCarried: true })
+    // Nothing carried: no copy of the config is made.
+    expect(readdirSync(join(home, 'backups', 'space-run'))).toHaveLength(backups)
+  })
+
   it('does nothing without a config', async () => {
     const { carrySpaceRuns } = await import('../src/space-run-host.js')
     rmSync(join(home, 'config'))

@@ -284,10 +284,19 @@ async function withUnknownKeys(config: CockpitConfig): Promise<Record<string, un
 }
 
 async function writeConfigFile(config: CockpitConfig): Promise<void> {
+  refuseNoConfig(config as unknown as Record<string, unknown> | null)
   await writeRawConfigFile(await withUnknownKeys(config))
 }
 
+/** Never write what is not a config: without its token the next start takes the home for a new one (first run). */
+function refuseNoConfig(config: Record<string, unknown> | null): void {
+  if (!config || typeof config !== 'object' || typeof config.token !== 'string' || !config.token) {
+    throw new Error(`The cockpit config was not written: it has no token (keys: ${Object.keys(config ?? {}).join(', ') || 'none'}).`)
+  }
+}
+
 async function writeRawConfigFile(config: Record<string, unknown>): Promise<void> {
+  refuseNoConfig(config)
   await fs.mkdir(COCKPIT_HOME, { recursive: true, mode: 0o700 })
   // Write a temp file and rename it over the config: writeFile truncates first,
   // so a reader outside the write chain could otherwise see an empty file.
