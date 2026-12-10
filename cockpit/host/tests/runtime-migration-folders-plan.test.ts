@@ -260,15 +260,51 @@ describe('the layout run: one folder per subscription', () => {
     // Claude Code can't say who is signed in (undefined), Codex is signed in to nothing (null).
     const plan = planSubscriptionFolders(state, [api], (cli) => (cli === 'claude' ? undefined : null), SINCE)
     const made = opsOf(plan, 'subscription').map((o) => o.subscription)
+    // An account nobody can name is one placeholder per CLI, whichever folder it was in.
     expect(made.map((sub) => [sub.cli, sub.kind, sub.name, sub.who])).toEqual([
-      ['claude', 'signin', 'Claude Code subscription', null], ['codex', 'signin', 'Codex subscription', null],
       ['claude', 'signin', 'Claude Code subscription', null], ['codex', 'signin', 'Codex subscription', null],
     ])
     const uses = Object.fromEntries(opsOf(plan, 'space-use').map((o) => [o.space, o.use]))
     expect(uses.m).toEqual({ claude: made[0].id, codex: made[1].id, qwen: api.id })
     // Qwen Code runs on an API only: one that names none has none to run on.
-    expect(uses.b).toEqual({ claude: made[2].id, codex: made[3].id, qwen: null })
+    expect(uses.b).toEqual({ claude: made[0].id, codex: made[1].id, qwen: null })
     expect(plan.subscriptions?.filter((need) => need.cli !== 'qwen').every((need) => need.signInNeeded)).toBe(true)
+  })
+
+  it('an alpha.1 home of three agents on their own Codex sign-ins, no account known: one Codex subscription for all their spaces, none left without a space', () => {
+    const sub = signin('sub-aaaaaaaaaaaa', 'claude', 'me@example.com')
+    const use = { claude: sub.id, codex: 'own', qwen: null }
+    const records = ['ada', 'bo', 'cy'].map((id) => record(id, { use, accounts: { claude: { [sub.id]: { configDir: accountDir(id, sub.id) } } } }))
+    const state = home({
+      os: 'darwin',
+      agents: records.map(agent),
+      spaces: [space('m', 'ada', { main: true }), space('a2', 'ada'), space('b1', 'bo'), space('b2', 'bo'), space('c1', 'cy'), space('c2', 'cy')],
+      // The alpha.1 step ran for all three: their main folders are fresh and never probed.
+      stepped: ['ada', 'bo', 'cy'],
+      existing: withChats(...records.map((r) => r.harnesses.codex!.configDir), ...records.map((r) => accountDir(r.agentId, sub.id))),
+    })
+    const plan = planSubscriptionFolders(state, [sub], () => null, SINCE)
+    const made = opsOf(plan, 'subscription').map((o) => o.subscription)
+    expect(made.map((item) => [item.cli, item.name, item.who])).toEqual([['codex', 'Codex subscription', null]])
+    expect(opsOf(plan, 'space-use').map((o) => [o.space, o.use])).toEqual(
+      ['m', 'a2', 'b1', 'b2', 'c1', 'c2'].map((id) => [id, { claude: sub.id, codex: made[0].id, qwen: null }]),
+    )
+    expect(opsOf(plan, 'subscription-folder').map((o) => [o.provider, o.subscription])).toEqual([['claude', sub.id], ['codex', made[0].id]])
+    // No subscription the plan makes is left without a space.
+    const named = new Set(opsOf(plan, 'space-use').flatMap((o) => Object.values(o.use)))
+    expect(made.filter((item) => !named.has(item.id))).toEqual([])
+  })
+
+  it('a second plan reuses the one placeholder of a CLI for a space bound since', () => {
+    const ada = record('ada')
+    const bo = record('bo')
+    const state = home({ agents: [agent(ada), agent(bo)], spaces: [space('m', 'ada', { main: true })], stepped: ['ada', 'bo'] })
+    const first = planSubscriptionFolders(state, [], () => null, SINCE)
+    const next = after(state, [], first)
+    const bound = { ...next.home, spaces: [...next.home.spaces, space('b', 'bo')] }
+    const again = planSubscriptionFolders(bound, next.subscriptions, () => null, SINCE)
+    expect(opsOf(again, 'subscription')).toEqual([])
+    expect(opsOf(again, 'space-use').map((o) => o.use)).toEqual(opsOf(first, 'space-use').map((o) => o.use))
   })
 
   it('a folder without chats is not shared', () => {
