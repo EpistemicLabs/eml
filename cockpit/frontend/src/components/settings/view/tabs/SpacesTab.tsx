@@ -13,7 +13,7 @@ import { useSignInNeeds, type SignInNeed } from '@/lib/sign-in-needs';
 import { CLI_NAMES, type SubscriptionCli } from '@/lib/subscriptions';
 import { spaceTone } from '@/lib/space-color';
 import { SPACE_HEADER } from '@/lib/space-header';
-import { stateTitle, type Team } from '@/lib/team';
+import type { Team } from '@/lib/team';
 import { cn } from '@/lib/utils';
 import { createSharedSpace, createSpace, joinSharedSpace, loadSpaces, moveSpaceToAgent, removeSpace, renameSpace, spaceRuns, switchSpace, useActiveSpace, useSpaces, type SpaceInfo } from '@/stores/useSpaceStore';
 import { Button, FOCUS, Select } from '@/shared/view/ui';
@@ -79,29 +79,22 @@ const CLIS: SubscriptionCli[] = ['claude', 'codex', 'qwen'];
 const orWords = (names: string[]): string => (names.length > 1 ? `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}` : names.join(''));
 
 /**
- * A space's line under its name in the list: who works in it, "Main space" for the cockpit's, then what stops it: a
- * missing sign-in, which keeps it from starting (orange), else the CLIs it runs nothing on (grey).
+ * What stops a space, said on top of its Runs on: a missing sign-in, which keeps it from starting (orange), else the
+ * CLIs it runs nothing on (grey); null when nothing does, or when it starts nothing at all (its problem says why).
  */
-function spaceLine(space: SpaceInfo, agents: AgentInfo[], team: Team | undefined, needs: SignInNeed[]): ReactNode {
-  if (space.shared) {
-    if (!team?.shared) return 'Shared';
-    const members = team.members.length;
-    return `${stateTitle(team) ?? 'Live'} · ${members} ${members === 1 ? 'member' : 'members'}`;
-  }
-  const lead = [agentOf(space, agents) ?? NO_AGENT, ...(space.main ? ['Main space'] : [])].join(' · ');
-  if (!spaceRuns(space)) return lead;
-  const unsigned = needs.find((need) => need.spaces.some((item) => item.id === space.id));
+function spaceStatus(space: SpaceInfo, needs: SignInNeed[]): ReactNode {
+  if (!spaceRuns(space)) return null;
+  const unsigned = unsignedOf(space, needs);
   if (unsigned) {
     return (
       <>
-        {`${lead} · `}
         <TriangleAlert aria-hidden className="mr-1 inline size-3.5 align-text-bottom text-warn-ink" />
         <span className="text-warn-ink">{`${CLI_NAMES[unsigned.subscription.cli]} needs a sign-in`}</span>
       </>
     );
   }
   const missing = CLIS.filter((cli) => !space.use?.[cli]);
-  return missing.length ? `${lead} · no ${orWords(missing.map((cli) => CLI_NAMES[cli]))}` : lead;
+  return missing.length ? `No ${orWords(missing.map((cli) => CLI_NAMES[cli]))}` : null;
 }
 
 /** The colour dot that tells a space apart. */
@@ -140,7 +133,7 @@ export default function SpacesTab() {
         )}
       </div>
 
-      {adding && <NewSpace agents={agents} spaces={spaces} onClose={() => setAdding(false)} />}
+      {adding && <NewSpace agents={agents} spaces={spaces} onClose={() => setAdding(false)} onMade={(id) => { setPickedId(id); setAdding(false); }} />}
 
       {shown && (
         <SpacePage
@@ -149,7 +142,7 @@ export default function SpacesTab() {
           spaces={spaces}
           agents={agents}
           team={teams[shown.id]}
-          status={spaceLine(shown, agents, teams[shown.id], needs)}
+          status={spaceStatus(shown, needs)}
           onDeleted={() => setPickedId(null)}
         />
       )}
@@ -160,25 +153,31 @@ export default function SpacesTab() {
 /** The sign-in a space can't start without; undefined when none is missing. */
 const unsignedOf = (space: SpaceInfo, needs: SignInNeed[]): SignInNeed | undefined => needs.find((need) => need.spaces.some((item) => item.id === space.id));
 
-/** A space's tab: its colour dot and name, a shared one's mark, the joins waiting, and a warning while it can't start. */
+/**
+ * A space's tab: its colour dot and name, then one mark at most, the most important: a warning while it can't start for
+ * a missing sign-in, else the joins waiting, else that it is shared.
+ */
 function SpaceTabLabel({ space, team, unsigned }: { space: SpaceInfo; team: Team | undefined; unsigned: SignInNeed | undefined }) {
   const joins = pendingJoins(team);
+  const mark = unsigned
+    ? <TriangleAlert role="img" aria-label={`${CLI_NAMES[unsigned.subscription.cli]} needs a sign-in`} className="size-3.5 flex-shrink-0 text-warn-ink" />
+    : joins > 0
+      ? <SettingsSign tone="you" label={joinsLabel(joins)}>{joins}</SettingsSign>
+      : space.shared ? <Users role="img" aria-label="Shared" className="size-3.5 flex-shrink-0 text-(--color-v2-faint)" /> : null;
   return (
     <>
       <SpaceDot space={space} />
       {space.name}
-      {space.shared && <Users role="img" aria-label="Shared" className="size-3.5 flex-shrink-0 text-(--color-v2-faint)" />}
-      {joins > 0 && <SettingsSign tone="you" label={joinsLabel(joins)}>{joins}</SettingsSign>}
-      {unsigned && <TriangleAlert role="img" aria-label={`${CLI_NAMES[unsigned.subscription.cli]} needs a sign-in`} className="size-3.5 flex-shrink-0 text-warn-ink" />}
+      {mark}
     </>
   );
 }
 
 /** A new space, under the tabs: a local one, a shared one, or one joined with an invite. */
-function NewSpace({ agents, spaces, onClose }: { agents: AgentInfo[]; spaces: SpaceInfo[]; onClose: () => void }) {
+function NewSpace({ agents, spaces, onClose, onMade }: { agents: AgentInfo[]; spaces: SpaceInfo[]; onClose: () => void; onMade: (id: string) => void }) {
   const [kind, setKind] = useState<NewKind>('local');
   return (
-    <SettingsCard divided className="px-3">
+    <SettingsCard divided>
       <div className="py-2.5">
         <SettingsSegmented
           value={kind}
@@ -187,9 +186,9 @@ function NewSpace({ agents, spaces, onClose }: { agents: AgentInfo[]; spaces: Sp
           ariaLabel="Kind of new space"
         />
       </div>
-      {kind === 'local' && <NewLocalSpace agents={agents} spaces={spaces} onCancel={onClose} />}
-      {kind === 'shared' && <NewSharedSpace />}
-      {kind === 'join' && <JoinSharedSpace />}
+      {kind === 'local' && <NewLocalSpace agents={agents} spaces={spaces} onCancel={onClose} onMade={onMade} />}
+      {kind === 'shared' && <NewSharedSpace onMade={onMade} />}
+      {kind === 'join' && <JoinSharedSpace onMade={onMade} />}
       {kind !== 'local' && <div className="py-2"><Button size="sm" variant="ghost" onClick={onClose}>Cancel</Button></div>}
     </SettingsCard>
   );
@@ -199,7 +198,7 @@ function NewSpace({ agents, spaces, onClose }: { agents: AgentInfo[]; spaces: Sp
 const NEW_AGENT = 'new';
 
 /** A new local brain and who works in it: an agent the home has (the main space's first), or a new one. */
-function NewLocalSpace({ agents, spaces, onCancel }: { agents: AgentInfo[]; spaces: SpaceInfo[]; onCancel: () => void }) {
+function NewLocalSpace({ agents, spaces, onCancel, onMade }: { agents: AgentInfo[]; spaces: SpaceInfo[]; onCancel: () => void; onMade: (id: string) => void }) {
   const mainAgent = spaces.find((s) => s.main)?.agent ?? null;
   const [name, setName] = useState('');
   const [pickedAgent, setPickedAgent] = useState<string | null>(null);
@@ -223,6 +222,7 @@ function NewLocalSpace({ agents, spaces, onCancel }: { agents: AgentInfo[]; spac
     setName('');
     setAgentDraft('');
     switchSpace(result.space);
+    onMade(result.space.id);
   };
 
   return (
@@ -536,7 +536,7 @@ function Problem({ children }: { children: React.ReactNode }) {
 }
 
 /** A new shared brain on the relay; it needs the EML account in the team-brain beta. */
-function NewSharedSpace() {
+function NewSharedSpace({ onMade }: { onMade: (id: string) => void }) {
   const account = useAccount();
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
@@ -555,6 +555,7 @@ function NewSharedSpace() {
     setName('');
     void refreshTeams();
     switchSpace(result.space);
+    onMade(result.space.id);
   };
 
   return (
@@ -571,7 +572,7 @@ function NewSharedSpace() {
 }
 
 /** Joining a shared space by the invite link its owner sent. */
-function JoinSharedSpace() {
+function JoinSharedSpace({ onMade }: { onMade: (id: string) => void }) {
   const [link, setLink] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -585,6 +586,7 @@ function JoinSharedSpace() {
     setLink('');
     void refreshTeams();
     switchSpace(result.space);
+    onMade(result.space.id);
   };
 
   return (

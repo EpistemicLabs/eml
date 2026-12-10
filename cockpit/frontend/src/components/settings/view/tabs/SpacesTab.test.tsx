@@ -31,7 +31,7 @@ function hostAnswers() {
     const url = String(input);
     const space = new Headers(init?.headers).get(SPACE_HEADER) ?? 'none';
     if (moveAnswer && init?.method === 'PATCH' && String(init.body).includes('"agent"')) return new Response(JSON.stringify(moveAnswer.body), { status: moveAnswer.status });
-    const body = url.startsWith('/api/spaces') ? (init?.method === 'PATCH' || init?.method === 'POST' ? { space: SPACES[0] } : { spaces: SPACES })
+    const body = url.startsWith('/api/spaces') ? (init?.method === 'POST' ? { space: SPACES[2] } : init?.method === 'PATCH' ? { space: SPACES[0] } : { spaces: SPACES })
       : url === '/api/agents' ? { handle: 'alex', name: 'Alex', agents: AGENTS }
       : url.startsWith('/api/brain-info') ? brainInfo(space)
       : url.startsWith('/api/brain-backups') ? { backups: [], backup: {} }
@@ -179,6 +179,16 @@ describe('Settings › Spaces › Agent', () => {
     expect(posted()).toEqual([{ name: 'Client', agent: 'nova' }]);
   });
 
+  it('selects the new space\'s tab after it is made, and closes the form', async () => {
+    renderTab();
+    fireEvent.click(await screen.findByRole('button', { name: 'New space' }));
+    fireEvent.change(screen.getByPlaceholderText('Name'), { target: { value: 'Client' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Create' })); });
+    expect(screen.queryByRole('radiogroup', { name: 'Kind of new space' })).toBeNull();
+    // The host answers with the space it made (here Other): its tab is the picked one.
+    await waitFor(() => expect(screen.getByRole('tab', { name: /^Other/ }).getAttribute('aria-selected')).toBe('true'));
+  });
+
   it('creates a space with a new agent, named', async () => {
     renderTab();
     fireEvent.click(await screen.findByRole('button', { name: 'New space' }));
@@ -227,6 +237,7 @@ describe('Settings › Spaces › what a space runs on and may do', () => {
     { id: 'bare-id', name: 'Bare', main: false, shared: false, agent: 'juno', agentName: 'Juno', problem: null, use: NONE, chrome: { claude: true, codex: false, qwen: false }, run: { ...RUN, start: 'codex' } },
     { id: 'wait-id', name: 'Waits', main: false, shared: false, agent: 'juno', agentName: 'Juno', problem: null, use: { ...NONE, claude: 'sub-wait' }, chrome: { claude: true, codex: false, qwen: false }, run: RUN },
     { id: 'lost-id', name: 'Lost', main: false, shared: false, agent: null, agentName: null, problem: 'Bind an agent with its own runtime in Settings › Spaces.' },
+    { id: 'crew-id', name: 'Crew', main: false, shared: true, agent: 'juno', agentName: 'Juno', problem: null, use: { ...NONE, claude: 'sub-wait', codex: 'sub-wait', qwen: 'sub-qwen' }, chrome: { claude: true, codex: false, qwen: false }, run: RUN },
   ];
   let opened: string[];
   let patched: unknown[];
@@ -263,18 +274,26 @@ describe('Settings › Spaces › what a space runs on and may do', () => {
     await loadSpaces();
   });
 
-  it('says on top of Runs on what a space lacks, and marks the tab of one that can\'t start for a missing sign-in', async () => {
+  it('says on top of Runs on only what stops a space, shared ones too, and marks its tab with the one most important mark', async () => {
     renderInSettings();
     const runsOn = await screen.findByRole('region', { name: 'Runs on' });
-    expect(await within(runsOn).findByText('Juno · Main space · no Codex')).toBeTruthy();
+    expect(await within(runsOn).findByText('No Codex')).toBeTruthy();
+    // Who works in it and that it is the main space are said once, above.
+    expect(within(runsOn).queryByText(/Juno|Main space/)).toBeNull();
     const waits = await screen.findByRole('tab', { name: /^Waits/ });
     expect(await within(waits).findByRole('img', { name: 'Claude Code needs a sign-in' })).toBeTruthy();
     expect(within(screen.getByRole('tab', { name: /^Bare/ })).queryByRole('img')).toBeNull();
-    await openSpace('Waits');
+    // A shared space that can't start: the warning only, not the Shared mark beside it.
+    const crew = screen.getByRole('tab', { name: /^Crew/ });
+    expect((await within(crew).findAllByRole('img')).map((img) => img.getAttribute('aria-label'))).toEqual(['Claude Code needs a sign-in']);
+    await openSpace('Crew');
     const line = await within(screen.getByRole('region', { name: 'Runs on' })).findByText('Claude Code needs a sign-in');
     expect(line.className).toContain('text-warn-ink');
     await openSpace('Bare');
-    expect(await within(screen.getByRole('region', { name: 'Runs on' })).findByText('Juno · no Claude Code, Codex or Qwen Code')).toBeTruthy();
+    expect(await within(screen.getByRole('region', { name: 'Runs on' })).findByText('No Claude Code, Codex or Qwen Code')).toBeTruthy();
+    // A space that lacks nothing says nothing there.
+    await openSpace('Tokens');
+    expect(await within(screen.getByRole('region', { name: 'Runs on' })).findByText('No Codex or Qwen Code')).toBeTruthy();
   });
 
   it('says per CLI what a space runs on, and opens that subscription or its group in Subscriptions & APIs', async () => {
