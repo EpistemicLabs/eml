@@ -12,7 +12,7 @@ import type { SetupTokenSignIn } from './infrastructure/providers/claude/setup-t
  *   POST   /api/subscriptions { cli: 'codex', service, baseUrl?, model?, apiKey, name? } → 201 { subscription }: a Codex API
  *   POST   /api/subscriptions { cli: 'qwen', baseUrl, model, apiKey?, name? } → 201 { subscription }: an API
  *   PATCH  /api/subscriptions/:id { name }             → { subscription }, renamed
- *   DELETE /api/subscriptions/:id                      → 204; 409 while an agent runs on it
+ *   DELETE /api/subscriptions/:id                      → 204; 409 while an agent runs on it, or its folder can't be set aside
  *   POST   /api/subscriptions/claude/sign-in           → the attempt: the host runs `claude setup-token`
  *   GET    /api/subscriptions/claude/sign-in/:attempt  → the attempt as it stands
  *   POST   /api/subscriptions/claude/sign-in/:attempt/code { code } → the attempt, done with its suggestedName; the
@@ -37,7 +37,7 @@ export interface SubscriptionsApiDeps {
  */
 export const SIGN_IN_GONE = { error: { code: 'NOT_FOUND', message: 'This sign-in is no longer open.' } }
 
-const STATUS: Record<string, number> = { INVALID_INPUT: 400, NO_SUCH_SUBSCRIPTION: 404, IN_USE: 409 }
+const STATUS: Record<string, number> = { INVALID_INPUT: 400, NO_SUCH_SUBSCRIPTION: 404, IN_USE: 409, FOLDER_BUSY: 409 }
 const ONE = /^\/api\/subscriptions\/([^/]+)$/
 const SIGN_IN = /^\/api\/subscriptions\/claude\/sign-in(?:\/([^/]+)(?:\/(code))?)?$/
 

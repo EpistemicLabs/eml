@@ -142,6 +142,17 @@ describe('the subscriptions', () => {
     expect(setAside).toEqual([made.id])
   })
 
+  it('refuses the removal, changing nothing, when its folder can\'t be set aside', async () => {
+    const store = fileSubscriptionStore(join(mkdtempSync(join(tmpdir(), 'cockpit-subs-uc-')), 'subscriptions.json'))
+    const subscriptions = createSubscriptions({
+      store, agents: { list: async () => [] }, profile: async () => null,
+      folders: { setAside: () => { throw Object.assign(new Error('resource busy or locked'), { code: 'EBUSY' }) } },
+    })
+    const made = await subscriptions.addBrowserSignIn('claude', 'Work')
+    await expect(subscriptions.remove(made.id)).rejects.toMatchObject({ code: 'FOLDER_BUSY', message: expect.stringMatching(/its folder with its sign-in could not be moved.*resource busy or locked/) })
+    expect(store.get(made.id)).toBeTruthy()
+  })
+
   it('lists the agents on each, and removes one only when none runs on it', async () => {
     const agents: SubscriptionAgentView[] = [{ id: 'atlas', name: 'atlas', use: { claude: null, codex: 'own', qwen: null }, start: 'claude' }]
     const { subscriptions } = setup(agents)

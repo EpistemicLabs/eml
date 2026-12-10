@@ -49,7 +49,7 @@ export interface HeldTokens {
 /** Who a Claude Code token belongs to, as Anthropic says (best effort); null when it can't say. */
 export type TokenProfile = (token: string) => Promise<SignedInAccount | null>
 
-export type SubscriptionErrorCode = 'INVALID_INPUT' | 'NO_SUCH_SUBSCRIPTION' | 'IN_USE'
+export type SubscriptionErrorCode = 'INVALID_INPUT' | 'NO_SUCH_SUBSCRIPTION' | 'IN_USE' | 'FOLDER_BUSY'
 
 export class SubscriptionError extends Error {
   constructor(readonly code: SubscriptionErrorCode, message: string) {
@@ -249,9 +249,14 @@ export function createSubscriptions(deps: SubscriptionsDeps): Subscriptions {
       if (!s) throw new SubscriptionError('NO_SUCH_SUBSCRIPTION', 'There is no such subscription.')
       const problem = removalProblem(s, await deps.agents.list())
       if (problem) throw new SubscriptionError('IN_USE', problem)
+      // Its sign-in goes first, into the backups (its chats are in the shared chat folders); when it can't, nothing is
+      // removed, so no sign-in is left behind unsaid.
+      try {
+        deps.folders?.setAside(id)
+      } catch (err) {
+        throw new SubscriptionError('FOLDER_BUSY', `${s.name} is kept: its folder with its sign-in could not be moved into the backups (${(err as Error).message}). Close what uses it, then try again.`)
+      }
       deps.store.remove(id)
-      // Its sign-in goes with it, into the backups; its chats are in the shared chat folders.
-      deps.folders?.setAside(id)
     },
   }
   return subscriptions
