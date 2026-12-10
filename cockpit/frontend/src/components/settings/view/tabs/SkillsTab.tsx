@@ -5,7 +5,7 @@
 import { useState } from 'react';
 
 import { useSignInNeeds } from '@/lib/sign-in-needs';
-import { useCheckSkills, useSetSkill, useSkillCatalogue } from '@/lib/skill-catalogue';
+import { checkedWords, sentence, useCheckSkills, useSetSkill, useSkillCatalogue } from '@/lib/skill-catalogue';
 import { Empty } from '@/shared/view/ui';
 import { useSpaces, type SpaceInfo } from '@/stores/useSpaceStore';
 
@@ -16,9 +16,6 @@ import SkillsList from './SkillsList';
 import SkillsSpaces from './SkillsSpaces';
 
 type View = 'skills' | 'spaces';
-
-/** The host's words as a sentence of their own. */
-const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
 
 const TABS: Array<{ id: View; label: string }> = [{ id: 'skills', label: 'Skills' }, { id: 'spaces', label: 'Spaces' }];
 
@@ -71,7 +68,8 @@ export default function SkillsTab() {
           onSwitch={onSwitch}
           busy={busy}
           onCheck={() => checkAgain.mutate()}
-          checking={checkAgain.isPending}
+          checking={checkAgain.isPending || data.checking}
+          checked={checkedWords(data, checkAgain.isPending, checkAgain.error)}
           query={query}
           onQuery={setQuery}
           emlOpen={emlOpen}

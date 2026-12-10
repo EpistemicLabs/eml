@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { request, send } from './plugins-admin';
+import { ageOf } from './time';
 
 /** Where a skill comes from: the cockpit's own, the library, claude.ai's sync, a Claude Code plugin, a project. */
 export type SkillGroup = 'eml' | 'library' | 'synced' | 'ccplugin' | 'project';
@@ -38,12 +39,21 @@ export interface SkillEntry {
 export interface SkillCatalogue {
   spaces: Array<{ id: string; name: string }>;
   entries: SkillEntry[];
+  /** When the Claude folders and the projects were last read. */
+  checkedAt: string;
+  /** Check again is reading them now. */
+  checking: boolean;
 }
 
 const skillsKey = ['skills-catalogue'] as const;
 
+/** The catalogue; while Check again reads, the answer is asked for again every two seconds. */
 export function useSkillCatalogue() {
-  return useQuery({ queryKey: skillsKey, queryFn: () => request<SkillCatalogue>('/api/v1/skills/catalogue') });
+  return useQuery({
+    queryKey: skillsKey,
+    queryFn: () => request<SkillCatalogue>('/api/v1/skills/catalogue'),
+    refetchInterval: (query) => (query.state.data?.checking ? 2_000 : false),
+  });
 }
 
 /**
@@ -78,6 +88,19 @@ export function useCheckSkills() {
     mutationFn: () => request('/api/v1/skills/check', send('POST', {})),
     onSettled: () => qc.invalidateQueries({ queryKey: skillsKey }),
   });
+}
+
+/** The host's words as a sentence of their own. */
+export const sentence = (text: string): string => (/[.!?]$/.test(text) ? text : `${text}.`);
+
+/**
+ * Whether the folders were read lately, as the line under the space picker says it: reading while Check again runs
+ * (`starting`: it was asked for), why it did not start (`failed`), else how long ago.
+ */
+export function checkedWords(catalogue: Pick<SkillCatalogue, 'checkedAt' | 'checking'>, starting: boolean, failed: Error | null): string {
+  if (catalogue.checking || starting) return 'Reading…';
+  if (failed) return `Check again did not start: ${sentence(failed.message)}`;
+  return `Checked ${ageOf(catalogue.checkedAt)}.`;
 }
 
 /** What a group is called, in the order the page shows the groups. */

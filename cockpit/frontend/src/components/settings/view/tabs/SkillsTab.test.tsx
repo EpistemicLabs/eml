@@ -24,6 +24,8 @@ const skill = (id: string, name: string, group: SkillEntry['group'], spaces: Rec
 /** What GET /api/v1/skills/catalogue says: Main runs Claude Code, Other has no Claude folder. */
 const catalogueBody = (): SkillCatalogue => ({
   spaces: [{ id: 'main-id', name: 'Main' }, { id: 'other-id', name: 'Other' }],
+  checkedAt: new Date(Date.now() - 2 * 60_000).toISOString(),
+  checking: false,
   entries: [
     skill('eml:eml-consolidate', 'consolidate', 'eml', { 'main-id': 'always-on', 'other-id': 'always-on' }, { locked: 'always-on', description: 'Consolidation of the session into the EML brain.' }),
     skill('lib:review', 'review', 'library', { 'main-id': 'on', 'other-id': 'off' }, { description: 'Reviews a diff for bugs. Use it before every merge, on any branch.' }),
@@ -39,6 +41,8 @@ const catalogueBody = (): SkillCatalogue => ({
 type Call = { url: string; method: string; body: unknown };
 let calls: Call[];
 let catalogue: SkillCatalogue;
+/** The answer POST /check gives instead of 202, when a test breaks it. */
+let checkRefused: { status: number; body: unknown } | null;
 /** The answer GET gives instead of the catalogue, when a test breaks it. */
 let broken: { status: number; body: unknown } | null;
 let refusal: { status: number; body: unknown } | null;
@@ -66,12 +70,13 @@ beforeEach(async () => {
   refusal = null;
   signedIn = true;
   held = null;
+  checkRefused = null;
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const method = init?.method ?? 'GET';
     calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : null });
     const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
-    if (url === '/api/v1/skills/check') return json({ checking: true }, 202);
+    if (url === '/api/v1/skills/check') return checkRefused ? json(checkRefused.body, checkRefused.status) : json({ checking: true }, 202);
     if (url === '/api/v1/skills/catalogue' && method === 'GET') return broken ? json(broken.body, broken.status) : json(catalogue);
     if (url.startsWith('/api/v1/skills/') && method === 'PATCH') {
       if (refusal) return json(refusal.body, refusal.status);
@@ -193,11 +198,29 @@ describe('Settings › Skills', () => {
     expect(screen.queryByRole('button', { name: /^pdf/ })).toBeNull();
   });
 
-  it('reads the folders again on "Check again", and says a switch applies to new sessions', async () => {
+  it('says how old the check is, reads the folders again on "Check again", and says a switch applies to new sessions', async () => {
+    renderTab();
+    expect(await screen.findByText('Checked 2m ago.')).toBeTruthy();
+    const gets = () => calls.filter((c) => c.url === '/api/v1/skills/catalogue' && c.method === 'GET').length;
+    const before = gets();
+    fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
+    await waitFor(() => expect(calls.some((c) => c.url === '/api/v1/skills/check' && c.method === 'POST')).toBe(true));
+    await waitFor(() => expect(gets()).toBeGreaterThan(before));
+    expect(screen.getByText(/a running session keeps the skills it started with/)).toBeTruthy();
+  });
+
+  it('says while Check again reads', async () => {
+    catalogue.checking = true;
+    renderTab();
+    expect(await screen.findByText('Reading…')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Check again' }).hasAttribute('disabled')).toBe(true);
+  });
+
+  it('says in words when Check again could not start', async () => {
+    checkRefused = { status: 503, body: { error: { code: 'UNAVAILABLE', message: 'The cockpit is shutting down' } } };
     renderTab();
     fireEvent.click(await screen.findByRole('button', { name: 'Check again' }));
-    await waitFor(() => expect(calls.some((c) => c.url === '/api/v1/skills/check' && c.method === 'POST')).toBe(true));
-    expect(screen.getByText(/a running session keeps the skills it started with/)).toBeTruthy();
+    expect(await screen.findByText('Check again did not start: The cockpit is shutting down.')).toBeTruthy();
   });
 
   it('says in the host\'s words why a switch was refused', async () => {

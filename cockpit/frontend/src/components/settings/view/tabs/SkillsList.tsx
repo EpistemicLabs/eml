@@ -20,7 +20,7 @@ const EMPTY: Partial<Record<SkillGroup, (home: string) => string>> = {
   library: (home) => `No skills in the library yet. Put a skill's folder with its SKILL.md into ${home}/library/skills, then use Check again.`,
 };
 
-export default function SkillsList({ entries, space, spaces, home, signedOut, onPick, onOpen, onSwitch, busy, onCheck, checking, query, onQuery, emlOpen, onEmlOpen }: {
+export default function SkillsList({ entries, space, spaces, home, signedOut, onPick, onOpen, onSwitch, busy, onCheck, checking, checked, query, onQuery, emlOpen, onEmlOpen }: {
   entries: SkillEntry[];
   space: SpaceInfo;
   spaces: SpaceInfo[];
@@ -34,6 +34,8 @@ export default function SkillsList({ entries, space, spaces, home, signedOut, on
   busy: (spaceId: string, skillId: string) => boolean;
   onCheck: () => void;
   checking: boolean;
+  /** When the folders were read, or that they are being read, or why Check again did not start. */
+  checked: string;
   /** The search, kept by the tab while a skill's page is open. */
   query: string;
   onQuery: (query: string) => void;
@@ -64,7 +66,7 @@ export default function SkillsList({ entries, space, spaces, home, signedOut, on
   return (
     <>
       <div className="flex flex-col gap-2">
-        <SettingsRow label="Space" description="Check again reads the library, the Claude folders and the projects anew." inline>
+        <SettingsRow label="Space" description={checked} inline>
           <Select aria-label="Space" value={space.id} onChange={(e) => onPick(e.target.value)}>
             {spaces.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
           </Select>
@@ -115,7 +117,7 @@ export default function SkillsList({ entries, space, spaces, home, signedOut, on
         );
       })}
       <p className="max-w-measure text-ui leading-4.5 text-(--color-v2-faint)">
-        {APPLIES_TO_NEW_SESSIONS}
+        {APPLIES_TO_NEW_SESSIONS} Check again reads the library, the Claude folders and the projects anew.
       </p>
     </>
   );
