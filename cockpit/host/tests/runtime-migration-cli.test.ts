@@ -37,10 +37,14 @@ describe('migrate-runtimes', () => {
     ].join('\n'))
   })
 
-  it('refuses to apply or undo while the cockpit host answers; leaves other commands alone', async () => {
+  it('refuses to apply while the cockpit host answers; leaves other commands alone', async () => {
     const { runMigrateRuntimesCommand } = await import('../src/runtime-migration-cli.js')
     await expect(runMigrateRuntimesCommand(['migrate-runtimes'])).rejects.toThrow(/answers on port .* stop it first/)
-    await expect(runMigrateRuntimesCommand(['migrate-runtimes', '--undo'])).rejects.toThrow(/stop it first/)
     expect(await runMigrateRuntimesCommand(['upgrade-agents'])).toBe(false)
+  })
+
+  it('has no undo: it names the backup made before the update', async () => {
+    const { runMigrateRuntimesCommand } = await import('../src/runtime-migration-cli.js')
+    await expect(runMigrateRuntimesCommand(['migrate-runtimes', '--undo'])).rejects.toThrow('There is no undo of the migration. Restore the home from a backup made before the update.')
   })
 })

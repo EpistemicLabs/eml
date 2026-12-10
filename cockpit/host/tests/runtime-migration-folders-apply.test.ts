@@ -8,7 +8,6 @@ import {
   type MigrationSummary,
   type RunFile,
 } from '../src/application/runtime-migration.js'
-import type { ProviderId } from '../src/domain/agent-provider.js'
 import { newAgentRecord, type AgentRecordV2 } from '../src/domain/agent-runtime.js'
 import { planSubscriptionFolders, type HomeSession, type HomeSpace, type MigrationAccount, type MigrationHome } from '../src/domain/runtime-migration.js'
 import type { SpaceUse } from '../src/domain/space-use.js'
@@ -70,7 +69,6 @@ function world(options: { failShare?: boolean } = {}) {
     removeSubscription: async (id) => { subs.delete(id) },
     writeRecord: (next) => { records.set(next.agentId, JSON.stringify(next)) },
     restoreRecord: (id, raw) => { if (raw) records.set(id, raw); else records.delete(id) },
-    readRecord: (id) => (records.has(id) ? JSON.parse(records.get(id)!) as AgentRecordV2 : null),
     freshMainFolder: (_provider, dir) => { paths.add(dir) },
     restoreMainFolder: (_provider, dir) => { moveTree(dir, `/aside${dir}`) },
     ensureSubscriptionFolder: (_provider, dir) => { paths.add(dir) },
@@ -78,8 +76,6 @@ function world(options: { failShare?: boolean } = {}) {
       if (options.failShare) throw new Error('disk full')
       for (const p of under(from)) if (p.endsWith('.jsonl')) paths.add(`${H}/chats/${provider}${p.slice(from.length)}`)
     },
-    chatsDir: (provider: ProviderId) => `${H}/chats/${provider}`,
-    linkChat: (file, from, to) => { paths.add(to + file.slice(from.length)) },
     addLogin: async () => {}, removeLogin: async () => {}, setRuntime: async () => {}, provision: async () => {}, forget: async () => {}, bind: async () => {},
     ledger: {
       sessions: () => [...ledger.values()].map((s) => ({ ...s })),
@@ -110,7 +106,6 @@ function world(options: { failShare?: boolean } = {}) {
       stored.find((r) => r.dir === run.dir)!.journal.push(line)
     },
     writeSummary: (next) => { summary = next },
-    readSummary: () => summary,
     snapshot: (run) => {
       const snap = snapshots.get(run.dir)!
       return {
@@ -216,50 +211,5 @@ describe('the layout run', () => {
     expect(w.oldFolder()).toEqual(before)
     expect(w.uses.get('m')).toBeUndefined()
     expect(w.subs.size).toBe(0)
-  })
-})
-
-describe('the undo of the layout run', () => {
-  it('links the chats started since into the folder each space ran in before; the ones there already stay', async () => {
-    const w = world()
-    await w.service().atStart()
-    // n1 started since in the subscription folder: its file is in the shared chats only.
-    w.ledger.set('n1', chat('n1', null))
-    w.paths.add(`${H}/chats/claude/projects/p/n1.jsonl`)
-    const report = await w.service().undo()
-    expect(report.problems).toEqual(['Chats started since the migration are kept: n1.'])
-    expect(w.paths.has(`${MAIN}/projects/p/n1.jsonl`)).toBe(true)
-    expect(w.paths.has(`${MAIN}/projects/p/c1.jsonl`)).toBe(true)
-    expect(w.uses.get('m')).toBeUndefined()
-    expect(w.subs.size).toBe(0)
-    expect(w.marks.at(-1)).toBe('subscription-folders undone')
-  })
-
-  it("on an alpha.1 home it comes first, then alpha.1's step: a chat started since ends in the folder of before alpha.1", async () => {
-    const w = world()
-    w.alpha1()
-    await w.service().atStart()
-    expect(w.stored.map((run) => run.file.kind)).toEqual(['space-subscriptions', 'subscription-folders'])
-    const account = Object.values(w.record().accounts?.claude ?? {})[0].configDir
-    w.ledger.set('n1', chat('n1', null))
-    w.paths.add(`${H}/chats/claude/projects/p/n1.jsonl`)
-    await w.service().undo()
-    expect(w.marks.filter((mark) => mark.endsWith('undone'))).toEqual(['subscription-folders undone', 'space-subscriptions undone'])
-    expect(w.paths.has(`${MAIN}/projects/p/n1.jsonl`)).toBe(true)
-    expect(w.paths.has(`${MAIN}/.credentials.json`)).toBe(true)
-    expect(w.paths.has(account)).toBe(false)
-    expect(w.record().accounts).toBeUndefined()
-  })
-
-  it("a user's undo stays undone at the next start; apply runs it again", async () => {
-    const w = world()
-    await w.service().atStart()
-    await w.service().undo()
-    await w.service().atStart()
-    expect(w.stored).toHaveLength(1)
-    expect(w.uses.get('m')).toBeUndefined()
-    await w.service().apply()
-    expect(w.stored).toHaveLength(2)
-    expect(w.uses.get('m')).toEqual({ claude: subOf(w), codex: null, qwen: null })
   })
 })

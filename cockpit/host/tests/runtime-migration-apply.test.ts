@@ -25,7 +25,6 @@ import {
   type MemoryNote,
 } from '../src/domain/runtime-migration.js'
 import type { SpaceUse } from '../src/domain/space-use.js'
-import type { ProviderId } from '../src/domain/agent-provider.js'
 import type { Subscription } from '../src/domain/subscription.js'
 import { planSpaceSubscriptions } from './helpers/alpha1-step-plan.js'
 
@@ -46,7 +45,6 @@ const harnessesOf = (base: string) => {
 }
 /** ada's Claude Code subscription (its id is the email's hash), its alpha.1 account folder, and its folder now. */
 const SUB = 'sub-' + createHash('sha256').update('claude:ada@example.com').digest('hex').slice(0, 12)
-const ACCOUNT = `${H}/agents/ada/accounts/${SUB}/claude-config`
 const SUBDIR = `${H}/subscriptions/${SUB}/claude-config`
 /** Where the layout run keeps the chats and the subscriptions' folders: left in place by its undo, unread by older versions. */
 const LAYOUT = [`${H}/subscriptions`, `${H}/chats`]
@@ -105,8 +103,6 @@ function world(shape: { agents: HomeAgent[]; spaces: HomeSpace[]; sessions: Arra
       calls.push(`share ${provider} ${from}`)
       for (const p of under(from)) if (p.endsWith('.jsonl')) paths.add(`${H}/chats/${provider}${p.slice(from.length)}`)
     },
-    chatsDir: (provider: ProviderId) => `${H}/chats/${provider}`,
-    linkChat: (file, fromDir, toDir) => { calls.push(`link ${file} -> ${toDir}`); paths.add(toDir + file.slice(fromDir.length)) },
     transcripts: {
       find: (session, configDir) => under(configDir).filter((p) => p.endsWith(`/${session.providerSessionId ?? session.sessionId}.jsonl`)),
       move: (file, fromDir, toDir) => {
@@ -165,7 +161,6 @@ function world(shape: { agents: HomeAgent[]; spaces: HomeSpace[]; sessions: Arra
       if (crashWhen?.(run, line)) { crashWhen = null; throw new Crash('the host died') }
     },
     writeSummary: (next) => { summary = next },
-    readSummary: () => summary,
     snapshot: (run) => {
       const snap = snapshots.get(run.dir)!
       return {
@@ -412,7 +407,7 @@ describe('applying the runtime migration', () => {
     expect(w.state().runtime).toEqual({ ada: true })
     // That run is in force: the home is migrated, no new run is planned.
     expect(w.stored).toHaveLength(1)
-    expect(w.summary()).toEqual({ state: 'applied', inProgress: false, userUndone: false })
+    expect(w.summary()).toEqual({ state: 'applied', inProgress: false })
   })
 
   it('a preflight refusal (another disk) fails before any change', async () => {
@@ -473,7 +468,7 @@ describe('a base run of 0.26/0.27', () => {
     // This version adopts the login's folders in place: nothing is renamed.
     expect(w.calls.filter((c) => c.startsWith('rename'))).toEqual([])
     expect(JSON.parse(w.state().records.ada!)).toMatchObject({ version: 2, login: 'home', harnesses: harnessesOf(H) })
-    expect(w.summary()).toEqual({ state: 'applied', inProgress: false, userUndone: false })
+    expect(w.summary()).toEqual({ state: 'applied', inProgress: false })
   })
 
   it('refuses to take back an op this version does not know, saying which, and leaves the run undoing', async () => {
@@ -553,7 +548,7 @@ describe('a base run of 0.26/0.27', () => {
   })
 })
 
-describe('the layout run and its undo', () => {
+describe('the layout run', () => {
   it('makes the subscription folder and shares the chats at the start after the base run; the old folders stay', async () => {
     const { w, base, step } = await stepped()
     expect(step).not.toEqual(base)
@@ -570,108 +565,17 @@ describe('the layout run and its undo', () => {
     expect(step.subscriptions).toEqual([SUB, codex].sort())
   })
 
-  it('undo takes back the step only; the base stays in force', async () => {
-    const { w, base } = await stepped()
-    const report = await w.service().undo()
-    expect(report.state).toBe('applied')
-    expect(report.problems).toEqual([])
-    expect(w.state()).toEqual(base)
-    expect(lastMark(w.stored[0])).toMatchObject({ mark: 'applied' })
-    expect(lastMark(w.stored[1])).toMatchObject({ mark: 'undone', for: 'user' })
-    expect(w.service().migrated().map((a) => a.id)).toEqual(['ada'])
-  })
-
-  it("alpha.1's step: an undo after the boot made the old folder again sets that folder aside and renames the account back", async () => {
-    const { w, base } = await alpha1Stepped()
-    // A version that wrote its own files into the home's folder made it again after the step.
-    w.paths.add(`${H}/claude-config`)
-    w.paths.add(`${H}/claude-config/turn-hook.json`)
-    await w.service().undo({ forRollback: true })
-    // The sign-in and the chats are back where the record names them; the stray folder is kept aside, never deleted.
-    expect(w.state()).toEqual(base)
-    expect([...w.paths].filter((p) => p.endsWith('/claude-config/turn-hook.json') && p.startsWith('/backup'))).toHaveLength(1)
-  })
-
-  it('with no step in force, undo is NOTHING_TO_UNDO', async () => {
-    const w = single()
-    await expect(w.service().undo()).rejects.toMatchObject({ code: 'NOTHING_TO_UNDO' })
-    // the base run alone is never undone
-    await w.service().atStart()
-    await expect(w.service().undo()).rejects.toMatchObject({ code: 'NOTHING_TO_UNDO' })
-    expect(w.stored).toHaveLength(1)
-    // nor is a step undone already
-    w.step()
-    await w.service().atStart()
-    await w.service().undo()
-    await expect(w.service().undo()).rejects.toMatchObject({ code: 'NOTHING_TO_UNDO' })
-  })
-
-  it('a step the user undid stays undone at start; apply runs it again', async () => {
-    const { w, base, step } = await stepped()
-    await w.service().undo()
-    expect((await w.service().atStart()).state).toBe('applied')
-    expect(w.state()).toEqual(base)
-    expect(w.stored).toHaveLength(2)
-    expect(w.summary()).toEqual({ state: 'applied', inProgress: false, userUndone: true })
-    expect((await w.service().apply()).state).toBe('applied')
-    expect(w.stored).toHaveLength(3)
-    expect(w.state()).toEqual(step)
-    expect(w.summary()).toEqual({ state: 'applied', inProgress: false, userUndone: false, spaceSubscriptions: true })
-  })
-
-  it('a step undone for going back is applied again at the next start', async () => {
-    const { w, base, step } = await stepped()
-    const service = w.service()
-    expect(service.hasSpaceSubscriptions?.()).toBe(true)
-    await service.undo({ forRollback: true })
-    expect(w.state()).toEqual(base)
-    expect(service.hasSpaceSubscriptions?.()).toBe(false)
-    expect(w.summary()).toEqual({ state: 'applied', inProgress: false, userUndone: false })
-    expect((await w.service().atStart()).state).toBe('applied')
-    expect(w.stored).toHaveLength(3)
-    expect(w.state()).toEqual(step)
-  })
-
-  it("alpha.1's step: gives back a chat started since in the fresh main folder and lists it; one in the account folder goes back with it", async () => {
-    const { w } = await alpha1Stepped()
-    // a2 started in the account folder; a3 in the fresh main folder (its space ran on a setup-token for a while)
-    w.ledger.set('a2', chat('a2', 'm'))
-    w.paths.add(`${ACCOUNT}/projects/-x/a2.jsonl`)
-    w.ledger.set('a3', chat('a3', 'm'))
-    w.paths.add(`${H}/agents/ada/claude-config/projects/-x/a3.jsonl`)
-    const report = await w.service().undo()
-    expect(report.problems).toEqual(['Chats started since the migration are kept: a3.'])
-    expect(w.paths.has(`${H}/claude-config/projects/-x/a2.jsonl`)).toBe(true)
-    expect(w.paths.has(`${H}/claude-config/projects/-x/a3.jsonl`)).toBe(true)
-    expect([...w.paths].some((p) => p.startsWith('/backup') && p.endsWith('.jsonl'))).toBe(false)
-  })
-
-  it('a run cut off is unfinished for the way back', async () => {
-    const w = mixed()
-    w.crashAfter(2)
-    await expect(w.service().atStart()).rejects.toBeInstanceOf(Crash)
-    expect(w.service().rollbackState()).toBe('unfinished')
-  })
-
-  it('is refused while sessions run', async () => {
-    const { w, step } = await stepped()
-    w.running(true)
-    await expect(w.service().undo()).rejects.toBeInstanceOf(MigrationError)
-    await expect(w.service().undo()).rejects.toMatchObject({ code: 'SESSIONS_RUNNING' })
-    expect(w.state()).toEqual(step)
-  })
-
-  it('takes one change at a time: an undo while a start applies is busy', async () => {
+  it('takes one change at a time: an apply while a start applies is busy', async () => {
     const w = single()
     w.step()
     const service = w.service()
     const open = w.holdRuntime()
     const starting = service.atStart()
-    await expect(service.undo()).rejects.toMatchObject({ code: 'BUSY' })
+    await expect(service.apply()).rejects.toMatchObject({ code: 'BUSY' })
+    await expect(service.apply()).rejects.toBeInstanceOf(MigrationError)
     open()
     await starting
-    expect((await service.undo()).state).toBe('applied')
-    expect(lastMark(w.stored[1])).toMatchObject({ mark: 'undone', for: 'user' })
+    expect((await service.apply()).state).toBe('applied')
   })
 })
 
@@ -753,17 +657,15 @@ describe('the Claude memory files', () => {
 describe('an interrupted or failed run', () => {
   const isUndoOf = (run: MigrationRun, line: JournalLine, index: number, stored: MigrationRun[]) => run.dir === stored[index].dir && 'undo' in line
 
-  it('an undo of the step cut off part-way is unfinished, and the next start finishes it', async () => {
-    const { w, base } = await stepped()
-    w.crashWhen((run, line) => isUndoOf(run, line, 1, w.stored))
-    await expect(w.service().undo()).rejects.toBeInstanceOf(Crash)
-    expect(w.service().rollbackState()).toBe('unfinished')
-    expect(w.summary()).toMatchObject({ inProgress: true })
+  it("a step alpha.1 left undoing is finished at the next start, before the layout run", async () => {
+    const { w, base } = await alpha1Stepped()
+    // alpha.1 began its undo for going back to 0.27 and was cut off before its first op.
+    w.stored[1].journal.push({ mark: 'undoing', at: OLD_AT, for: 'rollback' })
     expect((await w.service().atStart()).state).toBe('applied')
+    expect(lastMark(w.stored[1])).toMatchObject({ mark: 'undone' })
+    // Its account folder is renamed back and its choices taken out: the home is as the base run left it.
     expect(w.state()).toEqual(base)
-    expect(w.summary()).toEqual({ state: 'applied', inProgress: false, userUndone: true })
-    expect(w.service().rollbackState()).toBe('applied')
-    await expect(w.service().undo()).rejects.toMatchObject({ code: 'NOTHING_TO_UNDO' })
+    expect(w.summary()).toEqual({ state: 'applied', inProgress: false })
   })
 
   it('a take-back of a failed step cut off is finished alone at the next start; the base stays in force', async () => {
@@ -773,21 +675,21 @@ describe('an interrupted or failed run', () => {
     w.failSpaceUse(1)
     w.crashWhen((run, line) => isUndoOf(run, line, 1, w.stored))
     await expect(w.service().atStart()).rejects.toThrow('the host died')
-    expect(w.service().rollbackState()).toBe('unfinished')
+    expect(w.summary()).toMatchObject({ inProgress: true })
     expect((await w.service().atStart()).state).toBe('applied')
     const failed = w.stored[1]
     const failing = failed.journal.find((line) => 'mark' in line && line.mark === 'failing')
     expect(failing).toMatchObject({ why: 'setting subscriptions of space m: config unwritable' })
     expect(lastMark(failed)).toMatchObject({ mark: 'failed' })
-    // The base stayed in force all along; the user did not undo the step, so the start ran it again.
+    // The base stayed in force all along, so the start ran the step again.
     expect(lastMark(w.stored[0])).toMatchObject({ mark: 'applied' })
     expect(w.stored).toHaveLength(3)
     expect(lastMark(w.stored[2])).toMatchObject({ mark: 'applied' })
     expect(w.paths.has(SUBDIR)).toBe(true)
-    expect(w.service().rollbackState()).toBe('applied')
+    expect(w.summary()).toMatchObject({ inProgress: false })
   })
 
-  it('an undo first finishes the take-back of a step that failed, its partial op included', async () => {
+  it('the next start finishes the take-back of a step whose take-back failed, its partial op included', async () => {
     const w = single()
     await w.service().atStart()
     const base = w.state()
@@ -795,32 +697,30 @@ describe('an interrupted or failed run', () => {
     // the op fails, and so does its take-back
     w.failSpaceUse(2)
     await expect(w.service().atStart()).rejects.toThrow('config unwritable')
-    expect(w.service().rollbackState()).toBe('unfinished')
-    const report = await w.service().undo()
-    expect(report.state).toBe('applied')
-    expect(w.state()).toEqual(base)
-    expect(w.service().rollbackState()).toBe('applied')
+    expect(w.summary()).toMatchObject({ inProgress: true })
+    expect((await w.service().atStart()).state).toBe('applied')
     // the step's run is finished as its own take-back, the op that failed included
     const step = w.stored[1]
     const failing = step.journal.find((line): line is Extract<JournalLine, { mark: string }> => 'mark' in line && line.mark === 'failing')
     expect(failing?.op).toEqual(expect.any(Number))
     expect(step.journal.some((line) => 'undo' in line && line.undo === failing?.op)).toBe(true)
     expect(lastMark(step)).toMatchObject({ mark: 'failed' })
+    // then the step runs again, from the home as the base run left it
+    expect(w.stored[2].file.plan.ops.length).toBeGreaterThan(0)
+    expect(w.state().paths).toEqual(base.paths)
   })
 
-  it('a step with lines but no marks is unknown: no start applies anything, and the undo takes it back', async () => {
-    const { w, base } = await stepped()
+  it('a step with lines but no marks is unknown: no start applies anything, and the report names the backup', async () => {
+    const { w, step } = await stepped()
     const run = w.stored[1]
     run.journal = run.journal.filter((line) => !('mark' in line))
     w.calls.splice(0)
-    await w.service().atStart()
+    const report = await w.service().atStart()
+    expect(report.problems.join(' ')).toContain('Restore the home from a backup made before the update')
     expect(w.calls).toEqual([])
     expect(w.stored).toHaveLength(2)
     expect(w.summary()).toMatchObject({ inProgress: true })
-    expect(w.service().rollbackState()).toBe('unfinished')
-    // the undo takes it back by its journaled ops
-    expect((await w.service().undo()).state).toBe('applied')
-    expect(w.state()).toEqual(base)
+    expect(w.state()).toEqual(step)
   })
 
   it("settles the records' choices before any early return; the report of an unknown run says what to do", async () => {
@@ -831,20 +731,10 @@ describe('an interrupted or failed run', () => {
     w.stored[0].journal = w.stored[0].journal.filter((line) => !('mark' in line))
     w.calls.splice(0)
     const report = await w.service().atStart()
-    expect(report.problems.join(' ')).toContain('eml-cockpit migrate-runtimes --undo')
+    expect(report.problems.join(' ')).toContain('Restore the home from a backup made before the update')
+    expect(report.problems.join(' ')).not.toContain('--undo')
     expect(w.calls).toEqual([])
     expect(w.settled()).toBe(2)
-  })
-
-  it("a crash after an undo was marked done, before the summary, keeps the user's undo", async () => {
-    const { w, base } = await stepped()
-    w.crashWhen((_run, line) => 'mark' in line && line.mark === 'undone')
-    await expect(w.service().undo()).rejects.toBeInstanceOf(Crash)
-    expect((await w.service().atStart()).state).toBe('applied')
-    expect((await w.service().atStart()).state).toBe('applied')
-    expect(w.summary()).toEqual({ state: 'applied', inProgress: false, userUndone: true })
-    expect(w.stored).toHaveLength(2)
-    expect(w.state()).toEqual(base)
   })
 
   it('a crash after a run was marked applied, before the summary, is not in progress after the next start', async () => {
@@ -852,13 +742,12 @@ describe('an interrupted or failed run', () => {
     w.crashWhen((_run, line) => 'mark' in line && line.mark === 'applied')
     await expect(w.service().atStart()).rejects.toBeInstanceOf(Crash)
     // A real crash writes nothing after the mark: the summary is as the mark before left it.
-    w.setSummary({ state: 'none', inProgress: true, userUndone: false })
+    w.setSummary({ state: 'none', inProgress: true })
     await w.service().atStart()
-    expect(w.summary()).toEqual({ state: 'applied', inProgress: false, userUndone: false })
-    expect(w.service().rollbackState()).toBe('applied')
+    expect(w.summary()).toEqual({ state: 'applied', inProgress: false })
   })
 
-  it('the memory import holds no lock across its writes: an undo goes on meanwhile', async () => {
+  it('the memory import holds no lock across its writes: an apply goes on meanwhile', async () => {
     const w = single()
     w.memoryFiles.add(`${H}/claude-config/projects/-work-eml/memory/a.md`)
     w.memoryFiles.add(`${H}/claude-config/projects/-work-eml/memory/b.md`)
@@ -868,25 +757,12 @@ describe('an interrupted or failed run', () => {
     const open = w.holdNotes()
     const importing = service.importMemory()
     while (w.written.length === 0) await new Promise((resolve) => setTimeout(resolve, 1))
-    expect((await service.undo()).state).toBe('applied')
+    // not refused as busy while a note is being written
+    expect((await service.apply()).state).toBe('applied')
     open()
     await importing
-    // the base run stays in force, so its import goes on after the undo
+    // the base run stays in force, so its import goes on after the apply
     expect(w.written).toEqual(['Claude memory: -work-eml/a.md', 'Claude memory: -work-eml/b.md'])
-  })
-
-  it('an undo for going back waits for a change in flight instead of failing busy', async () => {
-    const w = single()
-    w.step()
-    const service = w.service()
-    const open = w.holdRuntime()
-    const starting = service.atStart()
-    const undoing = service.undo({ forRollback: true })
-    await new Promise((resolve) => setTimeout(resolve, 20))
-    open()
-    await starting
-    expect((await undoing).state).toBe('applied')
-    expect(lastMark(w.stored[1])).toMatchObject({ mark: 'undone', for: 'rollback' })
   })
 
   it("sets the spaces' subscriptions at the start without asking whether sessions run: none can, they end with the host", async () => {
@@ -921,28 +797,16 @@ describe('an interrupted or failed run', () => {
     w.planSubscriptions({ agents: [], held: [], ops: [], orphans: [], problems: [], waits: [], notes: [] })
     await w.service().atStart()
     expect(w.settled()).toBe(2)
-    // A step the user undid: it stays undone, and the choices are settled all the same.
-    w.planSubscriptions({ agents: [], held: [], ops: [{ op: 'space-use', space: 'life', use: { claude: null, codex: null, qwen: null } }], orphans: [], problems: [], waits: [], notes: [] })
+    // A run this version can't read: the start returns before the step, and the choices are settled all the same.
+    w.stored[0].journal = w.stored[0].journal.filter((line) => !('mark' in line))
     await w.service().atStart()
-    expect(w.spaceUses.has('life')).toBe(true)
-    await w.service().undo()
-    const settledBefore = w.settled()
-    await w.service().atStart()
-    expect(w.settled()).toBe(settledBefore + 1)
-    expect(w.spaceUses.get('life')).toBeUndefined()
+    expect(w.settled()).toBe(3)
   })
 
-  it('keeps a summary of the state for the way back and the installer', async () => {
+  it('keeps a summary of the state for the installer', async () => {
     const w = single()
     w.step()
-    expect(w.service().rollbackState()).toBe('clean')
     await w.service().atStart()
-    expect(w.summary()).toEqual({ state: 'applied', inProgress: false, userUndone: false, spaceSubscriptions: true })
-    await w.service().undo({ forRollback: true })
-    expect(w.summary()).toEqual({ state: 'applied', inProgress: false, userUndone: false })
-    await w.service().atStart()
-    expect(w.summary()).toEqual({ state: 'applied', inProgress: false, userUndone: false, spaceSubscriptions: true })
-    await w.service().undo()
-    expect(w.summary()).toEqual({ state: 'applied', inProgress: false, userUndone: true })
+    expect(w.summary()).toEqual({ state: 'applied', inProgress: false, spaceSubscriptions: true })
   })
 })

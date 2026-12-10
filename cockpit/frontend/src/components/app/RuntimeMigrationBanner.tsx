@@ -2,8 +2,8 @@
 // /api/runtime-migration, lib/runtime-migration.ts), over the panes in every space. Applied: what changed, with the full
 // report one click away; for the subscription folders (and alpha.1's account folders), one line per subscription that
 // is not signed in now (read live), each with its sign-in right there; dismissed once, it stays away. Not finished
-// (planned, with problems): the host's words why. Failed: why. The undo is the app rollback's and the CLI's
-// (migrate-runtimes --undo), not a banner's.
+// (planned, with problems): the host's words why. Failed: why. Nothing takes it back: the way back is the backup made
+// before the update.
 import { useState } from 'react';
 import { Boxes, KeyRound } from 'lucide-react';
 

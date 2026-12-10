@@ -331,9 +331,8 @@ async function main() {
   // (2) The agent runtime migration (runtime-migration-host.ts): every agent
   // onto its own runtime before the spaces open (4), which write the runtimes'
   // folders, and before the plugins' one-time carry reads the Claude folders,
-  // which then reads the renamed ones. It resumes an interrupted run and never
-  // runs again after an undo by the user; the Claude memory files become notes
-  // once the spaces are open (below).
+  // which then reads the renamed ones. It resumes an interrupted run; the
+  // Claude memory files become notes once the spaces are open (below).
   // A space it holds for an answer opens with its sessions refused (below).
   // A space switch a crash cut off is settled before anything moves chats or the spaces open (application/space-use.ts).
   await settleHostSpaceSwitch({ ledger, log }).catch((err: Error) => { log(`space switch: not settled — ${err.message}`) })
@@ -497,23 +496,6 @@ async function main() {
   spaces.onAdd((space) => { prepareRuntime(space); void refreshSignIns([space], providers) })
   // A space opened on another agent's runtime (application/agents.ts) gets them as a space added does.
   spaces.onRebind((space) => { prepareRuntime(space); void refreshSignIns([space], providers) })
-  // After an answer or an undo over HTTP: the agents and spaces open on what the config and the records say now.
-  const reloadRuntimes = async () => {
-    const now = await readCockpitConfig()
-    const loaded = loadAgentBrains(now, server.baseUrl, log)
-    for (const entry of now?.agents ?? []) {
-      const brain = loaded.get(entry.id)
-      if (brain) agents.add(brain)
-      else agents.noteRuntime(entry.id, entry.runtime === true)
-    }
-    const snapshot = await spacePlugins.snapshot()
-    for (const space of spaces.list()) {
-      const bound = space.main ? now?.agent : now?.spaces?.find((s) => s.token === space.token)?.agent
-      space.use = space.main ? now?.mainUse : now?.spaces?.find((item) => item.token === space.token)?.use
-      if (bound) spaces.rebindSpace(space, bound, agents.expectsRuntime(bound), snapshot.filesFor(space.id))
-    }
-    await writeCodexServers().catch((err: Error) => log(`plugins: Codex and Qwen config — ${err.message}`))
-  }
 
   // A new session keeps its temp files in a folder of its own while the switch is on, for its whole life
   // (domain/session-temp.ts); the switch is read at its first spawn.
@@ -1942,7 +1924,7 @@ async function main() {
 
   const hostDeps: HostDeps =
     { accountGate, spaces, bridge, chat, chatFiles, turns, time, providers, reportedModels, memoryUnavailable: memory.unavailable,
-      agentTemp: { read: () => readAgentTempSettings(), write: (patch) => writeAgentTempSettings(patch), root: sessionTempRoot, cleanup: tempCleanup }, hookToken, turnHookConfig: CLAUDE_TURN_HOOK_CONFIG, spaceUse, spawns, workers: startWorker, waitingLine: () => lineView.rows(), place: (request: SpawnRequest) => line.take(inLine(request)), spawnToken, outsideToken: loadMessageToken(MESSAGE_TOKEN_FILE), deliver, hygiene, agents, agentAdmin, subscriptions, setupToken, runtimeMigration, afterRuntimeMigration: async () => { await reloadRuntimes() }, signedIn: afterSignIn, firstRun, brainMcp, mcpUrl, hooksUrl, cockpitMcp, sessionGone, sessionTask, sessionNamed, answered: (sessionId: string) => { void taskRouter.answered(sessionId) },
+      agentTemp: { read: () => readAgentTempSettings(), write: (patch) => writeAgentTempSettings(patch), root: sessionTempRoot, cleanup: tempCleanup }, hookToken, turnHookConfig: CLAUDE_TURN_HOOK_CONFIG, spaceUse, spawns, workers: startWorker, waitingLine: () => lineView.rows(), place: (request: SpawnRequest) => line.take(inLine(request)), spawnToken, outsideToken: loadMessageToken(MESSAGE_TOKEN_FILE), deliver, hygiene, agents, agentAdmin, subscriptions, setupToken, runtimeMigration, signedIn: afterSignIn, firstRun, brainMcp, mcpUrl, hooksUrl, cockpitMcp, sessionGone, sessionTask, sessionNamed, answered: (sessionId: string) => { void taskRouter.answered(sessionId) },
       taskLease: taskLease.spawn, runOperations, tasks: { board: taskBoard, commands: taskCommands, split: splitSession, brief: splitBrief, sort: sortSession, records: taskRecords, startOnTask },
       jobs: { tool: scheduleTool, zones: jobStore, spawnToken, callerOf: jobCaller },
       channelBridge: bridgeFiles(),

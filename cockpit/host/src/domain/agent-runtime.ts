@@ -20,8 +20,8 @@ import { SUBSCRIPTION_ID, OWN, isUseValue, type AgentUse } from './subscription.
  * CLIs keep its sign-in in its own folders. A v2 record names what it runs on
  * per CLI and its account folders; its tools are the allowlist of each space in
  * the plugin store, not part of the record. Its account folders are alpha.1's
- * (agents/<id>/accounts/<sub>/<cli>-config): read by the migration and its undo,
- * never run in. Only v2 is made new (newAgentRecord).
+ * (agents/<id>/accounts/<sub>/<cli>-config): read by the migration, never run
+ * in. Only v2 is made new (newAgentRecord).
  *
  * The config folder's path is stored in the record and never derived, so moving
  * it is a one-line change. That an agent has a runtime is the `runtime` of its
@@ -93,7 +93,7 @@ export interface AgentRecordV1 extends AgentRecordBase {
  */
 export interface AgentRecordV2 extends AgentRecordBase {
   version: 2
-  /** alpha.1's account folders per CLI and subscription: kept for the migration and its undo; no session runs there. */
+  /** alpha.1's account folders per CLI and subscription: kept for the migration; no session runs there. */
   accounts?: Partial<Record<ProviderId, Record<string, { configDir: string }>>>
   /** The login of 0.26/0.27 it was made on (RECORD_LOGIN); 'home' for one made by this version. Internal: kept for the migration and for 0.26/0.27, never shown. */
   login: string

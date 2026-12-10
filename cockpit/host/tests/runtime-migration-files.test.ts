@@ -116,16 +116,13 @@ describe('the migration on disk', () => {
     expect(files.some((f) => f.endsWith(path.join('ada', 'agent.json')))).toBe(true)
   })
 
-  it('replaces the summary in one step and reads back only a whole one', () => {
+  it('replaces the summary in one step', () => {
     const home = path.join(root, 'home')
     const runs = diskMigrationRuns({ root: path.join(home, 'backups', 'agent-runtime'), home, files: () => [], configFile: '', ledgerFile: '', spaceIdOf: () => null })
-    expect(runs.readSummary()).toBeNull()
-    runs.writeSummary({ state: 'applied', inProgress: true, userUndone: false })
-    runs.writeSummary({ state: 'undone', inProgress: false, userUndone: true })
-    expect(runs.readSummary()).toEqual({ state: 'undone', inProgress: false, userUndone: true })
+    runs.writeSummary({ state: 'applied', inProgress: true })
+    runs.writeSummary({ state: 'applied', inProgress: false, spaceSubscriptions: true })
+    expect(JSON.parse(fs.readFileSync(path.join(home, 'backups', 'agent-runtime', 'state.json'), 'utf8'))).toEqual({ state: 'applied', inProgress: false, spaceSubscriptions: true })
     expect(fs.readdirSync(path.join(home, 'backups', 'agent-runtime'))).toEqual(['state.json'])
-    fs.writeFileSync(path.join(home, 'backups', 'agent-runtime', 'state.json'), '{"state":"applied"')
-    expect(runs.readSummary()).toBeNull()
     // the summary is no run
     expect(runs.list()).toEqual([])
   })

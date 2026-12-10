@@ -9,7 +9,7 @@ import { SHARED_CHAT_DIRS, subscriptionFolderOf } from './subscription-folders.j
 /**
  * The agent runtime migration: a home from before the runtime model (domain/agent-runtime.ts) gets every agent onto
  * it, and then one folder per subscription and agent CLI. This plans both, purely, from the home as it is;
- * application/runtime-migration.ts snapshots, applies the plan op by op with a journal, and undoes the layout run.
+ * application/runtime-migration.ts snapshots, applies the plan op by op with a journal, and takes back a run that fails.
  *
  * The base run (planRuntimeMigration), per agent (a home can be mixed):
  *
@@ -147,7 +147,7 @@ export function migratedChoices(choices: MigrationChoices | undefined, loginId: 
 }
 
 export type MigrationOp =
-  /** giveBackTo: the folder of `login` the agent's chats came from, where an undo gives them back. */
+  /** giveBackTo: the folder of `login` the agent's chats came from, where a take-back gives them back. */
   | { op: 'mkdir'; agent: string; provider: ProviderId; dir: string; giveBackTo?: string; login?: string }
   | { op: 'copy-config'; provider: ProviderId; from: string; to: string }
   | { op: 'move-session'; sessionId: string; provider: ProviderId; providerSessionId: string | null; from: string; to: string }
@@ -303,7 +303,7 @@ export function planRuntimeMigration(home: MigrationHome): MigrationPlan {
       }
       for (const p of PROVIDER_IDS) {
         if (adopts && existing.has(dirs[p])) continue
-        // Where an undo gives its chats back: the login's folder for this CLI (made then, when the login had none).
+        // Where a take-back gives its chats back: the login's folder for this CLI (made then, when the login had none).
         add({ op: 'mkdir', agent: c.id, provider: p, dir: dirs[p], giveBackTo: login.configDirs[p], login: loginId })
       }
       for (const s of c.spaces) {
@@ -377,7 +377,7 @@ export interface MovedAccount {
   signInNeeded: boolean
 }
 
-/** Where an alpha.1 agent kept the folder of a browser subscription (read for the undo of its runs, and as a source). */
+/** Where an alpha.1 agent kept the folder of a browser subscription (read when its runs resume, and as a source). */
 export const accountFolderOf = (agentsDir: string, agentId: string, subscription: string, cli: ProviderId): string =>
   path.join(agentsDir, agentId, 'accounts', subscription, `${cli}-config`)
 

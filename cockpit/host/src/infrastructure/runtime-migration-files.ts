@@ -17,7 +17,7 @@ import { SHARED_CHAT_DIRS } from '../domain/subscription-folders.js'
  *   <root>/<stamp>/plan.json        the run (domain/runtime-migration.ts MigrationPlan, its answers)
  *   <root>/<stamp>/journal.jsonl    one line per op done or undone, and the run's outcome
  *   <root>/<stamp>/snapshot/        the files it changes as they were, under their path relative to the home
- *   <root>/<stamp>/aside/           what the undo moved out of the way (never deleted)
+ *   <root>/<stamp>/aside/           what a take-back moved out of the way (never deleted)
  *   <root>/state.json               the home's state in one file, replaced in one step (the installer reads it)
  *
  * Folders move by rename only, on one disk: the preflight refuses a rename or move across disks, or into a target
@@ -82,7 +82,7 @@ const statfsFree = (file: string): number => {
 }
 
 /** The file part of the effects: folders, copies, renames and records. */
-export function diskMigrationFiles(options: DiskEffectsOptions = {}): Pick<MigrationEffects, 'preflight' | 'exists' | 'mkdir' | 'rename' | 'copyConfig' | 'moveAside' | 'removeEmpty' | 'transcripts' | 'writeRecord' | 'restoreRecord' | 'readRecord' | 'freshMainFolder' | 'restoreMainFolder' | 'ensureSubscriptionFolder' | 'shareChats' | 'chatsDir' | 'linkChat'> {
+export function diskMigrationFiles(options: DiskEffectsOptions = {}): Pick<MigrationEffects, 'preflight' | 'exists' | 'mkdir' | 'rename' | 'copyConfig' | 'moveAside' | 'removeEmpty' | 'transcripts' | 'writeRecord' | 'restoreRecord' | 'freshMainFolder' | 'restoreMainFolder' | 'ensureSubscriptionFolder' | 'shareChats'> {
   const deviceOf = options.deviceOf ?? ((file: string) => fs.statSync(file).dev)
   const freeBytes = options.freeBytes ?? statfsFree
   const folders = options.folders
@@ -175,14 +175,6 @@ export function diskMigrationFiles(options: DiskEffectsOptions = {}): Pick<Migra
       fs.writeFileSync(file, JSON.stringify(agentRecordFile(record), null, 2) + '\n', { mode: 0o600 })
       fs.chmodSync(file, 0o600)
     },
-    readRecord(agentId) {
-      try {
-        const record = readAgentRuntime(agentId)
-        return record.version === 2 ? record : null
-      } catch {
-        return null
-      }
-    },
     freshMainFolder(provider, dir, account) {
       fs.mkdirSync(dir, { recursive: true, mode: OWNER_ONLY })
       fs.chmodSync(dir, OWNER_ONLY)
@@ -203,8 +195,6 @@ export function diskMigrationFiles(options: DiskEffectsOptions = {}): Pick<Migra
     },
     ensureSubscriptionFolder: folders ? (provider, dir) => folders.ensureFolder(provider, dir) : undefined,
     shareChats: folders?.shareChats,
-    chatsDir: folders?.chatsDir,
-    linkChat: folders?.linkChat,
     restoreRecord(agentId, raw) {
       const file = agentRuntimeFile(agentId)
       if (raw === null) { fs.rmSync(file, { force: true }); return }
@@ -314,11 +304,6 @@ export function diskMigrationRuns(options: DiskRunsOptions): MigrationRuns {
       const tmp = `${file}.${process.pid}.tmp`
       fs.writeFileSync(tmp, JSON.stringify(summary, null, 2) + '\n', { mode: 0o600 })
       fs.renameSync(tmp, file)
-    },
-    readSummary() {
-      const raw = readJson(path.join(options.root, SUMMARY_FILE)) as Partial<MigrationSummary> | null
-      if (!raw || typeof raw.state !== 'string' || typeof raw.inProgress !== 'boolean' || typeof raw.userUndone !== 'boolean') return null
-      return { state: raw.state, inProgress: raw.inProgress, userUndone: raw.userUndone }
     },
     snapshot(run): MigrationSnapshot {
       const kept = new Set((readJson(path.join(run.dir, 'snapshot', 'files.json')) as string[] | null) ?? [])

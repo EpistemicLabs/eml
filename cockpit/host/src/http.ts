@@ -89,7 +89,6 @@ import { agentFailure, handleAgentsApi } from './agents-api.js'
 import { FirstRunError, type FirstRunSignIn } from './application/first-run-sign-in.js'
 import { handleSubscriptionsApi, SIGN_IN_GONE, type SubscriptionsApiDeps } from './subscriptions-api.js'
 import { handleRuntimeMigrationApi, type RuntimeMigrationApiDeps } from './runtime-migration-api.js'
-import type { RuntimeMigration } from './application/runtime-migration.js'
 import { AgentError, type Agents } from './application/agents.js'
 import { handleAgentTempApi, type AgentTempApiDeps } from './agent-temp-api.js'
 import { isPageRoute, NOT_PASSED, SPACE_BRAIN_ROUTES } from './page-brain-routes.js'
@@ -169,9 +168,8 @@ export interface HostDeps {
   subscriptions: SubscriptionsApiDeps['subscriptions']
   setupToken: SubscriptionsApiDeps['setupToken']
   agentAdmin: Pick<Agents, 'details' | 'createAgent' | 'setAgentSwitches' | 'setAgentChoices' | 'moveSpaceToAgent'>
-  /** The agent runtime migration (runtime-migration-api.ts) and how the running cockpit follows a change of it. */
-  runtimeMigration?: RuntimeMigrationApiDeps['migration'] & Pick<RuntimeMigration, 'rollbackState' | 'hasSpaceSubscriptions'>
-  afterRuntimeMigration?: RuntimeMigrationApiDeps['afterChange']
+  /** The agent runtime migration (runtime-migration-api.ts). */
+  runtimeMigration?: RuntimeMigrationApiDeps['migration']
   /** A sign-in from the page took the user's code and ended signed in (index.ts: the connector carry waiting for a signed-in folder tries again). */
   signedIn?: (provider: ProviderId) => void
   /** The first run's sign-in (application/first-run-sign-in.ts): what the card signs the agent in for. Absent: no first run. */
@@ -941,7 +939,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
   if (await handleSubscriptionsApi(req, res, { subscriptions: deps.subscriptions, setupToken: deps.setupToken }, url.pathname, method, json, readJson)) return true
   // The home's agents and the agent upgrade's leftovers (agents-api.ts).
   if (await handleAgentsApi(req, res, { agents: deps.agents, spaces: deps.spaces, admin: deps.agentAdmin }, url.pathname, method, json, readJson)) return true
-  if (deps.runtimeMigration && deps.afterRuntimeMigration && await handleRuntimeMigrationApi(req, res, { migration: deps.runtimeMigration, afterChange: deps.afterRuntimeMigration, log: (line) => process.stderr.write(`[api] ${line}\n`) }, url.pathname, method, json, readJson)) return true
+  if (deps.runtimeMigration && handleRuntimeMigrationApi(res, { migration: deps.runtimeMigration }, url.pathname, method, json)) return true
   // Whether new sessions keep their temp files in a folder of their own, and where (agent-temp-api.ts).
   if (await handleAgentTempApi(req, res, deps.agentTemp, url.pathname, method, json, readJson)) return true
   if (deps.contacts && await handleContactsApi(req, res, deps.contacts, url, method, json, readJson)) return true

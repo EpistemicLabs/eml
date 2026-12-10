@@ -79,8 +79,6 @@ export interface SubscriptionFolders {
   shareChats(cli: ProviderId, from: string): void
   /** The shared chat folder of a CLI. */
   chatsDir(cli: ProviderId): string
-  /** A chat file or folder of `fromDir` hard-linked (copied when it can't be) to the same place under `toDir`; what is there stays. */
-  linkChat(file: string, fromDir: string, toDir: string): void
 }
 
 const lstatOf = (file: string): fs.Stats | null => { try { return fs.lstatSync(file) } catch { return null } }
@@ -195,15 +193,5 @@ export function subscriptionFolders(home: string, options: SubscriptionFolderOpt
       }
     },
     chatsDir,
-    linkChat(file, fromDir, toDir) {
-      const rel = path.relative(fromDir, file)
-      if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) throw new Error(`${file} is not in ${fromDir}`)
-      const stat = fs.statSync(file)
-      const pairs = stat.isDirectory() ? filesUnder(file).map((inner) => path.join(rel, inner)) : [rel]
-      for (const item of pairs) {
-        const target = path.join(toDir, item)
-        if (!lstatOf(target)) linkOrCopy(path.join(fromDir, item), target)
-      }
-    },
   }
 }

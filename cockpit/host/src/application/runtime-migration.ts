@@ -10,7 +10,6 @@ import {
   sharedKey,
   type HeldSpace,
   type HomeSession,
-  type HomeSpace,
   type MemoryNote,
   type MemoryProject,
   type MigrationHome,
@@ -25,7 +24,8 @@ import type { SessionTranscripts, SpaceSession } from './agents.js'
 
 /**
  * The agent runtime migration (domain/runtime-migration.ts) as use cases: at host start (after the agent upgrade,
- * before any space opens), by hand (`eml-cockpit migrate-runtimes`), and for the way back to 0.26/0.27 (the undo).
+ * before any space opens), and by hand (`eml-cockpit migrate-runtimes`). Nothing takes it back: there is no way back to
+ * an older version, only the backup made before the update.
  *
  * A run lives in backups/agent-runtime/<stamp>/: the snapshot of the files it changes (taken before the first change),
  * plan.json and journal.jsonl. The migration in force is the set of runs not fully taken back: the base run (each
@@ -35,24 +35,18 @@ import type { SessionTranscripts, SpaceSession } from './agents.js'
  * that what is copied fits; on a refusal nothing changes and the report says why.
  *
  * Each run's journal says where it stands, by marks: applying, applied; failing, failed (an op failed: the run alone
- * is taken back, the op itself included, as it may have run in part); undoing, undone. A run is undone or failed only
- * once it is fully taken back. Each op is journaled once it is done and every op can run again, so a start finishes
- * exactly what was in progress: an apply goes on, a failing run is taken back alone, an undo goes on run by run.
+ * is taken back, the op itself included, as it may have run in part, and the old folders are as they were); undoing,
+ * undone (written by older versions only). A run is undone or failed only once it is fully taken back. Each op is
+ * journaled once it is done and every op can run again, so a start finishes exactly what was in progress: an apply
+ * goes on, a failing run is taken back alone, an undo an older version left goes on run by run.
  *
- * Every home migrates at start: one that never ran the migration, and one whose base run 0.26/0.27 undid (a run an
- * older version left undoing is finished first). This version never undoes a base run. Its undo takes back the steps,
- * newest first: the layout run's chats started since are linked back into the folder each space ran in before it
- * (giveBackChats), its choices and subscriptions taken out, its folders left unread; alpha.1's step has its account
- * folders renamed back, the chats of the agent's spaces given back to the folder each space runs in after it, the
- * records' account entries it added taken out. Chats started since are kept and listed. An undo by the user
- * (`migrate-runtimes --undo`) stays undone until `migrate-runtimes` applies it again; one made for going back to an
- * older version is applied again at the next start of this version.
+ * Every home migrates at start: one that never ran the migration, and one whose base run 0.26/0.27 undid. This version
+ * undoes nothing itself.
  *
- * After every mark the home's state is written to one summary file (MigrationSummary), which the way back to an older
- * version and the installer read.
+ * After every mark the home's state is written to one summary file (MigrationSummary), which the installer reads.
  */
 
-export type MigrationErrorCode = 'NOTHING_TO_UNDO' | 'SESSIONS_RUNNING' | 'BUSY'
+export type MigrationErrorCode = 'BUSY'
 
 export class MigrationError extends Error {
   constructor(readonly code: MigrationErrorCode, message: string) {
@@ -78,7 +72,7 @@ export interface RunFile {
   kind: 'migration' | 'answer' | 'extension' | 'space-subscriptions' | 'subscription-folders'
 }
 
-/** The kinds of run the undo takes back: alpha.1's step and the layout run. */
+/** The kinds of run that lay out the spaces' subscriptions: alpha.1's step and the layout run. */
 const STEP_KINDS: ReadonlyArray<RunFile['kind']> = ['space-subscriptions', 'subscription-folders']
 const isStep = (run: MigrationRun) => STEP_KINDS.includes(run.file.kind)
 
@@ -86,7 +80,7 @@ const isStep = (run: MigrationRun) => STEP_KINDS.includes(run.file.kind)
 export type RunMark = 'applying' | 'applied' | 'failing' | 'failed' | 'undoing' | 'undone'
 
 export type JournalLine =
-  /** why: what failed (failing, failed); op: the op that failed; for: whose undo (undoing, undone). */
+  /** why: what failed (failing, failed); op: the op that failed; for: whose undo (undoing, undone; older versions). */
   | { mark: RunMark; at: string; why?: string; op?: number; for?: 'user' | 'rollback' }
   | { step: number; at: string }
   | { undo: number; at: string }
@@ -95,13 +89,12 @@ export type JournalLine =
   | { memory: { notes: number; unmatched: string[] }; at: string }
 
 /**
- * The home's state in one file (backups/agent-runtime/state.json), written after every mark: what the way back to an
- * older version and the installer read. userUndone: the user undid the step, and it stays so.
+ * The home's state in one file (backups/agent-runtime/state.json), written after every mark: what the installer reads.
+ * spaceSubscriptions: the spaces run on their subscriptions' folders (a step in force or cut off).
  */
 export interface MigrationSummary {
   state: MigrationStateName
   inProgress: boolean
-  userUndone: boolean
   spaceSubscriptions?: boolean
 }
 
@@ -136,7 +129,6 @@ export interface MigrationRuns {
   snapshot(run: MigrationRun): MigrationSnapshot
   /** Replaces the summary in one step (a temp file renamed over it). */
   writeSummary(summary: MigrationSummary): void
-  readSummary(): MigrationSummary | null
 }
 
 /** What the ops do to the home: folders on disk, records, the cockpit config, the ledger, the agents' brains. */
@@ -161,23 +153,17 @@ export interface MigrationEffects {
   writeRecord(record: AgentRecordV2): void
   /** agent.json back as the snapshot had it; null: removed. */
   restoreRecord(agentId: string, raw: string | null): void
-  /** The agent's v2 record as it is now; null without one. */
-  readRecord?(agentId: string): AgentRecordV2 | null
   /**
    * A fresh main folder at `dir`, owner-only, after its sign-in moved to `account`: for Claude Code the real skills
    * folder goes back into it from the account folder by rename. Again: nothing more.
    */
   freshMainFolder?(provider: ProviderId, dir: string, account: string): void
-  /** Its undo: the account folder's skills link removed and the real folder renamed back; the fresh folder set aside. */
+  /** Its take-back: the account folder's skills link removed, the real one renamed back, the fresh folder set aside. */
   restoreMainFolder?(provider: ProviderId, dir: string, account: string, run: MigrationRun): void
   /** A subscription's folder, owner-only, with its chat links (infrastructure/subscription-folders.ts). */
   ensureSubscriptionFolder?(provider: ProviderId, dir: string): void
   /** Every chat of an old folder hard-linked into the shared chat folder of its CLI; the old folder is never written. */
   shareChats?(provider: ProviderId, from: string): void
-  /** The shared chat folder of a CLI. */
-  chatsDir?(provider: ProviderId): string
-  /** A chat file or folder of `fromDir` hard-linked to the same place under `toDir`; what is there stays. */
-  linkChat?(file: string, fromDir: string, toDir: string): void
   /** A login in the book, with its folders; nothing when it is there. */
   addLogin(id: string, label: string): Promise<void>
   /** Out of the book, its folders moved aside. */
@@ -233,16 +219,10 @@ export interface RuntimeMigrationDeps {
 export interface RuntimeMigration {
   status(): MigrationReport
   dryRun(): Promise<MigrationReport>
-  /** At host start: resume, then the base run where needed, then the step, unless the user undid it. */
+  /** At host start: resume, then the base run where needed, then the layout run. */
   atStart(): Promise<MigrationReport>
-  /** By hand: as at start, and the step again after an undo by the user. */
+  /** By hand or from Settings: as at start, the layout run only while no session runs. */
   apply(): Promise<MigrationReport>
-  /** The steps' undo, newest first. forRollback: for going back to an older version; the next start applies it again. */
-  undo(options?: { forRollback?: boolean }): Promise<MigrationReport>
-  /** For the way back to an older version (app-update.ts beforeRollback). */
-  rollbackState(): 'clean' | 'applied' | 'unfinished'
-  /** Whether a step (alpha.1's or the layout run) is in force or cut off. */
-  hasSpaceSubscriptions?(): boolean
   /** After the start, in the background: the Claude memory files of the migrated agents become notes. */
   importMemory(): Promise<void>
   /** The agents the applied run migrated. */
@@ -264,7 +244,7 @@ const undoneOf = (run: MigrationRun) => new Set(run.journal.flatMap((l) => ('und
 
 /**
  * A run's last mark. pending: written, nothing done yet (its first mark comes before its first op). unknown: lines but
- * no mark, which this version never writes: no start goes on with it; `migrate-runtimes --undo` takes it back.
+ * no mark, which this version never writes: no start goes on with it.
  */
 export function stageOf(run: MigrationRun): RunMark | 'pending' | 'unknown' {
   const marks = run.journal.filter((line): line is Extract<JournalLine, { mark: RunMark }> => 'mark' in line)
@@ -278,19 +258,16 @@ const sessionOf = (op: Extract<MigrationOp, { op: 'move-session' }>): SpaceSessi
   ({ sessionId: op.sessionId, provider: op.provider, providerSessionId: op.providerSessionId })
 
 /** What the report says of a run with lines but no marks. */
-const UNKNOWN_RUN = 'A migration run has a journal this version cannot read. Nothing more is changed until it is taken back: stop the cockpit and run `eml-cockpit migrate-runtimes --undo`, or restore the home from its backup.'
-/** How long the undo for going back to an older version waits for a change in flight. */
-const ROLLBACK_WAIT_MS = 30_000
+const UNKNOWN_RUN = 'A migration run has a journal this version cannot read, so nothing more is changed. Restore the home from a backup made before the update.'
 
 export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigration {
   const { runs, effects } = deps
   const at = () => deps.now().toISOString()
   /** The last word of a run that wrote nothing (a refusal, a wait). */
   let unwritten: MigrationReport | null = null
-  /** One change at a time: an answer, an undo, an apply. */
+  /** One change at a time: a start, an apply. */
   let busy = false
-  const alone = async <T>(change: () => Promise<T>, waitMs = 0): Promise<T> => {
-    for (const until = Date.now() + waitMs; busy && Date.now() < until;) await new Promise((resolve) => setTimeout(resolve, 50))
+  const alone = async <T>(change: () => Promise<T>): Promise<T> => {
     if (busy) throw new MigrationError('BUSY', 'The migration is busy with another change; try again in a moment.')
     busy = true
     try { return await change() } finally { busy = false }
@@ -362,7 +339,7 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
         if (effects.exists(op.to) && !effects.exists(op.from)) effects.rename(op.to, op.from)
         return []
       case 'fresh-folder': if (effects.exists(op.dir) && !holdsChats(op.dir)) effects.moveAside(op.dir, run); return []
-      case 'record': undoRecord(op.record, run, snapshot); return []
+      case 'record': effects.restoreRecord(op.record.agentId, snapshot.record(op.record.agentId)); return []
       case 'login': await effects.removeLogin(op.id, run); return []
       case 'provision': await effects.forget(op.agent); return []
       case 'bind': {
@@ -392,24 +369,6 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
     }
   }
 
-  /**
-   * A record the step wrote goes back by what it changed only: the account entries this run added go, its folders are
-   * the snapshot's again; accounts added since stay. A record of the base migration goes back as the snapshot had it.
-   */
-  function undoRecord(written: AgentRecordV2, run: MigrationRun, snapshot: MigrationSnapshot): void {
-    const raw = snapshot.record(written.agentId)
-    const now = run.file.kind === 'space-subscriptions' ? effects.readRecord?.(written.agentId) ?? null : null
-    if (!now || !raw) { effects.restoreRecord(written.agentId, raw); return }
-    const was = JSON.parse(raw) as AgentRecordV2
-    const accounts: NonNullable<AgentRecordV2['accounts']> = {}
-    for (const cli of Object.keys({ ...now.accounts }) as ProviderId[]) {
-      const kept = Object.entries(now.accounts?.[cli] ?? {}).filter(([sub]) => was.accounts?.[cli]?.[sub] || !written.accounts?.[cli]?.[sub])
-      const restored = kept.map(([sub, entry]): [string, { configDir: string }] => [sub, was.accounts?.[cli]?.[sub] ?? entry])
-      if (restored.length > 0) accounts[cli] = Object.fromEntries(restored)
-    }
-    const { accounts: _now, ...rest } = now
-    effects.restoreRecord(written.agentId, JSON.stringify({ ...rest, harnesses: was.harnesses, ...(Object.keys(accounts).length > 0 ? { accounts } : {}) }, null, 2) + '\n')
-  }
 
   const spaceSessionOf = (s: HomeSession): SpaceSession => ({ sessionId: s.sessionId, provider: s.provider, providerSessionId: s.providerSessionId })
   /** Whether a folder holds the transcript of any chat the ledger knows. */
@@ -472,37 +431,28 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
 
   // --- the state -------------------------------------------------------------------------------------------------
 
-  /** The runs not fully taken back (neither undone nor failed), oldest first. */
-  const chain = () => runs.list().filter((run) => stageOf(run) !== 'undone' && stageOf(run) !== 'failed')
   /** The runs in force, oldest first, and the newest of them: its plan says which spaces wait. */
   const inForce = () => runs.list().filter((run) => stageOf(run) === 'applied')
   const current = () => inForce().at(-1) ?? null
 
-  /** Whether the user undid the steps last (`migrate-runtimes --undo`): they stay undone until applied by hand. */
-  function stepUndoneByUser(): boolean {
-    const last = runs.list().filter(isStep).at(-1)
-    return !!last && stageOf(last) === 'undone' && markLine(last)?.for === 'user'
-  }
 
   /**
-   * The home's state from the journals alone: the runs in force decide; without one, the newer of the last undo and
-   * the last migration that failed (answers and extensions that failed leave the runs in force as they were).
-   * userUndone counts the step only: a base run an older version undid migrates again at the next start.
+   * The home's state from the journals alone: the runs in force decide; without one, the newer of the last undo (an
+   * older version's) and the last migration that failed (extensions that failed leave the runs in force as they were).
    */
   function summarize(): MigrationSummary {
     const all = runs.list()
     const progress = all.some(inProgress)
     const now = current()
     const subscriptions = all.some((run) => isStep(run) && !['failed', 'undone'].includes(stageOf(run)))
-    const userUndone = stepUndoneByUser()
-    if (now) return { state: 'applied', inProgress: progress, userUndone, ...(subscriptions ? { spaceSubscriptions: true } : {}) }
-    if (subscriptions) return { state: 'planned', inProgress: progress, userUndone, spaceSubscriptions: true }
+    if (now) return { state: 'applied', inProgress: progress, ...(subscriptions ? { spaceSubscriptions: true } : {}) }
+    if (subscriptions) return { state: 'planned', inProgress: progress, spaceSubscriptions: true }
     const lastIndex = (match: (run: MigrationRun) => boolean) => all.reduce((at, run, i) => (match(run) ? i : at), -1)
     const undone = lastIndex((run) => stageOf(run) === 'undone' || stageOf(run) === 'undoing')
     const failed = lastIndex((run) => stageOf(run) === 'failed' && run.file.kind === 'migration')
-    if (failed > undone) return { state: 'failed', inProgress: progress, userUndone }
-    if (undone >= 0) return { state: 'undone', inProgress: progress, userUndone }
-    return { state: 'none', inProgress: progress, userUndone }
+    if (failed > undone) return { state: 'failed', inProgress: progress }
+    if (undone >= 0) return { state: 'undone', inProgress: progress }
+    return { state: 'none', inProgress: progress }
   }
 
   /** The summary is a cache of the journals: written after every mark and at the end of every start. */
@@ -534,163 +484,22 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
     mark(run, { mark: 'applied' })
   }
 
-  /** What a step run added: its subscriptions, and the account entries its records added (not in the snapshot). */
-  function addedBy(run: MigrationRun, ops: MigrationOp[]): Set<string> {
-    const snapshot = runs.snapshot(run)
-    const added = new Set<string>()
-    for (const op of ops) {
-      if (op.op === 'subscription') added.add(op.subscription.id)
-      if (op.op !== 'record') continue
-      const raw = snapshot.record(op.record.agentId)
-      const was = raw ? JSON.parse(raw) as AgentRecordV2 : null
-      for (const cli of Object.keys({ ...op.record.accounts }) as ProviderId[]) {
-        for (const sub of Object.keys(op.record.accounts?.[cli] ?? {})) if (!was?.accounts?.[cli]?.[sub]) added.add(sub)
-      }
-    }
-    return added
-  }
 
   /**
-   * Before the step's ops are taken back: a space made since the run whose choice names a subscription or an account
-   * the run added has it reset, so it runs on its agent's record again (the undo takes those away).
+   * Every run an older version left undoing, newest first, taken back op by op; for the base runs the chats in folders
+   * they move aside are given back to their logins' first (rehome), as that version would have.
    */
-  async function resetLaterChoices(run: MigrationRun): Promise<void> {
-    const ops = doneOps(run).map((i) => run.file.plan.ops[i])
-    const added = addedBy(run, ops)
-    if (added.size === 0) return
-    const chose = new Set(ops.flatMap((op) => (op.op === 'space-use' ? [op.space] : [])))
-    for (const space of (await deps.home()).spaces) {
-      if (chose.has(space.id) || !space.use) continue
-      if (Object.values(space.use).some((sub) => sub !== null && added.has(sub))) await effects.setSpaceUse!(space.id, undefined)
-    }
-  }
-
-  /**
-   * Before the step's ops are taken back: every chat of an agent the run gave folders goes to the folder its space runs
-   * in after the undo, read from where the chats are now (the fresh main folder, any account folder, also one added
-   * since), so chats a later switch moved are found too. A space the run chose for goes to the folder it ran in before;
-   * any other to what its choice names after the undo (an account kept, else the main folder of before); a folder the
-   * run renamed is taken where the rename put it, whichever agent's it was. A space whose chats are already there is
-   * left alone. Returns the chats started since the run that it moved.
-   */
-  async function rehomeAccounts(run: MigrationRun): Promise<string[]> {
-    const ops = doneOps(run).map((i) => run.file.plan.ops[i])
-    const made = ops.filter((op): op is Extract<MigrationOp, { op: 'account-folder' | 'main-folder' | 'mkdir' }> => op.op === 'account-folder' || op.op === 'main-folder' || op.op === 'mkdir')
-    if (made.length === 0) return []
-    const moves = made.filter((op): op is Extract<MigrationOp, { op: 'account-folder' }> => op.op === 'account-folder')
-    /** Where a folder is until the undo renames it back: at the target of the run's rename of it, any agent's. */
-    const now = (dir: string) => moves.find((m) => m.from === dir)?.to ?? dir
-    const added = addedBy(run, ops)
-    const snapshot = runs.snapshot(run)
-    const home = await deps.home()
-    const sessions = effects.ledger.sessions()
-    const kept = new Set<string>()
-    const mainSpace = run.file.mainSpace
-    for (const agentId of new Set(made.map((op) => op.agent))) {
-      const record = effects.readRecord?.(agentId) ?? null
-      const was = (() => { const raw = snapshot.record(agentId); return raw ? JSON.parse(raw) as AgentRecordV2 : null })()
-      const spaces = home.spaces.filter((space) => space.agent === agentId)
-      for (const cli of new Set(made.filter((op) => op.agent === agentId).map((op) => op.provider))) {
-        const main = was?.harnesses[cli]?.configDir ?? record?.harnesses[cli]?.configDir
-        if (!main) continue
-        /** The account folders the record names after the undo: those the run did not add, where they are now. */
-        const accountAfter = (sub: string | null | undefined): string | undefined => {
-          if (!sub || added.has(sub)) return undefined
-          const entry = was?.accounts?.[cli]?.[sub] ?? record?.accounts?.[cli]?.[sub]
-          return entry ? now(entry.configDir) : undefined
-        }
-        const runsIn = (space: HomeSpace): string => {
-          const chose = ops.find((op): op is Extract<MigrationOp, { op: 'space-use' }> => op.op === 'space-use' && op.space === space.id)
-          if (chose) return now(chose.before?.[cli] ?? main)
-          const use = space.use ?? record?.use
-          return accountAfter(use?.[cli]) ?? now(main)
-        }
-        const folders = new Set([
-          ...made.flatMap((op) => (op.agent !== agentId || op.provider !== cli ? [] : op.op === 'account-folder' ? [op.to] : [op.dir])),
-          ...(record?.harnesses[cli] ? [record.harnesses[cli].configDir] : []),
-          ...Object.values(record?.accounts?.[cli] ?? {}).map((entry) => entry.configDir),
-        ])
-        for (const session of sessions.filter((item) => item.provider === cli)) {
-          const space = spaces.find((item) => item.id === (session.spaceId ?? mainSpace))
-          if (!space) continue
-          const dest = runsIn(space)
-          for (const folder of folders) {
-            if (folder === dest) continue
-            const files = effects.transcripts.find(spaceSessionOf(session), folder)
-            for (const file of files) effects.transcripts.move(file, folder, dest)
-            if (files.length > 0 && snapshot.sessionLogin(session.sessionId) === undefined) kept.add(session.sessionId)
-          }
-        }
-      }
-    }
-    return [...kept]
-  }
-
-  /**
-   * Before a layout run is taken back: every chat of the ledger that is in the shared chat folders and in no old folder
-   * the run shared (started since) is hard-linked into the folder its space ran in before the run (its space-use op's
-   * `before`), else into the account folder its agent's record names for the space's choice (alpha.1's step undoes
-   * that next), else its main folder: where 0.27 finds it. Returns those chats.
-   */
-  async function giveBackChats(run: MigrationRun): Promise<string[]> {
-    const ops = run.file.plan.ops
-    if (!effects.chatsDir || !effects.linkChat) return []
-    const old = ops.flatMap((op) => (op.op === 'share-chats' ? [op] : []))
-    const before = new Map(ops.flatMap((op) => (op.op === 'space-use' ? [[op.space, op.before ?? {}] as const] : [])))
-    const home = await deps.home()
-    const kept: string[] = []
-    for (const session of effects.ledger.sessions()) {
-      const chats = effects.chatsDir(session.provider)
-      const ref = spaceSessionOf(session)
-      const files = effects.transcripts.find(ref, chats)
-      if (files.length === 0) continue
-      if (old.some((op) => op.provider === session.provider && effects.transcripts.find(ref, op.from).length > 0)) continue
-      const spaceId = session.spaceId ?? run.file.mainSpace
-      const space = home.spaces.find((item) => item.id === spaceId)
-      const record = space?.agent ? effects.readRecord?.(space.agent) ?? null : null
-      const chosen = space?.use?.[session.provider]
-      const dest = before.get(spaceId ?? '')?.[session.provider]
-        ?? (chosen ? record?.accounts?.[session.provider]?.[chosen]?.configDir : undefined)
-        ?? record?.harnesses[session.provider]?.configDir
-      if (!dest) continue
-      for (const file of files) effects.linkChat(file, chats, dest)
-      kept.push(session.sessionId)
-    }
-    return kept
-  }
-
-  /**
-   * The steps' undo: their runs in force, newest first, each marked undoing before the first is touched; the base runs
-   * stay. Returns the chats started since that it moved or kept.
-   */
-  async function undoSteps(kind: 'user' | 'rollback'): Promise<string[]> {
-    // A run with lines but no marks is taken back too, whatever its kind: the report sends the user here for it.
-    const steps = chain().filter((run) => isStep(run) || stageOf(run) === 'unknown')
-    for (const run of steps) if (stageOf(run) !== 'undoing') mark(run, { mark: 'undoing', for: kind })
-    return finishUndoing()
-  }
-
-  /**
-   * Every run marked undoing, newest first, taken back: a layout run's after the chats started since were linked back
-   * into the folders its spaces ran in before it (giveBackChats); alpha.1's step after its chats were given back to the
-   * folders its spaces run in after it (rehomeAccounts); the base runs an older version left undoing after the chats
-   * in folders they move aside were given back to their logins' (rehome), as that version would have.
-   */
-  async function finishUndoing(): Promise<string[]> {
+  async function finishUndoing(): Promise<void> {
     const undoing = runs.list().filter((run) => stageOf(run) === 'undoing')
-    if (undoing.length === 0) return []
+    if (undoing.length === 0) return
     const base = undoing.filter((run) => !isStep(run))
     const kept: string[] = base.length > 0 ? rehome(base.flatMap((run) => doneOps(run).map((i) => run.file.plan.ops[i])), runs.snapshot(base[0])) : []
     for (const run of [...undoing].reverse()) {
-      if (isStep(run)) await resetLaterChoices(run)
-      if (run.file.kind === 'space-subscriptions') kept.push(...await rehomeAccounts(run))
-      if (run.file.kind === 'subscription-folders') kept.push(...await giveBackChats(run))
       kept.push(...await takeBack(run))
       mark(run, { mark: 'undone', for: markLine(run)?.for ?? 'user' })
     }
     const all = [...new Set([...kept, ...undoing.flatMap(keptOf)])]
     if (all.length > 0) deps.log(`runtime migration undone; ${all.length} chat(s) started since are kept`)
-    return all
   }
 
   /** Finish the take-back of each answer or run whose op failed: alone, the op that failed included. */
@@ -702,7 +511,7 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
     }
   }
 
-  /** Finish what a start or a crash cut off: a failing run is taken back alone, an undo goes on, an apply goes on. */
+  /** Finish what a start or a crash cut off: a failing run is taken back alone, an older undo goes on, an apply goes on. */
   async function resume(): Promise<void> {
     await finishFailing()
     await finishUndoing()
@@ -769,11 +578,6 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
     const summary = summarize()
     if (all.length === 0) return migrationReport({ state: 'none', plan: null })
     if (summary.inProgress) return migrationReport({ state: 'planned', plan: all.at(-1)!.file.plan, problems: ['A run was cut off; the next start finishes it.'] })
-    const undone = all.filter((run) => stageOf(run) === 'undone')
-    if (summary.state === 'undone' && undone.length > 0) {
-      const last = undone.filter((run) => markLine(run)?.for === markLine(undone.at(-1)!)?.for)
-      return migrationReport({ state: 'undone', at: last[0].file.at, plan: { ...undone.at(-1)!.file.plan, agents: last.flatMap((run) => run.file.plan.agents) } })
-    }
     if (summary.state === 'failed' && lastFailed) return migrationReport({ state: 'failed', at: lastFailed.file.at, plan: lastFailed.file.plan, problems: failedWhy })
     return migrationReport({ state: 'none', plan: null })
   }
@@ -856,9 +660,8 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
    * The layout run (planSubscriptionFolders). At the boot no session runs (they end with the host, and the bridges
    * that would say so are not up yet); asked from Settings, it waits while one runs.
    */
-  async function migrateSubscriptions(again: boolean, atBoot: boolean): Promise<void> {
+  async function migrateSubscriptions(atBoot: boolean): Promise<void> {
     if (!deps.subscriptionFolders) return
-    if (!again && stepUndoneByUser()) return
     const previousHeld = current()?.file.plan.held ?? []
     const plan = await deps.subscriptionFolders({ held: previousHeld, stepped: await steppedAgents(), fromLogin: fromLogin(), shared: sharedFolders() })
     if (plan.ops.length === 0 && sameHeld(previousHeld, plan.held)) return
@@ -870,24 +673,24 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
     deps.log(`runtime migration: one folder per subscription, ${plan.ops.length} op(s) in ${Date.now() - started} ms`)
   }
 
-  async function start(again: boolean, atBoot: boolean): Promise<MigrationReport> {
+  async function start(atBoot: boolean): Promise<MigrationReport> {
     try {
       // What a record from before `use` runs on is settled first, whatever returns early below.
       await deps.settleChoices?.()
-      // A run this version can't read goes on no further: the user takes it back by hand.
+      // A run this version can't read goes on no further: the report names the backup.
       if (runs.list().some((run) => stageOf(run) === 'unknown')) return report()
       await resume()
       const now = current()
       if (now) {
         unwritten = null
         await extend(now).catch((err: Error) => deps.log(`runtime migration: ${err.message}`))
-        await migrateSubscriptions(again, atBoot)
+        await migrateSubscriptions(atBoot)
         return report()
       }
-      // Never applied, or undone by 0.26/0.27 (by the user or for going back): this version applies it.
+      // Never applied, or undone by 0.26/0.27: this version applies it.
       const base = await fresh()
       if (base.state === 'failed') return base
-      await migrateSubscriptions(again, atBoot)
+      await migrateSubscriptions(atBoot)
       return current() ? report() : base
     } finally {
       if (runs.list().length > 0) save()
@@ -909,31 +712,10 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
       return migrationReport({ state: named, plan, problems: refused, ...(memory ? { memory: { notes: memory.notes.length, unmatched: memory.unmatched } } : {}) })
     },
 
-    atStart: () => alone(() => start(false, true)),
-    apply: () => alone(() => start(true, false)),
-
-    // The undo for going back to an older version waits a while for a change in flight rather than failing busy.
-    undo: (options = {}) => alone(async () => {
-      if (!chain().some((run) => isStep(run) || stageOf(run) === 'unknown')) throw new MigrationError('NOTHING_TO_UNDO', 'There is no move to subscriptions per space to undo.')
-      if (deps.running()) throw new MigrationError('SESSIONS_RUNNING', 'Sessions are running. Stop them first: the undo renames their folders.')
-      // A run whose take-back failed is finished first, as a start would: alone, its partial op included.
-      await finishFailing()
-      const kept = await undoSteps(options.forRollback ? 'rollback' : 'user')
-      unwritten = null
-      return { ...report(), problems: kept.length > 0 ? [`Chats started since the migration are kept: ${kept.join(', ')}.`] : [] }
-    }, options.forRollback ? ROLLBACK_WAIT_MS : 0),
+    atStart: () => alone(() => start(true)),
+    apply: () => alone(() => start(false)),
 
     importMemory: () => importMemory(),
-
-    hasSpaceSubscriptions: () => chain().some(isStep),
-
-    rollbackState() {
-      const summary = runs.readSummary()
-      // Runs without a summary are from before it, or cut off before the first: not clean until a start has written it.
-      if (!summary) return runs.list().length > 0 ? 'unfinished' : 'clean'
-      if (summary.inProgress) return 'unfinished'
-      return summary.state === 'applied' || summary.state === 'held' ? 'applied' : 'clean'
-    },
 
     migrated: () => inForce().flatMap((run) => run.file.plan.agents),
   }

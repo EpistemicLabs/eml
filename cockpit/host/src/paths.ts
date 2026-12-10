@@ -154,7 +154,8 @@ export const ACCOUNT_URL = (process.env.EML_ACCOUNT_URL || 'https://account.eml-
 // EML client config the session hooks read (brain URL + token of this boot).
 export const EML_HOOK_DIR = path.join(COCKPIT_HOME, 'eml')
 // The cockpit's own files for Claude Code sessions, outside every Claude Code folder: an agent's folders hold its
-// sign-in and chats only, and the home's old claude-config/ stays free for the migration's undo to rename back into.
+// sign-in and chats only, and the home's old claude-config/ stays free for a take-back of the migration to rename
+// back into.
 export const CLAUDE_HOOKS_DIR = path.join(COCKPIT_HOME, 'hooks')
 // Per brain space (brain-space.ts): the files a space's sessions start with —
 // mcp.json + settings.json of a space without an agent's own runtime under hooks/spaces/<id>/ (an own runtime's sit
