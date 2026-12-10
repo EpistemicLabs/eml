@@ -34,7 +34,7 @@ export function renderMigrationReport(report: MigrationReport): string {
 
 export async function runMigrateRuntimesCommand(argv: string[]): Promise<boolean> {
   if (argv[0] !== 'migrate-runtimes') return false
-  if (argv.includes('--undo')) throw new Error('There is no undo of the migration. Restore the home from a backup made before the update: the release notes of 0.28.0-alpha.2 have the steps.')
+  if (argv.includes('--undo')) throw new Error('There is no undo of the migration. Restore the home from a backup made before the update: the release notes of 0.28.0-alpha.3 have the steps.')
   const dry = argv.includes('--dry-run')
   if (!dry && await portResponds(PORT)) throw new Error(`the cockpit host answers on port ${PORT} — stop it first (the migration changes folders used by sessions)`)
   const migration = hostRuntimeMigration({ ledger: new SessionLedger(), log: (line) => process.stderr.write(`${line}\n`), running: () => false })

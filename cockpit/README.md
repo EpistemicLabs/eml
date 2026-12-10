@@ -75,10 +75,10 @@ and a service restart. The service is pinned to the port + home you install it w
 absolute `node` path at install time, so re-run `service install` if you move the repo or reinstall
 node.
 
-There is no way back below 0.28.0-alpha.2, from source or in the app (`app-update.ts` `rollbackRefusal`, and the
+There is no way back below 0.28.0-alpha.3, from source or in the app (`app-update.ts` `rollbackRefusal`, and the
 installers): it lays every space out on the folders of its subscriptions, and nothing takes them back. Restore the home
 from the backup made before the update, the snapshot of this version's first run in `backups/agent-runtime/`: the steps
-are in `docs/release-notes/v0.28.0-alpha.2.md`. A version with an older brain schema also needs the brain backup from before the
+are in `docs/release-notes/v0.28.0-alpha.3.md`. A version with an older brain schema also needs the brain backup from before the
 update.
 
 **Known limits:**
@@ -488,7 +488,7 @@ There is no fallback to the home's folders.
   folders, alpha.1's account folders): journaled and resumable, the old folders' chats shared, nothing carried (each
   browser subscription signs in once), old folders not rearranged: their chats are shared by hard link where possible,
   so an old chat continued here also grows in its old folder. A run that fails is taken back alone, leaving the old
-  folders where they were. Nothing else takes it back: there is no way back below 0.28.0-alpha.2, only the backup made
+  folders where they were. Nothing else takes it back: there is no way back below 0.28.0-alpha.3, only the backup made
   before the update.
 
 ## Projects and sessions

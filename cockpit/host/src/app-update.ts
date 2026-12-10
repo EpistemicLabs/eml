@@ -454,17 +454,20 @@ export async function applyUpdate(version: unknown): Promise<{ restarting: boole
   return { restarting, status: readAppUpdateStatus() }
 }
 
-/** The first version with one folder per subscription: no version before it runs on a home it laid out. */
-const SUBSCRIPTION_FOLDERS_VERSION = '0.28.0-alpha.2'
+/**
+ * The first version with one folder per subscription (0.28.0-alpha.2 is the missions release without them): no version
+ * before it runs on a home it laid out.
+ */
+const SUBSCRIPTION_FOLDERS_VERSION = '0.28.0-alpha.3'
 
 /**
- * Why going back to v<previous> is refused; null when it may go. A version before 0.28.0-alpha.2 does not know the
+ * Why going back to v<previous> is refused; null when it may go. A version before 0.28.0-alpha.3 does not know the
  * subscriptions' folders this version runs every space on, and nothing takes them back: the way back is the backup
  * made before the update, the snapshot of this version's first run (tests/runtime-migration-way-back.test.ts).
  */
 export function rollbackRefusal(previous: string): string | null {
   if (isAppVersion(previous) && compareVersions(previous, SUBSCRIPTION_FOLDERS_VERSION) >= 0) return null
-  return `There is no way back to v${previous} in the app. Go back by the backup made before the update: stop the cockpit, copy the files of snapshot/ in this version's first run in backups/agent-runtime/ back to where its files.json says, move this version's runs, subscriptions/ and chats/ out of the home, then install v${previous} with the installer. The release notes of 0.28.0-alpha.2 have the steps.`
+  return `There is no way back to v${previous} in the app. Go back by the backup made before the update: stop the cockpit, copy the files of snapshot/ in this version's first run in backups/agent-runtime/ back to where its files.json says, move this version's runs, subscriptions/ and chats/ out of the home, then install v${previous} with the installer. The release notes of 0.28.0-alpha.3 have the steps.`
 }
 
 /** Switch back to the previous version (same schema minor only) and restart. */
