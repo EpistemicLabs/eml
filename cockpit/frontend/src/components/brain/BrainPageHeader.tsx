@@ -22,7 +22,7 @@ export function BrainPageHeader() {
             return (
               <button key={space.id} type="button" role="tab" aria-selected={selected}
                 onClick={() => { if (selected) resetBrainFilter(); else paneStore.activateSpace(key); }}
-                className={cn('flex h-full items-center gap-1.5 border-b-2 border-transparent text-body text-muted-foreground hover:text-foreground aria-selected:border-foreground aria-selected:font-medium aria-selected:text-foreground', FOCUS)}>
+                className={cn('flex h-full items-center gap-1.5 border-b-2 border-transparent text-body text-muted-foreground hover:text-foreground aria-selected:border-foreground aria-selected:text-foreground', FOCUS)}>
                 {space.name}
                 {count > 0 && (
                   <span title={`${count} to review`} aria-label={`${count} to review`}
