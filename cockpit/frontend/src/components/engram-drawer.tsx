@@ -145,7 +145,7 @@ export function EngramDrawer({ projects }: { projects: Project[] }) {
                 onClick={back}
                 aria-label="Back"
                 title="Back (←)"
-                className={cn("flex min-h-(--target-min) items-center gap-1 rounded-md px-1.5 text-ui text-muted-foreground transition-colors duration-(--duration-fast) hover:bg-muted hover:text-foreground", FOCUS)}
+                className={cn("flex min-h-(--target-min) items-center gap-1 rounded-md px-1.5 text-ui text-muted-foreground transition-colors duration-(--duration-fast) hover:bg-(--color-v2-hover) hover:text-foreground", FOCUS)}
               >
                 ← Back
               </button>
@@ -171,7 +171,7 @@ export function EngramDrawer({ projects }: { projects: Project[] }) {
             onClick={close}
             aria-label="Close"
             title="Close (Esc)"
-            className={cn("grid size-(--target-comfortable) place-items-center rounded-md text-body text-muted-foreground transition-colors duration-(--duration-fast) hover:bg-muted hover:text-foreground", FOCUS)}
+            className={cn("grid size-(--target-comfortable) place-items-center rounded-md text-body text-muted-foreground transition-colors duration-(--duration-fast) hover:bg-(--color-v2-hover) hover:text-foreground", FOCUS)}
           >
             ✕
           </button>

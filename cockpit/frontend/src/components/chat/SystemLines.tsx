@@ -33,7 +33,7 @@ export function systemLabel({ origin, text }: Pick<SystemMessage, 'origin' | 'te
 /** From this many in a row they fold into one line. */
 const FOLD_FROM = 3;
 
-const LINE = cn('mx-auto block max-w-full break-words rounded px-2 py-1 text-center text-ui text-muted-foreground tabular-nums hover:bg-muted max-md:min-h-(--target-touch)', FOCUS, TARGET);
+const LINE = cn('mx-auto block max-w-full break-words rounded px-2 py-1 text-center text-ui text-muted-foreground tabular-nums hover:bg-(--color-v2-hover) max-md:min-h-(--target-touch)', FOCUS, TARGET);
 
 const OPENED = 'ml-3 border-l border-border pl-2 whitespace-pre-wrap break-words text-muted-foreground';
 

@@ -14,7 +14,7 @@ export const FIELD = cn(
 /** A list row or menu item: full width, at least the minimum target; the picked one sits on a muted fill. */
 export const ROW = cn(
   'flex min-h-(--target-min) w-full items-center gap-2 rounded-md px-2 text-left text-body text-foreground',
-  'hover:bg-muted aria-selected:bg-muted aria-[current=page]:bg-muted aria-[current=true]:bg-muted',
+  'hover:bg-(--color-v2-hover) aria-selected:bg-(--color-v2-selected) aria-[current=page]:bg-(--color-v2-selected) aria-[current=true]:bg-(--color-v2-selected)',
   FOCUS,
 );
 /** A small control for paging back and forth (older / newer, previous / next). */

@@ -34,8 +34,8 @@ export function UnreadFold({ sessions, now, open, openSessionId, onToggle, onOpe
     <section aria-label="Unread answers" className={cn('shrink-0', inList && 'px-1.5 pb-1.5')}>
       <button type="button" aria-expanded={open} onClick={onToggle} title="Answers you haven't opened, nothing to do"
         className={inList
-          ? cn('flex h-9 w-full items-center gap-2 rounded-lg px-2 text-left text-ui font-semibold text-muted-foreground hover:bg-muted/40', FOCUS)
-          : cn(BAND, 'h-(--size-v2-band) max-md:h-(--target-touch) w-full px-3.5 text-left text-ui font-semibold hover:bg-muted', FOCUS)}>
+          ? cn('flex h-9 w-full items-center gap-2 rounded-lg px-2 text-left text-ui font-semibold text-muted-foreground hover:bg-(--color-v2-hover)', FOCUS)
+          : cn(BAND, 'h-(--size-v2-band) max-md:h-(--target-touch) w-full px-3.5 text-left text-ui font-semibold hover:bg-(--color-v2-hover)', FOCUS)}>
         <Chevron aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
         Unread answers
         <span className="font-normal tabular-nums text-(--color-v2-faint)">{sessions.length}</span>
@@ -44,7 +44,7 @@ export function UnreadFold({ sessions, now, open, openSessionId, onToggle, onOpe
         <div className={inList ? undefined : 'max-h-(--size-inbox-running) overflow-y-auto max-md:max-h-none max-md:overflow-visible'}>
           {sessions.map((session) => (
             <button key={session.id} type="button" aria-current={session.id === openSessionId || undefined} onClick={() => onOpen(session)}
-              className={cn('flex h-8 max-md:h-(--target-touch) w-full min-w-0 items-center gap-2 pr-3 text-left text-ui', inList ? 'pl-2' : 'pl-3', inList ? 'rounded-lg hover:bg-muted/40 aria-[current=true]:bg-muted/60' : 'border-b border-border hover:bg-muted/60 aria-[current=true]:bg-muted', FOCUS)}>
+              className={cn('flex h-8 max-md:h-(--target-touch) w-full min-w-0 items-center gap-2 pr-3 text-left text-ui', inList ? 'pl-2' : 'pl-3', inList ? 'rounded-lg hover:bg-(--color-v2-hover) aria-[current=true]:bg-(--color-v2-selected)' : 'border-b border-border hover:bg-(--color-v2-hover) aria-[current=true]:bg-(--color-v2-selected)', FOCUS)}>
               <span className="max-w-1/2 min-w-0 shrink-0 truncate font-medium">{readable(sessionDisplayName(session))}</span>
               <span className="min-w-0 flex-1 truncate text-muted-foreground">{answerLine(session)}</span>
               <time className="shrink-0 text-caption tabular-nums text-muted-foreground">{when(answerTime(session), now)}</time>

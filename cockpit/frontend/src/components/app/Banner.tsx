@@ -97,7 +97,7 @@ export function Banner({
           <div className="flex flex-shrink-0 items-center gap-2.5 max-md:basis-full max-md:pl-6.5">
             {actions && <div className="flex flex-shrink-0 items-center gap-3">{actions}</div>}
             {(onDismiss || dismissKey) && (
-              <button type="button" aria-label="Dismiss" title="Dismiss" className={cn('grid size-(--target-min) place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground max-md:ml-auto', FOCUS)} onClick={() => { dismiss(); onDismiss?.(); }}>
+              <button type="button" aria-label="Dismiss" title="Dismiss" className={cn('grid size-(--target-min) place-items-center rounded-md text-muted-foreground hover:bg-(--color-v2-hover) hover:text-foreground max-md:ml-auto', FOCUS)} onClick={() => { dismiss(); onDismiss?.(); }}>
                 <X aria-hidden className="size-4" />
               </button>
             )}

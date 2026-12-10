@@ -10,7 +10,7 @@ import { FOCUS, POPOVER, ROW } from '@/shared/view/ui';
 
 export const QUIET = cn('inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-ui text-muted-foreground hover:text-foreground', FOCUS);
 /** A filter or toggle that differs from its default. */
-export const QUIET_SET = 'bg-muted text-foreground';
+export const QUIET_SET = 'bg-(--color-v2-selected) text-foreground';
 
 /** A quiet filter button with its menu; the Brain page's filters use it too. */
 export function Popover({ label, icon, text, set, children }: { label: string; icon: ReactNode; text: string; set: boolean; children: (close: () => void) => ReactNode }) {
@@ -106,7 +106,7 @@ export function LayoutSwitch({ layout, onChange }: { layout: TasksLayout; onChan
   const [other, label, Icon] = layout === 'board' ? ['list', 'Show as list', List] as const : ['board', 'Show as board', Columns3] as const;
   return (
     <button type="button" aria-label={label} title={label} onClick={() => onChange(other)}
-      className={cn('grid size-7 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground', FOCUS)}>
+      className={cn('grid size-7 place-items-center rounded-md text-muted-foreground hover:bg-(--color-v2-hover) hover:text-foreground', FOCUS)}>
       <Icon aria-hidden className="size-3.75" />
     </button>
   );

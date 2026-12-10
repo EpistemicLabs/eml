@@ -88,7 +88,7 @@ export function TaskOutcome({ engram }: { engram: Engram }) {
 function HubRow({ e, relation, href, side }: { e: Engram; relation?: string; href: string; side?: React.ReactNode }) {
   const stage = taskStage(e);
   return (
-    <Link to={href} className={cn("flex min-h-(--target-min) items-center gap-2 rounded-md px-2 py-1.5 transition-colors duration-(--duration-fast) hover:bg-muted", FOCUS)}>
+    <Link to={href} className={cn("flex min-h-(--target-min) items-center gap-2 rounded-md px-2 py-1.5 transition-colors duration-(--duration-fast) hover:bg-(--color-v2-hover)", FOCUS)}>
       {relation && (
         <>
           <span className="w-3 shrink-0 text-center text-muted-foreground">←</span>
@@ -377,7 +377,7 @@ export function TaskJournal({ engram, relationHref, foldable = false, bare = fal
           aria-expanded={open}
           aria-controls={`journal-${engram.id}`}
           onClick={() => setOpen((o) => !o)}
-          className={cn("grid min-h-(--target-comfortable) w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 rounded-lg px-1.5 py-1 text-left hover:bg-muted", FOCUS)}
+          className={cn("grid min-h-(--target-comfortable) w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 rounded-lg px-1.5 py-1 text-left hover:bg-(--color-v2-hover)", FOCUS)}
         >
           <ChevronRight aria-hidden className={cn("size-3.5 text-muted-foreground transition-transform duration-(--duration-fast)", open && "rotate-90")} />
           <span className="flex min-w-0 flex-col">
@@ -489,7 +489,7 @@ export function TaskRow({
       to={href}
       onClick={onOpen}
       title={task.content}
-      className={cn("flex items-center gap-4 rounded-lg bg-background px-3 py-2 transition-colors duration-(--duration-fast) hover:bg-muted", FOCUS)}
+      className={cn("flex items-center gap-4 rounded-lg bg-background px-3 py-2 transition-colors duration-(--duration-fast) hover:bg-(--color-v2-hover)", FOCUS)}
     >
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2 text-body">

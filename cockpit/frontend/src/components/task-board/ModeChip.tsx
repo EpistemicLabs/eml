@@ -84,7 +84,7 @@ export function ModeTitle({ menu, name, subtitle }: { menu: ModeMenu | null; nam
     <>
       {menu.items.length > 0 ? (
         <Menu label={`${menu.partner}, agent, ${menu.mode}. Change the mode`} items={menu.items} align="start"
-          className="flex size-auto h-(--target-touch) w-auto min-w-0 items-center justify-start rounded-lg px-1 hover:bg-muted">
+          className="flex size-auto h-(--target-touch) w-auto min-w-0 items-center justify-start rounded-lg px-1 hover:bg-(--color-v2-hover)">
           {lines(sub)}
         </Menu>
       ) : <span className="min-w-0 px-1">{lines(sub)}</span>}

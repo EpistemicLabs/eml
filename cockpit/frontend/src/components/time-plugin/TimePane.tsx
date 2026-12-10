@@ -203,7 +203,7 @@ function ProjectRow({ name, split, day, names }: {
         type="button"
         disabled={!hasDetail}
         onClick={() => setOpen((o) => !o)}
-        className={cn('flex min-h-(--target-min) w-full items-center gap-2 rounded-md px-1 py-1 text-left transition-colors duration-(--duration-fast) hover:bg-muted disabled:hover:bg-transparent', FOCUS)}
+        className={cn('flex min-h-(--target-min) w-full items-center gap-2 rounded-md px-1 py-1 text-left transition-colors duration-(--duration-fast) hover:bg-(--color-v2-hover) disabled:hover:bg-transparent', FOCUS)}
       >
         <ChevronRight className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform duration-(--duration-fast)', open && 'rotate-90', !hasDetail && 'invisible')} />
         <span className="min-w-0 flex-1 truncate text-body">{name}</span>

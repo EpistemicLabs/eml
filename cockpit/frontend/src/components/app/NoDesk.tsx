@@ -18,7 +18,7 @@ export function NoDesk() {
       <button
         type="button"
         onClick={newDesk}
-        className={cn('inline-flex h-(--target-comfortable) items-center gap-2 rounded-lg border border-border bg-card px-3 text-body font-medium text-foreground hover:bg-(--color-v2-sidebar-hover)', FOCUS)}
+        className={cn('inline-flex h-(--target-comfortable) items-center gap-2 rounded-lg border border-border bg-card px-3 text-body font-medium text-foreground hover:bg-(--color-v2-hover)', FOCUS)}
       >
         <Plus aria-hidden className="size-4" />
         New desk

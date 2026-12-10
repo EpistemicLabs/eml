@@ -67,12 +67,12 @@ function MissionRow({ row, now, onOpen, folded, hidden, showSpace, showOwner }: 
     // A click anywhere on the row opens the mission; the name is its button for the keyboard, the fold toggle stops
     // its click from reaching the row.
     <div role="row" data-mission={node.key} onClick={() => onOpen(node.key)}
-      className={cn('grid w-full cursor-pointer items-start gap-5 border-b border-border px-5 py-3 text-left hover:bg-muted/60 max-md:grid-cols-1 max-md:gap-2', grid(showOwner))}>
+      className={cn('grid w-full cursor-pointer items-start gap-5 border-b border-border px-5 py-3 text-left hover:bg-(--color-v2-hover) max-md:grid-cols-1 max-md:gap-2', grid(showOwner))}>
       <span role="cell" className="flex min-w-0 gap-0.5" style={{ paddingLeft: `calc(${node.depth} * var(--space-mission-indent))` }}>
         {toggle ? (
           <button type="button" aria-expanded={!folded} aria-label={`${folded ? 'Show' : 'Hide'} the sub-missions of ${m.name}`}
             onClick={(e) => { e.stopPropagation(); toggleMissionCollapsed(node.key); }}
-            className={cn('flex h-5 w-4.5 flex-none items-center justify-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground', FOCUS)}>
+            className={cn('flex h-5 w-4.5 flex-none items-center justify-center rounded-sm text-muted-foreground hover:bg-(--color-v2-hover) hover:text-foreground', FOCUS)}>
             <ChevronRight aria-hidden className={cn('size-3.5 transition-transform duration-(--duration-fast)', !folded && 'rotate-90')} />
           </button>
         ) : <span aria-hidden className="w-4.5 flex-none" />}

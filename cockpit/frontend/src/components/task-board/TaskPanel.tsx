@@ -427,7 +427,7 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
             <span className="truncate text-body font-semibold">{agentName(partner)}</span>
             {switcher && (
               <Menu label="Sessions on it" items={sessionItems} align="start"
-                className="size-auto inline-flex h-(--target-min) w-auto min-w-0 max-w-56 gap-1 px-2 tabular-nums text-ui text-muted-foreground hover:bg-muted hover:text-foreground">
+                className="size-auto inline-flex h-(--target-min) w-auto min-w-0 max-w-56 gap-1 px-2 tabular-nums text-ui text-muted-foreground hover:bg-(--color-v2-hover) hover:text-foreground">
                 <span className="min-w-0 truncate">{shownSession}</span>
                 <ChevronDown aria-hidden className="size-3 shrink-0" />
               </Menu>

@@ -198,7 +198,7 @@ describe('the list column', () => {
     show(board([item({ text: 'First', waitId: 'w1' }), item({ key: 'b', text: 'Second', waitId: 'w2' })]), { openTaskId: 'offer', openAsk: 'w2' });
     expect(row('Second').getAttribute('aria-current')).toBe('true');
     expect(row('First').getAttribute('aria-current')).toBeNull();
-    expect(row('Second').className).toMatch(/px-3 py-2\.5 .*hover:bg-muted\/40 aria-\[current=true\]:bg-muted\/60/);
+    expect(row('Second').className).toMatch(/px-3 py-2\.5 .*hover:bg-\(--color-v2-hover\) aria-\[current=true\]:bg-\(--color-v2-selected\)/);
   });
 
   it('keeps two waits of one task apart: without a time they share the item key, their wait ids differ', () => {

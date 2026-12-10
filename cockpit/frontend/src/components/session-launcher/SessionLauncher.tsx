@@ -51,7 +51,7 @@ export function SessionLauncher({ paneId }: { paneId: string }) {
               {continueList.map((s) => (
                 <button key={s.id} type="button"
                   onClick={() => resumeSessionInPane(paneId, { projectId: s.__projectId ?? '', sessionId: s.id })}
-                  className={cn('grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 border-t border-border bg-card px-3 py-2 text-left first:border-t-0 hover:bg-muted', FOCUS)}>
+                  className={cn('grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 border-t border-border bg-card px-3 py-2 text-left first:border-t-0 hover:bg-(--color-v2-hover)', FOCUS)}>
                   <span className="flex min-w-0 items-center gap-2 text-body font-medium">
                     <span className="truncate">{readable(sessionDisplayName(s) || 'Untitled session')}</span>
                     {asksYou(s) && <Chip hue="you">waits for you</Chip>}

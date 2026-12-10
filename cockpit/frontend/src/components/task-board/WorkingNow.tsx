@@ -18,7 +18,7 @@ import { AgentTile, FOCUS } from '@/shared/view/ui';
 import { BAND } from './parts';
 
 /** A one-line run row: the tile or state icon | the task | where or when, as wide as its text. */
-const ROW = cn('grid h-(--size-v2-run-row) max-md:h-(--target-touch) w-full shrink-0 grid-cols-(--grid-inbox-run) items-center gap-2 px-3.5 text-left text-ui hover:bg-muted/40 aria-[current=true]:bg-muted/60', FOCUS);
+const ROW = cn('grid h-(--size-v2-run-row) max-md:h-(--target-touch) w-full shrink-0 grid-cols-(--grid-inbox-run) items-center gap-2 px-3.5 text-left text-ui hover:bg-(--color-v2-hover) aria-[current=true]:bg-(--color-v2-selected)', FOCUS);
 const TITLE = 'min-w-0 truncate text-foreground';
 const AFTER = 'whitespace-nowrap text-(--color-v2-faint) tabular-nums';
 
@@ -90,7 +90,8 @@ export function Running({ rows, current, onOpen, headingId, foldable = false }: 
         {rows.map((row) => (
           <button key={row.key} type="button" onClick={() => onOpen(row)} aria-current={current === row.key || undefined}
             title={[row.agent, row.where, kindLabel(row)].filter(Boolean).join(' · ')} className={ROW}>
-            <AgentTile name={row.agent} working label={`${row.agent}, working`} />
+            {/* No pulsing dot: every row under Running works (Dominik 2026-12-10). */}
+            <AgentTile name={row.agent} label={`${row.agent}, working`} />
             <span className={TITLE}>{row.name}</span>
             {/* A run on another member's cockpit says whose, in view (Dominik 2026-12-07). */}
             <span className={AFTER}>{row.kind === 'member' && row.member ? `${agentName(row.member)} · ${spaceOf(row)}` : spaceOf(row)}</span>

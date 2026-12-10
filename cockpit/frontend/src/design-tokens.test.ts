@@ -174,18 +174,20 @@ describe('new interface tokens (html.ui-v2)', () => {
       // page, white and a band.
       for (const s of ['--color-background', '--color-card', '--color-v2-sidebar', '--color-v2-band']) check(`v2-faint on ${s}`, c('--color-v2-faint'), c(s));
       // The sidebar's rows and a band's header: text and muted text on their grounds.
-      for (const s of ['--color-v2-sidebar', '--color-v2-sidebar-hover', '--color-v2-band']) {
+      for (const s of ['--color-v2-sidebar', '--color-v2-band']) {
         check(`foreground on ${s}`, c('--color-foreground'), c(s));
         check(`muted-foreground on ${s}`, c('--color-muted-foreground'), c(s));
       }
       check('background on foreground (primary)', c('--color-background'), c('--color-foreground'));
-      // An Inbox row: its title, kind word and faint time and line on a hovered (muted at 40% over white) and the open
-      // row (60%).
-      for (const step of [0.4, 0.6]) {
-        const ground = mix(c('--color-muted'), c('--color-card'), step);
-        check(`foreground on muted/${step * 100}`, c('--color-foreground'), ground);
-        check(`muted-foreground on muted/${step * 100}`, c('--color-muted-foreground'), ground);
-        check(`v2-faint on muted/${step * 100}`, c('--color-v2-faint'), ground);
+      // A row's text on hover and when picked (the text colour mixed over white and over the grey ground).
+      for (const state of ['hover', 'selected']) {
+        const step = Number.parseFloat(scope.get(`--mix-${state}`) ?? 'NaN') / 100;
+        for (const s of ['--color-card', '--color-background']) {
+          const ground = mix(c('--color-foreground'), c(s), step);
+          check(`foreground on ${state} over ${s}`, c('--color-foreground'), ground);
+          check(`muted-foreground on ${state} over ${s}`, c('--color-muted-foreground'), ground);
+          check(`v2-faint on ${state} over ${s}`, c('--color-v2-faint'), ground);
+        }
       }
       // The solid tints (--color-v2-you-tint, --color-v2-stopped-tint) under an activity box and a sign: its text,
       // muted and faint text and its own ink.

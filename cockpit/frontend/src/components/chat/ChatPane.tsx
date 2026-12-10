@@ -160,7 +160,7 @@ function ToolRow({ tool, opened, onToggle }: { tool: ToolItem; opened: boolean; 
         type="button"
         aria-expanded={open}
         onClick={() => onToggle(tool.id)}
-        className={cn('flex w-full items-center gap-2 rounded px-1 text-left font-code text-muted-foreground hover:bg-muted', FOCUS, TARGET)}
+        className={cn('flex w-full items-center gap-2 rounded px-1 text-left font-code text-muted-foreground hover:bg-(--color-v2-hover)', FOCUS, TARGET)}
       >
         <Icon className="size-3.5 flex-shrink-0" strokeWidth={1.8} />
         <span className={cn('min-w-0 flex-1 truncate', failed && 'text-stopped-ink')}>{tool.title}</span>
@@ -204,7 +204,7 @@ function ThinkingRow({ item, opened, onToggle }: { item: Extract<FoldedItem, { t
         type="button"
         aria-expanded={opened}
         onClick={() => onToggle(item.id)}
-        className={cn('flex w-full items-center gap-2 rounded px-1 text-left text-muted-foreground hover:bg-muted', FOCUS, TARGET)}
+        className={cn('flex w-full items-center gap-2 rounded px-1 text-left text-muted-foreground hover:bg-(--color-v2-hover)', FOCUS, TARGET)}
       >
         <Brain className="size-3.5 flex-shrink-0" strokeWidth={1.8} />
         <span className="min-w-0 flex-1 truncate">{item.streaming ? 'Thinking…' : 'Thinking'}</span>
@@ -231,7 +231,7 @@ function ToolGroup({ tools, id, opened, onToggle }: { tools: FoldedItem[]; id: s
         type="button"
         aria-expanded={open}
         onClick={() => onToggle(groupKey)}
-        className={cn('flex w-full items-center gap-2 rounded px-1 text-left text-muted-foreground hover:bg-muted', FOCUS, TARGET)}
+        className={cn('flex w-full items-center gap-2 rounded px-1 text-left text-muted-foreground hover:bg-(--color-v2-hover)', FOCUS, TARGET)}
       >
         <ChevronRight className={cn('size-3.5 flex-shrink-0 transition-transform', open && 'rotate-90')} strokeWidth={1.8} />
         <span className="min-w-0 flex-1 truncate">{foldSummary(tools)}</span>
@@ -342,8 +342,8 @@ function QuestionBlock({ question, chosen, onChange }: { question: Question; cho
             aria-pressed={picked.includes(option.label)}
             onClick={() => toggle(option.label)}
             className={cn(
-              'rounded-lg border border-border px-3 py-1.5 text-left hover:bg-muted', FOCUS, TARGET,
-              picked.includes(option.label) && 'border-foreground bg-muted',
+              'rounded-lg border border-border px-3 py-1.5 text-left hover:bg-(--color-v2-hover)', FOCUS, TARGET,
+              picked.includes(option.label) && 'border-foreground bg-(--color-v2-selected)',
             )}
           >
             {option.label}

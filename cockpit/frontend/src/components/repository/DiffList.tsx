@@ -112,7 +112,7 @@ function FileDiff({ where, scope, file, openAtFirst, onOpenFile }: {
             onClick={() => onOpenFile(file.path)}
             title="Show the whole file"
             aria-label="Show the whole file"
-            className={cn('flex size-(--target-min) flex-shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors duration-(--duration-fast) hover:bg-muted hover:text-foreground', FOCUS)}
+            className={cn('flex size-(--target-min) flex-shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors duration-(--duration-fast) hover:bg-(--color-v2-hover) hover:text-foreground', FOCUS)}
           >
             <FileText className="size-3.5" />
           </button>

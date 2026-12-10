@@ -90,7 +90,7 @@ export function RepositoryPane({ paneId, project }: { paneId: string; project: P
           onClick={() => void qc.invalidateQueries({ predicate: (q) => String(q.queryKey[0]).startsWith('repository-') })}
           aria-label="Refresh"
           title="Refresh"
-          className={cn('ml-auto flex size-(--target-min) flex-shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors duration-(--duration-fast) hover:bg-muted hover:text-foreground', FOCUS)}
+          className={cn('ml-auto flex size-(--target-min) flex-shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors duration-(--duration-fast) hover:bg-(--color-v2-hover) hover:text-foreground', FOCUS)}
         >
           <RefreshCw className={cn('size-3.5', refreshing && 'animate-spin')} />
         </button>
@@ -235,7 +235,7 @@ function CommitsTab({ where, commit, onCommit, onOpenFile }: {
                 key={c.hash}
                 type="button"
                 onClick={() => onCommit(c.hash)}
-                className={cn('-mx-1.5 flex min-h-(--target-min) w-(--size-worktree-row) min-w-0 items-baseline gap-2 rounded-md px-1.5 py-1 text-left text-ui transition-colors duration-(--duration-fast) hover:bg-muted', FOCUS)}
+                className={cn('-mx-1.5 flex min-h-(--target-min) w-(--size-worktree-row) min-w-0 items-baseline gap-2 rounded-md px-1.5 py-1 text-left text-ui transition-colors duration-(--duration-fast) hover:bg-(--color-v2-hover)', FOCUS)}
               >
                 <span className="flex-shrink-0 font-code text-muted-foreground">{c.hash}</span>
                 <span className="min-w-0 flex-1 truncate text-foreground" title={c.subject}>{c.subject}</span>

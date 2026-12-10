@@ -64,7 +64,7 @@ export function AgentCard({
           type="button"
           aria-expanded={open}
           onClick={() => onToggle(tool.id)}
-          className={cn('flex min-w-0 flex-1 items-start gap-2 rounded px-1 text-left text-muted-foreground hover:bg-muted', FOCUS, TARGET)}
+          className={cn('flex min-w-0 flex-1 items-start gap-2 rounded px-1 text-left text-muted-foreground hover:bg-(--color-v2-hover)', FOCUS, TARGET)}
         >
           <ChevronRight className={cn('mt-0.5 size-3.5 flex-shrink-0 text-muted-foreground transition-transform', open && 'rotate-90')} strokeWidth={1.8} />
           <Users className="mt-0.5 size-3.5 flex-shrink-0 text-muted-foreground" strokeWidth={1.8} />
@@ -79,7 +79,7 @@ export function AgentCard({
           <button
             type="button"
             onClick={() => onStop(agent.taskId)}
-            className={cn('flex-shrink-0 rounded px-2 text-muted-foreground hover:bg-muted', FOCUS, TARGET)}
+            className={cn('flex-shrink-0 rounded px-2 text-muted-foreground hover:bg-(--color-v2-hover)', FOCUS, TARGET)}
           >
             Stop
           </button>

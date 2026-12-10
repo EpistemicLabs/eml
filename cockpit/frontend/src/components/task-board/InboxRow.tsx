@@ -49,7 +49,7 @@ export function InboxRow({ item, now, current, fresh, onOpen }: { item: InboxIte
   const kind = kindOf(item);
   return (
     <button type="button" aria-current={current || undefined} data-new={fresh || undefined} data-ask={askKey(item)} onClick={() => onOpen(item)}
-      className={cn('grid w-full grid-cols-(--grid-inbox-row) gap-x-2.5 gap-y-px rounded-lg px-3 py-2.5 text-left hover:bg-muted/40 aria-[current=true]:bg-muted/60', FOCUS)}>
+      className={cn('grid w-full grid-cols-(--grid-inbox-row) gap-x-2.5 gap-y-px rounded-lg px-3 py-2.5 text-left hover:bg-(--color-v2-hover) aria-[current=true]:bg-(--color-v2-selected)', FOCUS)}>
       <Sign glyph={kind.glyph} tone={kind.tone} />
       <span className="col-start-2 row-start-1 line-clamp-2 min-w-0 text-body leading-4.5 font-medium break-words text-foreground">{readable(item.title)}</span>
       <time className="col-start-3 row-span-2 row-start-1 self-start text-right text-caption leading-4.5 whitespace-nowrap text-(--color-v2-faint) tabular-nums">{whenDay(item.since, now)}</time>

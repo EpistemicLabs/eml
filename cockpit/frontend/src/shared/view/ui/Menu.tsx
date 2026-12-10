@@ -158,7 +158,7 @@ export function Menu({ label, items, className, children, header, footer, align 
             if (opens) { subEntry.current = event.currentTarget; setSub(expanded ? null : { label: item.label, focus: event.detail === 0 }); return; }
             close(); item.onSelect?.();
           }}
-          className={cn(ROW, 'disabled:cursor-default disabled:text-muted-foreground disabled:hover:bg-transparent', item.destructive && 'text-stopped-ink', expanded && 'bg-muted')}
+          className={cn(ROW, 'disabled:cursor-default disabled:text-muted-foreground disabled:hover:bg-transparent', item.destructive && 'text-stopped-ink', expanded && 'bg-(--color-v2-selected)')}
         >
           {item.icon && <item.icon aria-hidden className="size-4 flex-shrink-0" />}
           {item.label}
@@ -194,7 +194,7 @@ export function Menu({ label, items, className, children, header, footer, align 
         aria-controls={open ? menuId : undefined}
         onClick={(event) => { event.stopPropagation(); setOpen((v) => !v); }}
         onKeyDown={(event) => { if (event.key === 'ArrowDown' && !open) { event.preventDefault(); setOpen(true); } }}
-        className={cn('grid size-(--target-min) flex-shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-foreground/8 hover:text-foreground', FOCUS, className)}
+        className={cn('grid size-(--target-min) flex-shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-(--color-v2-hover) hover:text-foreground', FOCUS, className)}
       >
         {children ?? <MoreHorizontal aria-hidden className="size-4" />}
       </button>
