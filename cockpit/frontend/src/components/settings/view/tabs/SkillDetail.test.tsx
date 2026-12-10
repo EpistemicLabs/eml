@@ -120,6 +120,7 @@ describe('Settings › Skills › one skill', () => {
   it('says a claude.ai skill comes with the space\'s Claude account', () => {
     show(PDF);
     expect(panel('Where it lives').textContent).toContain('claude.ai');
+    expect(panel('What it does').textContent).toBe('What it doesThe cockpit does not read the descriptions of claude.ai\'s skills.');
     expect(within(panel('Spaces')).getByText('Claude Code only')).toBeTruthy();
   });
 });

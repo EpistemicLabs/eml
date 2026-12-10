@@ -52,7 +52,7 @@ export default function SkillDetail({ entry, entries, spaces, onBack, onOpen }: 
 
       <SettingsPanel title="What it does">
         <p className="max-w-measure py-2.5 text-body leading-relaxed whitespace-pre-wrap text-foreground">
-          {entry.description ?? <span className="text-ui text-(--color-v2-faint)">No description in its SKILL.md.</span>}
+          {entry.description ?? <span className="text-ui text-(--color-v2-faint)">{entry.group === 'synced' ? 'The cockpit does not read the descriptions of claude.ai\'s skills.' : 'No description in its SKILL.md.'}</span>}
         </p>
       </SettingsPanel>
 
