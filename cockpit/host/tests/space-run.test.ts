@@ -38,19 +38,33 @@ describe('a space\'s session settings', () => {
 })
 
 describe('the one-time carry of the agents\' settings to their spaces', () => {
-  it('gives each space without its own its agent\'s values, once; a space with its own keeps it', async () => {
+  const ada = { ...newAgentRecord({ agentId: 'ada', folder: '/a/ada', skills: 'all', start: 'codex', ask: false }), chrome: false }
+  const own = { start: 'qwen' as const, ask: true, chrome: true, codex: { sandboxNetwork: true, reasoningEffort: 'low' } }
+
+  it('gives each space without its own its agent\'s values once, and marks the config; a space with its own keeps it', async () => {
     const { carriedRuns } = await import('../src/domain/space-run.js')
-    const ada = { ...newAgentRecord({ agentId: 'ada', folder: '/a/ada', skills: 'all', start: 'codex', ask: false }), chrome: false }
     const recordOf = (id: string) => (id === 'ada' ? ada : null)
-    const own = { start: 'qwen' as const, ask: true, chrome: true, codex: { sandboxNetwork: true, reasoningEffort: 'low' } }
-    const config = { token: 't', agent: 'ada', spaces: [{ token: 'u', agent: 'ada' }, { token: 'v', agent: 'ghost' }, { token: 'w', agent: 'ada', run: own }, { token: 'x' }] }
+    const config = { token: 't', agent: 'ada', spaces: [{ token: 'u', agent: 'ada' }, { token: 'w', agent: 'ada', run: own }, { token: 'x' }] }
     const next = carriedRuns(config, recordOf)
     expect(next).toEqual({
-      ...config,
-      mainRun: runOfRecord(ada),
-      spaces: [{ token: 'u', agent: 'ada', run: runOfRecord(ada) }, { token: 'v', agent: 'ghost', run: DEFAULT_RUN }, { token: 'w', agent: 'ada', run: own }, { token: 'x', run: DEFAULT_RUN }],
+      carried: 3,
+      config: { ...config, spaceRunsCarried: true, mainRun: runOfRecord(ada), spaces: [{ token: 'u', agent: 'ada', run: runOfRecord(ada) }, { token: 'w', agent: 'ada', run: own }, { token: 'x', run: DEFAULT_RUN }] },
     })
     // Done: nothing more to carry.
-    expect(carriedRuns(next!, recordOf)).toBeNull()
+    expect(carriedRuns(next!.config, recordOf)).toBeNull()
+  })
+
+  it('leaves a space whose agent\'s record can\'t be read without, and the config unmarked, until it can', async () => {
+    const { carriedRuns } = await import('../src/domain/space-run.js')
+    const config = { token: 't', agent: 'ada', spaces: [{ token: 'u', agent: 'ghost' }] }
+    const next = carriedRuns(config, (id) => (id === 'ada' ? ada : null))
+    expect(next).toEqual({ carried: 1, config: { ...config, mainRun: runOfRecord(ada), spaces: [{ token: 'u', agent: 'ghost' }] } })
+    expect(carriedRuns(next!.config, () => ada)).toEqual({ carried: 1, config: { ...next!.config, spaceRunsCarried: true, spaces: [{ token: 'u', agent: 'ghost', run: runOfRecord(ada) }] } })
+  })
+
+  it('once carried, gives a later space without its own those of its agent\'s other space, else the defaults, never the record\'s', async () => {
+    const { carriedRuns } = await import('../src/domain/space-run.js')
+    const config = { token: 't', agent: 'ada', spaceRunsCarried: true as const, mainRun: own, spaces: [{ token: 'u', agent: 'ada' }, { token: 'v', agent: 'bob' }] }
+    expect(carriedRuns(config, () => ada)).toEqual({ carried: 2, config: { ...config, spaces: [{ token: 'u', agent: 'ada', run: own }, { token: 'v', agent: 'bob', run: DEFAULT_RUN }] } })
   })
 })

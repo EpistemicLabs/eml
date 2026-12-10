@@ -355,8 +355,8 @@ async function main() {
   // A base run that failed leaves the agents without a runtime of their own: their spaces open unbound and say why.
   const unboundReason = migrated ? unboundReasonOf(migrated) : undefined
   // What each space's sessions start with and may do was its agent's until 0.28.0-alpha.3: a space without its own
-  // takes its agent's values, once, before the spaces open (space-run-host.ts).
-  await carrySpaceRuns(log).catch((err: Error) => { log(`spaces: session settings not carried — ${err.message}`) })
+  // takes its agent's values, once the runtime migration is done, before the spaces open (space-run-host.ts).
+  await carrySpaceRuns(log, migrated).catch((err: Error) => { log(`spaces: session settings not carried — ${err.message}`) })
   // The config as (1) and (2) left it.
   const config = (await readCockpitConfig()) ?? upgradedConfig
 

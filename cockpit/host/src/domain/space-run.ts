@@ -74,20 +74,50 @@ interface RunsOfSpaces {
   agent?: string
   mainRun?: SpaceRun
   spaces?: Array<{ agent?: string; run?: SpaceRun }>
+  /** The one-time carry of 0.28.0-alpha.3 is done: every space took its agent's values. */
+  spaceRunsCarried?: true
 }
 
 /**
- * The one-time carry of 0.28.0-alpha.3: every space without its own run takes its agent's values as they are now (the
- * defaults without a readable record); a space with its own keeps it. The config with them, or null when every space
- * has its own already (nothing to write).
+ * Every space without its own run. Until the one-time carry of 0.28.0-alpha.3 is done (spaceRunsCarried), it takes its
+ * agent's values as its record holds them (`recordOf`; a space without an agent the defaults), and one whose record
+ * can't be read keeps waiting: the carry is done, and marked, once no space waits. Once it is, a space without its own
+ * (made since) takes those of its agent's other space, else the defaults; never the record's. The config with them and
+ * how many spaces got one, or null when there is nothing to write.
  */
-export function carriedRuns<C extends RunsOfSpaces>(config: C, recordOf: (agentId: string) => AgentRecord | null): C | null {
-  const of = (agent: string | undefined) => runOfRecord(agent ? recordOf(agent) : null)
+export function carriedRuns<C extends RunsOfSpaces>(config: C, recordOf: (agentId: string) => AgentRecord | null): { config: C; carried: number } | null {
   const spaces = config.spaces ?? []
-  if (config.mainRun && spaces.every((space) => space.run)) return null
+  const done = config.spaceRunsCarried === true
+  const others = [{ agent: config.agent, run: config.mainRun }, ...spaces]
+  let carried = 0
+  let waiting = false
+  const runFor = (agent: string | undefined): SpaceRun | undefined => {
+    if (done) return structuredClone(others.find((other) => other.run && other.agent === agent)?.run ?? DEFAULT_RUN)
+    if (!agent) return runOfRecord(null)
+    const record = recordOf(agent)
+    if (!record) { waiting = true; return undefined }
+    return runOfRecord(record)
+  }
+  const fill = (agent: string | undefined, run: SpaceRun | undefined): SpaceRun | undefined => {
+    if (run) return run
+    const next = runFor(agent)
+    if (next) carried += 1
+    return next
+  }
+  const mainRun = fill(config.agent, config.mainRun)
+  const nextSpaces = spaces.map((space) => {
+    const run = fill(space.agent, space.run)
+    return run ? { ...space, run } : space
+  })
+  const mark = !done && !waiting
+  if (carried === 0 && !mark) return null
   return {
-    ...config,
-    mainRun: config.mainRun ?? of(config.agent),
-    ...(config.spaces ? { spaces: spaces.map((space) => (space.run ? space : { ...space, run: of(space.agent) })) } : {}),
+    carried,
+    config: {
+      ...config,
+      ...(mainRun ? { mainRun } : {}),
+      ...(config.spaces ? { spaces: nextSpaces } : {}),
+      ...(mark ? { spaceRunsCarried: true as const } : {}),
+    },
   }
 }

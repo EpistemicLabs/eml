@@ -35,6 +35,8 @@ export interface CockpitConfig {
   mainUse?: SpaceUse
   /** What the main space's sessions start with and may do (domain/space-run.ts). */
   mainRun?: SpaceRun
+  /** Every space took its agent's session settings once (0.28.0-alpha.3, space-run-host.ts). */
+  spaceRunsCarried?: true
   /**
    * The home's human: the handle every brain token is issued under, so
    * ingested_by names them in every brain. Set by the first-run setup or the
@@ -139,6 +141,7 @@ export async function readCockpitConfig(): Promise<CockpitConfig | null> {
       ...(isSpaceColor(parsed.mainColor) ? { mainColor: parsed.mainColor } : {}),
       ...readSpaceUse('mainUse', parsed.mainUse),
       ...readSpaceRun('mainRun', parsed.mainRun),
+      ...(parsed.spaceRunsCarried === true ? { spaceRunsCarried: true as const } : {}),
       ...(spaces.length ? { spaces } : {}),
       ...(spaceOrder.length ? { spaceOrder } : {}),
       ...(agents.length ? { agents } : {}),
@@ -240,7 +243,7 @@ type SpaceEntry = NonNullable<CockpitConfig['spaces']>[number]
 
 /** Every key the config's type knows, top level and per space entry: a write that leaves one out removes it. */
 const CONFIG_KEYS: Record<keyof CockpitConfig, true> = {
-  token: true, onboarding: true, mainName: true, mainColor: true, mainUse: true, mainRun: true, handle: true, name: true, agent: true, spaces: true,
+  token: true, onboarding: true, mainName: true, mainColor: true, mainUse: true, mainRun: true, spaceRunsCarried: true, handle: true, name: true, agent: true, spaces: true,
   spaceOrder: true, agents: true, hygiene: true, plugins: true,
 }
 const SPACE_KEYS: Record<keyof SpaceEntry, true> = { token: true, name: true, agent: true, color: true, use: true, run: true }
