@@ -1,5 +1,6 @@
 // Settings › Skills › one skill: the same page for every source. A clash with a library skill comes first, then what
 // the skill does, where it lives, a plugin's own skills, and its switch in each space and for new spaces.
+import { namesInWords } from '@/lib/runtime-migration';
 import { OFF_IN_CLAUDE_CODE, skillFolder, useSetNewSpaces, useSetSkill, type SkillEntry } from '@/lib/skill-catalogue';
 import { LINK, Switch } from '@/shared/view/ui';
 import type { SpaceInfo } from '@/stores/useSpaceStore';
@@ -9,12 +10,6 @@ import SettingsPanel, { SettingsPanelLine } from '../SettingsPanel';
 import { useSettingsSubPage } from '../SettingsSubPage';
 import { SpaceName } from './CatalogueSpaces';
 import { APPLIES_TO_NEW_SESSIONS, SkillControl, SkillIcon, sourceWords, switchName } from './SkillShared';
-
-/** Spaces by name, as a sentence lists them: "Main", "Main and Work", "Main, Work and Home". */
-const namesOf = (spaces: SpaceInfo[]): string => {
-  const names = spaces.map((space) => space.name);
-  return names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names.join('');
-};
 
 export default function SkillDetail({ entry, entries, spaces, onBack, onOpen }: {
   entry: SkillEntry;
@@ -87,7 +82,7 @@ export default function SkillDetail({ entry, entries, spaces, onBack, onOpen }: 
           <SettingsPanelLine
             inline
             label={OFF_IN_CLAUDE_CODE}
-            note={`${namesOf(offInFolder)}: the Claude folder ${offInFolder.length === 1 ? 'it runs' : 'they run'} in does not enable it, so it does not load there; the cockpit does not switch it on. Enable it with /plugin in a session there, then use Check again.`}
+            note={`${namesInWords(offInFolder.map((space) => space.name))}: the Claude folder ${offInFolder.length === 1 ? 'it runs' : 'they run'} in does not enable it, so it does not load there; the cockpit does not switch it on. Enable it with /plugin in a session there, then use Check again.`}
           />
         )}
       </SettingsPanel>
