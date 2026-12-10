@@ -1,8 +1,9 @@
 import type { ModelOption, SessionRuntimeFactory, SessionRuntimeKind } from './session-runtime.js'
 import type { ToolProfile, McpServerSpec } from './tool-profile.js'
+import type { LoginAccount, SessionLogin } from './login.js'
 import type { FolderSet } from './folder-set.js'
 import type { CodexChoices } from './agent-runtime.js'
-import type { ApiService, SignedInAccount } from './subscription.js'
+import type { ApiService } from './subscription.js'
 
 /**
  * The agent CLI a cockpit session runs, as the host sees it (ARCHITECTURE.md,
@@ -59,8 +60,10 @@ export interface IsolationContext {
 export interface SessionSpace {
   id: string
   mcpToken: string
-  /** The bound agent's runtime (agent-runtime.ts): its sessions run in its folders. Null for a space without one, which starts nothing. */
-  runtime: SessionAgentRuntime | null
+  /** The login its sessions run on (domain/login.ts); a runtime of its own (below) wins over it. */
+  login: SessionLogin
+  /** The bound agent's runtime (agent-runtime.ts); absent = the folders of its login. */
+  runtime?: SessionAgentRuntime | null
   /**
    * The bound agent's temp folder, for a provider that points its sessions at it: its own runtime's, else the one
    * under the home's folder of the agent (brain-space.ts sessionSpaceOf); absent for a space without an agent.
@@ -180,8 +183,10 @@ export interface SessionRef {
    * null when the ledger does not know (an entry from before it recorded this).
    */
   greeted: boolean | null
-  /** The runtime of the session's space, whose folders keep its conversation; null: none, so nothing is read. */
-  runtime: SessionAgentRuntime | null
+  /** The runtime of the session's space; absent = the folders of its login. */
+  runtime?: SessionAgentRuntime | null
+  /** The login the session started on, whose folders keep its conversation (the home login for an entry from before logins). */
+  login: SessionLogin
 }
 
 /** Best-effort display data for the sidebar, read from the provider's transcript. */
@@ -258,36 +263,30 @@ export interface AgentRuntime {
   setAutoUpdate(autoUpdate: boolean): RuntimeState
 }
 
-/** A provider's own user settings (Settings › Agents), the whole cockpit's, as a flat record. */
+/** A provider's own user settings (Settings › Agents), as a flat record. */
 export interface AgentSettings {
-  read(): Record<string, boolean | string>
+  /** The settings as they stand for this login (absent: the default login); a setting kept for the whole cockpit reads the same in every login. */
+  read(login?: SessionLogin): Record<string, boolean | string>
   /** Returns an error message for the UI, or null on success. */
-  write(patch: Record<string, unknown>): string | null
+  write(patch: Record<string, unknown>, login?: SessionLogin): string | null
 }
 
 export interface AgentAuth {
   /**
-   * Whether sessions of this provider can talk to their model right now with the sign-in in this folder set's folder
-   * for it (false without one). May answer from a cache: the UI asks often, the answer changes when a sign-in ends
-   * (signIn below, or one inside a session) — see invalidate.
+   * Whether sessions of this provider can talk to their model right now in this
+   * login (absent: the default login). May answer from a cache: the UI asks
+   * often, the answer changes when a sign-in ends (signIn below, or one inside
+   * a session) — see invalidate.
    */
-  signedIn(folders: FolderSet): Promise<boolean>
-  /**
-   * The same, as a definite answer only: true or false when the CLI said so, null when it could not be asked (a
-   * timeout, the CLI missing or updating, output it does not understand). Absent: signedIn's answer is definite.
-   */
-  signInState?(folders: FolderSet): Promise<boolean | null>
-  /** Who the sign-in in the set's folder belongs to, for the account line; null when not signed in or the CLI can't say. Never rejects. */
-  account(folders: FolderSet): Promise<SignedInAccount | null>
-  /** Forget the cached answers (absent: of every folder): a sign-in ended, a session ended, or the user asked for a fresh look. */
-  invalidate(folders?: FolderSet): void
+  signedIn(login?: SessionLogin): Promise<boolean>
+  /** Who this login's sign-in belongs to, for the account line; null when not signed in or the CLI can't say. Never rejects. */
+  account(login: SessionLogin): Promise<LoginAccount | null>
+  /** Forget the cached answers (absent: of every login): a sign-in ended, a session ended, or the user asked for a fresh look. */
+  invalidate(login?: SessionLogin): void
 }
 
-/**
- * What a sign-in is for: a runtime, whose folder for the CLI it lands in. `subscription` names the browser subscription
- * whose folder it is (agent-runtime.ts subscriptionSignInTarget); absent: a space's runtime.
- */
-export type SignInTarget = Pick<SessionSpace, 'runtime'> & { subscription?: string }
+/** What a sign-in or a login-wide setting is for: a login, or a space (its agent's own runtime wins over its login). */
+export type LoginTarget = Pick<SessionSpace, 'login' | 'runtime'>
 
 /**
  * A sign-in the host runs with the provider's CLI on the user's behalf, so the
@@ -319,15 +318,15 @@ export interface AgentSignIn {
    * folderFor), and ends one still open for the same target; another target's stays
    * open. Rejects with a message for the UI when the CLI cannot start it.
    */
-  start(target: SignInTarget): Promise<SignInAttempt>
+  start(target: LoginTarget): Promise<SignInAttempt>
   /**
    * The attempt as it stands; null when the host does not know the id (any more) for this target: an attempt is
    * known only to the target it was started for. So are submitCode and cancel.
    */
-  read(id: string, target: SignInTarget): SignInAttempt | null
+  read(id: string, target: LoginTarget): SignInAttempt | null
   /** Hands the code the user pasted to the CLI and resolves once the CLI has taken or refused it. */
-  submitCode(id: string, code: string, target: SignInTarget): Promise<SignInAttempt>
-  cancel(id: string, target: SignInTarget): Promise<SignInAttempt | null>
+  submitCode(id: string, code: string, target: LoginTarget): Promise<SignInAttempt>
+  cancel(id: string, target: LoginTarget): Promise<SignInAttempt | null>
 }
 
 /** Whether a provider has a feature; one without it says why, for the UI and for a refusal. */
@@ -375,15 +374,18 @@ export interface AgentProvider {
   /** Settings of this provider the generic settings UI can show; absent when it has none there. */
   readonly settings?: AgentSettings
   /**
-   * Write the files the provider's sessions share, and the isolated config into its folder of each folder set
-   * (domain/folder-set.ts): brain MCP, session hooks, EML hooks, skills. Once per boot, before any launch. A set
-   * without a folder for this provider is left alone.
+   * Write the isolated config into this provider's folder of each folder set (domain/folder-set.ts): brain MCP,
+   * session hooks, EML hooks, skills. Once per boot, before any launch, with the folder set of every login of the home.
+   * A set without a folder for this provider is left alone.
    */
   prepare(ctx: IsolationContext, folderSets: FolderSet[]): void
+  /** The same for a folder set added after the boot (a new login), into its folder; after prepare. */
+  prepareFolderSet(folderSet: FolderSet): void
   /**
-   * The same into the folder a space's runtime runs in for this provider (its subscription's, else its agent's
-   * record's), when it is there (a missing folder stays missing; the runtime's problem says so), with the plugin
-   * servers of the spaces that run in it only. After prepare, for each space's runtime as it opens.
+   * The same into an agent's own runtime: its folder for this provider, when its record names one and it is there
+   * (a missing folder stays missing; the runtime's problem says so), with the plugin servers of that agent's spaces
+   * only. After prepare, for each space's runtime as it opens. Absent: the provider writes a runtime's files per space
+   * itself (Claude Code, brain-space.ts writeRuntimeFiles).
    */
   prepareRuntime?(runtime: SessionAgentRuntime): void
   /** Let sessions open this folder without the provider's trust prompt. Idempotent. */

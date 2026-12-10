@@ -2,8 +2,8 @@
 // /api/providers/:id/sign-in, domain AgentSignIn). The user opens the sign-in
 // page in a tab of their own; Claude Code's page ends with a code the user
 // pastes here, Codex's page asks for the code shown here and finishes by
-// itself. Settings › Subscriptions & APIs (a browser sign-in's folder,
-// `subscription`; a setup-token signed in once, `path`), the update banner
+// itself. Settings › Agents (into an agent's own folders), Settings ›
+// Subscriptions & APIs (a Claude Code subscription signed in once, `path`)
 // and the first-run card use it.
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
@@ -46,11 +46,13 @@ async function call(path: string, init?: RequestInit): Promise<SignInAttempt> {
 const isGone = (error: unknown): boolean => error instanceof SignInRequestError && error.status === 404 && error.code === 'NOT_FOUND';
 
 /**
- * The query that says whose sign-in it is: a browser subscription's (its one folder on this computer, for every agent
- * and space on it), else the open space's.
+ * The query that says whose sign-in it is: the agent's (its own folders), the sign-ins a space without an agent of its
+ * own runs on (`login`), else the open space's (the first run's).
  */
-const signInPath = (path: string, subscription?: string): string =>
-  subscription ? `${path}${path.includes('?') ? '&' : '?'}subscription=${encodeURIComponent(subscription)}` : path;
+const signInPath = (path: string, agent?: string, login?: string): string => {
+  const query = agent ? `agent=${encodeURIComponent(agent)}` : login ? `login=${encodeURIComponent(login)}` : '';
+  return query ? `${path}${path.includes('?') ? '&' : '?'}${query}` : path;
+};
 
 const post = (body?: unknown): RequestInit => ({
   method: 'POST',
@@ -64,12 +66,12 @@ export default function AgentSignIn({
   disabled = false,
   onDone,
   wide = false,
+  agent,
   quiet = false,
   path,
   onOpenChange,
-  subscription,
+  login,
   ariaLabel,
-  onProblem,
 }: {
   provider: 'claude' | 'codex';
   label?: string;
@@ -78,21 +80,21 @@ export default function AgentSignIn({
   onDone: (attempt: SignInAttempt) => void;
   /** The start button takes the full width (the first-run card). */
   wide?: boolean;
+  /** The agent to sign in, into its own folders (Settings › Agents); without it the open space's agent (the first run). */
+  agent?: string;
   /** An outlined start button, where several sign-ins share a view and none is its one main action. */
   quiet?: boolean;
   /** The host's route for the attempt, in place of the provider's own sign-in (a subscription's sign-in). */
   path?: string;
   /** Whether a sign-in is open (its own Cancel shows), so the view around it can leave out one of its own. */
   onOpenChange?: (open: boolean) => void;
-  /** The browser subscription to sign in, into its folder; without it the open space's. */
-  subscription?: string;
+  /** The sign-ins of a space whose agent has no runtime of its own (Settings › Agents); internal, never shown. */
+  login?: string;
   /** The start button's name for screen readers, where its label alone does not say what it signs in. */
   ariaLabel?: string;
-  /** What went wrong, for the view around it to say under its own line; given, none is shown beside the button. */
-  onProblem?: (problem: string | null) => void;
 }) {
   const base = path ?? `/api/providers/${provider}/sign-in`;
-  const target = (path: string) => signInPath(path, subscription);
+  const target = (path: string) => signInPath(path, agent, login);
   const [attempt, setAttempt] = useState<SignInAttempt | null>(null);
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
@@ -106,12 +108,6 @@ export default function AgentSignIn({
   const openRef = useRef(onOpenChange);
   openRef.current = onOpenChange;
   useEffect(() => { openRef.current?.(open); }, [open]);
-  // An attempt still open when the view goes away (its Back or Cancel) is ended, as the user's Cancel ends it.
-  const openAttempt = useRef<string | null>(null);
-  openAttempt.current = open && attempt ? target(`${base}/${attempt.id}`) : null;
-  useEffect(() => () => {
-    if (openAttempt.current) void fetch(openAttempt.current, { method: 'DELETE' }).catch(() => {});
-  }, []);
 
   // The open attempt ended without the user (a 404 for it): shown as ended, with the reason the host gave, if any.
   const ended = (id: string) => setAttempt((now) => (now?.id === id && (now.state === 'waiting' || now.state === 'checking') ? { ...now, state: 'cancelled' } : now));
@@ -119,13 +115,13 @@ export default function AgentSignIn({
   useEffect(() => {
     if (!attempt || attempt.state !== 'waiting') return;
     const timer = window.setInterval(() => {
-      call(signInPath(`${base}/${attempt.id}`, subscription))
+      call(signInPath(`${base}/${attempt.id}`, agent, login))
         .then((next) => { if (next.state !== 'waiting') setAttempt((now) => (now?.id === next.id && now.state === 'waiting' ? next : now)); })
         // The host is away for a moment: the next read tells.
         .catch((e: unknown) => { if (isGone(e)) ended(attempt.id); });
     }, POLL_MS);
     return () => window.clearInterval(timer);
-  }, [attempt, base, subscription]);
+  }, [attempt, base, agent, login]);
 
   useEffect(() => {
     if (attempt?.state !== 'done') return;
@@ -161,25 +157,19 @@ export default function AgentSignIn({
     try { await navigator.clipboard.writeText(text); setCopied(true); } catch { setCopied(false); }
   };
 
-  const failed = attempt?.state === 'failed' ? attempt.error ?? 'The sign-in did not finish.'
-    : attempt?.state === 'cancelled' ? attempt.error ?? ENDED
-      : null;
-  const problem = open ? error : failed ?? error;
-  const problemRef = useRef(onProblem);
-  problemRef.current = onProblem;
-  useEffect(() => { problemRef.current?.(problem); }, [problem]);
-  const shown = onProblem ? null : problem;
-
   if (attempt?.state === 'done') return <p className="text-body text-muted-foreground">Signed in.</p>;
 
   if (!open) {
     // The user's own Cancel clears the attempt; one still here as cancelled ended without them.
+    const failed = attempt?.state === 'failed' ? attempt.error ?? 'The sign-in did not finish.'
+      : attempt?.state === 'cancelled' ? attempt.error ?? ENDED
+        : null;
     return (
       <div className="space-y-2">
         <Button size={wide ? 'default' : 'sm'} variant={quiet ? 'outline' : undefined} className={wide ? 'w-full' : undefined} disabled={busy || disabled} onClick={start} aria-label={!busy && !failed ? ariaLabel : undefined}>
           {busy ? 'Starting…' : failed ? 'Try again' : label}
         </Button>
-        {shown && <p className="text-body text-stopped-ink">{shown}</p>}
+        {(failed || error) && <p className="text-body text-stopped-ink">{failed ?? error}</p>}
       </div>
     );
   }
@@ -232,7 +222,7 @@ export default function AgentSignIn({
       <div className="flex items-center gap-2">
         <Button size="sm" variant="ghost" onClick={cancel} disabled={attempt.state === 'checking'}>Cancel</Button>
       </div>
-      {shown && <p className="text-stopped-ink">{shown}</p>}
+      {error && <p className="text-stopped-ink">{error}</p>}
     </div>
   );
 }

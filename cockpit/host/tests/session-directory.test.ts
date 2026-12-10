@@ -148,6 +148,7 @@ describe('the session directory endpoint', () => {
     ledger.setRuntime('codex-terminal', 'terminal')
     const space = (id: string, agentId: string | null) => withRuntime({
       id, name: id, main: id === 'main', agent: agentId ?? null, ledgerKey: id === 'main' ? null : id,
+      login: { id: 'home', label: 'My login', configDirs: { claude: '/c', codex: '/x', qwen: '/q' } }, loginProblem: null,
       url: 'http://127.0.0.1:1', token: 'secret',
       registry: { get: (projectId: string) => ({ projectId, path: `/work/${projectId}`, displayName: 'Shop', customName: null }) },
       notes: { subscribe: () => () => {} },

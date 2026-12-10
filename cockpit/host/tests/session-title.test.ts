@@ -8,8 +8,6 @@ import type { BrainSpace } from '../src/brain-space.js'
 // paths.ts reads the home at import time — set it before loading the modules.
 const home = mkdtempSync(join(tmpdir(), 'cockpit-session-title-test-'))
 process.env.EML_COCKPIT_HOME = home
-/** The Claude Code folder the transcripts are read from (an agent's, in the cockpit). */
-const claudeDir = join(home, 'agents', 'juno', 'claude-config')
 const TOKEN = 'spawn-token-of-this-boot'
 
 describe('session title', () => {
@@ -44,7 +42,7 @@ describe('session title', () => {
   describe('Claude Code transcript', () => {
     const project = '/Users/x/work/eml-app'
     const write = (sessionId: string, firstPrompt: string) => {
-      const file = transcriptPathFor(project, sessionId, claudeDir)
+      const file = transcriptPathFor(project, sessionId)
       mkdirSync(dirname(file), { recursive: true })
       const user = (text: string) => JSON.stringify({ type: 'user', timestamp: '2026-10-22T10:00:00.000Z', message: { role: 'user', content: text } })
       writeFileSync(file, [
@@ -58,15 +56,15 @@ describe('session title', () => {
 
     it('drops the title Claude Code made from the greeting and summarises the user\'s first prompt', () => {
       write('greeted', greeting.GREETING_PROMPT)
-      expect(readSessionSummary(project, 'greeted', true, claudeDir)).toMatchObject({
+      expect(readSessionSummary(project, 'greeted', true)).toMatchObject({
         aiTitle: null, summary: 'seit der Umstellung sind die Session-Titel falsch', messageCount: 3, lastReply: 'Hi',
       })
-      expect(readSessionSummary(project, 'greeted', null, claudeDir).aiTitle).toBeNull()
+      expect(readSessionSummary(project, 'greeted', null).aiTitle).toBeNull()
     })
 
     it('keeps Claude Code\'s title when the user wrote the first prompt', () => {
       write('plain', 'Release v0.19.2 review')
-      expect(readSessionSummary(project, 'plain', false, claudeDir)).toMatchObject({
+      expect(readSessionSummary(project, 'plain', false)).toMatchObject({
         aiTitle: 'Session start and project status', summary: 'Release v0.19.2 review',
       })
     })

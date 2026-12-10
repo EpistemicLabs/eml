@@ -1,51 +1,44 @@
-import type { AgentRecord } from './domain/agent-runtime.js'
-import { PROVIDER_IDS } from './domain/agent-provider.js'
-import type { AgentCredential, ProviderId, SessionAgentRuntime, SignInTarget } from './domain/agent-provider.js'
-import type { FolderSet } from './domain/folder-set.js'
-import type { SpaceUse } from './domain/space-use.js'
-import { runOfRecord, type SpaceRun } from './domain/space-run.js'
-import { KINDS, OWN, SUBSCRIPTION_ID, useProblem, type AgentUse, type Subscription, type SubscriptionSecret } from './domain/subscription.js'
+import type { AgentRecord, HomeSpaceRuntime } from './domain/agent-runtime.js'
+import type { AgentCredential, LoginTarget, ProviderId, SessionAgentRuntime } from './domain/agent-provider.js'
+import { HOME_LOGIN_ID } from './domain/login.js'
+import { OWN, useProblem, type Subscription, type SubscriptionSecret } from './domain/subscription.js'
 import { isPresent } from './infrastructure/agent-folders.js'
-import { subscriptionFolders } from './infrastructure/subscription-folders.js'
-import { subscriptionFolderOf } from './domain/subscription-folders.js'
-import { COCKPIT_HOME } from './paths.js'
 import { subscriptionStore } from './infrastructure/subscription-store.js'
 import type { SubscriptionStore } from './application/subscriptions.js'
+import { loginById } from './paths.js'
 import { agentMcpFile, readAgentRuntime } from './infrastructure/agent-records.js'
 
 const CLI_LABEL: Record<ProviderId, string> = { claude: 'Claude Code', codex: 'Codex', qwen: 'Qwen Code' }
 
 /**
  * What a session of an agent's CLI signs in with, read from the store at launch (domain/subscription.ts): its own
- * folder's sign-in when nothing is named (a v1 record) or 'own', a subscription's token or API, null for none or one
- * that is gone.
+ * folder's sign-in for a v1 record or 'own', a subscription's token or API, null for none or one that is gone.
  */
-export function credentialOf(use: AgentUse | null, provider: ProviderId, store: SubscriptionStore = subscriptionStore): AgentCredential | null {
-  if (!use) return { kind: 'own' }
-  const value = use[provider]
+export function credentialOf(record: AgentRecord | null, provider: ProviderId, store: SubscriptionStore = subscriptionStore): AgentCredential | null {
+  if (!record || record.version !== 2) return { kind: 'own' }
+  const value = record.use[provider]
   if (value === null) return null
   if (value === OWN) return { kind: 'own' }
   let subscription: Subscription | undefined
   let secret: SubscriptionSecret | null
   try {
     subscription = store.get(value)
-    if (subscription?.cli === provider && subscription.kind === 'signin') return { kind: 'own' }
     secret = store.secretOf(value)
   } catch {
     // The store can't be read: the problem (choiceProblem) says so.
     return null
   }
-  if (!subscription || subscription.cli !== provider || !secret) return null
+  if (!subscription || !secret) return null
   if (subscription.kind === 'token') return secret.token ? { kind: 'token', token: secret.token } : null
   const endpoint = subscription.endpoint
   return endpoint ? { kind: 'api', baseUrl: endpoint.baseUrl, model: endpoint.model, apiKey: secret.apiKey ?? null, ...(endpoint.service ? { service: endpoint.service } : {}) } : null
 }
 
-/** Why what is named for a CLI can't run a session now; null when it can (or when nothing is named: its own folders). */
-function choiceProblem(use: AgentUse | null, provider: ProviderId, store: SubscriptionStore): string | null {
-  if (!use) return null
+/** Why the record's choice for a CLI can't run a session now; null when it can (or for a v1 record, on its own folders). */
+function choiceProblem(record: AgentRecord | null, provider: ProviderId, store: SubscriptionStore): string | null {
+  if (!record || record.version !== 2) return null
   try {
-    return useProblem(provider, CLI_LABEL[provider], use, (id) => store.get(id)?.cli === provider)
+    return useProblem(provider, CLI_LABEL[provider], record.use, (id) => store.get(id) !== undefined)
   } catch (err) {
     return (err as Error).message
   }
@@ -54,49 +47,25 @@ function choiceProblem(use: AgentUse | null, provider: ProviderId, store: Subscr
 /**
  * The runtime every space's sessions run in. Its kind says which:
  *
- *   'own'      the bound agent's own runtime (domain/agent-runtime.ts): its record, read at boot, and the files it
- *              names, looked at before every launch. Its sessions run in the folder of the subscription the space
- *              names per CLI (domain/subscription-folders.ts), the same for every agent on it; a CLI the space names
- *              nothing for runs nowhere. The record's own folders are old folders: never run in.
- *   'unbound'  a space without an agent of its own runtime: no folders, and every session refused with the reason
- *              (the agent upgrade's, or that none is bound). There is no fallback to any other folder.
+ *   'own'   the bound agent's own runtime (domain/agent-runtime.ts): its record, read at boot, and the files it
+ *           names, looked at before every launch. Its sessions run in its folders, whatever login the space names; a
+ *           v2 record's own login must be there.
+ *   'home'  an agent without a record of its own: the space's login folders, with the login's problem. It is never
+ *           handed to a provider as a runtime (brain-space.ts sessionSpaceOf), so its sessions run in the login's
+ *           folders; only its temp folder is the agent's (infrastructure/agent-folders.ts agentTempDir).
  *
  * The record and its files on disk are infrastructure/agent-records.ts and infrastructure/agent-folders.ts.
  */
-export type SpaceRuntime = OwnSpaceRuntime | UnboundSpaceRuntime
+export type SpaceRuntime = OwnSpaceRuntime | HomeSpaceRuntime
 
-/** A space without an agent of its own runtime: no folders; `problem` says why nothing starts. */
-export interface UnboundSpaceRuntime extends FolderSet {
-  kind: 'unbound'
-  problem(provider: ProviderId): string
-}
-
-/** The unbound runtime of a space; `reason` is read on every call, so a reason given later is the one shown. */
-export function unboundSpaceRuntime(reason: () => string): UnboundSpaceRuntime {
-  return { kind: 'unbound', configDirs: {}, problem: () => reason() }
-}
+// The home runtime is pure (no files of its own), so it lives with the record's rules.
+export { homeSpaceRuntime, type HomeSpaceRuntime } from './domain/agent-runtime.js'
 
 /** The bound agent's own runtime. */
 export interface OwnSpaceRuntime extends SessionAgentRuntime {
   kind: 'own'
   /** The record, or null when it could not be read (then `problem` says why for every CLI). */
   record: AgentRecord | null
-}
-
-/** Where a subscription's name is looked up by its id. */
-export interface SubscriptionNames { get(id: string): { name: string } | undefined }
-
-/** What a start in a space not signed in to its browser sign-in is told: the sign-in to do, and where. */
-export function signInHere(id: string | null | undefined, provider: ProviderId, store: SubscriptionNames): string {
-  let name: string | undefined
-  try {
-    name = id ? store.get(id)?.name : undefined
-  } catch {
-    name = undefined
-  }
-  return name
-    ? `Sign in to ${name} for this space in Settings › Subscriptions & APIs.`
-    : `${CLI_LABEL[provider]} is not signed in for this space. Sign in in Settings › Subscriptions & APIs.`
 }
 
 const stop = (agentId: string, why: string) => `Agent "${agentId}": ${why}. The session did not start; it never falls back to the shared config.`
@@ -108,18 +77,8 @@ const stop = (agentId: string, why: string) => `Agent "${agentId}": ${why}. The 
  * files are looked at again before every launch, since they can go at any time.
  * `generated` names the file the cockpit writes into a CLI's folder with the MCP servers its sessions get
  * (Claude Code: the space's mcp.json; Codex: config.toml; Qwen Code: settings.json).
- * `spaceUse` names the subscription per CLI: every CLI runs in its subscription's folder; one it names none for runs
- * nowhere, never in the agent's own folder (an old folder). `spaceRun` is what the space's sessions start with and may
- * do (domain/space-run.ts); a space without its own yet (before the boot carried them) runs on its agent's, so a
- * switch the agent had off is never turned on.
  */
-export function openSpaceRuntime(
-  agentId: string,
-  generated: (provider: ProviderId, configDir: string) => string,
-  store: SubscriptionStore = subscriptionStore,
-  spaceUse?: SpaceUse,
-  spaceRun?: SpaceRun,
-): OwnSpaceRuntime {
+export function openSpaceRuntime(agentId: string, generated: (provider: ProviderId, configDir: string) => string, store: SubscriptionStore = subscriptionStore): OwnSpaceRuntime {
   let record: AgentRecord | null = null
   let bootProblem: string | null = null
   try {
@@ -127,54 +86,23 @@ export function openSpaceRuntime(
   } catch (err) {
     bootProblem = (err as Error).message
   }
-  /** The subscription the space names for this CLI; undefined when it names none, or one that is gone. */
-  function chosen(provider: ProviderId): Subscription | undefined {
-    const id = spaceUse?.[provider]
-    if (!id) return undefined
-    try {
-      const subscription = store.get(id)
-      return subscription?.cli === provider ? subscription : undefined
-    } catch {
-      return undefined
-    }
-  }
-  /** The subscription's folder for a CLI the space names one for (any kind); none else. */
-  function configDirFor(provider: ProviderId): string | undefined {
-    const subscription = chosen(provider)
-    return subscription ? subscriptionFolderOf(COCKPIT_HOME, subscription.id, provider) : undefined
-  }
-  const run = spaceRun ?? runOfRecord(record)
   const runtime: OwnSpaceRuntime = {
     kind: 'own',
     id: agentId,
     record,
-    get configDirs() {
-      return Object.fromEntries(PROVIDER_IDS.flatMap((provider) => {
-        const dir = configDirFor(provider)
-        return dir ? [[provider, dir]] : []
-      }))
-    },
+    configDirs: record ? Object.fromEntries(Object.entries(record.harnesses).map(([id, h]) => [id, h.configDir])) : {},
     tempDir: record?.tempDir ?? '',
-    chrome: run.chrome,
-    ask: run.ask,
-    start: run.start,
-    codex: { ...run.codex },
-    credential: (provider) => (spaceUse && configDirFor(provider) ? credentialOf(spaceUse, provider, store) : null),
+    chrome: record?.chrome ?? false,
+    ...(record?.version === 2 ? { ask: record.ask, start: record.start, codex: record.codex } : {}),
+    credential: (provider) => credentialOf(record, provider, store),
     setProblem(why) { bootProblem = why },
     problem(provider) {
       if (bootProblem) return stop(agentId, bootProblem)
-      // What is named per CLI: none, or a subscription that is gone, starts nothing.
-      if (!spaceUse?.[provider]) return stop(agentId, `it has no ${CLI_LABEL[provider]} subscription in this space; pick one in Settings › Subscriptions & APIs`)
-      const choice = choiceProblem(spaceUse, provider, store)?.replace('Settings › Agents', 'Settings › Subscriptions & APIs')
+      // A v2 record runs on what it names per CLI: none, or a subscription that is gone, starts nothing.
+      const choice = choiceProblem(record, provider, store)
       if (choice) return stop(agentId, choice)
-      // A CLI without a sign-in of its own (Qwen Code) runs on an API only.
-      if (!KINDS[provider].includes('own') && credentialOf(spaceUse, provider, store)?.kind !== 'api') {
-        return stop(agentId, `${CLI_LABEL[provider]} runs on an API only; pick one for this space in Settings › Subscriptions & APIs`)
-      }
-      const configDir = configDirFor(provider)
-      if (!configDir) return signInHere(spaceUse[provider], provider, store)
-      // A browser sign-in whose folder is not made yet: nobody signed in to it on this computer.
-      if (chosen(provider)?.kind === 'signin' && !isPresent(configDir)) return signInHere(spaceUse[provider], provider, store)
+      const configDir = record?.harnesses[provider]?.configDir
+      if (!configDir) return stop(agentId, `it has no config folder for ${provider}`)
       if (!isPresent(configDir)) return stop(agentId, `its config folder ${configDir} is missing`)
       // Only a v1 record keeps MCP definitions of its own; a v2 record's tools are the space's plugins.
       if (record?.version === 1 && !isPresent(agentMcpFile(agentId))) return stop(agentId, `its MCP file ${agentMcpFile(agentId)} is missing`)
@@ -187,32 +115,34 @@ export function openSpaceRuntime(
 }
 
 /**
- * A browser subscription's folder as the target of its sign-in: <home>/subscriptions/<sub>/<cli>-config, made when
- * `create` asks for it (with its chat links). It is one folder per subscription on this computer, used by every agent
- * and space on it, so one sign-in serves them all: no agent is part of the target, and nothing per agent is kept.
+ * An agent's runtime as the target of a sign-in from Settings › Agents, outside any of its spaces: its record's
+ * folders, on the login its record names (the subscription; Qwen Code's endpoint is kept per login). Unlike a space's
+ * runtime it needs no generated MCP file, only its record and the CLI's folder.
  */
-export function subscriptionSignInTarget(account: { provider: ProviderId; id: string; create: boolean }): SignInTarget {
-  if (!SUBSCRIPTION_ID.test(account.id)) throw new Error('Invalid browser subscription id.')
-  if (account.create) subscriptionFolders(COCKPIT_HOME).ensureSubscriptionFolder(account.id, account.provider)
-  const folder = subscriptionFolderOf(COCKPIT_HOME, account.id, account.provider)
-  const accountFolder = isPresent(folder) ? folder : undefined
-  const configDirs: SessionAgentRuntime['configDirs'] = accountFolder ? { [account.provider]: accountFolder } : {}
+export function agentSignInTarget(agentId: string): LoginTarget {
+  let record: AgentRecord | null = null
   let problem: string | null = null
+  try {
+    record = readAgentRuntime(agentId)
+  } catch (err) {
+    problem = (err as Error).message
+  }
+  const configDirs = record ? Object.fromEntries(Object.entries(record.harnesses).map(([id, h]) => [id, h.configDir])) : {}
   const runtime: SessionAgentRuntime = {
-    id: account.id,
+    id: agentId,
     configDirs,
-    tempDir: '',
-    // A sign-in runs no session: nothing of what a session may do applies.
-    chrome: false,
-    credential: (provider) => (provider === account.provider && accountFolder ? { kind: 'own' } : null),
+    tempDir: record?.tempDir ?? '',
+    chrome: record?.chrome ?? false,
+    ...(record?.version === 2 ? { ask: record.ask, start: record.start, codex: record.codex } : {}),
+    credential: (provider) => credentialOf(record, provider),
     setProblem(why) { problem = why },
     problem(provider) {
-      if (problem) return problem
-      if (provider !== account.provider) return `This subscription is for ${CLI_LABEL[account.provider]}, not ${CLI_LABEL[provider]}.`
-      if (!accountFolder) return `The folder of this subscription is not made yet: ${folder}.`
-      if (!isPresent(accountFolder)) return `The folder of this subscription is missing: ${accountFolder}.`
+      if (problem) return stop(agentId, problem)
+      const configDir = configDirs[provider]
+      if (!configDir) return stop(agentId, `it has no config folder for ${provider}`)
+      if (!isPresent(configDir)) return stop(agentId, `its config folder ${configDir} is missing`)
       return null
     },
   }
-  return { runtime, subscription: account.id }
+  return { login: loginById(record?.version === 2 ? record.login : HOME_LOGIN_ID), runtime }
 }

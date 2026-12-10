@@ -1,9 +1,9 @@
+import { createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { describe, expect, it, vi } from 'vitest'
 import type { AppServerProcess } from '../src/infrastructure/providers/codex/app-server-client.js'
 import { CodexSignIn, readCodexAccount } from '../src/infrastructure/providers/codex/account.js'
-import type { SignInTarget } from '../src/domain/agent-provider.js'
-import { fakeOwnRuntime } from './helpers/space-runtime.js'
+import type { SessionLogin } from '../src/domain/login.js'
 
 /**
  * Codex's account and device-code sign-in over `codex app-server`, against a
@@ -80,14 +80,9 @@ vi.mock('node:child_process', async (original) => ({
   },
 }))
 
-/** The folders of an agent's runtime, one per CLI. */
-const folders = (id: string) => ({ configDirs: { claude: `/agents/${id}/claude`, codex: `/agents/${id}/codex`, qwen: `/agents/${id}/qwen` } })
-/** A sign-in into the runtime of agent `id`. */
-const agent = (id: string): SignInTarget => ({ runtime: fakeOwnRuntime({ id, ...folders(id) }) })
-const home = agent('home')
-const WORK = agent('work')
-/** An agent's runtime without a Codex folder. */
-const noCodex: SignInTarget = { runtime: { id: 'nova', configDirs: { claude: '/agents/nova' }, tempDir: '/tmp/nova', chrome: false, problem: () => null, setProblem: () => {} } }
+const login = (id: string): SessionLogin => ({ id, label: id, configDirs: { claude: `/logins/${id}/claude`, codex: `/logins/${id}/codex`, qwen: `/logins/${id}/qwen` } })
+const home = { login: login('home') }
+const WORK = { login: login('work') }
 
 describe('readCodexAccount', () => {
   it('reads the ChatGPT account and closes its process', async () => {
@@ -124,7 +119,7 @@ describe('CodexSignIn', () => {
     await tick()
     expect(signIn.read(id, home)?.state).toBe('done')
     expect(signedIn).toHaveBeenCalledTimes(1)
-    expect(signedIn).toHaveBeenCalledWith('/agents/home/codex')
+    expect(signedIn).toHaveBeenCalledWith('/logins/home/codex')
     expect(servers[0].closed).toBe(true)
   })
 
@@ -172,16 +167,16 @@ describe('CodexSignIn', () => {
     await expect(signIn.submitCode(id, '', home)).rejects.toThrow(/sign-in page/)
   })
 
-  it('keeps one sign-in open per Codex home: another runtime\'s start leaves it waiting, a start in the same home replaces it', async () => {
+  it('keeps one sign-in open per Codex home: another login\'s start leaves it waiting, a start in the same home replaces it', async () => {
     const { spawn, servers } = server({ 'account/login/start': DEVICE })
     const lines: string[] = []
     const signIn = new CodexSignIn({ signedIn: () => {}, spawn, log: (line) => { lines.push(line) } })
-    const work = await signIn.start(agent('work'))
+    const work = await signIn.start({ login: login('work') })
     const home2 = await signIn.start(home)
     expect(servers.map((s) => s.closed)).toEqual([false, false])
     expect(signIn.read(work.id, WORK)?.state).toBe('waiting')
     expect(signIn.read(home2.id, home)?.state).toBe('waiting')
-    const again = await signIn.start(agent('work'))
+    const again = await signIn.start({ login: login('work') })
     expect(servers[0].closed).toBe(true)
     expect(signIn.read(work.id, WORK)).toBeNull()
     expect(signIn.read(home2.id, home)?.state).toBe('waiting')
@@ -189,7 +184,7 @@ describe('CodexSignIn', () => {
     expect(lines.filter((line) => line.includes(work.id.slice(0, 8))).map(outcome)).toEqual(['started', 'replaced'])
   })
 
-  it('knows an attempt only for its own target: another runtime can neither read, cancel nor finish it', async () => {
+  it('knows an attempt only for its own target: another login can neither read, cancel nor finish it', async () => {
     const { spawn, servers } = server({ 'account/login/start': DEVICE })
     const signIn = new CodexSignIn({ signedIn: () => {}, spawn, log: () => {} })
     await signIn.start(home)
@@ -201,9 +196,7 @@ describe('CodexSignIn', () => {
     expect(servers[1].closed).toBe(false)
     expect(signIn.read(work.id, WORK)?.state).toBe('waiting')
     // An agent without a Codex folder knows none.
-    expect(signIn.read(work.id, noCodex)).toBeNull()
-    // Nor does a target without a runtime.
-    expect(signIn.read(work.id, { runtime: null })).toBeNull()
+    expect(signIn.read(work.id, { login: login('work'), runtime: { id: 'nova', configDirs: { claude: '/agents/nova' }, tempDir: '/tmp/nova', chrome: false, problem: () => null, setProblem: () => {} } })).toBeNull()
   })
 
   it('ends a sign-in left open too long, and says why', async () => {
@@ -222,9 +215,9 @@ describe('CodexSignIn', () => {
     const { spawn, servers } = server({ 'account/login/start': DEVICE })
     const lines: string[] = []
     const signIn = new CodexSignIn({ signedIn: () => {}, spawn, log: (line) => { lines.push(line) } })
-    const done = await signIn.start(agent('work'))
+    const done = await signIn.start({ login: login('work') })
     servers[0].say({ method: 'account/login/completed', params: { loginId: 'login-1', success: true, error: null } })
-    const failed = await signIn.start(agent('private'))
+    const failed = await signIn.start({ login: login('private') })
     servers[1].say({ method: 'account/login/completed', params: { loginId: 'login-1', success: false, error: 'Refused for someone@example.com' } })
     const cancelled = await signIn.start(home)
     await signIn.cancel(cancelled.id, home)
@@ -233,9 +226,8 @@ describe('CodexSignIn', () => {
     expect(of(done.id).map(outcome)).toEqual(['started', 'done'])
     expect(of(failed.id).map(outcome)).toEqual(['started', 'failed'])
     expect(of(cancelled.id).map(outcome)).toEqual(['started', 'cancelled'])
-    // Whose sign-in it is: the agent's id.
-    expect(of(done.id)[0].split(' ')[2]).toBe('agent:work')
-    expect(of(failed.id)[0].split(' ')[2]).toBe('agent:private')
+    expect(of(done.id)[0].split(' ')[2]).toBe(`login:${createHash('sha256').update('work').digest('hex').slice(0, 8)}`)
+    expect(lines.join('\n')).not.toMatch(/\b(work|private|home)\b/)
     expect(of(failed.id)[1]).toContain('<email>')
     for (const line of lines) {
       expect(line.startsWith('[sign-in] ')).toBe(true)
@@ -245,47 +237,44 @@ describe('CodexSignIn', () => {
     }
   })
 
-  it('signs in where the target\'s sessions run: its runtime\'s Codex home, or none for an agent without a Codex folder or a target without a runtime', async () => {
+  it('signs in where the target\'s sessions run: its login\'s Codex home, or none for an agent without a Codex folder', async () => {
     const { spawn, homes } = server({ 'account/login/start': DEVICE })
     const signedIn = vi.fn()
     const signIn = new CodexSignIn({ signedIn, spawn })
-    await signIn.start(agent('work'))
-    expect(homes).toEqual(['/agents/work/codex'])
-    await expect(signIn.start(noCodex)).rejects.toThrow(/no Codex folder/)
-    await expect(signIn.start({ runtime: null })).rejects.toThrow('This space has no agent with its own runtime; bind one in Settings › Spaces.')
+    await signIn.start({ login: login('work') })
+    expect(homes).toEqual(['/logins/work/codex'])
+    await expect(signIn.start({ login: login('work'), runtime: { id: 'nova', configDirs: { claude: '/agents/nova' }, tempDir: '/tmp/nova', chrome: false, problem: () => null, setProblem: () => {} } }))
+      .rejects.toThrow(/no Codex folder/)
     expect(homes).toHaveLength(1)
   })
 })
 
-describe('the Codex provider\'s account, per folder set', () => {
-  it('reads each set\'s account in its own Codex home, keeps it per home, and forgets one home without the others', async () => {
+describe('the Codex provider\'s account, per login', () => {
+  it('reads each login\'s account in its own Codex home, keeps it per home, and forgets one login without the others', async () => {
     const { createCodexProvider } = await import('../src/infrastructure/providers/codex/index.js')
     const { codexRuntime } = await import('../src/infrastructure/providers/codex/runtime.js')
     const runtime = codexRuntime as unknown as { currentVersion: () => string | null }
     const installed = runtime.currentVersion
     runtime.currentVersion = () => '0.172.0'
     spawned.calls.length = 0
-    spawned.answer = (codexHome) => codexHome === '/agents/work/codex'
+    spawned.answer = (codexHome) => codexHome === '/logins/work/codex'
       ? { account: { type: 'chatgpt', email: 'work@example.com', planType: 'team' }, requiresOpenaiAuth: true }
       : { account: null, requiresOpenaiAuth: true }
     try {
       const provider = createCodexProvider()
-      expect(await provider.auth.account(folders('work'))).toEqual({ email: 'work@example.com', plan: 'team' })
-      expect(await provider.auth.signedIn(folders('work'))).toBe(true)
-      expect(await provider.auth.account(folders('private'))).toBeNull()
-      expect(await provider.auth.signedIn(folders('private'))).toBe(false)
-      // A set without a Codex folder holds no account, and no process starts for it.
-      expect(await provider.auth.account({ configDirs: { claude: '/agents/nova/claude' } })).toBeNull()
-      expect(await provider.auth.signedIn({ configDirs: {} })).toBe(false)
-      expect(spawned.calls.map((call) => [call.cwd, call.env.CODEX_HOME])).toEqual([['/agents/work/codex', '/agents/work/codex'], ['/agents/private/codex', '/agents/private/codex']])
+      expect(await provider.auth.account(login('work'))).toEqual({ email: 'work@example.com', plan: 'team' })
+      expect(await provider.auth.signedIn(login('work'))).toBe(true)
+      expect(await provider.auth.account(login('private'))).toBeNull()
+      expect(await provider.auth.signedIn(login('private'))).toBe(false)
+      expect(spawned.calls.map((call) => [call.cwd, call.env.CODEX_HOME])).toEqual([['/logins/work/codex', '/logins/work/codex'], ['/logins/private/codex', '/logins/private/codex']])
       // A process of its own: none of the host's variables but what it needs.
       expect(Object.keys(spawned.calls[0].env).filter((key) => /^(COCKPIT_|CLAUDE|EML_)/.test(key))).toEqual([])
-      provider.auth.invalidate(folders('private'))
-      await provider.auth.signedIn(folders('work'))
-      await provider.auth.signedIn(folders('private'))
-      expect(spawned.calls.map((call) => call.cwd)).toEqual(['/agents/work/codex', '/agents/private/codex', '/agents/private/codex'])
+      provider.auth.invalidate(login('private'))
+      await provider.auth.signedIn(login('work'))
+      await provider.auth.signedIn(login('private'))
+      expect(spawned.calls.map((call) => call.cwd)).toEqual(['/logins/work/codex', '/logins/private/codex', '/logins/private/codex'])
       provider.auth.invalidate()
-      await provider.auth.signedIn(folders('work'))
+      await provider.auth.signedIn(login('work'))
       expect(spawned.calls).toHaveLength(4)
     } finally {
       runtime.currentVersion = installed
