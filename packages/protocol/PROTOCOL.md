@@ -312,6 +312,16 @@ its replica's and its code's stops it. A device that would have to replay
 older-schema entries with newer code — one updated before it had them all, or
 one joining after a bump — stops.
 
+A cockpit about to install an update to a newer brain schema first writes
+`brain.crossing {}` (sealed, empty args), stamped with that schema, into each
+live shared brain. Every cockpit of an older schema stops at it, the author's
+too, and keeps the brain read-only until it runs that schema; so nobody writes
+older-schema entries between one member's migration and their first
+checkpoint at the new schema. A replica at that schema takes the crossing as
+an entry that changes no state, and refuses as a rejected entry every op of an
+older schema after it. A crossing that does not move the brain past the
+schema of its latest snapshot, or that carries args, is a rejected entry.
+
 ## 11. Versions
 
 Every record, message, link and signature tag carries protocol version 1. A

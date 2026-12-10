@@ -63,9 +63,9 @@ export function writeOp<N extends CommandName>(stores: Stores, command: { name: 
  * Applies a logged op inside the caller's transaction: its args as stored, at
  * its time, with its derived ids and its author. `teamBrain` is the team brain
  * the log belongs to (teamBrainOf), null for a private brain: an op carries
- * team fields exactly in a shared brain, for that brain. Membership records
- * and checkpoints change no brain table and run nothing; a genesis only starts
- * a log.
+ * team fields exactly in a shared brain, for that brain. Membership records,
+ * checkpoints and crossings (`brain.crossing`, a member's move to a newer brain
+ * schema) change no brain table and run nothing; a genesis only starts a log.
  */
 export function applyOp(stores: Stores, op: OpEnvelope, at: string, teamBrain: string | null): unknown {
   if (op.call === 'brain.genesis') throw new Error('Invalid command: brain.genesis only starts a log.')
@@ -75,7 +75,7 @@ export function applyOp(stores: Stores, op: OpEnvelope, at: string, teamBrain: s
       : opBrain === null ? 'Invalid command: a shared brain takes only ops with team fields.'
       : `Invalid command: the op is for team brain ${opBrain}, not ${teamBrain}.`)
   }
-  if (op.call.startsWith('team.') || op.call === 'brain.checkpoint') return undefined
+  if (op.call.startsWith('team.') || op.call === 'brain.checkpoint' || op.call === 'brain.crossing') return undefined
   return runCommand(stores, { name: op.call as CommandName, input: op.args as never }, { now: () => at, newId: opIds(op.op_id), actor: actorOf(op.provenance) })
 }
 

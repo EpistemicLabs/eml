@@ -33,7 +33,7 @@ import { spaceView, openBrainSpace, ownRuntimeOf, signedInFor, signInLoginOf, sp
 import { agentSignInTarget } from './agent-runtime.js'
 import { isSpaceColor } from './domain/space-color.js'
 import { homeHuman, provisionSpace, type AgentNames, type Human } from './provision.js'
-import { cancelInvite, confirmInvite, createInvite, createTeamSpace, joinTeamSpace, brainOfInviteLink, nameOfInviteLink, removeLocalSpace, removeTeamSpace, spacesBehindRelay, teamSnapshot } from './team-space.js'
+import { cancelInvite, confirmInvite, createInvite, createTeamSpace, joinTeamSpace, brainOfInviteLink, nameOfInviteLink, removeLocalSpace, removeTeamSpace, crossSharedSpaces, spacesBehindRelay, teamSnapshot } from './team-space.js'
 import {
   ProjectPathError,
   isCockpitOwnFolder,
@@ -70,7 +70,7 @@ import { PasteImageError, pastedImageFile, savePastedImage } from './paste-image
 import { ChatFileError, type ChatFileStore } from './chat-files.js'
 import { createRecentFiles, handleFilesApi, type FilesDeps } from './files-api.js'
 import { acknowledgeUpdateStatus, readUpdateStatus } from './update-status.js'
-import { applyUpdate, changesBrainSchema, checkForUpdate, readAppUpdateStatus, releaseNotesBetween, rollbackUpdate, setUpdateChannel, type MigrationRollbackGuard } from './app-update.js'
+import { applyUpdate, brainSchemaOf, changesBrainSchema, checkForUpdate, readAppUpdateStatus, releaseNotesBetween, rollbackUpdate, setUpdateChannel, type MigrationRollbackGuard } from './app-update.js'
 import { handleAccountApi } from './account.js'
 import type { AccountGate } from './account-gate.js'
 import { accountRequired } from './domain/account-gate.js'
@@ -1235,7 +1235,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
     if (resource === 'setup' && !id && method === 'GET') {
       const pending = (await readCockpitConfig())?.onboarding === 'pending'
       const claude = deps.providers.get('claude')
-      json(res, 200, { needed: false, account: deps.accountGate.required(), signIn: pending && !(claude && await signedInFor(space, claude)) })
+      json(res, 200, { needed: false, signIn: pending && !(claude && await signedInFor(space, claude)) })
       return true
     }
 
@@ -1388,7 +1388,13 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
             const behind = await spacesBehindRelay(deps.spaces.list())
             if (behind.length > 0) throw new Error(`This update changes the brain format, and ${behind.length === 1 ? `the shared space "${behind[0]}" is` : `the shared spaces ${behind.map(n => `"${n}"`).join(', ')} are`} not in sync with the relay yet. Update once ${behind.length === 1 ? 'it is' : 'they are'} connected and caught up.`)
           }
-          json(res, 200, id === 'apply' ? await applyUpdate(body?.version) : await rollbackUpdate(rollbackGuard(deps)))
+          // once the release is ready to switch to, every shared brain moves to its schema: the other members' older cockpits stop writing into it
+          const schema = id === 'apply' && changesBrainSchema(body?.version) ? brainSchemaOf(body?.version) : null
+          const cross = schema === null ? undefined : async () => {
+            const failed = await crossSharedSpaces(deps.spaces.list(), schema)
+            if (failed.length > 0) throw new Error(`This update changes the brain format, and the shared ${failed.length === 1 ? 'space' : 'spaces'} ${failed.join(', ')} could not be moved to it. The update was not switched to; try again once ${failed.length === 1 ? 'it is' : 'they are'} live.`)
+          }
+          json(res, 200, id === 'apply' ? await applyUpdate(body?.version, cross) : await rollbackUpdate(rollbackGuard(deps)))
         } catch (err) {
           json(res, 409, { error: { code: 'UPDATE_FAILED', message: (err as Error).message } })
         }

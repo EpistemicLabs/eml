@@ -5,10 +5,13 @@
 // had anything offers a new link (the host routes it to this space; the
 // server replaces the stopped join) or the space's removal. The state comes
 // from useTeamStore (GET /api/spaces/:id/team); nothing here is invented.
+// A brain another member moved to a newer schema offers the update that
+// reaches it, or a check for one (decision shared-brain-crossing-before-update).
 import { useState } from 'react';
-import { Link2, Loader2, Users, XCircle } from 'lucide-react';
+import { ArrowUpCircle, Link2, Loader2, RefreshCw, Users, XCircle } from 'lucide-react';
 
-import { deadJoin, joinStep, stateTitle, stateTone } from '@/lib/team';
+import { useAppUpdate } from '@/hooks/useAppUpdate';
+import { deadJoin, joinStep, stateTitle, stateTone, updateReaches } from '@/lib/team';
 import { cn } from '@/lib/utils';
 import { joinSharedSpace, removeSpace, useActiveSpace } from '@/stores/useSpaceStore';
 import { refreshTeams, useTeam } from '@/stores/useTeamStore';
@@ -17,15 +20,21 @@ import { Banner, BANNER_FIELD, BannerButton, BannerLink } from './Banner';
 export default function TeamBanner() {
   const space = useActiveSpace();
   const team = useTeam(space?.id);
+  const app = useAppUpdate();
   const [link, setLink] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [checked, setChecked] = useState(false);
 
   if (!space || !space.shared || !team?.shared) return null;
   const title = stateTitle(team);
   if (!title) return null;
   const dead = deadJoin(team);
   const step = joinStep(team.state);
+  const moved = team.state.kind === 'update_needed' && team.state.schema !== undefined;
+  const latest = app.status?.available ? app.status.latest : null;
+  const reaching = latest && updateReaches(team.state, latest.version) ? latest : null;
+  const updating = app.phase === 'installing' || app.phase === 'restarting';
 
   const join = async () => {
     const value = link?.trim();
@@ -53,14 +62,20 @@ export default function TeamBanner() {
       tone={stateTone(team.state)}
       dismissKey={`team:${space.id}:${team.state.kind}`}
       icon={team.state.kind === 'joining' ? Users : XCircle}
-      busy={busy || team.state.kind === 'joining' || team.state.kind === 'catching_up'}
-      detail={error ?? step ?? team.read_only}
-      actions={dead && link === null && (
+      busy={busy || updating || team.state.kind === 'joining' || team.state.kind === 'catching_up'}
+      detail={error ?? (moved ? app.error : null) ?? (moved && checked && !reaching && app.phase === 'idle'
+        ? `No release for brain schema ${(team.state as { schema: number }).schema} on your update channel yet (Settings › About › Updates).`
+        : null) ?? step ?? team.read_only}
+      actions={(dead && link === null && (
         <>
           <BannerLink icon={Link2} onClick={() => setLink('')}>Paste a new link</BannerLink>
           <BannerLink icon={XCircle} onClick={() => void remove()}>Remove space</BannerLink>
         </>
-      )}
+      )) || (moved && !updating && app.phase !== 'installed-restart-needed' && (
+        reaching
+          ? <BannerButton onClick={() => void app.apply(reaching.version)}><ArrowUpCircle aria-hidden className="size-3" /> Update to v{reaching.version}</BannerButton>
+          : <BannerLink icon={RefreshCw} onClick={() => { setChecked(true); void app.check(); }}>{app.phase === 'checking' ? 'Checking…' : 'Check for update'}</BannerLink>
+      ))}
       below={dead && link !== null && (
         <form className="mt-2 flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); void join(); }}>
           <input

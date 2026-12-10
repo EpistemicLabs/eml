@@ -6,6 +6,7 @@ import {
   type BrainKey, type DeviceCert, type MemberSet, type OpenedOp, type RotationAhead, type TeamOp, type WrappedKey,
 } from '@engramprotocol/protocol'
 import { CURRENT_BRAIN_SCHEMA_VERSION, EML, RelayOrderError, snapshotSchemaOf, type CommandError } from '@engramprotocol/core'
+import { checkCrossing } from './crossing'
 import type { TeamFile } from './team-file'
 
 // --- The replica (v0.21, spec team-brain-sync-client-spec §4) ---------------------
@@ -33,8 +34,8 @@ export type Outcome =
   | { kind: 'waiting', epoch: number }
   /** the brain stops: replicas went apart, or the relay's log is not one */
   | { kind: 'stopped', why: string }
-  /** the brain stops until this cockpit is updated: a newer protocol or brain schema */
-  | { kind: 'update_needed', why: string }
+  /** the brain stops until this cockpit is updated: a newer protocol or brain schema (`schema`: the brain schema the log moved to) */
+  | { kind: 'update_needed', why: string, schema?: number }
 
 type Halt = Extract<Outcome, { kind: 'stopped' | 'update_needed' }>
 
@@ -141,7 +142,10 @@ export class Replica {
     }
     const op = opened.envelope
     if (op.schema > CURRENT_BRAIN_SCHEMA_VERSION) {
-      return this.halted({ kind: 'update_needed', why: `entry ${seq} is brain schema ${op.schema}; this cockpit knows ${CURRENT_BRAIN_SCHEMA_VERSION}` })
+      const why = op.call === 'brain.crossing'
+        ? `${this.crossedBy(opened)} moved this shared brain to brain schema ${op.schema} at entry ${seq}; this cockpit knows ${CURRENT_BRAIN_SCHEMA_VERSION}`
+        : `entry ${seq} is brain schema ${op.schema}; this cockpit knows ${CURRENT_BRAIN_SCHEMA_VERSION}`
+      return this.halted({ kind: 'update_needed', why, schema: op.schema })
     }
     // an op replays with the behaviour of its schema only. In a log that began
     // at an older schema than this code replays, an op of an older schema came
@@ -155,6 +159,12 @@ export class Replica {
     if (op.schema < CURRENT_BRAIN_SCHEMA_VERSION) {
       const older = `entry ${seq} is brain schema ${op.schema}, and this cockpit replays ${CURRENT_BRAIN_SCHEMA_VERSION}`
       if (seq === 1) return this.stop(`${older}: a log that began at an older schema cannot be replayed from its start`)
+      // a member moved the brain past the op's schema before it (decision
+      // shared-brain-crossing-before-update): every device of an older schema
+      // stopped at that crossing and took nothing after it, so every replica
+      // that reaches this entry refuses it alike
+      const crossing = this.crossingPast(op.schema)
+      if (crossing !== null) return this.reject(seq, at, op.op_id, opened.payload, opened.sig, `REFUSED: the op is brain schema ${op.schema}, and the brain moved to brain schema ${crossing.schema} at entry ${crossing.seq}`)
       if (this.behindSchema()) return this.stop(`${older}: the brain file was migrated before it had every entry of the older schemas. Restore it from its pre-migration backup with a version of schema ${op.schema}, let it catch up, then update one schema at a time`)
       if (this.beganOlder()) return this.reject(seq, at, op.op_id, opened.payload, opened.sig, `REFUSED: the op is brain schema ${op.schema}, the brain is at ${CURRENT_BRAIN_SCHEMA_VERSION}`)
     }
@@ -200,6 +210,8 @@ export class Replica {
         // has its head's hash only, and a device replaying the log passes
         // every seq in order, so it meets each adjacent checkpoint the same way.
         if (op.call === 'brain.checkpoint') checkCheckpoint(opened, s => s === head.seq ? this.eml.stateHash() : (op.args as { state_hash: string }).state_hash)
+        // a crossing moves the brain to a newer schema than its state is at: no args, only forward, from schema 29 on
+        if (op.call === 'brain.crossing') checkCrossing(opened, snapshotSchemaOf(this.db))
       }
     } catch (err) {
       if (err instanceof DivergedError) return this.stop(err.message)
@@ -243,6 +255,24 @@ export class Replica {
   behindSchema(): boolean {
     const schema = snapshotSchemaOf(this.db)
     return schema !== null && schema < CURRENT_BRAIN_SCHEMA_VERSION
+  }
+
+  /** The first applied crossing in the log to a brain schema newer than `schema`, or null. */
+  private crossingPast(schema: number): { seq: number, schema: number } | null {
+    return (this.db.prepare(`SELECT seq, json_extract(payload, '$.schema') AS schema FROM op_log WHERE rejected IS NULL AND json_extract(payload, '$.call') = 'brain.crossing' AND json_extract(payload, '$.schema') > ? ORDER BY seq LIMIT 1`)
+      .get(schema) as { seq: number, schema: number } | undefined) ?? null
+  }
+
+  /** Who wrote a crossing, for the update text: its member's handle when the record is that member's, else "a member". */
+  private crossedBy(opened: OpenedOp): string {
+    if (!this.set) return 'a member'
+    try {
+      checkAuthor(this.set, opened, this.handles_ ??= memberHandles(this.set, epoch => this.keys.get(epoch)))
+      return opened.envelope.provenance.handle ?? 'a member'
+    } catch (err) {
+      if (err instanceof ProtocolError) return 'a member'
+      throw err
+    }
   }
 
   /** True for a log that began at an older schema than this cockpit replays: its genesis snapshot says so. */
