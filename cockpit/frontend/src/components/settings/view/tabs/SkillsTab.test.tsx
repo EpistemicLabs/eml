@@ -1,0 +1,223 @@
+// @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type { CellState, SkillCatalogue, SkillEntry } from '@/lib/skill-catalogue';
+import { loadSpaces } from '@/stores/useSpaceStore';
+import { SETTINGS_MAIN_TABS } from '../../constants/constants';
+import SkillsTab from './SkillsTab';
+
+// Settings › Skills: the skills per space, built like Settings › EML Plugins: one space's skills in groups with a
+// switch each, every skill by space, and a skill's own page.
+
+const SPACES = [
+  { id: 'main-id', name: 'Main', main: true, shared: false, agent: 'juno', agentName: 'Juno', use: { claude: 'sub-work', codex: null, qwen: null } },
+  { id: 'other-id', name: 'Other', main: false, shared: false, agent: 'juno', agentName: 'Juno', use: { claude: null, codex: null, qwen: null } },
+];
+
+const skill = (id: string, name: string, group: SkillEntry['group'], spaces: Record<string, CellState>, over: Partial<SkillEntry> = {}): SkillEntry => ({
+  id, name, description: null, group, parent: null, locked: null, newSpaces: true, project: null, sameNameAs: null, spaces, ...over,
+});
+
+/** What GET /api/v1/skills/catalogue says: Main runs Claude Code, Other has no Claude folder. */
+const catalogueBody = (): SkillCatalogue => ({
+  spaces: [{ id: 'main-id', name: 'Main' }, { id: 'other-id', name: 'Other' }],
+  entries: [
+    skill('eml:eml-consolidate', 'consolidate', 'eml', { 'main-id': 'always-on', 'other-id': 'always-on' }, { locked: 'always-on', description: 'Consolidation of the session into the EML brain.' }),
+    skill('lib:review', 'review', 'library', { 'main-id': 'on', 'other-id': 'off' }, { description: 'Reviews a diff for bugs. Use it before every merge, on any branch.' }),
+    skill('lib:deploy', 'deploy', 'library', { 'main-id': 'off', 'other-id': 'on' }, { newSpaces: false }),
+    skill('synced:pdf', 'pdf', 'synced', { 'main-id': 'on', 'other-id': 'claude-only' }),
+    skill('synced:xlsx', 'xlsx', 'synced', { 'main-id': 'not-in-account', 'other-id': 'claude-only' }),
+    skill('ccplugin:tools@market', 'tools@market', 'ccplugin', { 'main-id': 'on', 'other-id': 'claude-only' }, { locked: 'later' }),
+    skill('ccplugin:tools@market:lint', 'lint', 'ccplugin', { 'main-id': 'with-plugin', 'other-id': 'claude-only' }, { parent: 'ccplugin:tools@market', locked: 'follows-plugin' }),
+    skill('project:voice:review', 'review', 'project', { 'main-id': 'on' }, { project: { id: 'voice', name: 'Voice' }, sameNameAs: 'lib:review', description: 'The project\'s own review.' }),
+  ],
+});
+
+type Call = { url: string; method: string; body: unknown };
+let calls: Call[];
+let catalogue: SkillCatalogue;
+/** The answer GET gives instead of the catalogue, when a test breaks it. */
+let broken: { status: number; body: unknown } | null;
+let refusal: { status: number; body: unknown } | null;
+let signedIn: boolean;
+
+beforeEach(async () => {
+  calls = [];
+  catalogue = catalogueBody();
+  broken = null;
+  refusal = null;
+  signedIn = true;
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method ?? 'GET';
+    calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : null });
+    const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+    if (url === '/api/v1/skills/check') return json({ checking: true }, 202);
+    if (url === '/api/v1/skills/catalogue' && method === 'GET') return broken ? json(broken.body, broken.status) : json(catalogue);
+    if (url.startsWith('/api/v1/skills/') && method === 'PATCH') return refusal ? json(refusal.body, refusal.status) : json(catalogue);
+    if (url.startsWith('/api/spaces')) return json({ spaces: SPACES });
+    if (url === '/api/subscriptions') return json({ subscriptions: [{ id: 'sub-work', cli: 'claude', kind: 'signin', name: 'Work', label: null, who: null, agents: [], removable: false, removalProblem: null }] });
+    if (url.startsWith('/api/providers/claude/sign-in')) return json({ signedIn });
+    if (url === '/api/brain-info') return json({ home: '/home/u/.eml-cockpit' });
+    return json({});
+  }));
+  await loadSpaces();
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+const renderTab = () => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><SkillsTab /></QueryClientProvider>);
+const patches = (path = '/api/v1/skills/catalogue') => calls.filter((c) => c.url === path && c.method === 'PATCH');
+const group = (name: string | RegExp) => screen.getByRole('heading', { name }).closest('section') as HTMLElement;
+
+describe('Settings › Skills', () => {
+  it('sits next to EML Plugins in the settings, found by the word skills', () => {
+    const ids = SETTINGS_MAIN_TABS.map((tab) => tab.id);
+    expect(ids.indexOf('skills')).toBe(ids.indexOf('plugins') + 1);
+    const tab = SETTINGS_MAIN_TABS.find((t) => t.id === 'skills');
+    expect(tab?.label).toBe('Skills');
+    expect(tab?.keywords).toContain('skills');
+    expect(SETTINGS_MAIN_TABS.find((t) => t.id === 'agents')?.keywords).not.toContain('skills');
+  });
+
+  it('groups a space\'s skills by where they come from, each with its short description and source', async () => {
+    renderTab();
+    await screen.findByRole('button', { name: /^deploy/ });
+    expect(screen.getAllByRole('heading').map((h) => h.textContent)).toEqual(expect.arrayContaining(['Library', 'claude.ai', 'Claude Code plugins', 'Projects']));
+    const review = within(group('Library')).getByRole('button', { name: /^review/ });
+    expect(review.textContent).toContain('Library');
+    expect(review.textContent).toContain('Reviews a diff for bugs.');
+    expect(review.textContent).not.toContain('before every merge');
+    expect(within(group('Projects')).getByRole('button', { name: /^review/ }).textContent).toContain('Only in Voice');
+    // What Main's account does not have is not listed for Main.
+    expect(screen.queryByRole('button', { name: /^xlsx/ })).toBeNull();
+  });
+
+  it('keeps the EML skills folded with their count, always on and without a switch', async () => {
+    renderTab();
+    const fold = await screen.findByRole('button', { name: 'EML' });
+    expect(fold.getAttribute('aria-expanded')).toBe('false');
+    expect(group(/EML/).textContent).toContain('1 · always on');
+    fireEvent.click(fold);
+    expect(within(group(/EML/)).getByText('Always on')).toBeTruthy();
+    expect(screen.queryByRole('switch', { name: /consolidate/ })).toBeNull();
+  });
+
+  it('switches a skill in the space without opening it', async () => {
+    renderTab();
+    fireEvent.click(await screen.findByRole('switch', { name: 'deploy in Main' }));
+    await waitFor(() => expect(patches()[0]?.body).toEqual({ space: 'main-id', skill: 'lib:deploy', enabled: true }));
+    expect(screen.queryByRole('heading', { name: 'Where it lives' })).toBeNull();
+  });
+
+  it('shows a Claude Code plugin with its skills under it, each saying why it has no switch', async () => {
+    renderTab();
+    await screen.findByRole('heading', { name: 'Claude Code plugins' });
+    const plugins = group('Claude Code plugins');
+    expect(within(plugins).getByText('On · switchable soon')).toBeTruthy();
+    expect(within(plugins).getByText('Follows its plugin')).toBeTruthy();
+    expect(within(plugins).queryByRole('switch')).toBeNull();
+  });
+
+  it('finds skills by name or description, and says when nothing matches', async () => {
+    renderTab();
+    const search = await screen.findByRole('searchbox', { name: 'Search the skills' });
+    fireEvent.change(search, { target: { value: 'bugs' } });
+    expect(screen.getByRole('button', { name: /^review.*Library/ })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^deploy/ })).toBeNull();
+    fireEvent.change(search, { target: { value: 'nothing like it' } });
+    expect(screen.getByText(/No skill in Main matches “nothing like it”/)).toBeTruthy();
+  });
+
+  it('lists the skills of the space picked', async () => {
+    renderTab();
+    fireEvent.change(await screen.findByRole('combobox', { name: 'Space' }), { target: { value: 'other-id' } });
+    expect(await screen.findByRole('switch', { name: 'deploy in Other' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^pdf/ })).toBeNull();
+  });
+
+  it('reads the folders again on "Check again", and says a switch applies to new sessions', async () => {
+    renderTab();
+    fireEvent.click(await screen.findByRole('button', { name: 'Check again' }));
+    await waitFor(() => expect(calls.some((c) => c.url === '/api/v1/skills/check' && c.method === 'POST')).toBe(true));
+    expect(screen.getByText(/a running session keeps the skills it started with/)).toBeTruthy();
+  });
+
+  it('says in the host\'s words why a switch was refused', async () => {
+    refusal = { status: 409, body: { error: { code: 'LOCKED', message: 'An EML skill is always on.' } } };
+    renderTab();
+    fireEvent.click(await screen.findByRole('switch', { name: 'review in Main' }));
+    expect(await screen.findByText('An EML skill is always on.')).toBeTruthy();
+  });
+
+  it('says what to do when the skills cannot be read', async () => {
+    broken = { status: 500, body: { error: { code: 'INTERNAL', message: 'Unexpected token } in JSON at position 12' } } };
+    renderTab();
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('Unexpected token } in JSON at position 12');
+    expect(alert.textContent).toContain('plugins/skills.json');
+  });
+
+  it('says while the skills are read', () => {
+    renderTab();
+    expect(screen.getByText('Reading the skills…')).toBeTruthy();
+  });
+
+  it('says how to fill an empty library', async () => {
+    catalogue.entries = catalogue.entries.filter((e) => e.group !== 'library');
+    renderTab();
+    expect(await screen.findByText(/No skills in the library yet/)).toBeTruthy();
+  });
+
+  it('says when no space is open', async () => {
+    catalogue.spaces = [];
+    renderTab();
+    expect(await screen.findByText(/No space is open/)).toBeTruthy();
+  });
+
+  it('lists a long library whole, and the search narrows it', async () => {
+    catalogue.entries = [...catalogue.entries, ...Array.from({ length: 60 }, (_, i) => skill(`lib:skill-${i}`, `skill-${i}`, 'library', { 'main-id': 'on', 'other-id': 'on' }))];
+    renderTab();
+    await screen.findByRole('button', { name: /^skill-59/ });
+    expect(within(group('Library')).getAllByRole('switch')).toHaveLength(62);
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search the skills' }), { target: { value: 'skill-5' } });
+    expect(within(group('Library')).getAllByRole('switch')).toHaveLength(11);
+  });
+
+  it('says a space whose Claude Code is signed out cannot read its claude.ai skills and plugins, and counts it', async () => {
+    signedIn = false;
+    renderTab();
+    const needs = await screen.findByRole('heading', { name: /Needs you/ });
+    expect(within(needs).getByRole('img', { name: '1 needs you' })).toBeTruthy();
+    const line = screen.getByText(/Claude Code is signed out for Main/);
+    expect(line.closest('section')?.textContent).toContain('Sign in under Settings › Subscriptions & APIs.');
+  });
+
+  it('shows every skill by space, a switch where it has one and why not where it has none', async () => {
+    renderTab();
+    fireEvent.click(await screen.findByRole('tab', { name: 'Spaces' }));
+    const table = await screen.findByRole('table');
+    const row = (name: RegExp) => within(table).getAllByRole('row').find((r) => name.test(within(r).queryByRole('rowheader')?.textContent ?? '')) as HTMLElement;
+    expect(within(row(/^consolidate/)).getAllByText('Always on')).toHaveLength(2);
+    expect(within(row(/^pdf/)).getByText('Claude Code only')).toBeTruthy();
+    expect(within(row(/^xlsx/)).getByText('Not in this account')).toBeTruthy();
+    expect(within(row(/^tools@market/)).getByText('On · switchable soon')).toBeTruthy();
+    expect(within(row(/^lint/)).getByText('Follows its plugin')).toBeTruthy();
+    expect(within(row(/^review · Only in Voice/)).getByText('–')).toBeTruthy();
+    expect(within(row(/^review · Only in Voice/)).getByRole('switch', { name: 'review of Voice in Main' })).toBeTruthy();
+    fireEvent.click(within(table).getByRole('switch', { name: 'review in Other' }));
+    await waitFor(() => expect(patches()[0]?.body).toEqual({ space: 'other-id', skill: 'lib:review', enabled: true }));
+  });
+
+  it('opens a skill\'s page from its row', async () => {
+    renderTab();
+    fireEvent.click(await screen.findByRole('button', { name: /^deploy/ }));
+    expect(await screen.findByRole('heading', { name: 'Where it lives' })).toBeTruthy();
+    expect(screen.getByRole('switch', { name: 'deploy in new spaces' }).getAttribute('aria-checked')).toBe('false');
+  });
+});

@@ -21,6 +21,7 @@ import SubscriptionsTab from './tabs/SubscriptionsTab';
 import DataTab from './tabs/DataTab';
 import AdvancedTab from './tabs/AdvancedTab';
 import PluginsTab from './tabs/PluginsTab';
+import SkillsTab from './tabs/SkillsTab';
 import SpacesTab from './tabs/SpacesTab';
 import { useSettingsController } from '../hooks/useSettingsController';
 import { SETTINGS_MAIN_TABS } from '../constants/constants';
@@ -164,6 +165,8 @@ function Settings({ isOpen, onClose, initialTab }: SettingsProps) {
                   {activeTab === 'advanced' && <AdvancedTab />}
 
                   {activeTab === 'plugins' && <PluginsTab />}
+
+                  {activeTab === 'skills' && <SkillsTab />}
                 </div>
               </SettingsSubPageProvider>
             </SettingsNavProvider>
