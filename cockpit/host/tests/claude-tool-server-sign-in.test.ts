@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { RuntimeEvent, SessionRuntime } from '../src/domain/session-runtime.js'
-import { TEST_LOGIN } from './helpers/login.js'
+import { fakeOwnRuntime } from './helpers/space-runtime.js'
 
 // Signing in to a Claude chat session's MCP servers (sdk-runtime.ts) against a fake of the SDK's
 // Query: the control requests the CLI's /mcp sign-in runs on (mcp_authenticate,
@@ -64,7 +64,7 @@ function start(): { runtime: SessionRuntime; events: RuntimeEvent[] } {
   const runtime = createClaudeSdkRuntimes().start({
     sessionId: 's1', resume: false, conversationId: null, mode: null, model: null, cwd: '/work', env: {}, address: 'test', attachmentsDir: '/chat-files/s',
     launch: { bin: 'claude', args: [], env: {} },
-    space: { id: 'space', mcpToken: 't', login: TEST_LOGIN, files: { mcpConfig: '/m', settings: '/s', emlConfig: '/e' } },
+    space: { id: 'space', mcpToken: 't', runtime: fakeOwnRuntime(), files: { mcpConfig: '/m', settings: '/s', emlConfig: '/e' } },
     onEvent: (event) => events.push(event),
   })
   runtimes.push(runtime)

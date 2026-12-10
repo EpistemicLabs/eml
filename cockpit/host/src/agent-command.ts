@@ -1,4 +1,3 @@
-import { cockpitWideChoices } from './infrastructure/legacy-choices.js'
 import { createRequire } from 'node:module'
 import * as fs from 'node:fs'
 import * as net from 'node:net'
@@ -7,27 +6,25 @@ import { readCockpitConfig, updateCockpitConfig, type CockpitConfig } from './co
 import { forgetAgent, homeHuman, provisionAgent, type Core as ProvisionCore } from './provision.js'
 import { createAgents, type AgentSpace } from './application/agents.js'
 import { BRAIN_MCP_SERVER, allowedMcpServers, type AgentRecord } from './domain/agent-runtime.js'
-import { HOME_LOGIN_ID } from './domain/login.js'
 import { agentMcpFile, agentRuntimeFile, diskAgentRecords, readAgentRuntime } from './infrastructure/agent-records.js'
 import { subscriptionStore } from './infrastructure/subscription-store.js'
 import { importAgentMcpServers } from './infrastructure/plugins/mcp-import.js'
-import { copyAgentSkills, agentLoginStatus } from './infrastructure/providers/claude/isolation.js'
-import { diskTranscripts } from './infrastructure/session-transcripts.js'
-import { bookOf } from './login-book.js'
-import { AGENTS_DIR, CONFIG_DIR, CORE_INDEX, DATA_DIR, loginById } from './paths.js'
-import { SessionLedger } from './session-ledger.js'
+import { agentLoginStatus } from './infrastructure/providers/claude/isolation.js'
+import { AGENTS_DIR, COCKPIT_HOME, CORE_INDEX, DATA_DIR } from './paths.js'
+import { PROVIDER_IDS, type ProviderId } from './domain/agent-provider.js'
+import { parseSpaceUse, type SpaceUse } from './domain/space-use.js'
+import { subscriptionFolderOf } from './domain/subscription-folders.js'
 
 /**
  * `eml-cockpit agent create|status|sync-skills` and `eml-cockpit rotate-brain-token`:
  * set up an agent's own runtime (domain/agent-runtime.ts) and replace a brain token. No
  * command prints a credential or the value of an MCP definition.
  *
- * agent create <name> [--login <login id>] [--space <name|brain id>]
- *              [--mcp <a,b> --mcp-from <json file>] [--skills <x,y>] [--skills-from <folder>]
+ * agent create <name> [--space <name|brain id>]
+ *              [--mcp <a,b> --mcp-from <json file>] [--skills <x,y>]
  *   A new agent with its own runtime (application/agents.ts createAgent): its
- *   folders (one per agent CLI and a temp folder), its v2 record on the login
- *   named (default: the home login), its brain and its entry in the cockpit
- *   config. A name the home has is refused. --space moves that space to it with
+ *   folders (one per agent CLI and a temp folder), its v2 record, its brain and
+ *   its entry in the cockpit config. A name the home has is refused. --space moves that space to it with
  *   its chats; --mcp makes the listed servers plugins switched on in that space
  *   (never part of the record). With a cockpit running, the cockpit does it and
  *   opens the agent live; without one, it is done here and the next start opens
@@ -78,18 +75,17 @@ function findSpace(config: CockpitConfig, control: ControlDb, core: Core, wanted
 
 function parseCreate(argv: string[]) {
   const name = argv[0]
-  if (!name || name.startsWith('--')) throw new Error('agent create <name> [--login <login id>] [--space <name|brain id>] [--mcp <a,b> --mcp-from <json file>] [--skills <x,y>]')
+  if (!name || name.startsWith('--')) throw new Error('agent create <name> [--space <name|brain id>] [--mcp <a,b> --mcp-from <json file>] [--skills <x,y>]')
+  if (argv.some((arg) => arg === '--login' || arg.startsWith('--login='))) throw new Error('Choose subscriptions in Settings › Subscriptions & APIs.')
   const mcp = names(flag(argv, 'mcp'))
   const space = flag(argv, 'space')
   if (mcp.length > 0 && !space) throw new Error('agent create: --mcp needs --space: the servers become plugins of that space')
   return {
     name,
-    login: flag(argv, 'login') ?? HOME_LOGIN_ID,
     space,
     mcp,
     mcpFrom: flag(argv, 'mcp-from'),
     skills: names(flag(argv, 'skills')),
-    skillsFrom: flag(argv, 'skills-from') ?? path.join(CONFIG_DIR, 'skills'),
   }
 }
 
@@ -118,12 +114,11 @@ async function importMcp(agentId: string, opts: CreateOptions, definitions: Reco
   for (const skipped of result.skipped) say(`space ${space.name}: ${skipped.serverName} not imported — ${skipped.reason}`)
 }
 
-/** Copy the --skills list into the agent's Claude Code folder: real files, its record holds it to the list. */
-function copySkills(agentId: string, opts: CreateOptions): void {
-  if (opts.skills.length === 0) return
-  const configDir = readAgentRuntime(agentId).harnesses.claude?.configDir
-  if (configDir) copyAgentSkills(opts.skills, opts.skillsFrom, configDir)
-}
+/**
+ * Skills are shared per subscription: every agent on a subscription sees the skills in its folder. --skills is kept in
+ * the agent's record and copies nothing.
+ */
+const SKILLS_SHARED = 'skills are shared by every agent on a subscription (the skills in its folder); the list is kept in the record and nothing is copied'
 
 /** A cockpit answers on this port: the agent is made there, opened live, and its spaces work without a restart. */
 async function createThroughHost(port: number, opts: CreateOptions, definitions: Record<string, unknown>): Promise<void> {
@@ -148,11 +143,11 @@ async function createThroughHost(port: number, opts: CreateOptions, definitions:
     space = listed.find((s) => s.id === opts.space || s.name === opts.space)
     if (!space) throw new Error(`agent create: no space "${opts.space}"`)
   }
-  const agent = (await call('POST', '/api/agents', { name: opts.name, login: opts.login })).agent as { id: string }
-  say(`agent ${agent.id}: created in the running cockpit, with its own folders for claude, codex, qwen on login ${opts.login}`)
+  const agent = (await call('POST', '/api/agents', { name: opts.name })).agent as { id: string }
+  say(`agent ${agent.id}: created in the running cockpit`)
   if (opts.skills.length > 0) {
-    copySkills(agent.id, opts)
     await call('PATCH', `/api/agents/${encodeURIComponent(agent.id)}`, { skills: opts.skills })
+    say(`agent ${agent.id}: ${SKILLS_SHARED}`)
   }
   if (space) {
     await importMcp(agent.id, opts, definitions, space)
@@ -166,7 +161,6 @@ async function createHere(opts: CreateOptions, definitions: Record<string, unkno
   const config = await readCockpitConfig()
   if (!config) throw new Error('agent create: this home has no cockpit config')
   const known = (config.agents ?? []).map((a) => ({ id: a.id, name: a.id, ownRuntime: a.runtime === true }))
-  const book = bookOf(config)
 
   // The spaces as the config and control.db know them: main and the further ones, by brain id.
   const control = core.initControlDatabase(controlPath())
@@ -174,11 +168,11 @@ async function createHere(opts: CreateOptions, definitions: Record<string, unkno
   try {
     const mainBrain = core.verifyToken(control, config.token)
     if (mainBrain) {
-      spaces.set(mainBrain.brainId, { id: mainBrain.brainId, name: config.mainName ?? 'Main', agent: config.agent ?? null, ledgerKey: null, loginId: config.mainLogin ?? book.defaultId, token: config.token, main: true })
+      spaces.set(mainBrain.brainId, { id: mainBrain.brainId, name: config.mainName ?? 'Main', agent: config.agent ?? null, ledgerKey: null, token: config.token, main: true })
     }
     for (const extra of config.spaces ?? []) {
       const verified = core.verifyToken(control, extra.token)
-      if (verified) spaces.set(verified.brainId, { id: verified.brainId, name: extra.name ?? verified.brainId, agent: extra.agent ?? null, ledgerKey: verified.brainId, loginId: extra.login ?? book.defaultId, token: extra.token, main: false })
+      if (verified) spaces.set(verified.brainId, { id: verified.brainId, name: extra.name ?? verified.brainId, agent: extra.agent ?? null, ledgerKey: verified.brainId, token: extra.token, main: false })
     }
   } finally {
     control.close()
@@ -186,10 +180,8 @@ async function createHere(opts: CreateOptions, definitions: Record<string, unkno
   const space = opts.space ? [...spaces.values()].find((s) => s.id === opts.space || s.name === opts.space) : undefined
   if (opts.space && !space) throw new Error(`agent create: no space "${opts.space}"`)
 
-  const ledger = new SessionLedger()
   const agents = createAgents({
     records: diskAgentRecords,
-    subscriptions: subscriptionStore,
     brains: {
       taken: async () => [...known.map((a) => a.id), ...(config.handle ? [config.handle] : [])],
       provision: async (agent) => {
@@ -203,7 +195,7 @@ async function createHere(opts: CreateOptions, definitions: Record<string, unkno
       list: () => known,
     },
     // No cockpit runs: the next start opens the agent and writes its spaces' files.
-    live: { open: () => {}, reopen: async () => {}, signedIn: async () => ({}), accounts: async () => ({}), qwenEndpoint: () => null },
+    live: { open: () => {}, reopen: async () => {} },
     spaces: {
       get: (id) => spaces.get(id),
       // No cockpit runs, so no session does.
@@ -215,78 +207,73 @@ async function createHere(opts: CreateOptions, definitions: Record<string, unkno
           : { ...current, spaces: (current.spaces ?? []).map((s) => (s.token === target?.token ? { ...s, agent: agentId } : s)) }))
       },
     },
-    sessions: {
-      sessions: (ledgerKey) => ledger.list(undefined, ledgerKey).map((s) => ({ sessionId: s.sessionId, provider: s.provider, providerSessionId: s.providerSessionId, loginId: s.loginId ?? null })),
-      setLogin: (sessionId, loginId) => ledger.setLoginId(sessionId, loginId),
-      transcripts: diskTranscripts,
-    },
-    logins: {
-      catalog: async () => ({ logins: [HOME_LOGIN_ID, ...book.added.map((l) => l.id)].map((id) => loginById(id)), defaultId: book.defaultId }),
-      assignAgent: async () => { throw new Error('agent create gives a login at creation only') },
-    },
-    loginFolders: (id) => loginById(id),
     slugify: core.slugifyIdentityName,
-    cockpitWide: cockpitWideChoices,
   })
   let made: { id: string }
   try {
-    made = await agents.createAgent({ name: opts.name, login: opts.login, ...(opts.skills.length ? { skills: opts.skills } : {}) })
+    made = await agents.createAgent({ name: opts.name, ...(opts.skills.length ? { skills: opts.skills } : {}) })
   } catch (err) {
     throw new Error(`agent create: ${(err as Error).message}`)
   }
-  copySkills(made.id, opts)
-  say(`agent ${made.id}: created with its own folders for claude, codex, qwen on login ${opts.login}`)
+  say(`agent ${made.id}: created`)
+  if (opts.skills.length > 0) say(`agent ${made.id}: ${SKILLS_SHARED}`)
   if (space) {
     await importMcp(made.id, opts, definitions, space)
     const before = space.agent
     await agents.moveSpaceToAgent(space.id, made.id)
     say(`space ${space.name}: ${before ? `was bound to ${before}, now` : 'now'} runs as ${made.id}`)
   }
-  say('Start the cockpit, then sign the agent in once (Settings › Agents).')
+  say('Start the cockpit, then add its spaces to a subscription and sign in (Settings › Subscriptions & APIs).')
 }
 
 async function createAgentCommand(argv: string[], core: Core & ProvisionCore & { slugifyIdentityName: (name: string) => string }): Promise<void> {
   const opts = parseCreate(argv)
   if (opts.mcp.includes(BRAIN_MCP_SERVER)) throw new Error(`agent create: the brain's server "${BRAIN_MCP_SERVER}" is always there and cannot be listed`)
   const definitions = chosenDefinitions(opts.mcp, opts.mcpFrom)
-  for (const skill of opts.skills) {
-    if (!fs.existsSync(path.join(opts.skillsFrom, skill, 'SKILL.md'))) throw new Error(`agent create: no skill "${skill}" in ${opts.skillsFrom}`)
-  }
   const port = cockpitPort()
   if (await hostRunning(port)) await createThroughHost(port, opts, definitions)
   else await createHere(opts, definitions, core)
 }
 
-/** The spaces that bind an agent, by name. */
-function boundSpaces(config: CockpitConfig | null, agentId: string): string[] {
+/** The spaces that bind an agent: their names and the subscription each names per CLI. */
+function boundSpaces(config: CockpitConfig | null, agentId: string): Array<{ name: string; use: SpaceUse | undefined }> {
   return [
-    ...(config?.agent === agentId ? [config.mainName ?? 'Main'] : []),
-    ...(config?.spaces ?? []).filter((s) => s.agent === agentId).map((s) => s.name ?? '?'),
+    ...(config?.agent === agentId ? [{ name: config.mainName ?? 'Main', use: parseSpaceUse(config.mainUse) }] : []),
+    ...(config?.spaces ?? []).filter((s) => s.agent === agentId).map((s) => ({ name: s.name ?? '?', use: parseSpaceUse(s.use) })),
   ]
 }
 
-function statusLines(record: AgentRecord, spaces: string[]): string[] {
-  const configDir = record.harnesses.claude?.configDir
+const CLI_NAMES: Record<ProviderId, string> = { claude: 'Claude Code', codex: 'Codex', qwen: 'Qwen Code' }
+
+/** What a space runs a CLI on: the subscription's name and its sign-in, read from its folder's files only. */
+function subscriptionLine(cli: ProviderId, id: string | null | undefined): string {
+  if (!id) return 'none'
+  const sub = subscriptionStore.get(id)
+  if (!sub) return 'gone: pick another one in Settings › Subscriptions & APIs'
+  if (sub.kind !== 'signin') return `${sub.name} (${sub.kind === 'token' ? 'setup-token' : 'API'})`
+  const folder = subscriptionFolderOf(COCKPIT_HOME, sub.id, cli)
+  const notSignedIn = `${sub.name}, not signed in: sign in in Settings › Subscriptions & APIs`
+  if (cli === 'claude') {
+    const login = agentLoginStatus(folder)
+    if (login.state !== 'stored') return login.state.startsWith('none') ? notSignedIn : `${sub.name}, sign-in ${login.state}`
+    return `${sub.name}, signed in (stored${login.changedAt ? ` ${login.changedAt}` : ''}${login.expiresAt ? `, access token expires ${login.expiresAt}` : ''})`
+  }
+  return fs.existsSync(path.join(folder, 'auth.json')) ? `${sub.name}, signed in (stored)` : notSignedIn
+}
+
+function statusLines(record: AgentRecord, spaces: Array<{ name: string; use: SpaceUse | undefined }>): string[] {
   const lines = [
     `agent ${record.agentId}`,
-    `  spaces: ${spaces.join(', ') || '(none)'}`,
+    ...(spaces.length === 0 ? ['  spaces: (none)'] : [`  spaces: ${spaces.map((space) => space.name).join(', ')}`]),
+    ...spaces.flatMap((space) => [`  space ${space.name}:`, ...PROVIDER_IDS.map((cli) => `    ${CLI_NAMES[cli]}: ${subscriptionLine(cli, space.use?.[cli])}`)]),
     ...(record.version === 1
       ? [
           `  MCP allowlist: ${record.mcpServers.join(', ') || '(only the brain)'}`,
           `  MCP file: ${fs.existsSync(agentMcpFile(record.agentId)) ? 'present' : 'MISSING'}`,
         ]
-      : [`  login: ${record.login}`, '  MCP: the plugins on in each of its spaces']),
-    `  skill list: ${record.skills === 'all' ? 'all' : record.skills.join(', ') || '(only the managed ones)'}`,
+      : ['  MCP: the plugins on in each of its spaces']),
+    `  skill list (stored, not enforced): ${record.skills === 'all' ? 'all' : record.skills.join(', ') || '(only the managed ones)'}`,
   ]
-  if (!configDir) return [...lines, '  config folder: none for Claude Code']
-  lines.push(`  config folder: ${configDir}${fs.existsSync(configDir) ? '' : ' (MISSING)'}`)
-  try {
-    lines.push(`  skills in the folder: ${fs.readdirSync(path.join(configDir, 'skills')).length}`)
-  } catch {
-    lines.push('  skills in the folder: none yet')
-  }
-  const login = agentLoginStatus(configDir)
-  lines.push(`  login: ${login.state}${login.expiresAt ? `, access token expires ${login.expiresAt}` : ''}${login.changedAt ? `, stored ${login.changedAt}` : ''}`)
   return lines
 }
 
@@ -309,18 +296,9 @@ async function showStatus(wanted: string | undefined): Promise<void> {
 
 function syncSkills(argv: string[]): void {
   const agentId = argv[0]
-  if (!agentId) throw new Error('agent sync-skills <id> [--skills-from <folder>]')
-  const record = readAgentRuntime(agentId)
-  if (record.skills === 'all') throw new Error(`agent sync-skills: ${agentId} keeps the skills its folder has; it has no list to copy`)
-  const skills = record.skills
-  const configDir = record.harnesses.claude?.configDir
-  if (!configDir || !fs.existsSync(configDir)) throw new Error(`agent sync-skills: the config folder of ${agentId} is missing`)
-  const from = flag(argv, 'skills-from') ?? path.join(CONFIG_DIR, 'skills')
-  for (const skill of skills) {
-    if (!fs.existsSync(path.join(from, skill, 'SKILL.md'))) throw new Error(`agent sync-skills: no skill "${skill}" in ${from}`)
-  }
-  copyAgentSkills(skills, from, configDir)
-  say(`agent ${agentId}: ${skills.length} skills copied. The next cockpit start removes what is not on the list.`)
+  if (!agentId) throw new Error('agent sync-skills <id>')
+  readAgentRuntime(agentId)
+  say(`agent ${agentId}: ${SKILLS_SHARED}`)
 }
 
 /** Whether a host answers on this cockpit's port: its running brain clients hold the token in memory. */

@@ -7,24 +7,24 @@
 // works with (the core profiles in user.*). Read-only: the agent keeps these
 // engrams itself when you ask it to. An entry written before the short format
 // (rule over 200, profile over 400 characters) loads by title only — the boot
-// counts it as legacy (core boot.ts); this tab says so. Under its details,
-// what it runs with in its own environment (AgentRuntime.tsx): its subscriptions
-// and APIs, the CLI it starts with, asking first, Chrome, skills; an agent whose
-// sessions can't start carries a warning mark on its tab; at the end a new agent
-// and undoing the move into own environments.
+// counts it as legacy (core boot.ts); this tab says so. Its spaces are links to
+// their pages, where what its sessions run on, start with and may do is set; its
+// stored skill list follows the people (AgentRuntime.tsx). "New agent" at the
+// right of the tabs opens its form under them.
 import { useEffect, useState } from 'react';
-import { ChevronRight } from 'lucide-react';
+import { ChevronRight, Plus } from 'lucide-react';
 
 import type { Engram, ListResponse } from '@/lib/types';
 import { cn } from '@/lib/utils';
-import { AgentTile, FOCUS } from '@/shared/view/ui';
+import { AgentTile, Button, FOCUS, LINK } from '@/shared/view/ui';
 import { useActiveSpace } from '@/stores/useSpaceStore';
-import { cantStart, takeAgentForSettings, useAgents, type AgentInfo } from '../../hooks/useAgents';
+import { showSpaceInSettings, takeAgentForSettings, useAgents, type AgentInfo } from '../../hooks/useAgents';
 import SettingsCard, { SettingsLoading } from '../SettingsCard';
+import { useSettingsNav } from '../SettingsNav';
 import SettingsTabs from '../SettingsTabs';
 import SettingsRow from '../SettingsRow';
 import SettingsSection from '../SettingsSection';
-import { AgentRuntimeSection, CantStartMark, NewAgent, UndoMigration } from './AgentRuntime';
+import { AgentSkillsSection, NewAgentForm } from './AgentRuntime';
 
 type AgentEngrams = { persona: Engram | null; rules: Engram[]; situational: Engram[]; people: Engram[] };
 
@@ -73,8 +73,7 @@ function useAgentEngrams(agentId: string | null, handle: string | null): { data:
   return { data, failed };
 }
 
-/** `onOpenSubscriptions`: opens Settings › Subscriptions & APIs (with the Add form showAddInSettings names). */
-export default function AgentTab({ onOpenSubscriptions }: { onOpenSubscriptions?: () => void }) {
+export default function AgentTab() {
   const space = useActiveSpace();
   const { agents, handle, loaded, failed: agentsFailed, reload } = useAgents();
   // Opened for one agent (the migration banner's sign-in), else the active space's.
@@ -83,6 +82,9 @@ export default function AgentTab({ onOpenSubscriptions }: { onOpenSubscriptions?
   const shownId = pickedId ?? space?.agent;
   const agent: AgentInfo | null = (shownId ? agents.find((a) => a.id === shownId) : undefined) ?? agents[0] ?? null;
   const { data, failed } = useAgentEngrams(agent?.id ?? null, handle);
+  const nav = useSettingsNav();
+  const [adding, setAdding] = useState(false);
+  const openSpace = (id: string) => { showSpaceInSettings(id); nav?.('spaces'); };
   const name = agent?.name ?? 'your agent';
   const problem = agentsFailed || failed
     ? <p role="alert" className="py-2.5 text-ui leading-4.5 text-stopped-ink">The cockpit could not read {agent ? `${name}'s brain` : 'the agents'}. Check that the cockpit is running, then reopen Settings.</p>
@@ -101,14 +103,27 @@ export default function AgentTab({ onOpenSubscriptions }: { onOpenSubscriptions?
 
   return (
     <>
-      {agents.length === 0 ? (
-        problem ?? <SettingsLoading rows={2} label="Reading the agents…" />
-      ) : (
-        <SettingsTabs
-          items={agents.map((a) => ({ id: a.id, label: <><AgentTile name={a.name} />{a.name}{cantStart(a) && <CantStartMark label="can't start sessions" />}</> }))}
-          value={agent?.id}
-          onChange={setPickedId}
-          ariaLabel="Agents"
+      <div className="flex flex-wrap items-end gap-2 border-b border-border max-md:items-center">
+        {agents.length === 0 ? (
+          <div className="min-w-0 flex-1 pb-1">{problem ?? <SettingsLoading rows={2} label="Reading the agents…" />}</div>
+        ) : (
+          <SettingsTabs
+            items={agents.map((a) => ({ id: a.id, label: <><AgentTile name={a.name} />{a.name}</> }))}
+            value={agent?.id}
+            onChange={setPickedId}
+            ariaLabel="Agents"
+            className="min-w-0 flex-1 border-b-0"
+          />
+        )}
+        {loaded && !adding && (
+          <Button variant="outline" size="sm" className="mb-1" onClick={() => setAdding(true)}><Plus aria-hidden />New agent</Button>
+        )}
+      </div>
+      {adding && (
+        <NewAgentForm
+          onCreated={async (id) => { await reload(); setPickedId(id); setAdding(false); }}
+          onCancel={() => setAdding(false)}
+          spacesLink={nav ? <button type="button" className={LINK} onClick={() => nav('spaces')}>Spaces</button> : 'Spaces'}
         />
       )}
       {agent && (
@@ -118,17 +133,19 @@ export default function AgentTab({ onOpenSubscriptions }: { onOpenSubscriptions?
               <SettingsRow label="Writes as" description="The agent stamped on every engram its sessions write" inline>
                 <span className="block font-code text-ui text-foreground">{agent.id}</span>
               </SettingsRow>
-              <SettingsRow label="Works in" description={agent.spaces.length === 0 ? 'No space yet.' : undefined} inline>
+              <SettingsRow label="Works in" description={agent.spaces.length === 0 ? 'No space yet.' : 'Open a space for what it runs on and what its sessions may do.'} inline>
                 {agent.spaces.length > 0 && (
-                  <ul aria-label="Works in the following spaces" className="flex flex-wrap justify-end gap-x-1 text-body text-muted-foreground max-md:justify-start">
-                    {agent.spaces.map((s, i) => <li key={s.id}>{s.name}{i < agent.spaces.length - 1 && <span aria-hidden> ·</span>}</li>)}
+                  <ul aria-label="Works in the following spaces" className="flex flex-wrap justify-end gap-x-3 max-md:justify-start">
+                    {agent.spaces.map((s) => (
+                      <li key={s.id}>
+                        {nav ? <button type="button" className={LINK} aria-label={`Open ${s.name}`} onClick={() => openSpace(s.id)}>{s.name}</button> : <span className="text-body text-muted-foreground">{s.name}</span>}
+                      </li>
+                    ))}
                   </ul>
                 )}
               </SettingsRow>
             </SettingsCard>
           </SettingsSection>
-
-          <AgentRuntimeSection key={agent.id} agent={agent} onChanged={reload} onOpenSubscriptions={onOpenSubscriptions} />
 
           <SettingsSection title="Persona" description={`Who ${name} is. Loaded at the start of every session in the spaces it works in.`}>
             {!data ? pending(3) : (
@@ -193,10 +210,10 @@ export default function AgentTab({ onOpenSubscriptions }: { onOpenSubscriptions?
               </SettingsCard>
             )}
           </SettingsSection>
+
+          <AgentSkillsSection key={agent.id} agent={agent} onChanged={reload} />
         </>
       )}
-      {loaded && <NewAgent onCreated={async (id) => { await reload(); setPickedId(id); }} />}
-      <UndoMigration onUndone={reload} />
     </>
   );
 }

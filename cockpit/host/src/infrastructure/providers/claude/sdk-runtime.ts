@@ -2,7 +2,6 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { createSdkMcpServer, query, getSessionMessages, tool, type CanUseTool, type HookInput, type PermissionMode, type PermissionResult, type Query, type RewindFilesResult, type SDKMessage, type SDKUserMessage, type SessionMessage, type SlashCommand } from '@anthropic-ai/claude-agent-sdk'
-import { CONFIG_DIR } from '../../../paths.js'
 import type {
   ImageInput, CommandInfo, ModeOption, PermissionAnswer, Question, RuntimeEvent, SessionRuntime, SessionRuntimeFactory, SessionRuntimeStart, RuntimeFeature, ToolKind, ToolServer, ToolServerSignIn,
 } from '../../../domain/session-runtime.js'
@@ -603,7 +602,7 @@ export async function endTurnReply(worker: Pick<NonNullable<SessionRuntimeStart[
 }
 
 /** end_turn, the schedule tool and the check before a turn ends, in this process: no extra server per session. */
-function workerOptions(worker: NonNullable<SessionRuntimeStart['worker']>, jobs: SessionRuntimeStart['jobs'], zone?: string, readThread?: SessionRuntimeStart['readThread'], readTree?: SessionRuntimeStart['readTree'], send?: SessionRuntimeStart['sendFeedback'], hold?: SessionRuntimeStart['taskHold'], link?: SessionRuntimeStart['linkFolder']) {
+function workerOptions(worker: NonNullable<SessionRuntimeStart['worker']>, jobs: SessionRuntimeStart['jobs'], zone?: string, readThread?: SessionRuntimeStart['readThread'], readTree?: SessionRuntimeStart['readTree'], send?: SessionRuntimeStart['sendFeedback'], hold?: SessionRuntimeStart['taskHold'], link?: SessionRuntimeStart['linkFolder'], addMcp?: SessionRuntimeStart['addMcpServer']) {
   const said = (text: string) => ({ content: [{ type: 'text' as const, text }] })
   const answered = ({ text, isError }: ToolAnswer) => (isError ? { ...said(text), isError: true } : said(text))
   const T = SESSION_TOOLS
@@ -618,7 +617,8 @@ function workerOptions(worker: NonNullable<SessionRuntimeStart['worker']>, jobs:
   const feedbackTool = send && tool(T.sendFeedback.name, T.sendFeedback.description(), T.sendFeedback.input, async (input) => answered(await sendFeedback({ send }, input)))
   const holdTool = hold && tool(T.taskHold.name, T.taskHold.description(), T.taskHold.input, async (input) => answered(await taskHold({ hold }, input)))
   const linkTool = link && tool(T.linkFolder.name, T.linkFolder.description(), T.linkFolder.input, async (input) => answered(await linkFolder({ link }, input)))
-  const tools = [endTurnTool, offerSplit, proposeSort, ...(scheduleTool ? [scheduleTool] : []), ...(threadRead ? [threadRead] : []), ...(treeRead ? [treeRead] : []), ...(feedbackTool ? [feedbackTool] : []), ...(holdTool ? [holdTool] : []), ...(linkTool ? [linkTool] : [])]
+  const addMcpTool = addMcp && tool(T.addMcpServer.name, T.addMcpServer.description(), T.addMcpServer.input, async (input) => answered(await addMcp(input)))
+  const tools = [endTurnTool, offerSplit, proposeSort, ...(scheduleTool ? [scheduleTool] : []), ...(threadRead ? [threadRead] : []), ...(treeRead ? [treeRead] : []), ...(feedbackTool ? [feedbackTool] : []), ...(holdTool ? [holdTool] : []), ...(linkTool ? [linkTool] : []), ...(addMcpTool ? [addMcpTool] : [])]
   const server = createSdkMcpServer({ name: 'cockpit', tools })
   return {
     mcpServers: { cockpit: server },
@@ -700,7 +700,7 @@ class ClaudeSdkRuntime implements SessionRuntime {
         // Every change of a file can go back (rewindFiles), from any start on.
         enableFileCheckpointing: true,
         canUseTool: (toolName, input, options) => this.canUseTool(toolName, input, options),
-        ...(request.worker ? workerOptions(request.worker, request.jobs, request.timeZone, request.readThread, request.readTree, request.sendFeedback, request.taskHold, request.linkFolder) : {}),
+        ...(request.worker ? workerOptions(request.worker, request.jobs, request.timeZone, request.readThread, request.readTree, request.sendFeedback, request.taskHold, request.linkFolder, request.addMcpServer) : {}),
         ...(start.deniedTools.length ? { disallowedTools: start.deniedTools } : {}),
         // Our own spawn: the only way to know when the process has really exited.
         spawnClaudeCodeProcess: (options) => {
@@ -817,7 +817,10 @@ class ClaudeSdkRuntime implements SessionRuntime {
     if (this.journals.has(launch.taskId) || this.workflowStarts.get(launch.taskId) === -1) return
     const since = (this.workflowStarts.get(launch.taskId) ?? Date.now()) - WORKFLOW_DIR_SLACK_MS
     const conversation = launch.sessionId ?? this.fresh ?? this.request.conversationId ?? this.request.sessionId
-    const runs = workflowsDir(this.request.env.CLAUDE_CONFIG_DIR ?? CONFIG_DIR, this.request.cwd, conversation)
+    const configDir = this.request.env.CLAUDE_CONFIG_DIR
+    // Every launch names its folder; without one there is no journal to follow.
+    if (!configDir) return
+    const runs = workflowsDir(configDir, this.request.cwd, conversation)
     const locate = launch.dir ? () => launch.dir : launch.runId ? () => join(runs, launch.runId as string) : () => newestRunDir(runs, since)
     this.journals.set(launch.taskId, this.watchJournal({
       taskId: launch.taskId,
@@ -1072,17 +1075,17 @@ export function createClaudeSdkRuntimes(watchJournal: JournalWatcher = watchWork
   return {
     workerMode: WORKER_MODE,
     start: (request) => new ClaudeSdkRuntime(request, watchJournal),
-    // The transcript in the runtime's folder, else in the folder of the login it started on, as for the history.
+    // The transcript in the runtime's folder, as for the history; none without a runtime.
     async rewindPoint(session, messageId) {
       const configDir = folderFor(session, 'claude')
       if (!configDir || !session.projectPath) return null
       return readRewindPoint(transcriptPathFor(session.projectPath, session.providerSessionId ?? session.sessionId, configDir), messageId)
     },
-    // The conversation is in the runtime's folder, else in the folder of the login it started on.
+    // The conversation is in the runtime's folder; none without a runtime.
     history(session) {
       const { sessionId, providerSessionId, projectPath, runtime } = session
       const configDir = folderFor(session, 'claude')
-      if (!configDir) return Promise.reject(new Error(`Agent "${runtime?.id}" has no config folder for Claude Code.`))
+      if (!configDir) return Promise.reject(new Error(runtime ? `Agent "${runtime.id}" has no config folder for Claude Code.` : 'This space has no agent with its own runtime; bind one in Settings › Spaces.'))
       const read = reads.then(async () => {
         const before = process.env.CLAUDE_CONFIG_DIR
         process.env.CLAUDE_CONFIG_DIR = configDir

@@ -1,4 +1,4 @@
-// Settings tabs: Account · Agents · Subscriptions & APIs · Spaces · Preferences · Plugins ·
+// Settings tabs: Account · Spaces · Subscriptions & APIs · Agents · EML Plugins · Preferences ·
 // Data · Advanced · About.
 export type SettingsMainTab =
   | 'account'

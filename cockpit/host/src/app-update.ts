@@ -379,8 +379,9 @@ export function readAppUpdateStatus(): AppUpdateStatus {
   // A check that was still running when the user switched to stable may have stored an alpha build.
   const latest = state.channel === 'stable' && state.latest && isPrerelease(state.latest.version) ? null : state.latest
   const previousInstalled = !!state.previous && fs.existsSync(path.join(VERSIONS_DIR, state.previous, 'node_modules', 'eml-cockpit'))
-  let rollbackBlocked: string | null = null
-  if (previousInstalled && state.previous && minorOf(state.previous) !== minorOf(current) && compareVersions(state.previous, current) < 0) {
+  // What the guard refuses is said before the click, before the schema: it names the way back there is.
+  let rollbackBlocked: string | null = previousInstalled && state.previous ? rollbackRefusal(state.previous) : null
+  if (!rollbackBlocked && previousInstalled && state.previous && minorOf(state.previous) !== minorOf(current) && compareVersions(state.previous, current) < 0) {
     rollbackBlocked = `v${state.previous} uses an older brain schema — going back needs the brain backup from before the update.`
   }
   return {
@@ -466,46 +467,29 @@ export async function applyUpdate(version: unknown, beforeSwitch?: () => Promise
   return { restarting, status: readAppUpdateStatus() }
 }
 
-/** The agent runtime migration as the way back sees it (application/runtime-migration.ts). */
-export interface MigrationRollbackGuard {
-  /** clean: nothing of it is in force; applied: it is; unfinished: a run or an undo was cut off. */
-  state(): 'clean' | 'applied' | 'unfinished'
-  undo(): Promise<unknown>
-}
-
-/** Whether installed v<version> knows the agents' own runtimes: it ships the runtime migration. */
-export function knowsAgentRuntimes(version: string): boolean {
-  return fs.existsSync(path.join(VERSIONS_DIR, version, 'node_modules', 'eml-cockpit', 'dist', 'domain', 'runtime-migration.js'))
-}
+/**
+ * The first version with one folder per subscription (0.28.0-alpha.2 and alpha.3 are releases without them): no version
+ * before it runs on a home it laid out.
+ */
+const SUBSCRIPTION_FOLDERS_VERSION = '0.28.0-alpha.4'
 
 /**
- * Before going back to v<previous>: a version without the runtime model would run the agents on login folders that
- * are gone. It may run only on a home the migration left clean: an applied migration is undone first (for the way
- * back: the next start of a version that knows the model applies it again), one cut off mid-run refuses.
+ * Why going back to v<previous> is refused; null when it may go. A version before 0.28.0-alpha.4 does not know the
+ * subscriptions' folders this version runs every space on, and nothing takes them back: the way back is the backup
+ * made before the update, the snapshot of this version's first run (tests/runtime-migration-way-back.test.ts).
  */
-export async function beforeRollback(previous: string, guard: MigrationRollbackGuard | undefined): Promise<void> {
-  if (knowsAgentRuntimes(previous)) return
-  const refusal = `v${previous} does not know the agents' own runtimes`
-  if (!guard) throw new Error(`${refusal}; undo the runtime migration first.`)
-  const state = guard.state()
-  if (state === 'clean') return
-  if (state === 'unfinished') throw new Error(`${refusal}, and the runtime migration is in the middle of a run; start the cockpit once so it finishes, then go back.`)
-  try {
-    await guard.undo()
-  } catch (err) {
-    throw new Error(`${refusal}, and the runtime migration could not be undone: ${(err as Error).message}`)
-  }
-  if (guard.state() !== 'clean') throw new Error(`${refusal}, and the runtime migration could not be undone completely; start the cockpit once, then try again.`)
+export function rollbackRefusal(previous: string): string | null {
+  if (isAppVersion(previous) && compareVersions(previous, SUBSCRIPTION_FOLDERS_VERSION) >= 0) return null
+  return `There is no way back to v${previous} in the app. Go back by the backup made before the update: stop the cockpit, copy the files of snapshot/ in this version's first run in backups/agent-runtime/ back to where its files.json says, move this version's runs, subscriptions/ and chats/ out of the home, then install v${previous} with the installer. The release notes of 0.28.0-alpha.4 have the steps.`
 }
 
-/** Switch back to the previous version (same schema minor only) and restart; the runtime migration is undone first where it must be. */
-export async function rollbackUpdate(guard?: MigrationRollbackGuard): Promise<{ restarting: boolean; status: AppUpdateStatus }> {
+/** Switch back to the previous version (same schema minor only) and restart. */
+export async function rollbackUpdate(): Promise<{ restarting: boolean; status: AppUpdateStatus }> {
   const status = readAppUpdateStatus()
   if (!status.managed) throw new Error('This cockpit runs from source — nothing to roll back.')
   if (!status.previous) throw new Error('No previous version to go back to.')
   if (status.rollbackBlocked) throw new Error(status.rollbackBlocked)
   const previous = status.previous
-  await beforeRollback(previous, guard)
   await withLock(async () => {
     switchCurrent(previous)
     writeState({ previous: status.current, skipVersion: status.current, lastResult: { at: new Date().toISOString(), outcome: 'rolled_back', from: status.current, to: previous } })

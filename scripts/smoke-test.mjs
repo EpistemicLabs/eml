@@ -176,14 +176,22 @@ try {
   }
 
   step('hooks, as the CLIs run them')
-  // The first agent runs in a runtime of its own: its space's session files are in its own folders.
-  const agentHome = join(home, 'agents', 'smoke-agent')
-  const spaces = join(agentHome, 'claude-config', 'spaces')
+  // A space's Claude Code session files are the cockpit's own, outside every CLI folder: hooks/spaces/<space>.
+  const spaces = join(home, 'hooks', 'spaces')
   const [space] = readdirSync(spaces)
   const claudeHooks = JSON.parse(readFileSync(join(spaces, space, 'settings.json'), 'utf8')).hooks
   await checkHooks('claude', claudeHooks, {})
-  // Codex's hooks in the agent's own Codex folder.
-  const codexHooks = JSON.parse(readFileSync(join(agentHome, 'codex-config', 'hooks.json'), 'utf8')).hooks
+  // Codex's hooks in the Codex folder of the subscription the space runs on: subscriptions/<sub>/codex-config. A new
+  // home picks its subscriptions at the first-run sign-in, which this test skips: the space gets a Codex API (never
+  // called), and opening the space on it writes Codex's files there as for any space.
+  const added = await api('/api/subscriptions', { method: 'POST', headers, body: JSON.stringify({ cli: 'codex', service: 'openai', model: 'gpt-smoke', apiKey: 'sk-smoke', name: 'Smoke Codex' }) })
+  if (added.status !== 201) fail(`adding a Codex API answered ${added.status}: ${JSON.stringify(added.body)}`)
+  const codexSub = added.body.subscription.id
+  const chosen = await api(`/api/spaces/${encodeURIComponent(space)}`, { method: 'PATCH', headers, body: JSON.stringify({ use: { claude: null, codex: codexSub, qwen: null } }) })
+  if (chosen.status !== 200) fail(`choosing it for the space answered ${chosen.status}: ${JSON.stringify(chosen.body)}`)
+  const codexHooksFile = join(home, 'subscriptions', codexSub, 'codex-config', 'hooks.json')
+  await until('Codex\'s hooks in the subscription folder', 10_000, async () => existsSync(codexHooksFile))
+  const codexHooks = JSON.parse(readFileSync(codexHooksFile, 'utf8')).hooks
   await checkHooks('codex', codexHooks, { EML_HOOK_CONFIG: join(home, 'eml', 'spaces', space, 'config') })
 
   step('diagnostics, as a session runs them')

@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type { Catalogue, CatalogueEntry, EntryScope, Origin, SpaceEntryState } from '@/lib/plugin-catalogue';
 import { loadSpaces } from '@/stores/useSpaceStore';
 import PluginsTab from './PluginsTab';
 import { splitCommand } from './AddCustomMcp';
@@ -27,28 +28,70 @@ const PLUGINS = [
   plugin({ id: 'gmail', name: 'Gmail', parts: ['mcp', 'channel'], channel: 'gmail', mcp: { transport: 'stdio', target: 'node', settings: [{ name: 'GMAIL_ADDRESS', secret: true }] }, auth: { kind: 'google-oauth', scopes: [] }, spaces: { 'main-id': ['work'] } }),
 ];
 
+const on: SpaceEntryState = { on: true, state: 'on' };
+const off: SpaceEntryState = { on: false, state: 'off' };
+const entry = (id: string, name: string, origin: Origin, spaces: Record<string, SpaceEntryState>, over: Partial<CatalogueEntry> = {}): CatalogueEntry => ({
+  id, name, origin, parts: ['mcp'], scope: { kind: 'space' }, locked: false, imported: false, addedBy: null, removable: false, version: null, installedAt: null, target: '', spaces, ...over,
+});
+const PROJECT: EntryScope = { kind: 'project', projectId: 'voice', projectName: 'Voice', file: '.mcp.json' };
+
+/** What GET /api/v1/plugins/catalogue says: Main on a signed-in account, Other on a setup token. */
+const catalogueBody = (): Catalogue => ({
+  spaces: [
+    { id: 'main-id', claude: { kind: 'account', signedIn: true, label: 'Max plan' }, checkedAt: new Date(Date.now() - 120_000).toISOString(), checking: false },
+    { id: 'other-id', claude: { kind: 'token' }, checkedAt: new Date(Date.now() - 120_000).toISOString(), checking: false },
+  ],
+  entries: [
+    entry('plugin:brain', 'Brain', 'official', { 'main-id': on, 'other-id': on }, { locked: true }),
+    entry('plugin:note', 'Note', 'official', { 'main-id': on, 'other-id': off }, { parts: ['pane'] }),
+    entry('plugin:gmail', 'Gmail', 'official', { 'main-id': on, 'other-id': off }, { parts: ['mcp', 'channel'] }),
+    entry('plugin:qonto', 'Qonto', 'custom', { 'main-id': { on: true, state: 'needs-sign-in' }, 'other-id': off }),
+    entry('plugin:pay', 'Pay', 'custom', { 'main-id': on, 'other-id': off }),
+    entry('plugin:stripe', 'stripe', 'custom', { 'main-id': off, 'other-id': off }, { imported: true, removable: true }),
+    entry('plugin:notion', 'Notion', 'official', { 'main-id': off, 'other-id': off }),
+    entry('outside:claude.ai Slack', 'claude.ai Slack', 'connector', { 'main-id': on, 'other-id': { on: true, state: 'not-on-token' } }),
+    entry('outside:claude.ai Drive', 'claude.ai Drive', 'connector', { 'main-id': { on: true, state: 'missing-in-account' }, 'other-id': { on: false, state: 'not-on-token' } }),
+    entry('outside:plugin:pay:pay', 'plugin:pay:pay', 'claude-plugin', { 'main-id': { on: true, state: 'needs-sign-in' }, 'other-id': { on: false, state: 'not-on-token' } }, { version: '1.5.0', installedAt: '2026-10-24T09:00:00.000Z' }),
+    entry('outside:lookup', 'lookup', 'claude-server', { 'main-id': off, 'other-id': off }),
+    entry('project:voice:firebase', 'firebase', 'project', { 'main-id': on, 'other-id': null }, { scope: PROJECT }),
+  ],
+  importNotice: { count: 1 },
+  repairNotice,
+});
+
 type Call = { url: string; method: string; body: unknown };
 let calls: Call[];
+/** What the catalogue says the connector repair switched on, until the user has seen it. */
+let repairNotice: Catalogue['repairNotice'] = null;
+/** The catalogue as a test bends it before it renders. */
+let catalogue: Catalogue;
 
 beforeEach(async () => {
   calls = [];
+  repairNotice = null;
+  catalogue = catalogueBody();
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const method = init?.method ?? 'GET';
     calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : null });
+    if (url === '/api/v1/plugins/catalogue/check') return new Response(JSON.stringify({ checking: true }), { status: 202 });
+    if (url === '/api/v1/plugins/catalogue' && method === 'PATCH') {
+      const sent = calls[calls.length - 1].body as { entry: string };
+      if (sent.entry === 'outside:lookup') {
+        return new Response(JSON.stringify({ error: { code: 'SERVER_UNKNOWN', message: "Claude Code reports no address for lookup in this space's Claude folder." } }), { status: 422 });
+      }
+      return new Response(JSON.stringify(catalogue), { status: 200 });
+    }
     const body = url.startsWith('/api/spaces') ? { spaces: SPACES }
+      : url === '/api/v1/plugins/catalogue' ? catalogue
       : url === '/api/plugins/connections' && method === 'GET' ? { connections: [{ id: 'work', plugin: 'gmail', label: 'Work mailbox', secrets: ['address'], slug: null, address: 'me@work.example' }, { id: 'invoice', plugin: 'gmail', label: 'Invoices', secrets: ['address'], slug: 'invoice', address: 'invoice@work.example' }, { id: 'qonto-a', plugin: 'qonto', label: 'Company A', secrets: ['accessToken'], slug: null, address: null, oauth: true, signInNeeded: true }, { id: 'pay-1', plugin: 'pay', label: 'Company P', secrets: [], slug: null, address: null, oauth: true, relayed: true, health: 'ok', expiresAt: '2030-01-01T00:00:00.000Z', spaces: [] }] }
       : url === '/api/plugins/oauth/sign-in' ? { url: 'https://mcp.qonto.example/authorize?state=s', paste: true }
       : url === '/api/plugins/oauth/finish' ? { connection: { id: 'qonto-a', label: 'Company A' } }
       : url === '/api/plugins/google/client' ? { configured: method === 'PUT', fromSignIns: [{ id: 'work', label: 'Work mailbox' }] }
       : url === '/api/plugins/connections' ? { connection: { id: 'lookup-1', plugin: 'lookup', label: 'Settings', secrets: ['API_KEY'] } }
       : url.startsWith('/api/plugins/custom') ? { plugin: {} }
-      : url.startsWith('/api/plugins/outside') ? { servers: [{ name: 'claude.ai Slack', kind: 'connector', on: ['main-id'], off: ['other-id'] }, { name: 'plugin:pay:pay', kind: 'claude-plugin', on: ['main-id', 'other-id'], off: [], signIn: 'needs-sign-in' }, { name: 'claude.ai Drive', kind: 'connector', on: [], off: [] }, { name: 'lookup', kind: 'claude-server', on: [], off: [] }] }
-      : url.startsWith('/api/plugins') ? { plugins: PLUGINS, importNotice: { count: 1 } }
+      : url.startsWith('/api/plugins') ? { plugins: PLUGINS }
       : {};
-    if (url === '/api/plugins/outside' && method === 'PATCH' && (calls[calls.length - 1].body as { server?: string }).server === 'lookup') {
-      return new Response(JSON.stringify({ error: { code: 'SERVER_UNKNOWN', message: "Claude Code names no address for lookup in this space's folder." } }), { status: 422 });
-    }
     return new Response(JSON.stringify(body), { status: url.startsWith('/api/plugins/custom') && method === 'POST' ? 201 : 200 });
   }));
   await loadSpaces();
@@ -60,6 +103,7 @@ afterEach(() => {
 });
 
 const renderTab = () => render(<QueryClientProvider client={new QueryClient()}><PluginsTab /></QueryClientProvider>);
+const patches = () => calls.filter((c) => c.url === '/api/v1/plugins/catalogue' && c.method === 'PATCH');
 
 describe('Settings › Plugins', () => {
   it('lists each plugin with its tier and parts, and opens its page with sign-ins and spaces', async () => {
@@ -75,8 +119,7 @@ describe('Settings › Plugins', () => {
     const tab = { location: { href: '' }, close: vi.fn() };
     vi.stubGlobal('open', vi.fn(() => tab));
     renderTab();
-    expect(await screen.findByText('Company A: sign in again')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: /Qonto/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /Qonto/ }));
     expect(await screen.findByText(/refused to renew this sign-in/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Sign in again' }));
     await waitFor(() => expect(calls.find((c) => c.url === '/api/plugins/oauth/sign-in')?.body).toEqual({ plugin: 'qonto', connection: 'qonto-a' }));
@@ -101,88 +144,168 @@ describe('Settings › Plugins', () => {
     await waitFor(() => expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({ id: 'pay', space: 'main-id', enabled: true, connections: ['pay-1'] }));
   });
 
-  it('marks a Claude Code server that has no sign-in in the spaces table', async () => {
+  it('groups a space\'s plugins: what needs the user, what is on, Off folded with its count, projects open', async () => {
+    renderTab();
+    const needs = await screen.findByRole('heading', { name: /Needs you/ });
+    expect(within(needs).getByRole('img', { name: '3 need you' })).toBeTruthy();
+    const group = (heading: HTMLElement) => heading.closest('section') as HTMLElement;
+    expect(within(group(needs)).getByRole('button', { name: /Qonto/ })).toBeTruthy();
+    expect(within(group(needs)).getByRole('button', { name: /claude\.ai Drive/ })).toBeTruthy();
+    const onGroup = group(screen.getByRole('heading', { name: 'On in Main' }));
+    expect(within(onGroup).getAllByRole('button').map((b) => b.textContent)).toEqual([
+      expect.stringMatching(/^Brain/), expect.stringMatching(/^Note/), expect.stringMatching(/^Gmail/), expect.stringMatching(/^Pay/), expect.stringMatching(/^claude\.ai Slack/),
+    ]);
+    const fold = screen.getByRole('button', { name: /^Off/ });
+    expect(fold.getAttribute('aria-expanded')).toBe('false');
+    expect(fold.parentElement?.textContent).toContain('3 available');
+    expect(screen.queryByRole('button', { name: /Notion/ })).toBeNull();
+    fireEvent.click(fold);
+    expect(screen.getByRole('button', { name: /Notion/ })).toBeTruthy();
+    const found = screen.getByRole('heading', { name: /Found in projects/ });
+    expect(found.textContent).toContain('each loads only in its own project');
+    expect(within(group(found)).getByRole('button', { name: /firebase/ }).textContent).toContain('Only in Voice');
+  });
+
+  it('says what each entry is in one line: origin, parts, and why it cannot work yet', async () => {
+    renderTab();
+    expect(await screen.findByRole('button', { name: /^Note/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^Note/ }).textContent).toBe('NoteOfficial · pane');
+    expect(screen.getByRole('button', { name: /Qonto/ }).textContent).toContain('Custom MCP · tools · Needs sign-in');
+    expect(screen.getByRole('button', { name: /claude\.ai Drive/ }).textContent).toContain('claude.ai connector · tools · Missing in this account');
+    expect(screen.getByRole('button', { name: /plugin:pay:pay/ }).textContent).toContain('Claude Code plugin · tools · Needs sign-in');
+    expect(screen.getAllByRole('img', { name: 'Needs sign-in' })).toHaveLength(2);
+    expect(screen.getByRole('img', { name: 'Missing in this account' })).toBeTruthy();
+  });
+
+  it('shows the brain as always on, without a switch', async () => {
+    renderTab();
+    const brain = (await screen.findByRole('button', { name: /^Brain/ })).closest('div') as HTMLElement;
+    expect(within(brain).getByText('Always on')).toBeTruthy();
+    expect(screen.queryByRole('switch', { name: /Brain/ })).toBeNull();
+  });
+
+  it('opens the entry\'s page when its row is clicked, and switches it without opening when its switch is', async () => {
+    renderTab();
+    fireEvent.click(await screen.findByRole('switch', { name: 'Note in Main' }));
+    await waitFor(() => expect(patches()[0]?.body).toEqual({ space: 'main-id', entry: 'plugin:note', enabled: false }));
+    expect(screen.queryByText('Sign-ins')).toBeNull();
+    expect(screen.getByRole('button', { name: /Gmail/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Gmail/ }));
+    expect(await screen.findByText('Sign-ins')).toBeTruthy();
+  });
+
+  it('says in words why a switch could not be turned on', async () => {
+    renderTab();
+    fireEvent.click(await screen.findByRole('button', { name: /^Off/ }));
+    fireEvent.click(await screen.findByRole('switch', { name: 'lookup in Main' }));
+    expect(await screen.findByText("Claude Code reports no address for lookup in this space's Claude folder.")).toBeTruthy();
+  });
+
+  it('points a space whose Claude Code is signed out to Settings › Subscriptions & APIs, and counts it as needing the user', async () => {
+    catalogue.spaces[0].claude = { kind: 'account', signedIn: false, label: null };
+    for (const e of catalogue.entries) if (e.origin === 'connector' || e.origin === 'claude-plugin') e.spaces['main-id'] = { on: e.spaces['main-id']?.on ?? false, state: 'claude-signed-out' as const };
+    renderTab();
+    const needs = await screen.findByRole('heading', { name: /Needs you/ });
+    expect(within(needs).getByRole('img', { name: '2 need you' })).toBeTruthy();
+    const line = screen.getByText(/Claude Code is signed out for Main/);
+    expect(line.closest('section')?.textContent).toContain('Sign in under Settings › Subscriptions & APIs.');
+    expect(line.closest('section')?.textContent).not.toContain('Settings › Spaces');
+    const slack = screen.getByRole('button', { name: /claude\.ai Slack/ });
+    expect(slack.textContent).toContain('Does not load here');
+    expect(screen.getByRole('switch', { name: 'claude.ai Slack in Main' }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.queryByRole('button', { name: /claude\.ai Docs/ })).toBeNull();
+  });
+
+  it('says a space on a setup token has no connectors and Claude Code plugins, and what still works', async () => {
+    renderTab();
+    fireEvent.change(await screen.findByRole('combobox', { name: 'Space' }), { target: { value: 'other-id' } });
+    expect(await screen.findByText('Not available on a setup token')).toBeTruthy();
+    expect(screen.getByText(/Servers added with claude mcp add still do/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: /claude\.ai Slack/ }).textContent).toContain('Does not load here');
+    fireEvent.click(screen.getByRole('switch', { name: 'claude.ai Slack in Other' }));
+    await waitFor(() => expect(patches()[0]?.body).toEqual({ space: 'other-id', entry: 'outside:claude.ai Slack', enabled: false }));
+    expect(screen.queryByRole('button', { name: /claude\.ai Drive/ })).toBeNull();
+  });
+
+  it('says how old the check is, asks again on "Check again", and says while Claude Code is being asked', async () => {
+    const { unmount } = renderTab();
+    expect(await screen.findByText(/Checked 2m ago/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
+    await waitFor(() => expect(calls.find((c) => c.url === '/api/v1/plugins/catalogue/check')?.body).toEqual({ space: 'main-id' }));
+    unmount();
+    catalogue.spaces[0].checking = true;
+    catalogue.spaces[0].checkedAt = null;
+    renderTab();
+    expect(await screen.findByText(/Asking Claude Code/)).toBeTruthy();
+  });
+
+  it('says Claude Code could not be asked when no check has ever answered', async () => {
+    catalogue.spaces[0].checkedAt = null;
+    renderTab();
+    expect(await screen.findByText(/Claude Code could not be asked/)).toBeTruthy();
+  });
+
+  it('shows every plugin by space in a table: "–" where a space cannot load what is off, a note where it cannot load what is on, the brain as always on', async () => {
     renderTab();
     fireEvent.click(await screen.findByRole('tab', { name: 'Spaces' }));
-    expect(await screen.findByText(/Not signed in: its tools fail/)).toBeTruthy();
+    const table = await screen.findByRole('table');
+    const row = (name: RegExp) => within(table).getAllByRole('row').find((r) => name.test(r.querySelector('th')?.textContent ?? '')) as HTMLElement;
+    expect(within(row(/^Brain/)).getAllByText('Always on')).toHaveLength(2);
+    expect(within(row(/^claude\.ai Drive/)).getByText('–')).toBeTruthy();
+    expect(within(row(/^claude\.ai Slack/)).getByText('Does not load here')).toBeTruthy();
+    expect(within(row(/^claude\.ai Slack/)).getByRole('switch', { name: 'claude.ai Slack in Other' }).getAttribute('aria-checked')).toBe('true');
+    expect(within(row(/^claude\.ai Slack/)).getByRole('switch', { name: 'claude.ai Slack in Main' }).getAttribute('aria-checked')).toBe('true');
+    expect(within(row(/^claude\.ai Drive/)).getByRole('img', { name: 'Missing in this account' })).toBeTruthy();
+    expect(within(table).queryByText(/firebase/)).toBeNull();
+    fireEvent.click(within(row(/^Note/)).getByRole('switch', { name: 'Note in Other' }));
+    await waitFor(() => expect(patches()[0]?.body).toEqual({ space: 'other-id', entry: 'plugin:note', enabled: true }));
   });
 
-  it('switches a plugin in one space from the table', async () => {
-    renderTab();
-    fireEvent.click(await screen.findByRole('tab', { name: 'Spaces' }));
-    fireEvent.click(await screen.findByRole('switch', { name: 'Note in Other' }));
-    await waitFor(() => expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({ id: 'note', space: 'other-id', enabled: true }));
-  });
-
-  it('shows the connectors as rows of the spaces table, each switch per space', async () => {
-    renderTab();
-    fireEvent.click(await screen.findByRole('tab', { name: 'Spaces' }));
-    expect((await screen.findByRole('switch', { name: 'claude.ai Slack in Main' })).getAttribute('aria-checked')).toBe('true');
-    expect(screen.getByRole('switch', { name: 'claude.ai Slack in Other' }).getAttribute('aria-checked')).toBe('false');
-  });
-
-  it('reads a connector\'s switch from the spaces it is on in: a new one is off everywhere', async () => {
-    renderTab();
-    fireEvent.click(await screen.findByRole('tab', { name: 'Spaces' }));
-    expect((await screen.findByRole('switch', { name: 'claude.ai Drive in Main' })).getAttribute('aria-checked')).toBe('false');
-    expect(screen.getByRole('switch', { name: 'claude.ai Drive in Other' }).getAttribute('aria-checked')).toBe('false');
-    fireEvent.click(screen.getByRole('switch', { name: 'claude.ai Drive in Main' }));
-    await waitFor(() => expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({ space: 'main-id', server: 'claude.ai Drive', enabled: true }));
-  });
-
-  it('names a server added to Claude Code by hand as such, and says at its switch why it could not be switched on', async () => {
-    renderTab();
-    fireEvent.click(await screen.findByRole('tab', { name: 'Spaces' }));
-    const lookup = await screen.findByRole('switch', { name: 'lookup in Main' });
-    expect(screen.getByText('Added to Claude Code')).toBeTruthy();
-    fireEvent.click(lookup);
-    expect(await screen.findByText("Claude Code names no address for lookup in this space's folder.")).toBeTruthy();
-  });
-
-  it('offers the connector switch in a space whose agent has its own environment', async () => {
-    const other = SPACES[1];
-    SPACES[1] = { ...other, ownRuntime: true } as typeof other;
-    try {
-      await loadSpaces();
-      renderTab();
-      fireEvent.click(await screen.findByRole('tab', { name: 'Spaces' }));
-      expect((await screen.findByRole('switch', { name: 'plugin:pay:pay in Other' })).getAttribute('aria-checked')).toBe('true');
-      expect(screen.getByRole('switch', { name: 'claude.ai Slack in Other' }).getAttribute('aria-checked')).toBe('false');
-    } finally {
-      SPACES[1] = other;
-    }
-  });
-
-  it('tells of the imported servers until done, and filters the list to them', async () => {
+  it('tells of the imported servers until done, and shows only those', async () => {
     renderTab();
     fireEvent.click(await screen.findByRole('button', { name: 'Review imported' }));
     expect(await screen.findByText(/Showing the imported custom MCP plugins \(1\)/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: /stripe/ })).toBeTruthy();
     expect(screen.queryByRole('button', { name: /Gmail/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Show all' }));
+    expect(await screen.findByRole('button', { name: /Gmail/ })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Done' }));
     await waitFor(() => expect(calls.some((c) => c.url === '/api/plugins/import-notice' && c.method === 'DELETE')).toBe(true));
   });
 
-  it('adds a custom MCP server: the secret as a reference in the plugin, its value only in a sign-in', async () => {
+  it('tells which servers the connector repair switched on per space, until done', async () => {
+    repairNotice = { spaces: [{ id: 'other-id', servers: ['claude.ai Slack', 'claude.ai Drive'] }] };
+    catalogue = catalogueBody();
     renderTab();
-    fireEvent.click(await screen.findByRole('tab', { name: 'Add plugin' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Add custom MCP…' }));
-    fireEvent.change(screen.getByPlaceholderText('e.g. Pipedrive'), { target: { value: 'Lookup' } });
-    fireEvent.change(screen.getByPlaceholderText('npx -y @vendor/mcp-server'), { target: { value: 'lookup-mcp --region eu' } });
-    fireEvent.change(screen.getByRole('textbox', { name: 'Variable name' }), { target: { value: 'API_KEY' } });
-    fireEvent.change(screen.getByLabelText('Secret value'), { target: { value: 'placeholder-value' } });
-    fireEvent.click(screen.getByRole('checkbox', { name: /Other/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'Add plugin' }));
-    await waitFor(() => expect(calls.some((c) => c.method === 'PATCH')).toBe(true));
-    const custom = calls.find((c) => c.url === '/api/plugins/custom');
-    expect(custom?.body).toEqual({ id: 'lookup', name: 'Lookup', parts: { mcp: { transport: 'stdio', command: 'lookup-mcp', args: ['--region', 'eu'], env: { API_KEY: { secret: 'API_KEY' } } } } });
-    expect(JSON.stringify(custom?.body)).not.toContain('placeholder-value');
-    expect(calls.find((c) => c.url === '/api/plugins/connections' && c.method === 'POST')?.body).toEqual({ plugin: 'lookup', label: 'Settings', values: { API_KEY: 'placeholder-value' } });
-    expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({ id: 'lookup', space: 'other-id', enabled: true, connections: ['lookup-1'] });
+    const band = await screen.findByText(/switched on again/);
+    const notice = band.closest('[role="status"]') as HTMLElement;
+    expect(notice.textContent).toContain('Other: claude.ai Slack, claude.ai Drive');
+    fireEvent.click(within(notice).getByRole('button', { name: 'Review in Spaces' }));
+    expect(await screen.findByRole('table')).toBeTruthy();
+    fireEvent.click(within(notice).getByRole('button', { name: 'Done' }));
+    await waitFor(() => expect(calls.some((c) => c.url === '/api/plugins/repair-notice' && c.method === 'DELETE')).toBe(true));
+  });
+
+  it('opens Add plugin from the list, adds a plugin on in the space and opens its page', async () => {
+    renderTab();
+    fireEvent.click(await screen.findByRole('button', { name: 'Add plugin' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'From the list' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Add Notion' }));
+    await waitFor(() => expect(patches()[0]?.body).toEqual({ space: 'main-id', entry: 'plugin:notion', enabled: true }));
+    expect(await screen.findByRole('heading', { name: 'Where it comes from' })).toBeTruthy();
+  });
+
+  it('offers a server of your own under Add plugin, in the space the list showed', async () => {
+    renderTab();
+    fireEvent.click(await screen.findByRole('button', { name: 'Add plugin' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Your own server' }));
+    expect(screen.getByPlaceholderText('e.g. Pipedrive')).toBeTruthy();
+    expect(patches()).toHaveLength(0);
   });
 
   it('lets a space use several Google accounts at once, each toggled on its own', async () => {
     renderTab();
-    fireEvent.click(await screen.findByRole('tab', { name: 'Spaces' }));
+    fireEvent.click(await screen.findByRole('button', { name: /Gmail/ }));
     const invoice = await screen.findByRole('button', { name: 'Gmail Invoices in Main' });
     expect(invoice.getAttribute('aria-pressed')).toBe('false');
     fireEvent.click(invoice);
@@ -204,26 +327,6 @@ describe('Settings › Plugins', () => {
     await waitFor(() => expect(calls.find((c) => c.url === '/api/plugins/google/client' && c.method === 'PUT')?.body).toEqual({ fromConnection: 'work' }));
   });
 
-  it('says each plugin in one line: tier, parts and where it is on', async () => {
-    renderTab();
-    expect(await screen.findByText('Official · pane · On in Main')).toBeTruthy();
-    expect(screen.getByText('Custom MCP · tools · Off everywhere')).toBeTruthy();
-    expect(screen.getByRole('img', { name: 'A sign-in needs renewing' })).toBeTruthy();
-  });
-
-  it('on a phone shows one space at a time in the Spaces tab, picked from a list', async () => {
-    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(max-width: 767px)', addEventListener: () => {}, removeEventListener: () => {} }));
-    renderTab();
-    fireEvent.click(await screen.findByRole('tab', { name: 'Spaces' }));
-    expect(screen.queryByRole('table')).toBeNull();
-    expect(screen.getByRole('switch', { name: 'Note in Main' }).getAttribute('aria-checked')).toBe('true');
-    expect(screen.queryByRole('switch', { name: 'Note in Other' })).toBeNull();
-    fireEvent.change(screen.getByRole('combobox', { name: 'Space' }), { target: { value: 'other-id' } });
-    fireEvent.click(screen.getByRole('switch', { name: 'Note in Other' }));
-    await waitFor(() => expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({ id: 'note', space: 'other-id', enabled: true }));
-    expect((await screen.findByRole('switch', { name: 'claude.ai Slack in Other' })).getAttribute('aria-checked')).toBe('false');
-  });
-
   it('links a WhatsApp number on its page: each number\'s link, a way to link it, and adding another number', async () => {
     const before = vi.mocked(fetch).getMockImplementation();
     const whatsapp = plugin({ id: 'whatsapp', name: 'WhatsApp', parts: ['mcp', 'channel'], channel: 'whatsapp', mcp: { transport: 'stdio', target: 'whatsapp-mcp.cjs', settings: [] }, auth: { kind: 'device-link', scopes: [] }, spaces: { 'main-id': [] } });
@@ -235,6 +338,7 @@ describe('Settings › Plugins', () => {
       if (url.startsWith('/api/plugins?') || url === '/api/plugins') return new Response(JSON.stringify({ plugins: [...PLUGINS, whatsapp] }));
       return before!(input, init);
     });
+    catalogue.entries.push(entry('plugin:whatsapp', 'WhatsApp', 'official', { 'main-id': on, 'other-id': off }, { parts: ['mcp', 'channel'] }));
     renderTab();
     fireEvent.click(await screen.findByRole('button', { name: /WhatsApp/ }));
     expect(await screen.findByText('Ended on the phone: link it again · in Main')).toBeTruthy();
@@ -253,6 +357,7 @@ describe('Settings › Plugins', () => {
       if (url.startsWith('/api/plugins?') || url === '/api/plugins') return new Response(JSON.stringify({ plugins: [...PLUGINS, whatsapp] }));
       return before!(input, init);
     });
+    catalogue.entries.push(entry('plugin:whatsapp', 'WhatsApp', 'official', { 'main-id': on, 'other-id': off }, { parts: ['mcp', 'channel'] }));
     renderTab();
     fireEvent.click(await screen.findByRole('button', { name: /WhatsApp/ }));
     fireEvent.click(await screen.findByRole('switch', { name: 'WhatsApp Channel' }));

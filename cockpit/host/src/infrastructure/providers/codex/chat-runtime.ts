@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import * as fs from 'node:fs'
 import * as path from 'node:path'
 import type {
   ImageInput, ModelOption, ModeOption, PermissionAnswer, RuntimeEvent, RuntimeFeature, SessionRuntime, SessionRuntimeFactory, SessionRuntimeStart, ToolServer,
@@ -8,6 +9,7 @@ import type { SessionRef } from '../../../domain/agent-provider.js'
 import type { FileRestore } from '../../../domain/rewind.js'
 import { AppServerClient, AppServerError, type AppServerProcess } from './app-server-client.js'
 import { hooksSourcePath } from './hook-trust.js'
+import { tableHeaders, tableKey, tomlString } from './toml.js'
 import { folderFor } from '../../../domain/folder-set.js'
 import { CodexEventMapper, HIDDEN_INPUT_CLOSE, HIDDEN_INPUT_OPEN, historyEvents } from './event-mapper.js'
 import {
@@ -301,7 +303,19 @@ class CodexChatRuntime implements SessionRuntime {
     const { resume, conversationId } = this.request
     if (resume && conversationId) {
       try {
-        return await client.request('thread/resume', { threadId: conversationId, ...this.threadSettings(), excludeTurns: true })
+        const resumeThread = () => client.request('thread/resume', { threadId: conversationId, ...this.threadSettings(), excludeTurns: true })
+        // A history read of this thread in this home holds it for a moment, and its process may still let go of it
+        // after the read ended: the session waits for it and tries again, a few times at most.
+        const home = this.request.env.CODEX_HOME
+        const resumeWithRetry = (tries: number): ReturnType<typeof resumeThread> => resumeThread().catch(async (error: unknown) => {
+          if (!(error instanceof AppServerError && ACTIVE_WRITER.test(error.message)) || tries >= RESUME_TRIES) throw error
+          const reading = threadReads.pending(home, conversationId)
+          if (reading) await reading
+          else if (threadReads.endedWithin(home, conversationId, READ_LET_GO_MS)) await new Promise((resolve) => setTimeout(resolve, RESUME_PAUSE_MS))
+          else throw error
+          return resumeWithRetry(tries + 1)
+        })
+        return await resumeWithRetry(1)
       } catch (error) {
         if (!(error instanceof AppServerError)) throw error
         if (ACTIVE_WRITER.test(error.message)) throw new Error(OPEN_ELSEWHERE)
@@ -637,33 +651,117 @@ class CodexChatRuntime implements SessionRuntime {
   }
 }
 
-/** The stored thread's turns, oldest first, read by a process of its own: the thread need not be loaded for it. */
-async function readTurns(spawnProcess: SpawnAppServer, codexHome: string, threadId: string): Promise<Turn[] | null> {
-  const client = new AppServerClient(() => spawnProcess({
-    bin: codexRuntime.bin,
-    args: APP_SERVER_ARGS,
-    cwd: codexHome,
-    // Reads files only: no session, so none of a session's environment.
-    env: { CODEX_HOME: codexHome, PATH: [codexRuntime.binDir, process.env.PATH].filter(Boolean).join(path.delimiter), ...(process.env.HOME ? { HOME: process.env.HOME } : {}) },
-  }))
-  try {
-    await client.request('initialize', { clientInfo: CLIENT })
-    client.notify('initialized')
-    const turns: Turn[] = []
-    let cursor: string | null = null
-    do {
-      const page: ThreadTurnsListResponse = await client.request('thread/turns/list', { threadId, itemsView: 'full', sortDirection: 'asc', limit: HISTORY_PAGE, ...(cursor ? { cursor } : {}) })
-      turns.push(...(Array.isArray(page.data) ? page.data : []))
-      cursor = typeof page.nextCursor === 'string' && page.nextCursor ? page.nextCursor : null
-    } while (cursor)
-    return turns
-  } catch (error) {
-    // Nothing was stored under this id; any other failure is one, not an empty conversation.
-    if (error instanceof AppServerError && notStored(error)) return null
-    throw error
-  } finally {
-    await client.close()
-  }
+/**
+ * The history reads of this process, by Codex home and thread. A read opens the thread for a moment (readTurns); a
+ * session of the same home that finds the thread held meanwhile waits for the read, then opens it (openThread).
+ */
+export const threadReads = {
+  inFlight: new Map<string, Set<Promise<unknown>>>(),
+  /** When the last read of each thread in each home ended. */
+  ended: new Map<string, number>(),
+  key: (codexHome: string | undefined, threadId: string) => `${codexHome ?? ''}\0${threadId}`,
+  /** Runs `read` as a read of that thread in that home; several may run at once. */
+  during<T>(codexHome: string, threadId: string, read: () => Promise<T>): Promise<T> {
+    const key = threadReads.key(codexHome, threadId)
+    const running = read()
+    const reads = threadReads.inFlight.get(key) ?? new Set<Promise<unknown>>()
+    reads.add(running)
+    threadReads.inFlight.set(key, reads)
+    const forget = () => {
+      reads.delete(running)
+      const now = Date.now()
+      // What ended longer ago than a session waits for goes: the map holds the last moments only.
+      for (const [other, at] of threadReads.ended) if (now - at > READ_LET_GO_MS) threadReads.ended.delete(other)
+      threadReads.ended.set(key, now)
+      if (reads.size === 0 && threadReads.inFlight.get(key) === reads) threadReads.inFlight.delete(key)
+    }
+    running.then(forget, forget)
+    return running
+  },
+  /** Settles once no read of that thread in that home is running any more; undefined when none runs now. */
+  pending(codexHome: string | undefined, threadId: string): Promise<void> | undefined {
+    const key = threadReads.key(codexHome, threadId)
+    if (!threadReads.inFlight.get(key)?.size) return undefined
+    const drain = async (): Promise<void> => {
+      for (let reads = threadReads.inFlight.get(key); reads?.size; reads = threadReads.inFlight.get(key)) {
+        await Promise.allSettled([...reads])
+      }
+    }
+    return drain()
+  },
+  /** Whether a read of that thread in that home ended in the last `ms`. */
+  endedWithin(codexHome: string | undefined, threadId: string, ms: number): boolean {
+    const at = threadReads.ended.get(threadReads.key(codexHome, threadId))
+    return at !== undefined && Date.now() - at <= ms
+  },
+}
+
+/**
+ * The home's hooks off for a read (features.hooks, `codex features list`): opening a thread runs none in codex-cli
+ * 0.175.0, and this keeps it so should a later Codex run them.
+ */
+const HOOKS_OFF = ['--config', 'features.hooks=false']
+
+/** How often a session tries to open a thread a history read held, how long after a read it counts, and its pause. */
+const RESUME_TRIES = 4
+const READ_LET_GO_MS = 2_000
+const RESUME_PAUSE_MS = 150
+
+/**
+ * Overrides that switch off every MCP server the home's config.toml names: opening a thread starts them (codex-cli
+ * 0.175.0), and a read needs none, nor runs without the session's environment they expect.
+ */
+function serversOff(codexHome: string): string[] {
+  let config = ''
+  try { config = fs.readFileSync(path.join(codexHome, 'config.toml'), 'utf8') } catch { return [] }
+  return tableHeaders(config).flatMap((header) => {
+    const key = tableKey(header)
+    if (!key || key.length !== 2 || key[0] !== 'mcp_servers') return []
+    const name = /^[A-Za-z0-9_-]+$/.test(key[1]) ? key[1] : tomlString(key[1])
+    return ['--config', `mcp_servers.${name}.enabled=false`]
+  })
+}
+
+/**
+ * The stored thread's turns, oldest first, read by a process of its own: the thread need not be loaded for it. It is
+ * opened first: a home lists the turns its own database knows, which is stale or empty for a thread another home ran
+ * on since (the shared sessions folder). Opening writes nothing to the rollout; the thread is let go as the process
+ * ends, and a session of this home that wanted it meanwhile waits for that (threadReads). One a session holds is read
+ * as this home knows it: that session keeps this home's database up to date.
+ */
+function readTurns(spawnProcess: SpawnAppServer, codexHome: string, threadId: string): Promise<Turn[] | null> {
+  return threadReads.during(codexHome, threadId, async () => {
+    const client = new AppServerClient(() => spawnProcess({
+      bin: codexRuntime.bin,
+      args: [...APP_SERVER_ARGS, ...HOOKS_OFF, ...serversOff(codexHome)],
+      cwd: codexHome,
+      // Reads files only: no session, so none of a session's environment.
+      env: { CODEX_HOME: codexHome, PATH: [codexRuntime.binDir, process.env.PATH].filter(Boolean).join(path.delimiter), ...(process.env.HOME ? { HOME: process.env.HOME } : {}) },
+    }))
+    try {
+      await client.request('initialize', { clientInfo: CLIENT })
+      client.notify('initialized')
+      try {
+        await client.request('thread/resume', { threadId, excludeTurns: true })
+      } catch (error) {
+        if (!(error instanceof AppServerError) || !ACTIVE_WRITER.test(error.message)) throw error
+      }
+      const turns: Turn[] = []
+      let cursor: string | null = null
+      do {
+        const page: ThreadTurnsListResponse = await client.request('thread/turns/list', { threadId, itemsView: 'full', sortDirection: 'asc', limit: HISTORY_PAGE, ...(cursor ? { cursor } : {}) })
+        turns.push(...(Array.isArray(page.data) ? page.data : []))
+        cursor = typeof page.nextCursor === 'string' && page.nextCursor ? page.nextCursor : null
+      } while (cursor)
+      return turns
+    } catch (error) {
+      // Nothing was stored under this id; any other failure is one, not an empty conversation.
+      if (error instanceof AppServerError && notStored(error)) return null
+      throw error
+    } finally {
+      await client.close()
+    }
+  })
 }
 
 /**
@@ -687,7 +785,7 @@ export function createCodexChatRuntimes(spawnProcess: SpawnAppServer = spawnAppS
     // they may not be: its own turns say when the session works.
     reportsTurns: true,
     start: (request) => new CodexChatRuntime(request, spawnProcess, host),
-    // A session keeps its conversation in the Codex home of the login it started on (index.ts launch).
+    // A session's thread is in the shared sessions folder, read through the Codex home its space runs in now.
     async history(session: SessionRef) {
       const codexHome = folderFor(session, 'codex')
       if (!session.providerSessionId || !codexHome) return [{ kind: 'history_end' }]

@@ -12,7 +12,7 @@ import type { SetupTokenSignIn } from './infrastructure/providers/claude/setup-t
  *   POST   /api/subscriptions { cli: 'codex', service, baseUrl?, model?, apiKey, name? } → 201 { subscription }: a Codex API
  *   POST   /api/subscriptions { cli: 'qwen', baseUrl, model, apiKey?, name? } → 201 { subscription }: an API
  *   PATCH  /api/subscriptions/:id { name }             → { subscription }, renamed
- *   DELETE /api/subscriptions/:id                      → 204; 409 while an agent runs on it
+ *   DELETE /api/subscriptions/:id                      → 204; 409 while a space runs on it, or its folder can't be set aside
  *   POST   /api/subscriptions/claude/sign-in           → the attempt: the host runs `claude setup-token`
  *   GET    /api/subscriptions/claude/sign-in/:attempt  → the attempt as it stands
  *   POST   /api/subscriptions/claude/sign-in/:attempt/code { code } → the attempt, done with its suggestedName; the
@@ -20,7 +20,8 @@ import type { SetupTokenSignIn } from './infrastructure/providers/claude/setup-t
  *                                                        404 for an attempt no longer open, as GET and DELETE
  *   DELETE /api/subscriptions/claude/sign-in/:attempt  → the attempt, cancelled
  *
- * Codex takes no subscription: a ChatGPT sign-in can't be shared, each agent signs in on its own page.
+ * A browser sign-in (Claude Code or Codex, kind signin) signs in once in its one folder on this computer, for every
+ * agent and space on it (GET/POST /api/providers/:cli/sign-in?subscription=, http.ts).
  */
 
 type Json = (res: http.ServerResponse, status: number, payload: unknown) => void
@@ -37,7 +38,7 @@ export interface SubscriptionsApiDeps {
  */
 export const SIGN_IN_GONE = { error: { code: 'NOT_FOUND', message: 'This sign-in is no longer open.' } }
 
-const STATUS: Record<string, number> = { INVALID_INPUT: 400, NO_SUCH_SUBSCRIPTION: 404, IN_USE: 409 }
+const STATUS: Record<string, number> = { INVALID_INPUT: 400, NO_SUCH_SUBSCRIPTION: 404, IN_USE: 409, FOLDER_BUSY: 409 }
 const ONE = /^\/api\/subscriptions\/([^/]+)$/
 const SIGN_IN = /^\/api\/subscriptions\/claude\/sign-in(?:\/([^/]+)(?:\/(code))?)?$/
 
@@ -90,7 +91,9 @@ export async function handleSubscriptionsApi(
   if (pathname === '/api/subscriptions' && method === 'POST') {
     const body = await readJson(req)
     try {
-      if (body.cli === 'claude' && body.attempt !== undefined) {
+      if (body.kind === 'signin') {
+        json(res, 201, { subscription: await deps.subscriptions.addBrowserSignIn(body.cli, body.name) })
+      } else if (body.cli === 'claude' && body.attempt !== undefined) {
         json(res, 201, { subscription: await deps.subscriptions.addFromSignIn(deps.setupToken, body.attempt, body.name) })
       } else if (body.cli === 'claude' && body.service !== undefined) {
         json(res, 201, { subscription: await deps.subscriptions.addClaudeApi({ service: body.service, baseUrl: body.baseUrl, model: body.model, apiKey: body.apiKey, name: body.name }) })
@@ -98,7 +101,7 @@ export async function handleSubscriptionsApi(
       else if (body.cli === 'qwen') json(res, 201, { subscription: await deps.subscriptions.addApi({ baseUrl: body.baseUrl, model: body.model, apiKey: body.apiKey, name: body.name }) })
       else if (body.cli === 'codex' && body.service !== undefined) {
         json(res, 201, { subscription: await deps.subscriptions.addCodexApi({ service: body.service, baseUrl: body.baseUrl, model: body.model, apiKey: body.apiKey, name: body.name }) })
-      } else if (body.cli === 'codex') json(res, 400, { error: { code: 'INVALID_INPUT', message: 'Codex takes only an API here: a ChatGPT sign-in can\'t be shared, so each agent signs in to Codex on its own page in Settings › Agents.' } })
+      } else if (body.cli === 'codex') json(res, 400, { error: { code: 'INVALID_INPUT', message: 'Codex takes a browser sign-in (kind signin) or an API.' } })
       else json(res, 400, { error: { code: 'INVALID_INPUT', message: 'cli must be claude, codex or qwen.' } })
     } catch (err) {
       failure(res, json, err)

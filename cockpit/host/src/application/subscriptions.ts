@@ -1,14 +1,14 @@
 import type { ProviderId } from '../domain/agent-provider.js'
-import type { LoginAccount } from '../domain/login.js'
+import type { SignedInAccount } from '../domain/subscription.js'
 import {
-  SERVICE_NAMES, OWN, agentsUsing, endpointHost, planLabel, nameOf, subscriptionRemovalProblem, validApi, validClaudeApi, validClaudeToken, validCodexApi, validSubscriptionName,
-  type AgentUse, type Subscription, type SubscriptionEndpoint, type SubscriptionKind, type SubscriptionSecret,
+  SERVICE_NAMES, accountName, endpointHost, planLabel, nameOf, validApi, validClaudeApi, validClaudeToken, validCodexApi, validSubscriptionName,
+  type Subscription, type SubscriptionEndpoint, type SubscriptionKind, type SubscriptionSecret,
 } from '../domain/subscription.js'
 
 /**
  * Settings › Subscriptions & APIs (domain/subscription.ts): the Claude Code subscriptions and the Qwen Code APIs the
  * agents run on, each with the agents on it, and the sign-ins agents keep in their own folders (Claude Code's own,
- * Codex's always). A subscription is added once and removed only when no agent runs on it. The token and the key stay
+ * Codex's always). A subscription is added once and removed only when no space selects it and no agent runs on it. The token and the key stay
  * in the store; nothing here hands them out.
  */
 
@@ -20,24 +20,11 @@ export interface SubscriptionStore {
   secretOf(id: string): SubscriptionSecret | null
   add(entry: Omit<Subscription, 'id' | 'since'>, secret: SubscriptionSecret): Subscription
   rename(id: string, name: string): boolean
+  /** Its name with the plan and who it was signed in as (a browser sign-in once signed in); false for no such one. */
+  describe(id: string, described: Pick<Subscription, 'name' | 'label' | 'who'>): boolean
   remove(id: string): boolean
   /** Whether a subscription was carried over from this login's settings once (it may have been removed since). */
   wasCarried(cli: ProviderId, login: string): boolean
-}
-
-/** An agent as the subscriptions see it. */
-export interface SubscriptionAgentView {
-  id: string
-  name: string
-  /** What its v2 record names per CLI; null without one. */
-  use: AgentUse | null
-  start: ProviderId | null
-}
-
-export interface SubscriptionAgents {
-  list(): Promise<SubscriptionAgentView[]>
-  /** Per agent CLI, the sign-in in the agent's own folder; null where none is. */
-  accounts(agentId: string): Promise<Partial<Record<ProviderId, LoginAccount | null>>>
 }
 
 /** The tokens sign-ins hold until the page names them (infrastructure/providers/claude/setup-token.ts). */
@@ -47,9 +34,9 @@ export interface HeldTokens {
 }
 
 /** Who a Claude Code token belongs to, as Anthropic says (best effort); null when it can't say. */
-export type TokenProfile = (token: string) => Promise<LoginAccount | null>
+export type TokenProfile = (token: string) => Promise<SignedInAccount | null>
 
-export type SubscriptionErrorCode = 'INVALID_INPUT' | 'NO_SUCH_SUBSCRIPTION' | 'IN_USE'
+export type SubscriptionErrorCode = 'INVALID_INPUT' | 'NO_SUCH_SUBSCRIPTION' | 'IN_USE' | 'FOLDER_BUSY'
 
 export class SubscriptionError extends Error {
   constructor(readonly code: SubscriptionErrorCode, message: string) {
@@ -66,7 +53,8 @@ export interface SubscriptionView {
   name: string
   label: string | null
   who: string | null
-  agents: Array<{ id: string; name: string }>
+  /** The spaces that run on it, by name: only they hold it (an agent's record of 0.27 names nothing any more). */
+  spaces: string[]
   removable: boolean
   removalProblem: string | null
   endpoint?: SubscriptionEndpoint
@@ -92,74 +80,56 @@ export interface Subscriptions {
   addCodexApi(raw: { service?: unknown; baseUrl?: unknown; model?: unknown; apiKey?: unknown; name?: unknown }): Promise<SubscriptionView>
   /** A Qwen Code API, named `name`; without one, by its model and host. */
   addApi(raw: { baseUrl?: unknown; model?: unknown; apiKey?: unknown; name?: unknown }): Promise<SubscriptionView>
+  addBrowserSignIn(cli: unknown, name: unknown): Promise<SubscriptionView>
+  /**
+   * A browser sign-in named from the account its CLI reports once an agent signed in for it (domain accountName): its
+   * plan and email, else "<CLI> subscription". Only the first run's subscription is named so
+   * (application/first-run-sign-in.ts); one added in Settings keeps the name the user gave.
+   */
+  nameFromAccount(id: string, account: SignedInAccount | null): Promise<SubscriptionView>
   rename(id: string, name: unknown): Promise<SubscriptionView>
   remove(id: string): Promise<void>
 }
 
 export interface SubscriptionsDeps {
   store: SubscriptionStore
-  agents: SubscriptionAgents
   profile: TokenProfile
+  spacesUsing?: (id: string) => string[]
+  /** The subscriptions' folders (infrastructure/subscription-folders.ts): a removed one's is set aside with its sign-in. */
+  folders?: { setAside(id: string): void }
 }
 
 /** Whether a name was given at all (a blank one is given, and refused). */
 const isGiven = (name: unknown): boolean => name !== undefined && name !== null
 
+/** Names as a sentence says them: "Main", "Main and test 2", "Main, test 2 and Research". */
+const namesInWords = (names: string[]): string =>
+  names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names.join('')
+
 export function createSubscriptions(deps: SubscriptionsDeps): Subscriptions {
-  const view = (s: Subscription, agents: SubscriptionAgentView[]): SubscriptionView => {
-    const on = agentsUsing(s.id, agents)
-    const problem = subscriptionRemovalProblem(on.map((a) => a.name))
+  const removalProblem = (s: Pick<Subscription, 'id' | 'name'>): string | null => {
+    const spaces = deps.spacesUsing?.(s.id) ?? []
+    return spaces.length
+      ? `${namesInWords(spaces)} still ${spaces.length === 1 ? 'runs' : 'run'} on ${s.name}. Switch ${spaces.length === 1 ? 'it' : 'them'} to another subscription first.`
+      : null
+  }
+  const view = (s: Subscription): SubscriptionView => {
+    const problem = removalProblem(s)
     return {
       id: s.id, cli: s.cli, kind: s.kind, name: s.name, label: s.label, who: s.who,
-      agents: on.map((a) => ({ id: a.id, name: a.name })),
+      spaces: deps.spacesUsing?.(s.id) ?? [],
       removable: problem === null,
       removalProblem: problem,
       ...(s.endpoint ? { endpoint: s.endpoint } : {}),
     }
   }
 
-  /** The sign-ins in the agents' own folders: Claude Code's of each agent on it, Codex's by account. */
-  const ownViews = async (agents: SubscriptionAgentView[]): Promise<SubscriptionView[]> => {
-    const onOwn = agents.filter((a) => a.use !== null && (a.use.claude === OWN || a.use.codex === OWN))
-    const accounts = await Promise.all(onOwn.map(async (a) => ({ agent: a, accounts: await deps.agents.accounts(a.id).catch((): Partial<Record<ProviderId, LoginAccount | null>> => ({})) })))
-    const own = (cli: ProviderId, key: string, name: string, label: string | null, who: string | null, on: SubscriptionAgentView[]): SubscriptionView => ({
-      id: `own:${cli}:${key}`, cli, kind: 'own', name, label, who,
-      agents: on.map((a) => ({ id: a.id, name: a.name })),
-      removable: false,
-      removalProblem: 'An agent\'s own sign-in stays with it.',
-    })
-    const claude = accounts.flatMap(({ agent, accounts: a }) => {
-      const account = agent.use?.claude === OWN ? a.claude : null
-      if (!account) return []
-      const label = planLabel('claude', account.plan)
-      const name = [nameOf(label, account.email), `${agent.name}'s own sign-in`].filter(Boolean).join(' · ')
-      return [own('claude', agent.id, name, label, account.email, [agent])]
-    })
-    const byAccount = new Map<string, { account: LoginAccount; agents: SubscriptionAgentView[] }>()
-    for (const { agent, accounts: a } of accounts) {
-      const account = agent.use?.codex === OWN ? a.codex : null
-      if (!account) continue
-      const key = account.email?.toLowerCase() ?? agent.id
-      const entry = byAccount.get(key) ?? { account, agents: [] }
-      entry.agents.push(agent)
-      byAccount.set(key, entry)
-    }
-    const codex = [...byAccount.entries()].map(([key, e]) => {
-      const label = planLabel('codex', e.account.plan)
-      return own('codex', key, nameOf(label, e.account.email) ?? `Signed in for ${e.agents.map((a) => a.name).join(', ')}`, label, e.account.email, e.agents)
-    })
-    return [...claude, ...codex]
-  }
-
-  const viewOf = async (s: Subscription): Promise<SubscriptionView> => view(s, await deps.agents.list())
+  const viewOf = async (s: Subscription): Promise<SubscriptionView> => view(s)
 
   const subscriptions: Subscriptions = {
     async list() {
-      const agents = await deps.agents.list()
-      const stored = deps.store.list().map((s) => view(s, agents))
-      const own = await ownViews(agents)
       const order: ProviderId[] = ['claude', 'codex', 'qwen']
-      return [...stored, ...own].sort((a, b) => order.indexOf(a.cli) - order.indexOf(b.cli))
+      return deps.store.list().map((s) => view(s)).sort((a, b) => order.indexOf(a.cli) - order.indexOf(b.cli))
     },
 
     async addClaudeToken(raw, name) {
@@ -229,6 +199,22 @@ export function createSubscriptions(deps: SubscriptionsDeps): Subscriptions {
       return viewOf(made)
     },
 
+    async addBrowserSignIn(cli, name) {
+      if (cli !== 'claude' && cli !== 'codex') throw new SubscriptionError('INVALID_INPUT', 'Browser sign-in is available for Claude Code and Codex.')
+      const named = validSubscriptionName(name)
+      if ('error' in named) throw new SubscriptionError('INVALID_INPUT', named.error)
+      return viewOf(deps.store.add({ cli, kind: 'signin', name: named.name, label: null, who: null }, {}))
+    },
+
+    async nameFromAccount(id, account) {
+      const s = deps.store.get(id)
+      if (s?.kind !== 'signin') throw new SubscriptionError('NO_SUCH_SUBSCRIPTION', 'There is no such browser subscription.')
+      deps.store.describe(id, accountName(s.cli, account))
+      const named = deps.store.get(id)
+      if (!named) throw new SubscriptionError('NO_SUCH_SUBSCRIPTION', 'There is no such browser subscription.')
+      return viewOf(named)
+    },
+
     async rename(id, name) {
       if (!deps.store.get(id)) throw new SubscriptionError('NO_SUCH_SUBSCRIPTION', 'There is no such subscription.')
       const named = validSubscriptionName(name)
@@ -242,8 +228,15 @@ export function createSubscriptions(deps: SubscriptionsDeps): Subscriptions {
     async remove(id) {
       const s = deps.store.get(id)
       if (!s) throw new SubscriptionError('NO_SUCH_SUBSCRIPTION', 'There is no such subscription.')
-      const problem = subscriptionRemovalProblem(agentsUsing(id, await deps.agents.list()).map((a) => a.name))
+      const problem = removalProblem(s)
       if (problem) throw new SubscriptionError('IN_USE', problem)
+      // Its sign-in goes first, into the backups (its chats are in the shared chat folders); when it can't, nothing is
+      // removed, so no sign-in is left behind unsaid.
+      try {
+        deps.folders?.setAside(id)
+      } catch (err) {
+        throw new SubscriptionError('FOLDER_BUSY', `${s.name} is kept: its folder with its sign-in could not be moved into the backups (${(err as Error).message}). Close what uses it, then try again.`)
+      }
       deps.store.remove(id)
     },
   }

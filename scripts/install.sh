@@ -37,7 +37,6 @@
 # .github/workflows/ci.yml) and install.ps1's $NodeMajor. Change them together.
 NODE_MAJOR=22
 
-# Everything runs inside main, so a download cut off halfway through runs nothing.
 # Whether the agent runtime migration changed this home: what its summary says (backups/agent-runtime/state.json,
 # written by the cockpit after every step): applied, held, or a run or an undo in progress. Runs without a summary
 # count as in progress. A version without the runtime model must not run on such a home.
@@ -54,6 +53,41 @@ runtime_migration_applied() {
   compgen -G "$root/*/plan.json" >/dev/null
 }
 
+# Whether v<version> may be installed into this home (the rule of the way back in app-update.ts): below 0.26 never on
+# a home the runtime model touched (a migration run, an agent's record, an agent marked runtime, or set up on a newer
+# version); below 0.28.0-alpha.4 never on a home that runs on one folder per subscription (a layout run, subscriptions/
+# or chats/ there, or set up on the newer version: mainUse, and no migration run ever), as nothing takes those folders
+# back; 0.26/0.27 not while a run is unfinished. Prints why not and fails; install.ps1 runs the same script (a test keeps the two the same).
+older_version_refusal() {
+  node -e '
+const fs = require(`fs`), p = require(`path`);
+const [home, v] = process.argv.slice(1);
+const m = /^(\d+)\.(\d+)\./.exec(v || ``);
+const minor = !m ? Infinity : Number(m[1]) > 0 ? Infinity : Number(m[2]);
+const read = (f) => { try { return JSON.parse(fs.readFileSync(f, `utf8`)) } catch { return null } };
+const list = (d) => { try { return fs.readdirSync(d) } catch { return [] } };
+const config = read(p.join(home, `config`)) || {};
+const runs = p.join(home, `backups`, `agent-runtime`);
+const state = read(p.join(runs, `state.json`)) || {};
+const ran = list(runs).some((d) => fs.existsSync(p.join(runs, d, `plan.json`)));
+const setUpHere = Boolean(config.mainUse) && !ran;
+const records = list(p.join(home, `agents`)).some((d) => fs.existsSync(p.join(home, `agents`, d, `agent.json`)));
+const runtimes = (config.agents || []).some((a) => Boolean(a && a.runtime === true));
+const laidOut = state.spaceSubscriptions === true || setUpHere || fs.existsSync(p.join(home, `subscriptions`)) || fs.existsSync(p.join(home, `chats`))
+  || list(runs).some((d) => (read(p.join(runs, d, `plan.json`)) || {}).kind === `subscription-folders`);
+const touched = laidOut || fs.existsSync(runs) || records || runtimes;
+// 0.28.0-alpha.4 is the first version with one folder per subscription: alpha.0 and alpha.1 were withdrawn, and
+// alpha.2 and alpha.3 are releases without them.
+const knowsSubscriptionFolders = minor > 28 || (minor === 28 && !/^0\.28\.0-alpha\.[0-3]$/.test(v));
+if (knowsSubscriptionFolders || !touched) process.exit(0);
+const say = (text) => { console.log(text); process.exit(1) };
+if (minor < 26) say(`There is no way back below 0.26; restore the home from a backup made before the update.`);
+if (laidOut) say(`There is no way back to v${v} on this home: it runs on one folder per subscription. Go back by the backup made before the update: the release notes of 0.28.0-alpha.4 have the steps.`);
+if (state.inProgress === true) say(`A migration run of this home is unfinished; start the newer cockpit once so it finishes, then install v${v}.`);
+' "$1" "$2"
+}
+
+# Everything runs inside main, so a download cut off halfway through runs nothing.
 main() {
   set -euo pipefail
 
@@ -294,8 +328,12 @@ main() {
     (cd "$staging" && npm install --no-fund --no-audit --no-update-notifier --omit=dev --loglevel=error \
       "./tarballs/engramprotocol-mcp-server-$v.tgz" "./tarballs/eml-cockpit-$v.tgz") || fail "setting up EML Cockpit failed. Run the command again; if it stops here again, $help."
 
+    local refusal
+    if ! refusal="$(older_version_refusal "$home_dir" "$v")"; then
+      fail "$refusal Nothing was installed."
+    fi
     if [[ ! -e "$staging/node_modules/eml-cockpit/dist/domain/runtime-migration.js" ]] && runtime_migration_applied "$home_dir"; then
-      fail "v$v does not know the agents' own runtimes, and this home was moved onto them. Start the newer cockpit and undo that in Settings › Agents (or run: eml-cockpit migrate-runtimes --undo), then install v$v. Nothing was installed."
+      fail "v$v does not know the agents' own runtimes, and this home was moved onto them. Restore the home from a backup made before the update. Nothing was installed."
     fi
     rm -rf "$app/versions/$v"
     mv "$staging" "$app/versions/$v"

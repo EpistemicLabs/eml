@@ -108,7 +108,7 @@ const REFUSAL_MS = 20
 /** Long enough for a rewind to have started its session again and taken it. */
 const rewound = () => new Promise((resolve) => setTimeout(resolve, REFUSAL_MS * 3))
 
-function setup(opts: { announce?: boolean; rewindPoint?: (messageId: string) => Promise<RewindPoint | null>; provider?: 'claude' | 'codex'; chatRuntime?: SessionRuntimeFactory; reportsTurns?: boolean; endTurnTool?: ChatContext['endTurnTool']; transcript?: boolean; history?: RuntimeEvent[]; runtimeOf?: string; terminalRunning?: boolean; busy?: () => 'working' | 'waiting' | null; handoffBeforeStop?: (id: string) => string | null; turnDone?: ChatContext['turnDone']; worksAlone?: ChatContext['worksAlone']; turnContext?: ChatContext['turnContext']; turnWake?: ChatContext['turnWake']; agent?: string | null; tracker?: TurnTracker; zone?: string; modelsOffered?: ChatContext['modelsOffered']; handBacks?: ChatContext['handBacks']; stepReads?: ChatContext['stepReads']; forgetsUnseen?: boolean; stepsRead?: ChatContext['stepsRead']; presence?: ChatContext['presence']; answered?: ChatContext['answered']; sessionTemp?: ChatContext['sessionTemp']; onSessionEvent?: ChatContext['onSessionEvent']; launchEnv?: Record<string, string>; envOnly?: readonly string[]; sessionEnv?: Record<string, string> } = {}) {
+function setup(opts: { announce?: boolean; rewindPoint?: (messageId: string) => Promise<RewindPoint | null>; provider?: 'claude' | 'codex'; chatRuntime?: SessionRuntimeFactory; reportsTurns?: boolean; endTurnTool?: ChatContext['endTurnTool']; transcript?: boolean; history?: RuntimeEvent[]; runtimeOf?: string; terminalRunning?: boolean; busy?: () => 'working' | 'waiting' | null; handoffBeforeStop?: (id: string) => string | null; turnDone?: ChatContext['turnDone']; worksAlone?: ChatContext['worksAlone']; turnContext?: ChatContext['turnContext']; turnWake?: ChatContext['turnWake']; agent?: string | null; tracker?: TurnTracker; zone?: string; modelsOffered?: ChatContext['modelsOffered']; handBacks?: ChatContext['handBacks']; stepReads?: ChatContext['stepReads']; forgetsUnseen?: boolean; stepsRead?: ChatContext['stepsRead']; presence?: ChatContext['presence']; answered?: ChatContext['answered']; sessionTemp?: ChatContext['sessionTemp']; rediscoverProjectServers?: ChatContext['rediscoverProjectServers']; onSessionEvent?: ChatContext['onSessionEvent']; launchEnv?: Record<string, string>; envOnly?: readonly string[]; sessionEnv?: Record<string, string>; ownRuntime?: false } = {}) {
   const runtimes: FakeRuntime[] = []
   const factory: SessionRuntimeFactory = {
     workerMode: 'auto',
@@ -144,13 +144,16 @@ function setup(opts: { announce?: boolean; rewindPoint?: (messageId: string) => 
     trustProject: () => {},
     launch: () => ({ bin: 'x', args: [], env: { PROVIDER_VAR: '1', CLAUDE_CODE_OAUTH_TOKEN: 'fake-setup-token', ...opts.launchEnv }, ...(opts.envOnly ? { envOnly: opts.envOnly } : {}) }),
   }
+  // The space's agent runs in its own runtime: a space without one starts no session (ownRuntime: false shows that).
+  const agentId = opts.agent ?? 'cleo'
+  const ownProblem: { now: string | null } = { now: null }
+  const own = { id: agentId, configDirs: { claude: '/c', codex: '/x', qwen: '/q' }, tempDir: '/t', chrome: false, record: null, problem: () => ownProblem.now }
   const space = withRuntime({
-    id: 'main', url: 'u', token: 't', ledgerKey: null, agent: opts.agent ?? null,
-    login: { id: 'home', label: 'My login', configDirs: { claude: '/c', codex: '/x', qwen: '/q' } }, loginProblem: null as string | null,
+    id: 'main', url: 'u', token: 't', ledgerKey: null, agent: opts.ownRuntime === false ? null : agentId,
     files: { mcpConfig: '/m.json', settings: '/s.json', emlConfig: '/e' },
     registry: { get: () => ({ projectId: 'p1', path: '/work' }) },
     projects: { cached: () => [] },
-  })
+  }, opts.ownRuntime === false ? null : own)
   const turns: Array<[string, string] | [string, string, number]> = []
   const helpers: number[] = []
   const workflows: WorkflowWait[][] = []
@@ -163,7 +166,7 @@ function setup(opts: { announce?: boolean; rewindPoint?: (messageId: string) => 
     ledger: {
       has: (id: string) => ledgerEntries.has(id),
       get: (id: string) => ledgerEntries.get(id),
-      ref: (id: string) => ({ sessionId: 's1', providerSessionId: ledgerEntries.get(id)?.conversation ?? null, projectPath: null, greeted: null, login: space.login }),
+      ref: (id: string, _projectPath: string | null, runtime: object | null = null) => ({ sessionId: 's1', providerSessionId: ledgerEntries.get(id)?.conversation ?? null, projectPath: null, greeted: null, runtime }),
       setChatSettings: (id: string, patch: { mode?: string; model?: string; effort?: string }) => {
         const entry = ledgerEntries.get(id)
         if (!entry) return
@@ -212,6 +215,7 @@ function setup(opts: { announce?: boolean; rewindPoint?: (messageId: string) => 
     presence: opts.presence,
     answered: opts.answered,
     sessionTemp: opts.sessionTemp,
+    rediscoverProjectServers: opts.rediscoverProjectServers,
     onSessionEvent: opts.onSessionEvent,
     readThread: async (id: string) => ({ text: `Answers of ${id}.`, isError: false }),
     // A fixed moment, so the times in these calls stay ahead of it.
@@ -228,7 +232,7 @@ function setup(opts: { announce?: boolean; rewindPoint?: (messageId: string) => 
   let handoff: SessionHandoff
   const bridge = new ChatBridge(ctx, () => handoff)
   handoff = new SessionHandoff({ terminal, sdk: bridge })
-  return { bridge, runtimes, ledgerEntries, turns, helpers, workflows, commands, terminal, handoff, cockpitMessages, chatFiles, space }
+  return { bridge, runtimes, ledgerEntries, turns, helpers, workflows, commands, terminal, handoff, cockpitMessages, chatFiles, space, ownProblem }
 }
 
 /** A file attached in the session as the upload route stores it; its upload id and path. */
@@ -255,6 +259,34 @@ describe('the events of a running session', () => {
     await flush()
     runtimes[0].emit({ kind: 'tool_result', toolId: 't-1', status: 'completed', output: '{}' })
     expect(seen).toContainEqual(['s1', 'tool_result'])
+  })
+
+  it('looks at its space\'s projects\' servers again as it starts, so its files follow a changed .mcp.json', async () => {
+    const asked: string[] = []
+    const { bridge, runtimes } = setup({ runtimeOf: 'sdk', rediscoverProjectServers: (spaceId) => { asked.push(spaceId) } })
+    const ws = connect(bridge)
+    await flush()
+    ws.client({ type: 'send', id: 'u1', text: 'mine' })
+    expect(runtimes).toHaveLength(1)
+    expect(asked).toEqual(['main'])
+  })
+
+  it('looks at them again as a worker or a session from the sidebar starts', () => {
+    const asked: string[] = []
+    const { bridge, runtimes } = setup({ rediscoverProjectServers: (spaceId) => { asked.push(spaceId) } })
+    expect(bridge.startWorker({ id: 's1', projectId: 'p1', prompt: 'do it', title: null, fromSessionId: 'r', createdAt: '' })).toBeNull()
+    expect(runtimes).toHaveLength(1)
+    expect(asked).toEqual(['main'])
+  })
+
+  it('looks at them again as a delivered message resumes a stopped session', async () => {
+    const asked: string[] = []
+    const { bridge, runtimes, ledgerEntries } = setup({ transcript: true, runtimeOf: 'terminal', rediscoverProjectServers: (spaceId) => { asked.push(spaceId) } })
+    ;(ledgerEntries.get('s1') as { projectId?: string }).projectId = 'p1'
+    ;(bridge as unknown as { ctx: { providers: { forSession: () => unknown } } }).ctx.providers.forSession = (bridge as unknown as { ctx: { providers: { get: () => unknown } } }).ctx.providers.get
+    expect(await bridge.deliver('s1', 'first', { origin: 'session' })).toBe('resumed')
+    expect(runtimes).toHaveLength(1)
+    expect(asked).toEqual(['main'])
   })
 
   it('a message the cockpit wrote is marked for the view and the runtime, and noted before it goes out', async () => {
@@ -2839,7 +2871,8 @@ describe('parseAnswer', () => {
 describe('ChatBridge with a Codex session in the chat', () => {
   const settle = async () => { for (let i = 0; i < 10; i += 1) await flush() }
   /** The process that runs the session: not the one that read its stored conversation. */
-  const sessionServer = (servers: FakeAppServer[]) => servers.find((server) => server.requestsOf('thread/start').length + server.requestsOf('thread/resume').length > 0)
+  // The session's own process; one that reads a stored conversation (it opens the thread too, then lists its turns) is not it.
+  const sessionServer = (servers: FakeAppServer[]) => servers.find((server) => server.requestsOf('thread/turns/list').length === 0 && server.requestsOf('thread/start').length + server.requestsOf('thread/resume').length > 0)
 
   it('starts a worker on app-server in the mode workers run in, its prompt as the first turn', async () => {
     const { spawn, servers } = fakeSpawn((server) => { server.turnsEnd = false })
@@ -2965,33 +2998,79 @@ describe('ChatBridge with a runtime that reports its turns', () => {
 })
 
 
-describe('a space whose login is gone', () => {
-  it('starts no process for a pane, says why, and refuses a worker with the same reason', async () => {
-    const { bridge, runtimes, space } = setup()
-    ;(space as { loginProblem: string | null }).loginProblem = 'This space\'s login "gone" is gone; pick one in Settings › Spaces.'
+// Decided (subscription per space, question 10): a space without an agent of its own no longer runs on the home login.
+describe('a space without an agent of its own', () => {
+  it('starts no process for a pane, says what to do, and refuses a worker with the same sentence', async () => {
+    const unbound = 'Bind an agent with its own runtime in Settings › Spaces.'
+    const { bridge, runtimes } = setup({ ownRuntime: false })
     const ws = connect(bridge)
     await flush()
-    expect(ws.frames).toContainEqual({ type: 'error', message: 'This space\'s login "gone" is gone; pick one in Settings › Spaces.' })
+    expect(ws.frames).toContainEqual({ type: 'error', message: unbound })
     expect(runtimes).toHaveLength(0)
-    expect(bridge.startWorker({ id: 's2', projectId: 'p1', prompt: 'x', title: null, fromSessionId: 'r', createdAt: '' })).toBe('This space\'s login "gone" is gone; pick one in Settings › Spaces.')
+    expect(bridge.startWorker({ id: 's2', projectId: 'p1', prompt: 'x', title: null, fromSessionId: 'r', createdAt: '' })).toBe(unbound)
+    expect(runtimes).toHaveLength(0)
+  })
+
+  it('refuses a message to a chat open in a view', async () => {
+    const { bridge, runtimes, ledgerEntries } = setup({ ownRuntime: false, runtimeOf: 'sdk', transcript: true })
+    ;(ledgerEntries.get('s1') as { projectId?: string }).projectId = 'p1'
+    connect(bridge)
+    await flush()
+    const outcome = await bridge.deliver('s1', 'go on', { origin: 'session' })
+    await flush()
+    expect(runtimes).toHaveLength(0)
+    expect(outcome).toBe('refused')
+  })
+
+  it('refuses a message to a stored chat', async () => {
+    const { bridge, runtimes, ledgerEntries } = setup({ ownRuntime: false, runtimeOf: 'sdk', transcript: true })
+    ;(ledgerEntries.get('s1') as { projectId?: string }).projectId = 'p1'
+    expect(await bridge.deliver('s1', 'go on', { origin: 'session' })).toBe('refused')
     expect(runtimes).toHaveLength(0)
   })
 })
 
-describe('a session that started on another login than its space runs on now', () => {
-  it('shows its conversation, starts no process, and refuses a message with the reason', async () => {
+describe('a space whose agent\'s own runtime has a problem', () => {
+  it('starts no process for a pane, says why, and refuses a worker with the same reason', async () => {
+    const problem = 'Agent "cleo": its config folder /c is missing. The session did not start; it never falls back to the shared config.'
+    const { bridge, runtimes, ownProblem } = setup()
+    ownProblem.now = problem
+    const ws = connect(bridge)
+    await flush()
+    expect(ws.frames).toContainEqual({ type: 'error', message: problem })
+    expect(runtimes).toHaveLength(0)
+    expect(bridge.startWorker({ id: 's2', projectId: 'p1', prompt: 'x', title: null, fromSessionId: 'r', createdAt: '' })).toBe(problem)
+    expect(runtimes).toHaveLength(0)
+  })
+  it('a read-only view whose space can no longer start says why on start or on a message, and starts nothing', async () => {
+    const problem = 'Sign in to Lasse rpvibat for this space in Settings › Subscriptions & APIs.'
+    const { bridge, runtimes, ownProblem } = setup()
+    const ws = connect(bridge, { readOnly: true })
+    await flush()
+    ownProblem.now = problem
+    ws.client({ type: 'start' })
+    ws.client({ type: 'send', text: 'hi' })
+    expect(runtimes).toHaveLength(0)
+    expect(ws.frames.filter((f) => JSON.stringify(f).includes(problem)).length).toBeGreaterThan(0)
+  })
+})
+
+// Sessions run in the agent's own folders, not on a login: the login a session's ledger entry names stops nothing.
+describe('a session whose ledger entry says it started on another login', () => {
+  it('shows its conversation, starts in the agent\'s runtime, and takes a message', async () => {
     const stored = (id: string): RuntimeEvent => ({ kind: 'user_message', id, text: id, queued: false })
     const { bridge, runtimes, ledgerEntries } = setup({ runtimeOf: 'sdk', transcript: true, history: [stored('u1'), { kind: 'history_end' }] })
     ;(ledgerEntries.get('s1') as { loginId?: string }).loginId = 'work'
     const ws = connect(bridge)
     await flush()
     expect(ws.events().filter((e) => e.kind === 'user_message')).toEqual([stored('u1')])
-    expect(ws.events()).toContainEqual({ kind: 'error', message: expect.stringContaining('another login') })
-    expect(runtimes).toHaveLength(0)
-    expect(await bridge.deliver('s1', 'go on', { origin: 'session' })).toBe('refused')
-    expect(runtimes).toHaveLength(0)
+    expect(ws.events()).not.toContainEqual({ kind: 'error', message: expect.stringContaining('another login') })
+    expect(runtimes).toHaveLength(1)
+    expect(await bridge.deliver('s1', 'go on', { origin: 'session' })).toBe('delivered')
+    expect(runtimes[0].sent).toContain('go on')
   })
-  it('is not started again by a restart once its space runs on another login', async () => {
+
+  it('is started again by a restart', async () => {
     const { bridge, runtimes, ledgerEntries } = setup({ runtimeOf: 'sdk', transcript: true })
     const ws = connect(bridge)
     await flush()
@@ -3000,8 +3079,8 @@ describe('a session that started on another login than its space runs on now', (
     ws.client({ type: 'restart' })
     for (let i = 0; i < 5; i += 1) await flush()
     expect(runtimes[0].closed).toBe(true)
-    expect(runtimes).toHaveLength(1)
-    expect(ws.events().at(-1)).toEqual({ kind: 'error', message: expect.stringContaining('another login') })
+    expect(runtimes).toHaveLength(2)
+    expect(ws.events()).not.toContainEqual({ kind: 'error', message: expect.stringContaining('another login') })
   })
 })
 

@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import { diskMigrationFiles, diskMigrationRuns, memoryProjects, setLoginFoldersAside, signedInIn, snapshotFileList } from '../src/infrastructure/runtime-migration-files.js'
+import { accountInFolder, diskMigrationFiles, diskMigrationRuns, memoryProjects, setLoginFoldersAside, signedInIn, snapshotFileList } from '../src/infrastructure/runtime-migration-files.js'
 
 // The runtime migration on disk (infrastructure/runtime-migration-files.ts): a rename keeps the folder as it is, a
 // copy never carries a sign-in, the preflight refuses another disk, the journal survives a torn line.
@@ -73,6 +73,36 @@ describe('the migration on disk', () => {
     expect(fs.existsSync(path.join(root, 'agents', 'ada'))).toBe(false)
   })
 
+  it('the preflight counts the chats the layout run copies from another disk against the free disk', async () => {
+    const { subscriptionFolders } = await import('../src/infrastructure/subscription-folders.js')
+    const old = path.join(root, 'other-disk', 'claude-config')
+    write(path.join(old, 'projects', 'p', 's1.jsonl'), 'x'.repeat(100))
+    const deviceOf = (file: string) => (file.includes('other-disk') ? 2 : 1)
+    const share = [{ op: 'share-chats' as const, provider: 'claude' as const, from: old }]
+    expect(diskMigrationFiles({ folders: subscriptionFolders(root), deviceOf, freeBytes: () => 50 }).preflight(share).join(' ')).toMatch(/copies 100 bytes, and .* has 50 free/)
+    expect(diskMigrationFiles({ folders: subscriptionFolders(root), deviceOf, freeBytes: () => 500 }).preflight(share)).toEqual([])
+  })
+
+  it('the preflight counts chats on the same disk as copies when a hard link there fails, and leaves nothing of its probe', async () => {
+    const { subscriptionFolders } = await import('../src/infrastructure/subscription-folders.js')
+    const old = path.join(root, 'exfat', 'claude-config')
+    write(path.join(old, 'projects', 'p', 's1.jsonl'), 'x'.repeat(100))
+    const share = [{ op: 'share-chats' as const, provider: 'claude' as const, from: old }]
+    const before = fs.readdirSync(root).sort()
+    const noLink = () => { throw Object.assign(new Error('operation not permitted'), { code: 'EPERM' }) }
+    expect(diskMigrationFiles({ folders: subscriptionFolders(root), freeBytes: () => 50, link: noLink }).preflight(share).join(' ')).toMatch(/copies 100 bytes, and .* has 50 free/)
+    // A disk that links: nothing is copied.
+    expect(diskMigrationFiles({ folders: subscriptionFolders(root), freeBytes: () => 50 }).preflight(share)).toEqual([])
+    expect(fs.readdirSync(root).sort()).toEqual(before)
+    expect(fs.statSync(path.join(old, 'projects', 'p', 's1.jsonl')).nlink).toBe(1)
+    // The probe links into a temp folder of its own, outside the home and its shared chats.
+    const probes: string[] = []
+    diskMigrationFiles({ folders: subscriptionFolders(root), freeBytes: () => 50, link: (_from, to) => { probes.push(to) } }).preflight(share)
+    expect(probes).toHaveLength(1)
+    expect(path.relative(root, probes[0]).startsWith('..')).toBe(true)
+    expect(fs.existsSync(path.dirname(probes[0]))).toBe(false)
+  })
+
   it("the preflight takes an agent's folder that holds only its temp folder, and refuses one that holds more", async () => {
     const { AGENTS_DIR } = await import('../src/paths.js')
     fs.mkdirSync(path.join(AGENTS_DIR, 'ada', 'tmp'), { recursive: true })
@@ -106,16 +136,13 @@ describe('the migration on disk', () => {
     expect(files.some((f) => f.endsWith(path.join('ada', 'agent.json')))).toBe(true)
   })
 
-  it('replaces the summary in one step and reads back only a whole one', () => {
+  it('replaces the summary in one step', () => {
     const home = path.join(root, 'home')
     const runs = diskMigrationRuns({ root: path.join(home, 'backups', 'agent-runtime'), home, files: () => [], configFile: '', ledgerFile: '', spaceIdOf: () => null })
-    expect(runs.readSummary()).toBeNull()
-    runs.writeSummary({ state: 'applied', inProgress: true, userUndone: false })
-    runs.writeSummary({ state: 'undone', inProgress: false, userUndone: true })
-    expect(runs.readSummary()).toEqual({ state: 'undone', inProgress: false, userUndone: true })
+    runs.writeSummary({ state: 'applied', inProgress: true })
+    runs.writeSummary({ state: 'applied', inProgress: false, spaceSubscriptions: true })
+    expect(JSON.parse(fs.readFileSync(path.join(home, 'backups', 'agent-runtime', 'state.json'), 'utf8'))).toEqual({ state: 'applied', inProgress: false, spaceSubscriptions: true })
     expect(fs.readdirSync(path.join(home, 'backups', 'agent-runtime'))).toEqual(['state.json'])
-    fs.writeFileSync(path.join(home, 'backups', 'agent-runtime', 'state.json'), '{"state":"applied"')
-    expect(runs.readSummary()).toBeNull()
     // the summary is no run
     expect(runs.list()).toEqual([])
   })
@@ -153,5 +180,30 @@ describe('the migration on disk', () => {
     expect(memoryProjects(claude)).toEqual([{ name: '-work-eml', files: [path.join(claude, 'projects', '-work-eml', 'memory', 'MEMORY.md')], transcripts: ['abc'] }])
     write(path.join(claude, '.credentials.json'))
     expect(signedInIn({ claude, codex: path.join(root, 'codex'), qwen: path.join(root, 'qwen') }, 'linux')).toEqual(['claude'])
+  })
+
+  it('reads who an old folder is signed in as from its files only, starting no CLI and writing nothing there', () => {
+    const listing = (dir: string) => fs.readdirSync(dir, { recursive: true }).map(String).sort()
+    const jwt = (claims: Record<string, unknown>) => ['{}', JSON.stringify(claims), 'sig'].map((part) => Buffer.from(part).toString('base64url')).join('.')
+    const codex = path.join(root, 'old-codex')
+    write(path.join(codex, 'auth.json'), JSON.stringify({ tokens: { id_token: jwt({ email: 'ada@example.com', 'https://api.openai.com/auth': { chatgpt_plan_type: 'plus' } }), access_token: 'a', refresh_token: 'r' } }))
+    const before = listing(codex)
+    expect(accountInFolder('codex', codex, 'linux')).toEqual({ email: 'ada@example.com', plan: 'plus' })
+    expect(listing(codex)).toEqual(before)
+    // An API key is no browser sign-in; a folder without auth.json has none, unless macOS may keep it in the Keychain.
+    write(path.join(root, 'old-codex-key', 'auth.json'), JSON.stringify({ OPENAI_API_KEY: 'sk-x' }))
+    expect(accountInFolder('codex', path.join(root, 'old-codex-key'), 'linux')).toBeNull()
+    write(path.join(root, 'old-codex-mac', 'config.toml'), 'model = "x"')
+    expect(accountInFolder('codex', path.join(root, 'old-codex-mac'), 'linux')).toBeNull()
+    expect(accountInFolder('codex', path.join(root, 'old-codex-mac'), 'darwin')).toBeUndefined()
+    const claude = path.join(root, 'old-claude')
+    write(path.join(claude, '.credentials.json'), JSON.stringify({ claudeAiOauth: { subscriptionType: 'max', accessToken: 'x' } }))
+    write(path.join(claude, '.claude.json'), JSON.stringify({ oauthAccount: { emailAddress: 'ada@example.com' } }))
+    expect(accountInFolder('claude', claude, 'linux')).toEqual({ email: 'ada@example.com', plan: 'max' })
+    // macOS keeps the token in the Keychain: the account in .claude.json says who, without the plan.
+    const mac = path.join(root, 'old-claude-mac')
+    write(path.join(mac, '.claude.json'), JSON.stringify({ oauthAccount: { emailAddress: 'ada@example.com' } }))
+    expect(accountInFolder('claude', mac, 'darwin')).toEqual({ email: 'ada@example.com', plan: null })
+    expect(accountInFolder('claude', path.join(root, 'nobody'), 'linux')).toBeNull()
   })
 })

@@ -1,11 +1,10 @@
 // The home's human and agents as the host lists them (GET /api/agents): the
 // human's handle and name, and per agent its id, display name, the brain's id,
-// the spaces it works in and, for an agent with an environment of its own, the
-// subscriptions it runs on, the CLI it starts with, its switches and its own sign-ins
-// (host application/agents.ts AgentDetails). Settings › Account, Agents and Spaces read
-// it when they open; Settings › Agents creates agents and changes them (POST /api/agents,
-// PATCH /api/agents/:id). Every reader gets what any of them read last, so the nav's mark
-// follows a change made on the Agents page.
+// the spaces it works in and its stored skill list (host application/agents.ts
+// AgentDetails). What sessions run on, start with and may do is each space's
+// (Settings › Spaces). Settings › Account, Agents and Spaces read it when they open;
+// Settings › Agents creates agents (POST /api/agents) and keeps their skill lists
+// (PATCH /api/agents/:id). Every reader gets what any of them read last.
 import { useCallback, useEffect, useState } from 'react';
 
 import { errorText } from '@/lib/team';
@@ -20,22 +19,7 @@ export type AgentInfo = {
   spaces: Array<{ id: string; name: string }>;
   /** Its sessions run in its own environment (its own folders per CLI). Missing from an older host. */
   ownRuntime?: boolean;
-  /** Per CLI what it runs on: a subscription's or an API's id, 'own' (its own sign-in), or null (none). Null without a v2 record. */
-  use?: { claude: string | null; codex: 'own' | null; qwen: string | null } | null;
-  /** The CLI its new sessions start with. */
-  start?: SubscriptionCli | null;
-  /** Its sessions ask before risky actions. */
-  ask?: boolean | null;
-  /** Its Codex network in the sandbox and reasoning effort; null without a record of its own. */
-  codex?: { sandboxNetwork: boolean; reasoningEffort: string } | null;
-  /** Per CLI: its sessions can start with it now. */
-  ready?: Partial<Record<SubscriptionCli, boolean>> | null;
-  /** Per CLI, who its own sign-in in its folder belongs to; null where it has none. */
-  accounts?: Partial<Record<SubscriptionCli, { email: string | null; plan: string | null } | null>> | null;
-  chrome?: boolean | null;
   skills?: AgentSkills | null;
-  /** Per agent CLI its record names: signed in in its own folders; null without a readable record. */
-  signedIn?: Partial<Record<string, boolean>> | null;
   /** Why its sessions can't start now; null when they can. */
   problem?: string | null;
 };
@@ -107,24 +91,12 @@ async function agentCall(path: string, method: 'POST' | 'PATCH', body: Record<st
 export const createAgent = (name: string) => agentCall('/api/agents', 'POST', { name }, 'Could not create the agent');
 
 export type AgentChange = {
-  use?: { claude?: string | null; qwen?: string | null };
-  start?: SubscriptionCli;
-  ask?: boolean;
-  /** A part of its Codex settings. */
-  codex?: { sandboxNetwork?: boolean; reasoningEffort?: string };
-  chrome?: boolean;
-  skills?: AgentSkills;
+  skills: AgentSkills;
 };
 
-/** What an agent runs on and how: its subscriptions, the CLI it starts with, asking first, Chrome, its skills. */
+/** An agent's stored skill list. */
 export const updateAgent = (id: string, change: AgentChange) =>
   agentCall(`/api/agents/${encodeURIComponent(id)}`, 'PATCH', change, 'Could not change the agent');
-
-/** Whether an agent with its own environment can't start sessions now: the CLI it starts with is not ready for it. */
-export function cantStart(agent: AgentInfo): boolean {
-  if (!agent.ownRuntime || !agent.start || !agent.ready) return false;
-  return agent.ready[agent.start] !== true;
-}
 
 // The agent Settings › Agents opens on next (the migration banner's "Sign in"); taken once.
 let requestedAgent: string | null = null;
@@ -136,6 +108,34 @@ export function showAgentInSettings(id: string): void {
 export function takeAgentForSettings(): string | null {
   const id = requestedAgent;
   requestedAgent = null;
+  return id;
+}
+
+// Where Settings › Subscriptions & APIs opens next (a space page's "Sign in", "Change", "Pick one"): a CLI's group,
+// or one subscription's row in it; taken once.
+export type SubscriptionsTarget = { cli: SubscriptionCli; subscription?: string };
+let requestedTarget: SubscriptionsTarget | null = null;
+
+export function showSubscriptionsAt(target: SubscriptionsTarget): void {
+  requestedTarget = target;
+}
+
+export function takeSubscriptionsTarget(): SubscriptionsTarget | null {
+  const target = requestedTarget;
+  requestedTarget = null;
+  return target;
+}
+
+// The space Settings › Spaces opens on next (Settings › Agents' "Works in"); taken once.
+let requestedSpace: string | null = null;
+
+export function showSpaceInSettings(id: string): void {
+  requestedSpace = id;
+}
+
+export function takeSpaceForSettings(): string | null {
+  const id = requestedSpace;
+  requestedSpace = null;
   return id;
 }
 

@@ -9,7 +9,7 @@ import {
   HIDDEN_CLOSE, HIDDEN_OPEN, QwenEventMapper, cliArgs, createQwenChatRuntimes, historyEvents, modelsOf, startingMode, toolServersOf, toolTitle, userWords,
 } from '../src/infrastructure/providers/qwen/chat-runtime.js'
 import { fakeQwenSpawn } from './helpers/fake-qwen-cli.js'
-import { TEST_LOGIN } from './helpers/login.js'
+import { fakeOwnRuntime } from './helpers/space-runtime.js'
 
 const fixture = (name: string) => readFileSync(join(import.meta.dirname, 'fixtures', 'qwen-sdk', name), 'utf8')
   .split('\n').filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>)
@@ -23,7 +23,7 @@ function started(over: Partial<SessionRuntimeStart> = {}) {
   const runtime = createQwenChatRuntimes(spawn, { configuredModel: () => 'qwen/qwen3.8-27b' }).start({
     sessionId, resume: false, conversationId: null, mode: null, model: null, cwd: '/work', env: { QWEN_HOME: '/qwen', PATH: '/usr/bin' }, address: 'a', attachmentsDir: '/chat-files/s',
     launch: { bin: 'node', args: [], env: {} },
-    space: { id: 'space', mcpToken: 't', login: TEST_LOGIN, files: { mcpConfig: '/m.json', settings: '/s.json', emlConfig: '/e/config' } },
+    space: { id: 'space', mcpToken: 't', runtime: fakeOwnRuntime(), files: { mcpConfig: '/m.json', settings: '/s.json', emlConfig: '/e/config' } },
     onEvent: (event) => events.push(event),
     ...over,
   })
@@ -104,8 +104,8 @@ describe('a stored Qwen Code conversation', () => {
       mkdirSync(chats, { recursive: true })
       writeFileSync(join(chats, 'conv-1.jsonl'), readFileSync(join(import.meta.dirname, 'fixtures', 'qwen-sdk', 'chat.jsonl')))
       const factory = createQwenChatRuntimes()
-      const login = { id: 'work', label: 'Work', configDirs: { claude: join(home, 'claude'), codex: join(home, 'codex'), qwen: home } }
-      const events = await factory.history({ sessionId: 'conv-1', providerSessionId: 'conv-1', projectPath: '/work/project', greeted: null, login })
+      const runtime = fakeOwnRuntime({ configDirs: { qwen: home } })
+      const events = await factory.history({ sessionId: 'conv-1', providerSessionId: 'conv-1', projectPath: '/work/project', greeted: null, runtime })
       expect(events.filter((event) => event.kind === 'user_message')).toHaveLength(3)
       expect(events.at(-1)).toEqual({ kind: 'history_end' })
     } finally {
@@ -528,7 +528,7 @@ describe('the Qwen Code chat runtime', () => {
     const runtime = createQwenChatRuntimes(spawn, { sandboxArgs: (mode) => (mode === 'yolo' ? [] : ['--sandbox', 'sandbox-exec']) }).start({
       sessionId: randomUUID(), resume: false, conversationId: null, mode: 'yolo', model: null, cwd: '/work', env: {}, address: 'a', attachmentsDir: '/chat-files/s',
       launch: { bin: 'node', args: [], env: {} },
-      space: { id: 'space', mcpToken: 't', login: TEST_LOGIN, files: { mcpConfig: '/m.json', settings: '/s.json', emlConfig: '/e/config' } },
+      space: { id: 'space', mcpToken: 't', runtime: fakeOwnRuntime(), files: { mcpConfig: '/m.json', settings: '/s.json', emlConfig: '/e/config' } },
       onEvent: (event) => events.push(event),
     })
     await flush()
