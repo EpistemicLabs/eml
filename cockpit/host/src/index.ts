@@ -74,6 +74,7 @@ import { createSessionTask } from './application/session-task.js'
 import { brainIdFromProjectId, SPACE_PROJECT_ID, taskProjectId } from './project-registry.js'
 import { createHandBacks, type HandBacks } from './application/hand-backs.js'
 import { createStepReads } from './application/task-reads.js'
+import { createJournalNews } from './application/journal-news.js'
 import { createStepQuestions } from './application/step-questions.js'
 import { StepsReadStore } from './steps-read-store.js'
 import type { ScheduleFields } from './domain/task-mode.js'
@@ -805,7 +806,14 @@ async function main() {
       return request.id === sessionId ? null : 'a session is starting on it already'
     },
   })
-  // Where a task's steps stand, read for each prompt to its sessions, and the whole tree for a step (application/task-reads.ts).
+  // What each session has seen of its task's journal, kept in the ledger (application/journal-news.ts).
+  const journalNews = createJournalNews({
+    seenOf: (sessionId) => ledger.get(sessionId)?.journalSeen,
+    setSeen: (sessionId, seen) => ledger.setJournalSeen(sessionId, seen),
+    zoned: (at) => formatInZone(Date.parse(at), userTimeZone()),
+  })
+  // Where a task's steps stand and what is new in its journal, read for each prompt to its sessions, and the whole tree
+  // for a step (application/task-reads.ts).
   const unroutedTurns = () => unroutedOf(ledger.list())
   const stepReads = createStepReads({
     taskOf: (sessionId) => { const entry = ledger.get(sessionId); return entry?.taskId ? { taskId: entry.taskId, space: spaces.resolve(entry.spaceId) } : null },
@@ -813,6 +821,7 @@ async function main() {
     hasSteps: (taskId) => taskBoard.hasSteps(taskId),
     unrouted: unroutedTurns,
     zoned: (at) => formatInZone(Date.parse(at), userTimeZone()),
+    news: journalNews,
   })
   const stepQuestions = createStepQuestions({ me: owner, log })
   // The router: whose turn it is after a session's turn, written into its task (application/task-router.ts).

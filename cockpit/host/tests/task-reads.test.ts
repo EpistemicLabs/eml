@@ -2,10 +2,13 @@ import { describe, expect, it } from 'vitest'
 import { appendFileSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createJournalNews } from '../src/application/journal-news.js'
 import { ancestors, closedPages, createStepReads, treeRows } from '../src/application/task-reads.js'
+import type { JournalEntry } from '../src/domain/journal-news.js'
 import { inboxItems } from '../src/domain/inbox.js'
 import { CLOSED_SHOWN_MS, fingerprintOf, latestResultOf, newsSince, stepLines, stepTree, STEPS_UNREAD, treeText, type TreeRow, type UnroutedTurn } from '../src/domain/step-tree.js'
 import { handoffBlock, type EndTurn } from '../src/domain/turn-end.js'
+import type { JournalSeen } from '../src/session-ledger.js'
 import { StepsReadStore } from '../src/steps-read-store.js'
 
 const NOW = Date.parse('2026-12-01T12:00:00Z')
@@ -106,13 +109,22 @@ describe('the steps below a task', () => {
 })
 
 const world = (opts: { hasSteps?: boolean; old?: boolean } = {}) => {
-  const state = { rows: [row('s', 'main', { title: 'Repair the links', latest_result: handoff({ result: 'Looking.' }) })], down: false, hang: false, calls: 0, unrouted: [] as UnroutedTurn[], now: NOW, task: 'main' }
+  const state = {
+    rows: [row('s', 'main', { title: 'Repair the links', latest_result: handoff({ result: 'Looking.' }) })], down: false, hang: false, calls: 0, unrouted: [] as UnroutedTurn[], now: NOW, task: 'main',
+    entries: [] as JournalEntry[], lists: 0, taskReads: 0, taskDown: false, taskHang: false,
+  }
   const brain = {
     async get(path: string, q?: Record<string, unknown>) {
       state.calls++
       if (state.hang) return new Promise(() => {})
       if (state.down) throw new Error('down')
+      if (path === `/engram/${state.task}`) {
+        state.taskReads++
+        if (state.taskHang) return new Promise(() => {})
+        if (state.taskDown) throw new Error('down')
+      }
       if (path === '/list') {
+        state.lists++
         if (opts.old && q?.with_latest_result) throw Object.assign(new Error('unknown parameter'), { status: 400 })
         return { engrams: state.rows.filter((r) => r.status === q?.status).map((r) => (opts.old ? { ...r, latest_result: undefined, latest_note: r.latest_result } : r)).slice(Number(q?.offset ?? 0), Number(q?.offset ?? 0) + Number(q?.limit)) }
       }
@@ -120,13 +132,54 @@ const world = (opts: { hasSteps?: boolean; old?: boolean } = {}) => {
       const id = path.split('/')[2]
       if (!found && id !== 'main' && id !== 'moved') throw Object.assign(new Error('gone'), { status: 404 })
       const part = (r: TreeRow) => ({ relation: 'part_of', source_id: r.id, target_id: r.parent_id! })
-      return { ...(found ?? row(id, null, { title: 'Shop' })), relations: [...(found?.parent_id ? [part(found)] : []), ...state.rows.filter((r) => r.parent_id === id).map(part)] }
+      return { ...(found ?? row(id, null, { title: 'Shop' })), relations: [...(found?.parent_id ? [part(found)] : []), ...state.rows.filter((r) => r.parent_id === id).map(part)], ...(id === state.task ? { entries: state.entries } : {}) }
     },
   }
   const logs: string[] = []
-  const reads = createStepReads({ taskOf: () => ({ taskId: state.task, space: {} as never }), brain: () => brain as never, hasSteps: () => opts.hasSteps ?? false, unrouted: () => state.unrouted, zoned, now: () => state.now, log: (l) => logs.push(l), readMs: 20 })
-  return { state, reads, logs, brain }
+  const seen = new Map<string, JournalSeen>()
+  const news = createJournalNews({ seenOf: (id) => seen.get(id), setSeen: (id, s) => { seen.set(id, s) }, zoned })
+  const reads = createStepReads({ taskOf: () => ({ taskId: state.task, space: {} as never }), brain: () => brain as never, hasSteps: () => opts.hasSteps ?? false, unrouted: () => state.unrouted, zoned, now: () => state.now, log: (l) => logs.push(l), readMs: 20, news })
+  return { state, reads, logs, brain, seen, news }
 }
+
+const other = (id: string, min: number): JournalEntry => ({ id, kind: 'note', at: at(min), author: 'kim', agent: null, session_id: 'other', text: `Note ${id}.` })
+
+describe('the news of the journal in a read for a prompt', () => {
+  it('a task without steps: from the same read of the task, the first one counting all as seen', async () => {
+    const w = world()
+    w.state.rows = []
+    w.state.entries = [other('e1', -5)]
+    expect(await w.reads.forPrompt('m')).toEqual({ steps: null, news: null })
+    w.state.entries.push(other('e2', -1))
+    const read = await w.reads.forPrompt('m')
+    expect([read.news?.ids, read.news?.text.includes('note e2: Note e2.'), w.state.calls]).toEqual([['e2'], true, 2])
+  })
+  it('a task with steps known from the board: exactly one read of the task more, and its news beside the steps', async () => {
+    // The task is listed itself: the tree's lists do not read it.
+    const w = world({ hasSteps: true })
+    w.state.rows.push(row('main', null))
+    await w.reads.forPrompt('m')
+    w.state.entries = [other('e1', -1)]
+    const read = await w.reads.forPrompt('m')
+    expect([read.steps?.count, read.news?.ids, w.state.taskReads, w.state.calls - w.state.lists]).toEqual([1, ['e1'], 2, 2])
+  })
+  it.each(['taskDown', 'taskHang'] as const)('a read of the task that fails (%s) leaves the steps, brings no news and marks nothing', async (how) => {
+    const w = world({ hasSteps: true })
+    w.state.rows.push(row('main', null))
+    w.state[how] = true
+    const read = await w.reads.forPrompt('m')
+    expect([read.steps?.text, read.news, w.seen.size]).toEqual([expect.stringContaining('Looking.'), null, 0])
+  })
+  it('forgetting what was read leaves what was seen of the journal', async () => {
+    const w = world()
+    w.state.entries = [other('e1', -5)]
+    await w.reads.forPrompt('m')
+    const before = structuredClone(w.seen.get('m'))
+    w.reads.forget('m')
+    expect(w.seen.get('m')).toEqual(before)
+    expect((await w.reads.forPrompt('m')).news).toBeNull()
+  })
+})
 
 describe('a read for a prompt', () => {
   it('a draft is open, a step reports, the owner writes "send it": the agent reads the new result first', async () => {
@@ -247,13 +300,13 @@ describe('a read for a prompt', () => {
     for (let i = 0; i < 2; i++) { await w.reads.forPrompt('m'); w.state.now += 60_000 }
     expect((await w.reads.forPrompt('m')).steps!.text).toContain('nothing changed since 12:00')
   })
-  it('a task that had steps is known by itself: it costs no read of its own links again', async () => {
+  it('a task that had steps is known by itself: a read of it again is for its journal, and no more than the first', async () => {
     const w = world()
     await w.reads.forPrompt('m')
     const first = w.state.calls
     w.state.calls = 0
     await w.reads.forPrompt('m')
-    expect(w.state.calls).toBe(first - 1)
+    expect(w.state.calls).toBe(first)
   })
   it('a step that was replaced lately is read like any that closed', async () => {
     const w = world()
@@ -326,7 +379,7 @@ describe('the whole tree for a step', () => {
     expect(text).toMatch(/and 12 more, read them with eml_get: c\d+/)
   })
   it('a session without a task has none; a loop of links ends, and a long line of tasks', async () => {
-    const none = createStepReads({ taskOf: () => null, brain: () => null, hasSteps: () => false, unrouted: () => [], zoned, now: () => NOW, log: () => {} })
+    const none = createStepReads({ taskOf: () => null, brain: () => null, hasSteps: () => false, unrouted: () => [], zoned, now: () => NOW, log: () => {}, news: { unseen: () => null } })
     expect([await none.tree('x'), (await none.forPrompt('x')).steps]).toEqual([{ text: 'This session has no task to read a tree of.', isError: true }, null])
     const w = world()
     w.state.rows = [row('s', 'b'), row('b', 's')]
@@ -337,7 +390,7 @@ describe('the whole tree for a step', () => {
     expect((await w.reads.tree('s')).text).toContain('The whole tree of t31 (t31)')
   })
   it('a space whose brain is not there reads nothing', async () => {
-    const reads = createStepReads({ taskOf: () => ({ taskId: 'main', space: {} as never }), brain: () => null, hasSteps: () => true, unrouted: () => [], zoned, now: () => NOW, log: () => {} })
+    const reads = createStepReads({ taskOf: () => ({ taskId: 'main', space: {} as never }), brain: () => null, hasSteps: () => true, unrouted: () => [], zoned, now: () => NOW, log: () => {}, news: { unseen: () => null } })
     expect([(await reads.forPrompt('m')).steps, await reads.tree('m')]).toEqual([null, { text: 'This session has no task to read a tree of.', isError: true }])
   })
   it('a whole tree names its task on one line, and not at any length', () => {
