@@ -1,10 +1,10 @@
 import { describe, it, expect, beforeEach } from 'vitest'
-import { AgentError, createAgents, recordSubscriptionAgents, type AgentBrainStore, type AgentRecords, type AgentSpace, type LiveAgents, type SpaceSession } from '../src/application/agents.js'
+import { AgentError, createAgents, recordSubscriptionAgents, type AgentBrainStore, type AgentRecords, type AgentSpace, type LiveAgents } from '../src/application/agents.js'
 import { DEFAULT_CODEX, type AgentRecord, type AgentRecordV1 } from '../src/domain/agent-runtime.js'
 import type { Subscription } from '../src/domain/subscription.js'
 
 // The agents of a home as use cases (application/agents.ts): a new agent with its brain, its own folders, its v2
-// record and its config entry, opened live; its switches and choices; a space moved to another agent with its chats.
+// record and its config entry, opened live; its switches and choices; a space moved to another agent (no file moves).
 // What a space runs on is picked per space (application/space-use.ts), never per agent.
 
 function fakes() {
@@ -61,11 +61,6 @@ function fakes() {
   const running = new Set<string>()
   const bound: Array<[string, string]> = []
   let failBind = false
-  const sessions: Array<SpaceSession & { space: string }> = [
-    { sessionId: 'a', provider: 'claude', providerSessionId: null, space: 'life' },
-    { sessionId: 'b', provider: 'claude', providerSessionId: null, space: 'work' },
-  ]
-  const moves: string[] = []
   const subscriptionAgents = recordSubscriptionAgents({ records: store, brains, live })
   // The home's subscriptions: a Claude Code one and a Qwen Code API.
   const subs: Subscription[] = [
@@ -87,18 +82,11 @@ function fakes() {
         if (space) space.agent = agent
       },
     },
-    sessions: {
-      sessions: (key) => sessions.filter((s) => s.space === key),
-      transcripts: {
-        find: (session, configDir) => [`${configDir}/projects/p/${session.sessionId}.jsonl`],
-        move: (file, fromDir, toDir) => { moves.push(`${file} -> ${toDir}`); return true },
-      },
-    },
     slugify: (name) => name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''),
   })
   records.set('juno', { version: 2, agentId: 'juno', login: 'home', use: { claude: 'own', codex: 'own', qwen: 'sub-qwen01' }, start: 'claude', ask: true, codex: { sandboxNetwork: false, reasoningEffort: 'default' }, skills: 'all', chrome: true, tempDir: '/home/agents/juno/tmp', harnesses: { claude: { configDir: '/home/agents/juno/claude-config' } } })
   return {
-    uses, subscriptionAgents, subs, records, removed, log, brains, live, spaces, running, bound, moves, sessions,
+    uses, subscriptionAgents, subs, records, removed, log, brains, live, spaces, running, bound,
     failCreate: () => { failCreate = true }, failProvision: () => { failProvision = true }, failOpen: () => { failOpen = true }, failBind: () => { failBind = true },
   }
 }
@@ -271,35 +259,23 @@ describe('moving a space to another agent', () => {
     f.records.set('mira', { ...(f.records.get('juno') as AgentRecord), agentId: 'mira', tempDir: '/home/agents/mira/tmp', harnesses: { claude: { configDir: '/home/agents/mira/claude-config' } } })
   })
 
-  it('is refused while sessions run in the space, and nothing moves', async () => {
+  it('is refused while sessions run in the space', async () => {
     f.running.add('life')
     expect(await code(f.uses.moveSpaceToAgent('life', 'mira'))).toBe('SESSIONS_RUNNING')
     expect(f.bound).toEqual([])
-    expect(f.moves).toEqual([])
   })
 
-  it('moves only that space\'s transcripts, from the agent\'s folders to the other\'s, and rebinds it', async () => {
+  it('rebinds it, nothing else: its chats are in the shared chat folders of the subscriptions it runs on', async () => {
     await f.uses.moveSpaceToAgent('life', 'mira')
-    expect(f.moves).toEqual(['/home/agents/juno/claude-config/projects/p/a.jsonl -> /home/agents/mira/claude-config'])
     expect(f.bound).toEqual([['life', 'mira']])
-  })
-
-  it('moves nothing into or out of an agent without a runtime of its own: it names no folder, and none is fallen back to', async () => {
     await f.uses.moveSpaceToAgent('life', 'old')
-    expect(f.moves).toEqual([])
-    expect(f.bound).toEqual([['life', 'old']])
-    await f.uses.moveSpaceToAgent('work', 'juno')
-    expect(f.moves).toEqual([])
-    expect(f.bound).toEqual([['life', 'old'], ['work', 'juno']])
+    expect(f.bound).toEqual([['life', 'mira'], ['life', 'old']])
   })
 
-  it('moves the transcripts back when the binding cannot be written', async () => {
+  it('says so when the binding cannot be written', async () => {
     f.failBind()
     await expect(f.uses.moveSpaceToAgent('life', 'mira')).rejects.toThrow('config unwritable')
-    expect(f.moves).toEqual([
-      '/home/agents/juno/claude-config/projects/p/a.jsonl -> /home/agents/mira/claude-config',
-      '/home/agents/mira/claude-config/projects/p/a.jsonl -> /home/agents/juno/claude-config',
-    ])
+    expect(f.bound).toEqual([])
   })
 
   it('does nothing for the agent it has, and refuses an unknown space or agent', async () => {

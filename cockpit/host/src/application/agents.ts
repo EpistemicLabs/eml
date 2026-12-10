@@ -86,7 +86,6 @@ export interface AgentSpaces {
   get(spaceId: string): AgentSpace | undefined
   /** Whether a session of the space runs now. */
   running(spaceId: string): boolean
-  accountHomes?(spaceId: string, agentId: string): { from: SessionHome; to: SessionHome } | null
   /** Binds the space to the agent in the config and opens it on the agent's runtime: its session files follow. */
   bind(spaceId: string, agentId: string): Promise<void>
 }
@@ -104,16 +103,6 @@ export interface SessionTranscripts {
   find(session: SpaceSession, configDir: string): string[]
   /** Renames one into the same place under `toDir` (the same disk, never a copy); false when one is there already. */
   move(file: string, fromDir: string, toDir: string): boolean
-}
-
-export interface SpaceSessionsDeps {
-  sessions(ledgerKey: string | null): SpaceSession[]
-  transcripts: SessionTranscripts
-}
-
-/** Where an agent keeps a session: its config folders. */
-export interface SessionHome {
-  configDirs: Partial<Record<ProviderId, string>>
 }
 
 /** One chat file moved: where it was, and the folders it went from and to (so it can be moved back). */
@@ -135,37 +124,11 @@ export function moveSessionChats(transcripts: SessionTranscripts, session: Space
   return { moved, kept }
 }
 
-/**
- * The chats of a space move with it from one agent to another: each session the ledger keeps under the space has its
- * CLI's transcript renamed from where `from` keeps it to the same place where `to` does (moveSessionChats).
- */
-export function moveSpaceSessions(
-  deps: SpaceSessionsDeps,
-  space: { ledgerKey: string | null },
-  from: (session: SpaceSession) => SessionHome,
-  to: (session: SpaceSession) => SessionHome,
-): { moved: number; kept: string[] } {
-  let moved = 0
-  const kept: string[] = []
-  for (const session of deps.sessions(space.ledgerKey)) {
-    const source = from(session)
-    const target = to(session)
-    const fromDir = source.configDirs[session.provider]
-    const toDir = target.configDirs[session.provider]
-    if (!fromDir || fromDir === toDir) continue
-    const result = moveSessionChats(deps.transcripts, session, fromDir, toDir)
-    moved += result.moved.length
-    kept.push(...result.kept)
-  }
-  return { moved, kept }
-}
-
 export interface AgentsDeps {
   records: AgentRecords
   brains: AgentBrainStore
   live: LiveAgents
   spaces: AgentSpaces
-  sessions: SpaceSessionsDeps
   /** The subscriptions agents run on (Settings › Subscriptions & APIs). */
   subscriptions: Pick<SubscriptionStore, 'list' | 'get'>
   /** The agent's id from its name (core slugifyIdentityName, as the first-run setup makes it). */
@@ -220,9 +183,6 @@ const AGENT_NAME_MAX = 60
 const isSkills = (value: unknown): value is 'all' | string[] =>
   value === 'all' || (Array.isArray(value) && value.every((v) => typeof v === 'string' && v.length > 0))
 
-const ownDirs = (record: AgentRecord): Partial<Record<ProviderId, string>> =>
-  Object.fromEntries(Object.entries(record.harnesses).map(([id, h]) => [id, h.configDir]))
-
 /** The v2 record of an agent the home has, or why it has none. */
 function v2Record(deps: Pick<AgentsDeps, 'records' | 'brains'>, agentId: string): AgentRecordV2 {
   const agent = deps.brains.list().find((a) => a.id === agentId)
@@ -264,18 +224,6 @@ export function recordSubscriptionAgents(deps: Pick<AgentsDeps, 'records' | 'bra
 
 export function createAgents(deps: AgentsDeps): Agents {
   const agentOf = (agentId: string) => deps.brains.list().find((a) => a.id === agentId)
-
-  /** Where an agent keeps the space's sessions: its own folders; none without a runtime of its own. */
-  const keptBy = (agentId: string | null): SessionHome =>
-    agentId && agentOf(agentId)?.ownRuntime ? { configDirs: ownDirs(readRecord(agentId)) } : { configDirs: {} }
-
-  const readRecord = (agentId: string): AgentRecord => {
-    try {
-      return deps.records.read(agentId)
-    } catch (err) {
-      throw new AgentError('RUNTIME_PROBLEM', `Agent "${agentId}": ${(err as Error).message}`)
-    }
-  }
 
   /** The endpoint of the API a record names for Qwen Code, without its key. */
   const apiEndpoint = (id: string | null): ModelEndpoint | null => (id && id !== OWN ? deps.subscriptions.get(id)?.endpoint ?? null : null)
@@ -390,17 +338,8 @@ export function createAgents(deps: AgentsDeps): Agents {
       if (!agentOf(agentId)) throw new AgentError('NO_SUCH_AGENT', 'No such agent')
       if (space.agent === agentId) return
       if (deps.spaces.running(spaceId)) throw new AgentError('SESSIONS_RUNNING', 'Sessions are running in this space. Stop them first.')
-      const homes = deps.spaces.accountHomes?.(spaceId, agentId)
-      const from = homes?.from ?? keptBy(space.agent)
-      const to = homes?.to ?? keptBy(agentId)
-      const was = () => from
-      moveSpaceSessions(deps.sessions, space, was, () => to)
-      try {
-        await deps.spaces.bind(spaceId, agentId)
-      } catch (err) {
-        moveSpaceSessions(deps.sessions, space, () => to, was)
-        throw err
-      }
+      // No file moves: the space runs on its subscriptions' folders before and after, its chats in their shared folders.
+      await deps.spaces.bind(spaceId, agentId)
     },
   }
 }

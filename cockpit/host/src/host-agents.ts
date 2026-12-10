@@ -1,22 +1,16 @@
 import { createRequire } from 'node:module'
 import type { AgentBrains } from './agents.js'
-import { agentSignInTarget } from './agent-runtime.js'
 import { ownRuntimeOf, type BrainSpace, type BrainSpaces } from './brain-space.js'
-import { createAgents, recordSubscriptionAgents, type AgentBrainStore, type Agents, type AgentSpaces, type LiveAgents, type SpaceSessionsDeps } from './application/agents.js'
+import { createAgents, recordSubscriptionAgents, type AgentBrainStore, type Agents, type AgentSpaces, type LiveAgents } from './application/agents.js'
 import type { SubscriptionAgents } from './application/subscriptions.js'
 import type { SpacePluginFiles } from './application/space-plugins.js'
-import { PROVIDER_IDS, type AgentProvider } from './domain/agent-provider.js'
+import type { AgentProvider } from './domain/agent-provider.js'
 import { foldersOf, type AgentRecord } from './domain/agent-runtime.js'
 import { readBrainInfo } from './brain-info.js'
 import { readCockpitConfig } from './config.js'
 import { diskAgentRecords } from './infrastructure/agent-records.js'
 import { subscriptionStore } from './infrastructure/subscription-store.js'
-import { diskTranscripts } from './infrastructure/session-transcripts.js'
-import { COCKPIT_HOME, CORE_INDEX } from './paths.js'
-import type { FolderSet } from './domain/folder-set.js'
-import type { SpaceUse } from './domain/space-use.js'
-import type { Subscription } from './domain/subscription.js'
-import { subscriptionFolderOf } from './domain/subscription-folders.js'
+import { CORE_INDEX } from './paths.js'
 import { bundledCore, forgetAgent, homeHuman, provisionAgent, type Core } from './provision.js'
 import type { SessionLedger } from './session-ledger.js'
 
@@ -110,19 +104,6 @@ export function followRebinds(spaces: Pick<BrainSpaces, 'onRebind'>, write: () =
   spaces.onRebind(() => { void write().catch((err: Error) => log(`plugins: Codex and Qwen config — ${err.message}`)) })
 }
 
-/**
- * The folders a space runs in on another agent: the subscription's folder for every CLI it names one for, of any kind
- * (the same as before the move, so no chat moves), else that agent's record folder.
- */
-export function destinationFolders(record: FolderSet['configDirs'], use: SpaceUse, store: { get(id: string): Pick<Subscription, 'cli'> | undefined }): FolderSet['configDirs'] {
-  const configDirs = { ...record }
-  for (const provider of PROVIDER_IDS) {
-    const id = use[provider]
-    if (id && store.get(id)?.cli === provider) configDirs[provider] = subscriptionFolderOf(COCKPIT_HOME, id, provider)
-  }
-  return configDirs
-}
-
 /** Where an agent's sign-in is per CLI it runs with: the folder set of its record that has a folder for that CLI (foldersOf). */
 const signInsOf = (record: AgentRecord, providers: AgentProvider[]) =>
   providers.flatMap((provider) => {
@@ -140,23 +121,11 @@ export function hostAgents(deps: HostAgentsDeps, ports: HostAgentPorts): Agents 
       const space = deps.spaces().get(spaceId)
       return !!space && deps.ledger.list(undefined, space.ledgerKey).some((s) => deps.isRunning(s.sessionId))
     },
-    accountHomes(spaceId, agentId) {
-      const space = deps.spaces().get(spaceId)
-      const current = space && ownRuntimeOf(space)
-      if (!space?.use || !current) return null
-      const runtime = agentSignInTarget(agentId).runtime
-      if (!deps.agents.expectsRuntime(agentId) || !runtime) throw new Error('The destination agent needs its own runtime.')
-      return { from: { configDirs: current.configDirs }, to: { configDirs: destinationFolders(runtime.configDirs, space.use, subscriptionStore) } }
-    },
     async bind(spaceId, agentId) {
       const space = deps.spaces().get(spaceId)
       if (!space) throw new Error('no such space')
       await deps.spaces().bindAgent(space, agentId, deps.agents.expectsRuntime(agentId), await deps.plugins(spaceId))
     },
-  }
-  const sessions: SpaceSessionsDeps = {
-    sessions: (ledgerKey) => deps.ledger.list(undefined, ledgerKey).map((s) => ({ sessionId: s.sessionId, provider: s.provider, providerSessionId: s.providerSessionId })),
-    transcripts: diskTranscripts,
   }
   return createAgents({
     records: diskAgentRecords,
@@ -164,7 +133,6 @@ export function hostAgents(deps: HostAgentsDeps, ports: HostAgentPorts): Agents 
     brains: ports.brains,
     live: ports.live,
     spaces,
-    sessions,
     slugify: (require(CORE_INDEX) as { slugifyIdentityName: (name: string) => string }).slugifyIdentityName,
   })
 }

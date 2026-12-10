@@ -515,8 +515,8 @@ export class SessionLedger {
   }
 
   /**
-   * The login whose folders keep the session's conversation now (null: its agent's own runtime keeps it), set when
-   * its transcript moved with its space to another agent (application/agents.ts moveSpaceSessions).
+   * The login whose folders kept the session's conversation (null: its agent's own runtime), set by the runtime
+   * migration for 0.26/0.27, which read it.
    */
   setLoginId(sessionId: string, loginId: string | null): void {
     const entry = this.data.sessions[sessionId]

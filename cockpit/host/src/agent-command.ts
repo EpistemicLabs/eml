@@ -10,9 +10,7 @@ import { agentMcpFile, agentRuntimeFile, diskAgentRecords, readAgentRuntime } fr
 import { subscriptionStore } from './infrastructure/subscription-store.js'
 import { importAgentMcpServers } from './infrastructure/plugins/mcp-import.js'
 import { agentLoginStatus } from './infrastructure/providers/claude/isolation.js'
-import { diskTranscripts } from './infrastructure/session-transcripts.js'
 import { AGENTS_DIR, CORE_INDEX, DATA_DIR } from './paths.js'
-import { SessionLedger } from './session-ledger.js'
 
 /**
  * `eml-cockpit agent create|status|sync-skills` and `eml-cockpit rotate-brain-token`:
@@ -179,7 +177,6 @@ async function createHere(opts: CreateOptions, definitions: Record<string, unkno
   const space = opts.space ? [...spaces.values()].find((s) => s.id === opts.space || s.name === opts.space) : undefined
   if (opts.space && !space) throw new Error(`agent create: no space "${opts.space}"`)
 
-  const ledger = new SessionLedger()
   const agents = createAgents({
     records: diskAgentRecords,
     subscriptions: subscriptionStore,
@@ -207,10 +204,6 @@ async function createHere(opts: CreateOptions, definitions: Record<string, unkno
           ? { ...current, agent: agentId }
           : { ...current, spaces: (current.spaces ?? []).map((s) => (s.token === target?.token ? { ...s, agent: agentId } : s)) }))
       },
-    },
-    sessions: {
-      sessions: (ledgerKey) => ledger.list(undefined, ledgerKey).map((s) => ({ sessionId: s.sessionId, provider: s.provider, providerSessionId: s.providerSessionId })),
-      transcripts: diskTranscripts,
     },
     slugify: core.slugifyIdentityName,
   })
