@@ -4,7 +4,6 @@ import { useState, type ReactNode } from 'react';
 
 import { onButNotLoading, ORIGIN_LABEL, stateIn, visibleIn, useSetEntry, type CatalogueEntry } from '@/lib/plugin-catalogue';
 import { useRemoveCustom, type ConnectionView, type PluginView } from '@/lib/plugins-admin';
-import { spaceTone } from '@/lib/space-color';
 import { formatWhen } from '@/lib/time-zone';
 import { cn } from '@/lib/utils';
 import { Button, HUE, Switch } from '@/shared/view/ui';
@@ -14,6 +13,7 @@ import SettingsPanel, { SettingsPanelLine } from '../SettingsPanel';
 import SettingsSign from '../SettingsSign';
 import { useSettingsSubPage } from '../SettingsSubPage';
 import { EntryIcon, NOT_LOADING, problemWords } from './CatalogueRows';
+import { SpaceName } from './CatalogueSpaces';
 import PartsPanel from './PluginParts';
 import { PART_LABEL, needsSignIn, trustNote } from './PluginShared';
 import { SignInPicker } from './PluginSpaceCell';
@@ -127,11 +127,9 @@ export default function CatalogueDetail({ entry, plugin, spaceId, spaces, connec
               key={space.id}
               inline
               label={(
-                <span className="flex items-center gap-1.5">
-                  <span aria-hidden className="size-2 flex-shrink-0 rounded-full" style={{ backgroundColor: spaceTone(space) }} />
-                  {space.name}
+                <SpaceName space={space}>
                   {state?.state === 'missing-in-account' && <SettingsSign tone="stopped" label="Missing in this account">!</SettingsSign>}
-                </span>
+                </SpaceName>
               )}
               note={state?.state === 'missing-in-account' ? 'Missing in this account' : onButNotLoading(entry, space.id) ? NOT_LOADING : `${space.agentName ?? space.agent ?? 'No agent'}${space.shared ? ' · shared' : ''}`}
             >

@@ -1,5 +1,7 @@
 // Settings › EML Plugins › Spaces: every plugin in every space at once, one switch per cell. A project's server is
-// not here: it loads only in its own project.
+// not here: it loads only in its own project. The table's frame is shared with the other catalogue pages.
+import type { ReactNode } from 'react';
+
 import { onButNotLoading, ORIGIN_LABEL, stateIn, visibleIn, type CatalogueEntry } from '@/lib/plugin-catalogue';
 import { spaceTone } from '@/lib/space-color';
 import { cn } from '@/lib/utils';
@@ -10,25 +12,36 @@ import SettingsSection from '../SettingsSection';
 import SettingsSign from '../SettingsSign';
 import { NOT_LOADING } from './CatalogueRows';
 
-export default function CatalogueSpaces({ entries, spaces, onOpen, onSwitch, busy }: {
-  entries: CatalogueEntry[];
+/** A cell of the table. */
+export const SPACES_CELL = 'border-b border-border py-2 pr-2.5 text-center align-middle';
+
+/** A space's colour dot and name, as its column and its line on an entry's page show it. */
+export function SpaceName({ space, children }: { space: SpaceInfo; children?: ReactNode }) {
+  return (
+    <span className="flex items-center gap-1.5">
+      <span aria-hidden className="size-2 flex-shrink-0 rounded-full" style={{ backgroundColor: spaceTone(space) }} />
+      {space.name}
+      {children}
+    </span>
+  );
+}
+
+/** Every item by space: the items' column (`label`), then one column per space with its agent. */
+export function SpacesTable({ title, description, label, spaces, children }: {
+  title: string;
+  description: ReactNode;
+  label: string;
   spaces: SpaceInfo[];
-  onOpen: (entryId: string) => void;
-  onSwitch: (spaceId: string, entryId: string, enabled: boolean) => void;
-  busy: (spaceId: string, entryId: string) => boolean;
+  children: ReactNode;
 }) {
-  const cell = 'border-b border-border py-2 pr-2.5 text-center align-middle';
   const head = 'border-b border-border py-2 pr-2.5 text-center align-bottom text-ui font-semibold text-(--color-v2-faint)';
   return (
-    <SettingsSection
-      title="Plugins by space"
-      description={`A plugin is all or nothing per space: switched on, a space gets every part that is on for the plugin. A red "!" means the space's Claude account does not have it yet.${spaces.some((s) => s.shared) ? ' A channel takes no messages in a shared space yet.' : ''}`}
-    >
+    <SettingsSection title={title} description={description}>
       <div className="overflow-x-auto">
         <table className="w-full min-w-measure border-collapse text-body">
           <thead>
             <tr>
-              <th scope="col" className={cn(head, 'text-left')}>Plugin</th>
+              <th scope="col" className={cn(head, 'text-left')}>{label}</th>
               {spaces.map((space) => (
                 <th key={space.id} scope="col" className={head}>
                   <span className="flex items-center justify-center gap-1.5 text-foreground">
@@ -40,32 +53,61 @@ export default function CatalogueSpaces({ entries, spaces, onOpen, onSwitch, bus
               ))}
             </tr>
           </thead>
-          <tbody>
-            {entries.filter((entry) => entry.scope.kind === 'space').map((entry) => (
-              <tr key={entry.id}>
-                <th scope="row" className={cn(cell, 'sticky left-0 bg-card text-left font-medium')}>
-                  <button type="button" onClick={() => onOpen(entry.id)} className={cn('inline-flex min-h-(--target-min) items-center text-left hover:underline', FOCUS)}>{entry.name}</button>
-                  <span className="font-normal text-(--color-v2-faint)"> · {ORIGIN_LABEL[entry.origin]}</span>
-                </th>
-                {spaces.map((space) => {
-                  const state = stateIn(entry, space.id);
-                  if (!visibleIn(entry, space.id)) return <td key={space.id} className={cn(cell, 'text-(--color-v2-faint)')}>–</td>;
-                  if (entry.locked) return <td key={space.id} className={cn(cell, 'text-ui text-(--color-v2-faint)')}>Always on</td>;
-                  return (
-                    <td key={space.id} className={cell}>
-                      <span className="inline-flex items-center gap-2">
-                        {onButNotLoading(entry, space.id) && <span className="text-ui text-(--color-v2-faint)">{NOT_LOADING}</span>}
-                        {state?.state === 'missing-in-account' && <SettingsSign tone="stopped" label="Missing in this account">!</SettingsSign>}
-                        <Switch checked={state?.on ?? false} disabled={busy(space.id, entry.id)} onChange={(enabled) => onSwitch(space.id, entry.id, enabled)} ariaLabel={`${entry.name} in ${space.name}`} />
-                      </span>
-                    </td>
-                  );
-                })}
-              </tr>
-            ))}
-          </tbody>
+          <tbody>{children}</tbody>
         </table>
       </div>
     </SettingsSection>
+  );
+}
+
+/** A row's head: the item's name, which opens its page, and a faint note after it. */
+export function SpacesRowHead({ name, note, onOpen, className }: { name: string; note: ReactNode; onOpen: () => void; className?: string }) {
+  return (
+    <th scope="row" className={cn(SPACES_CELL, 'sticky left-0 bg-card text-left font-medium', className)}>
+      <button type="button" onClick={onOpen} className={cn('inline-flex min-h-(--target-min) items-center text-left hover:underline', FOCUS)}>{name}</button>
+      <span className="font-normal text-(--color-v2-faint)"> · {note}</span>
+    </th>
+  );
+}
+
+/** A cell without a switch: why, in words. */
+export function SpacesWordCell({ children }: { children: ReactNode }) {
+  return <td className={cn(SPACES_CELL, 'text-ui text-(--color-v2-faint)')}>{children}</td>;
+}
+
+export default function CatalogueSpaces({ entries, spaces, onOpen, onSwitch, busy }: {
+  entries: CatalogueEntry[];
+  spaces: SpaceInfo[];
+  onOpen: (entryId: string) => void;
+  onSwitch: (spaceId: string, entryId: string, enabled: boolean) => void;
+  busy: (spaceId: string, entryId: string) => boolean;
+}) {
+  return (
+    <SpacesTable
+      title="Plugins by space"
+      description={`A plugin is all or nothing per space: switched on, a space gets every part that is on for the plugin. A red "!" means the space's Claude account does not have it yet.${spaces.some((s) => s.shared) ? ' A channel takes no messages in a shared space yet.' : ''}`}
+      label="Plugin"
+      spaces={spaces}
+    >
+      {entries.filter((entry) => entry.scope.kind === 'space').map((entry) => (
+        <tr key={entry.id}>
+          <SpacesRowHead name={entry.name} note={ORIGIN_LABEL[entry.origin]} onOpen={() => onOpen(entry.id)} />
+          {spaces.map((space) => {
+            const state = stateIn(entry, space.id);
+            if (!visibleIn(entry, space.id)) return <td key={space.id} className={cn(SPACES_CELL, 'text-(--color-v2-faint)')}>–</td>;
+            if (entry.locked) return <SpacesWordCell key={space.id}>Always on</SpacesWordCell>;
+            return (
+              <td key={space.id} className={SPACES_CELL}>
+                <span className="inline-flex items-center gap-2">
+                  {onButNotLoading(entry, space.id) && <span className="text-ui text-(--color-v2-faint)">{NOT_LOADING}</span>}
+                  {state?.state === 'missing-in-account' && <SettingsSign tone="stopped" label="Missing in this account">!</SettingsSign>}
+                  <Switch checked={state?.on ?? false} disabled={busy(space.id, entry.id)} onChange={(enabled) => onSwitch(space.id, entry.id, enabled)} ariaLabel={`${entry.name} in ${space.name}`} />
+                </span>
+              </td>
+            );
+          })}
+        </tr>
+      ))}
+    </SpacesTable>
   );
 }
