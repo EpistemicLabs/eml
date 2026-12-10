@@ -42,7 +42,7 @@ describe('the links of the library', () => {
     expect(linksTo(join(codex, 'review'), join(library, 'review'))).toBe(true)
     const inode = fs.lstatSync(join(claude, 'review')).ino
     const second = syncLinks(library, [claude, codex])
-    expect(second).toEqual({ made: [], replaced: [], pruned: [], leftAlone: [], skipped: [], problems: [] })
+    expect(second).toEqual({ made: [], replaced: [], setAside: [], pruned: [], leftAlone: [], skipped: [], problems: [] })
     expect(fs.lstatSync(join(claude, 'review')).ino).toBe(inode)
   })
 
@@ -66,9 +66,9 @@ describe('the links of the library', () => {
       fs.symlinkSync(join(library, 'gone'), join(claude, 'gone'))
       fs.rmSync(join(library, 'gone'), { recursive: true })
       const result = syncLinks(library, [claude], windows(prefix))
-      expect(result).toEqual({ made: [], replaced: [join(claude, 'notes')], pruned: [join(claude, 'gone')], leftAlone: [], skipped: [], problems: [] })
+      expect(result).toEqual({ made: [], replaced: [join(claude, 'notes')], setAside: [], pruned: [join(claude, 'gone')], leftAlone: [], skipped: [], problems: [] })
       expect(linksTo(join(claude, 'notes'), join(library, 'notes'))).toBe(true)
-      expect(syncLinks(library, [claude], windows(prefix))).toEqual({ made: [], replaced: [], pruned: [], leftAlone: [], skipped: [], problems: [] })
+      expect(syncLinks(library, [claude], windows(prefix))).toEqual({ made: [], replaced: [], setAside: [], pruned: [], leftAlone: [], skipped: [], problems: [] })
     })
   })
 
@@ -87,7 +87,7 @@ describe('the links of the library', () => {
     const result = syncLinks(library, [claude])
     expect(result.made).toEqual([join(claude, 'deploy')])
     expect(fs.realpathSync(join(claude, 'deploy'))).toBe(fs.realpathSync(repo))
-    expect(syncLinks(library, [claude])).toEqual({ made: [], replaced: [], pruned: [], leftAlone: [], skipped: [], problems: [] })
+    expect(syncLinks(library, [claude])).toEqual({ made: [], replaced: [], setAside: [], pruned: [], leftAlone: [], skipped: [], problems: [] })
   })
 
   it('reports a library entry that is a link leading nowhere, and links nothing for it', () => {
@@ -104,6 +104,34 @@ describe('the links of the library', () => {
     const result = syncLinks(library, [claude])
     expect(result.replaced).toEqual([join(claude, 'consolidate')])
     expect(linksTo(join(claude, 'consolidate'), join(library, 'consolidate'))).toBe(true)
+  })
+
+  it('sets a copy aside that holds more than the cockpit\'s SKILL.md, into .before-link, and links in its place', () => {
+    skill(library, 'consolidate', `<!-- ${MANAGED_SKILL_MARKER} -->\n`)
+    skill(claude, 'consolidate', `old copy\n<!-- ${MANAGED_SKILL_MARKER} -->\n`)
+    fs.writeFileSync(join(claude, 'consolidate', 'notes.md'), 'mine')
+    const result = syncLinks(library, [claude])
+    const aside = join(claude, '.before-link', 'consolidate')
+    expect(result.replaced).toEqual([join(claude, 'consolidate')])
+    expect(result.setAside).toEqual([aside])
+    expect(linksTo(join(claude, 'consolidate'), join(library, 'consolidate'))).toBe(true)
+    expect(fs.readFileSync(join(aside, 'notes.md'), 'utf8')).toBe('mine')
+    // Set aside, never pruned, and not again: a second run changes nothing.
+    expect(syncLinks(library, [claude])).toEqual({ made: [], replaced: [], setAside: [], pruned: [], leftAlone: [], skipped: [], problems: [] })
+    expect(fs.existsSync(join(aside, 'notes.md'))).toBe(true)
+  })
+
+  it.each([['only the cockpit\'s SKILL.md', false], ['more besides', true]])('puts a copy with %s back when the link cannot be made', (_label, extra) => {
+    skill(library, 'consolidate', `<!-- ${MANAGED_SKILL_MARKER} -->\n`)
+    skill(claude, 'consolidate', `old copy\n<!-- ${MANAGED_SKILL_MARKER} -->\n`)
+    if (extra) fs.writeFileSync(join(claude, 'consolidate', 'notes.md'), 'mine')
+    const result = syncLinks(library, [claude], { symlink: () => { throw new Error('no links here') } })
+    expect(result.problems).toEqual([expect.stringContaining('no links here')])
+    expect(result.replaced).toEqual([])
+    expect(fs.lstatSync(join(claude, 'consolidate')).isDirectory()).toBe(true)
+    expect(fs.readFileSync(join(claude, 'consolidate', 'SKILL.md'), 'utf8')).toContain('old copy')
+    if (extra) expect(fs.readFileSync(join(claude, 'consolidate', 'notes.md'), 'utf8')).toBe('mine')
+    expect(fs.existsSync(join(claude, '.before-link', 'consolidate'))).toBe(false)
   })
 
   it('leaves a folder of the user\'s own of the same name alone and says so', () => {
@@ -137,7 +165,7 @@ describe('the links of the library', () => {
     fs.rmSync(join(library, 'synced', 'pdf'), { recursive: true })
     fs.symlinkSync(join(library, '.trash', 'gone'), join(claude, 'trashed'))
     const result = syncLinks(library, [claude])
-    expect(result).toEqual({ made: [], replaced: [], pruned: [], leftAlone: [], skipped: [], problems: [] })
+    expect(result).toEqual({ made: [], replaced: [], setAside: [], pruned: [], leftAlone: [], skipped: [], problems: [] })
     expect(fs.readdirSync(claude).sort()).toEqual(['pdf', 'trashed'])
     expect(fs.existsSync(join(library, '.trash', 'old', 'SKILL.md'))).toBe(true)
   })
@@ -151,7 +179,7 @@ describe('the links of the library', () => {
   })
 
   it('makes nothing, not even the CLI folder, from a library that is not there', () => {
-    expect(syncLinks(library, [claude])).toEqual({ made: [], replaced: [], pruned: [], leftAlone: [], skipped: [], problems: [] })
+    expect(syncLinks(library, [claude])).toEqual({ made: [], replaced: [], setAside: [], pruned: [], leftAlone: [], skipped: [], problems: [] })
     expect(fs.existsSync(claude)).toBe(false)
   })
 

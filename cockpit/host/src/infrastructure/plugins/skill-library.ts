@@ -35,6 +35,8 @@ export interface SkillLinkOptions {
 export interface SkillLinkReport {
   made: string[]
   replaced: string[]
+  /** A copy of the cockpit's that held more than its SKILL.md, moved into the CLI folder's .before-link/ for the link. */
+  setAside: string[]
   pruned: string[]
   /** A folder or file of the user's where a link would go: left as it is. */
   leftAlone: string[]
@@ -105,7 +107,7 @@ export function syncLinks(libraryDir: string, cliSkillDirs: string[], options: S
   const readlink = options.readlink ?? ((file) => fs.readlinkSync(file))
   /** Where a link in `dir` points, as a plain absolute path. */
   const pointsOf = (dir: string, file: string) => path.resolve(dir, plainLinkTarget(readlink(file)))
-  const report: SkillLinkReport = { made: [], replaced: [], pruned: [], leftAlone: [], skipped: [], problems: [] }
+  const report: SkillLinkReport = { made: [], replaced: [], setAside: [], pruned: [], leftAlone: [], skipped: [], problems: [] }
   const names = libraryEntries(libraryDir, report)
   // A library that cannot be read links nothing and removes nothing: its entries may all be there.
   if (names === null) return report
@@ -133,8 +135,7 @@ export function syncLinks(libraryDir: string, cliSkillDirs: string[], options: S
           continue
         }
         if (stat.isDirectory() && managed(entry)) {
-          fs.rmSync(entry, { recursive: true, force: true })
-          link(target, entry)
+          replaceCopy(dir, name, () => link(target, entry), report)
           report.replaced.push(entry)
           continue
         }
@@ -146,6 +147,38 @@ export function syncLinks(libraryDir: string, cliSkillDirs: string[], options: S
     }
   }
   return report
+}
+
+/** Where a CLI skills folder keeps a copy of the cockpit's that held more than its SKILL.md (never pruned, never linked). */
+const BEFORE_LINK = '.before-link'
+
+/**
+ * Puts the link (`link`) in place of a copy the cockpit made in a CLI skills folder. The copy is moved aside first:
+ * when the link cannot be made it is put back as it was; once the link is there it goes, or, holding more than its
+ * SKILL.md (something the user added), stays in .before-link/ and is reported.
+ */
+function replaceCopy(dir: string, name: string, link: () => void, report: SkillLinkReport): void {
+  const holding = path.join(dir, BEFORE_LINK)
+  fs.mkdirSync(holding, { recursive: true })
+  let aside = path.join(holding, name)
+  for (let n = 2; lstatOf(aside); n++) aside = path.join(holding, `${name}.${n}`)
+  const entry = path.join(dir, name)
+  fs.renameSync(entry, aside)
+  const removeEmptyHolding = () => { if (fs.readdirSync(holding).length === 0) fs.rmdirSync(holding) }
+  try {
+    link()
+  } catch (err) {
+    fs.renameSync(aside, entry)
+    removeEmptyHolding()
+    throw err
+  }
+  const held = fs.readdirSync(aside)
+  if (held.length === 1 && held[0] === 'SKILL.md') {
+    fs.rmSync(aside, { recursive: true, force: true })
+    removeEmptyHolding()
+  } else {
+    report.setAside.push(aside)
+  }
 }
 
 /** Removes the links of a CLI skills folder that point into the library (`ours`) at an entry that is gone. */
@@ -180,7 +213,7 @@ function skillMdName(dir: string): string | null {
  * library skills, with the name their SKILL.md gives (the folder's when it gives none). An unreadable library holds none.
  */
 export function foundInLibrary(libraryDir: string): FoundSkill[] {
-  const report: SkillLinkReport = { made: [], replaced: [], pruned: [], leftAlone: [], skipped: [], problems: [] }
+  const report: SkillLinkReport = { made: [], replaced: [], setAside: [], pruned: [], leftAlone: [], skipped: [], problems: [] }
   return (libraryEntries(libraryDir, report) ?? []).map((folder) => {
     const dir = path.join(libraryDir, folder)
     return { id: `${managed(dir) ? 'eml' : 'lib'}:${folder}`, name: skillMdName(dir) ?? folder }
@@ -190,6 +223,7 @@ export function foundInLibrary(libraryDir: string): FoundSkill[] {
 /** A sync's report as log lines; none when there is nothing to say beyond the links made and kept. */
 export function reportLines(report: SkillLinkReport): string[] {
   return [
+    ...report.setAside.map((entry) => `${entry}: an older copy of a cockpit skill that held files of its own, set aside for its link`),
     ...report.leftAlone.map((entry) => `${entry} is not the library's: left as it is, so its library skill does not load there`),
     ...report.skipped.map((entry) => `${entry} is not linked: a skill's folder name is a letter or digit and up to 63 of letters, digits, . _ -`),
     ...report.problems,
