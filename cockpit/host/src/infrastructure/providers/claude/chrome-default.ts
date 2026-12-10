@@ -20,9 +20,18 @@ export function readClaudeJson(configDir: string): Record<string, unknown> | nul
   }
 }
 
+/** Replaces the file in one step (a temp file renamed over it): a session reading it never sees half of it. */
 export function writeClaudeJson(configDir: string, data: Record<string, unknown>): void {
-  fs.writeFileSync(claudeJsonIn(configDir), JSON.stringify(data, null, 2), { mode: 0o600 })
-  fs.chmodSync(claudeJsonIn(configDir), 0o600)
+  const file = claudeJsonIn(configDir)
+  const tmp = `${file}.${process.pid}.tmp`
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(data, null, 2), { mode: 0o600 })
+    fs.chmodSync(tmp, 0o600)
+    fs.renameSync(tmp, file)
+  } catch (err) {
+    fs.rmSync(tmp, { force: true })
+    throw err
+  }
 }
 
 /** No choice made is on. A file that cannot be read is off: it may hold an off. */

@@ -115,8 +115,7 @@ function seedClaudeJson(configDir: string, themeMigrated: boolean = claudeThemeM
   if (existing === null) return
   const theme = seededClaudeTheme(existing.theme, themeMigrated)
   markClaudeThemeMigrated()
-  writeClaudeJson(configDir, {
-    ...existing,
+  const seeded: Record<string, unknown> = {
     hasCompletedOnboarding: true,
     lastOnboardingVersion: claudeVersion(),
     hasAcknowledgedCostThreshold: true,
@@ -126,7 +125,10 @@ function seedClaudeJson(configDir: string, themeMigrated: boolean = claudeThemeM
     diffSidebarOpen: false,
     theme,
     projects: existing.projects ?? {},
-  })
+  }
+  // Written only when something differs: sessions in the folder write the file too.
+  if (Object.entries(seeded).every(([key, value]) => existing[key] === value)) return
+  writeClaudeJson(configDir, { ...existing, ...seeded })
 }
 
 /**

@@ -520,6 +520,36 @@ describe('Claude Code on a subscription folder', () => {
     expect(existsSync(missing)).toBe(false)
   })
 
+  it('prepareRuntime seeds a folder once per boot: a session\'s changes in its .claude.json since are never written over', async () => {
+    const { createClaudeProvider } = await import('../src/infrastructure/providers/claude/index.js')
+    const { subscriptionFolders } = await import('../src/infrastructure/subscription-folders.js')
+    const provider = createClaudeProvider()
+    provider.prepare({ hookUrl: 'http://127.0.0.1:60001/api/hook', hookToken: '0123456789abcdef', mcpUrl: host.mcpUrl, cockpitMcpUrl: `${host.mcpUrl}/cockpit`, writableDirs: [] }, [])
+    const dir = subscriptionFolders(home).ensureSubscriptionFolder('sub-onceperboot1', 'claude')
+    provider.prepareRuntime?.(runtimeIn('ada', dir))
+    // A session in the folder changed its file since; another space opens on the folder.
+    const changed = JSON.stringify({ ...JSON.parse(readFileSync(join(dir, '.claude.json'), 'utf8')), diffSidebarOpen: true, mine: 1 })
+    writeFileSync(join(dir, '.claude.json'), changed)
+    provider.prepareRuntime?.(runtimeIn('juno', dir))
+    expect(readFileSync(join(dir, '.claude.json'), 'utf8')).toBe(changed)
+  })
+
+  it('seeds .claude.json only when something is missing, and replaces it in one step', async () => {
+    const { writeIsolationFiles } = await import('../src/infrastructure/providers/claude/isolation.js')
+    const dir = join(home, 'seed-once', 'claude-config')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, '.claude.json'), JSON.stringify({ projects: {} }))
+    const before = statSync(join(dir, '.claude.json')).ino
+    writeIsolationFiles('http://127.0.0.1:1/hook', 'token', [dir])
+    // Written by a rename over the file: a new inode, no temp file left.
+    const seeded = statSync(join(dir, '.claude.json')).ino
+    expect(seeded).not.toBe(before)
+    expect(readdirSync(dir).filter((name) => name.includes('.tmp'))).toEqual([])
+    // Nothing is missing now: the next start writes nothing.
+    writeIsolationFiles('http://127.0.0.1:1/hook', 'token', [dir])
+    expect(statSync(join(dir, '.claude.json')).ino).toBe(seeded)
+  })
+
   it('resumes a chat after its space moved from subscription A to B', async () => {
     const { createClaudeProvider } = await import('../src/infrastructure/providers/claude/index.js')
     const { subscriptionFolders } = await import('../src/infrastructure/subscription-folders.js')

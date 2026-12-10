@@ -109,16 +109,24 @@ class ClaudeProvider implements AgentProvider {
 
   /** The files of every set's Claude Code folder; a space's mcp.json and settings.json are written by brain-space.ts (writeSpaceFiles). */
   prepare(ctx: IsolationContext, folderSets: FolderSet[]): void {
-    writeIsolationFiles(ctx.hookUrl, ctx.hookToken, folderSets.flatMap((set) => set.configDirs.claude ?? []))
+    const dirs = folderSets.flatMap((set) => set.configDirs.claude ?? [])
+    writeIsolationFiles(ctx.hookUrl, ctx.hookToken, dirs)
+    for (const dir of dirs) this.prepared.add(dir)
   }
+
+  /** The folders prepared since the boot: each once, as sessions of other spaces may run in it meanwhile. */
+  private readonly prepared = new Set<string>()
 
   /**
    * The Claude Code folder a space runs in, as it opens (a subscription's made since the boot, an agent's main folder):
-   * the managed skills and the first-run state, as prepare writes them. Nothing is created for a missing folder.
+   * the managed skills and the first-run state, as prepare writes them, once per folder and boot. Nothing is created
+   * for a missing folder.
    */
   prepareRuntime(runtime: SessionAgentRuntime): void {
     const configDir = runtime.configDirs.claude
-    if (configDir && fs.existsSync(configDir)) writeLoginFiles(configDir)
+    if (!configDir || this.prepared.has(configDir) || !fs.existsSync(configDir)) return
+    writeLoginFiles(configDir)
+    this.prepared.add(configDir)
   }
 
   trustProject(projectPath: string, space?: SessionSpace): void {
