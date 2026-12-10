@@ -86,6 +86,18 @@ it('keeps the chat through a reset that history follows, and shows the history a
   expect(result.current.snapshot.switching).toBeNull();
 });
 
+it('takes a batch with no reset before it, a catch-up, as the host having the session: no more waiting for the terminal', async () => {
+  const { result } = renderHook(() => ({ socket: useChatSocket('p', 'proj', 's-send-catch-up', true), snapshot: useChatSession('s-send-catch-up') }));
+  await settle();
+  act(() => { Socket.all[0].onopen?.(); });
+  act(() => { Socket.all[0].host({ type: 'terminal_busy', state: 'working' }); });
+  expect(result.current.snapshot.terminalBusy).toBe('working');
+  act(() => { Socket.all[0].host({ type: 'history', epoch: 1, events: [], last: true }); });
+  expect(result.current.snapshot.terminalBusy).toBeNull();
+  await settle();
+  expect(Socket.all[0].sent.filter((frame) => frame.type === 'init')).toHaveLength(1);
+});
+
 it('keeps a waiting message in its own chat when the view changes to another session', async () => {
   const { result, rerender } = renderHook(({ sessionId }) => ({ socket: useChatSocket('p', 'proj', sessionId), chat: useChatSession(sessionId).chat }), { initialProps: { sessionId: 's-wait-a' } });
   await settle();

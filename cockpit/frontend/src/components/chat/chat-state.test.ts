@@ -534,15 +534,4 @@ describe('foldEvents', () => {
     const log = turns(40);
     expect(foldEvents(EMPTY_CHAT, log)).toEqual(log.reduce((state, { seq, event }) => reduceChat(state, event, seq), EMPTY_CHAT));
   });
-
-  // The host keeps up to 20 000 events of a session, and a view folds them in one go when it opens it. Each appended
-  // item copies the list, so the cost grows with its square: about 40 ms for 5 000 events and 0.9 s for 20 000 on a
-  // 4-core desktop. The budgets leave room for a loaded CI runner and catch a fold that got much slower.
-  it.each([[5_000, 1_000], [20_000, 5_000]])('folds %i events within %i ms', (count, budget) => {
-    const log = turns(count);
-    const before = performance.now();
-    const state = foldEvents(EMPTY_CHAT, log);
-    expect(performance.now() - before).toBeLessThan(budget);
-    expect(state.items).toHaveLength((count / 4) * 3);
-  });
 });

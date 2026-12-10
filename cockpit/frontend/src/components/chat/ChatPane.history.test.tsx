@@ -173,6 +173,31 @@ describe('history in the pane', () => {
     await waitFor(() => expect(item('m3')?.hasAttribute('data-chat-current')).toBe(true));
   });
 
+  it('shows a step of earlier messages above a search match it brings back', async () => {
+    const events = messages(300);
+    events[59] = say('m60', 'the invoice from March');
+    pane(events);
+    fireEvent.keyDown(document.body, { key: 'f', ctrlKey: true });
+    fireEvent.change(screen.getByLabelText('Search the conversation'), { target: { value: 'invoice from march' } });
+    await waitFor(() => expect(item('m60')?.hasAttribute('data-chat-current')).toBe(true));
+    expect(rendered()[0]).toBe('m10');
+  });
+
+  it('starts at the end of another session\'s chat, with its own window', () => {
+    const view = (sessionId: string) => <QueryClientProvider client={client}><ChatPane paneId="p1" projectId="proj" sessionId={sessionId} session={null} isActive /></QueryClientProvider>;
+    const client = new QueryClient();
+    land('s-other', 1, messages(300));
+    const { rerender } = render(view('s-first'));
+    land('s-first', 1, messages(300));
+    fireEvent.click(earlier()!);
+    expect(rendered()).toHaveLength(150);
+    scroller().scrollTop = 5;
+    rerender(view('s-other'));
+    expect(rendered()).toHaveLength(100);
+    expect(rendered()[0]).toBe('m201');
+    expect(scroller().scrollTop).toBe(scroller().scrollHeight);
+  });
+
   it('search goes to a match that takes longer than a frame to render', async () => {
     const items: ChatItem[] = [{ type: 'user', id: 'm1', text: 'the invoice', queued: false, images: [] }];
     function Slow() {
