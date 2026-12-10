@@ -21,7 +21,7 @@ import { asAgentRuntime } from '../managed-runtime.js'
 import { codexRuntime } from './runtime.js'
 import { codexApiLaunch, codexChoicesOf, codexModeOf, codexSettings, readCodexSettings } from './settings.js'
 import { hasTable, removeTables, setTopLevelKey, tomlString, upsertTables, type TomlTable } from './toml.js'
-import { codexPluginArgs, codexPluginTables } from './plugin-servers.js'
+import { codexPluginArgs, codexPluginTables, codexSkillArgs } from './plugin-servers.js'
 import { hooksSourcePath, trustOwnHooks, type CodexHooks } from './hook-trust.js'
 import type { McpServerConfig } from '../../../domain/space-plugins.js'
 
@@ -411,6 +411,8 @@ class CodexProvider implements AgentProvider {
       ...(sandboxed && settings.sandboxNetwork ? ['--config', 'sandbox_workspace_write.network_access=true'] : []),
       // The plugin servers switched on for the session's space.
       ...codexPluginArgs(pluginServerNames[req.space.id] ?? []),
+      // The skills switched off in the session's space.
+      ...codexSkillArgs(req.space.skillsOff?.codex ?? []),
       ...(api?.args ?? []),
     ]
     const args = req.resume && req.providerSessionId

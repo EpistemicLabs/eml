@@ -10,6 +10,7 @@ import type { FileRestore } from '../../../domain/rewind.js'
 import { AppServerClient, AppServerError, type AppServerProcess } from './app-server-client.js'
 import { hooksSourcePath } from './hook-trust.js'
 import { tableHeaders, tableKey, tomlString } from './toml.js'
+import { codexSkillConfig } from './plugin-servers.js'
 import { folderFor } from '../../../domain/folder-set.js'
 import { CodexEventMapper, HIDDEN_INPUT_CLOSE, HIDDEN_INPUT_OPEN, historyEvents } from './event-mapper.js'
 import {
@@ -238,13 +239,17 @@ class CodexChatRuntime implements SessionRuntime {
     this.emit({ kind: 'runtime_exit', expected })
   }
 
-  /** The settings a thread starts or resumes with. A space's plugin servers and the network are config overrides, as on the terminal's command line. */
+  /**
+   * The settings a thread starts or resumes with. A space's plugin servers, the skills off in it and the network are
+   * config overrides, as on the terminal's command line.
+   */
   private threadSettings(): ThreadStartParams {
     const settings = codexChoicesOf(this.request.space.runtime)
     const permissions = threadPermissions(this.mode)
     const config: Record<string, unknown> = {
       ...(this.mode !== 'off' && settings.sandboxNetwork ? { 'sandbox_workspace_write.network_access': true } : {}),
       ...Object.fromEntries((this.host.pluginServers?.(this.request.space.id) ?? []).map((name) => [`mcp_servers.${name}.enabled`, true])),
+      ...codexSkillConfig(this.request.space.skillsOff?.codex ?? []),
     }
     return {
       cwd: this.request.cwd,

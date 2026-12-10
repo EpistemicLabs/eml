@@ -20,6 +20,7 @@ import { readChatSummary } from './session-summary.js'
 import { qwenEndpointOf, qwenModeOf, qwenSandboxed, qwenSettings } from './settings.js'
 import { envHeaders, qwenPluginEntries, qwenServerArgs } from './plugin-servers.js'
 import { qwenEnv } from './env.js'
+import { QWEN_SYSTEM_SETTINGS_ENV, withoutDisabledSkills } from './system-settings.js'
 import type { McpServerConfig } from '../../../domain/space-plugins.js'
 
 /**
@@ -53,7 +54,8 @@ import type { McpServerConfig } from '../../../domain/space-plugins.js'
  *     brain MCP server (eml_brain) and the cockpit's own session tools
  *     (cockpit, the host's endpoint for terminal sessions) trusted and their
  *     tools loaded up front; the hooks. Qwen Code keeps its own state in the same file, so only these keys
- *     are replaced. No token in it.
+ *     are replaced; skills.disabled goes: the skills a space switches off are in its own system settings
+ *     file (system-settings.ts). No token in it.
  *   - turn-hook.json (chmod 600): URL and per-boot token for the turn-state hook.
  *   - skills/<name>: a link to each skill of the library (shared.ts linkManagedSkills), the EML
  *     skills and the cockpit's own among them.
@@ -270,7 +272,10 @@ class QwenProvider implements AgentProvider {
     const eml = (hook: Parameters<typeof emlHookCommand>[0], flags: string[] = []) =>
       entry(emlHookCommand(hook, undefined, false, flags), EML_HOOK_OPTIONS)
 
-    const current = readSettings(qwenHome)
+    // A space switches its skills off in a settings file of its own (system-settings.ts), which adds to this one's
+    // list: one left here would be off in every space on the home.
+    const { settings: current, stripped } = withoutDisabledSkills(readSettings(qwenHome))
+    if (stripped.length > 0) process.stderr.write(`[qwen] ${qwenHome}: took ${stripped.join(', ')} out of skills.disabled in settings.json — skills are switched off per space now\n`)
     const tools = current.tools && typeof current.tools === 'object' ? current.tools as Json : {}
     const excluded = Array.isArray(tools.exclude) ? tools.exclude.filter((name): name is string => typeof name === 'string') : []
     const settings = merge(current, {
@@ -366,6 +371,8 @@ class QwenProvider implements AgentProvider {
         // host's MCP endpoints (settings.json); the hooks read the space's config.
         [MCP_TOKEN_ENV]: req.space.mcpToken,
         [EML_HOOK_CONFIG_ENV]: req.space.files.emlConfig,
+        // The space's system settings: the skills it switched off (system-settings.ts).
+        ...(req.space.files.qwenSettings ? { [QWEN_SYSTEM_SETTINGS_ENV]: req.space.files.qwenSettings } : {}),
         OPENAI_BASE_URL: settings.baseUrl,
         OPENAI_MODEL: settings.model,
         ...(apiKey ? { OPENAI_API_KEY: apiKey } : {}),
