@@ -4,11 +4,11 @@ import type { SpawnQueue } from './spawn-queue.js'
 import type { EmlApi } from '@engramprotocol/mcp-server'
 import { openTasks } from './application/task-read.js'
 import { agentSignInTarget } from './agent-runtime.js'
-import { ownRuntimeOf, signedInFor, type BrainSpace } from './brain-space.js'
+import { signedInFor, type BrainSpace } from './brain-space.js'
 import { createFirstRunSignIn, type FirstRunSignIn } from './application/first-run-sign-in.js'
 import type { SubscriptionStore, Subscriptions } from './application/subscriptions.js'
 import type { AgentProvider } from './domain/agent-provider.js'
-import { parseSpaceUse, type SpaceUse } from './domain/space-use.js'
+import type { SpaceUse } from './domain/space-use.js'
 
 /**
  * The first session of a fresh brain: after the first-run setup the host opens
@@ -168,11 +168,8 @@ export function hostFirstRunSignIn(deps: HostFirstRunDeps): FirstRunSignIn {
         const claude = deps.claude()
         return claude ? signedInFor(deps.main(), claude) : false
       },
-      use: () => {
-        const main = deps.main()
-        const record = ownRuntimeOf(main)?.record
-        return main.use ?? parseSpaceUse(record?.version === 2 ? record.use : null) ?? { claude: null, codex: null, qwen: null }
-      },
+      // The main space's own choice; its agent's record of 0.27 names nothing any more.
+      use: () => deps.main().use ?? { claude: null, codex: null, qwen: null },
       chosen: () => deps.main().use !== undefined,
       setUse: deps.setMainUse,
     },

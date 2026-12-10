@@ -1,8 +1,8 @@
 import { AGENT_ID, newAgentRecord, parseCodexChoices, type AgentRecord, type AgentRecordV2, type CodexChoices } from '../domain/agent-runtime.js'
 import type { ProviderId } from '../domain/agent-provider.js'
-import { OWN, usualChoices, type AgentUse } from '../domain/subscription.js'
+import { usualChoices } from '../domain/subscription.js'
 import { PROVIDER_IDS } from '../domain/agent-provider.js'
-import type { SubscriptionAgents, SubscriptionStore } from './subscriptions.js'
+import type { SubscriptionStore } from './subscriptions.js'
 
 /**
  * The agents of a home (Settings › Agents, the new-space dialog, `eml-cockpit agent create`): a new agent with its
@@ -61,12 +61,6 @@ export interface LiveAgents {
   open(agentId: string, brain: { brainId: string; token: string }, record: AgentRecordV2): void
   /** The spaces bound to the agent read its record again and write their session files. */
   reopen(agentId: string): Promise<void>
-}
-
-/** An OpenAI-compatible model endpoint (Qwen Code's sign-in in effect). */
-export interface ModelEndpoint {
-  baseUrl: string
-  model: string
 }
 
 /** A space as the agents see it. */
@@ -136,18 +130,12 @@ export interface AgentDetails {
   ownRuntime: boolean
   chrome: boolean | null
   skills: 'all' | string[] | null
-  /** The endpoint of the API its record names for Qwen Code; null when it names none. */
-  qwenEndpoint: ModelEndpoint | null
-  /** Per agent CLI what it runs on (a subscription's id, 'own', null); null without a v2 record. */
-  use: AgentUse | null
   /** The agent CLI its new sessions start with; null without a v2 record. */
   start: ProviderId | null
   /** Ask before risky actions; null without a v2 record. */
   ask: boolean | null
   /** Its Codex network in the sandbox and reasoning effort; null without a v2 record. */
   codex: CodexChoices | null
-  /** Per agent CLI whether a session can start on what it names now; null without a v2 record. */
-  ready: Partial<Record<ProviderId, boolean>> | null
   /** Why its sessions can't start now; null when they can. */
   problem: string | null
 }
@@ -190,35 +178,8 @@ function v2Record(deps: Pick<AgentsDeps, 'records' | 'brains'>, agentId: string)
   return record
 }
 
-/** The agents as the subscriptions see them (application/subscriptions.ts SubscriptionAgents): what each v2 record names. */
-export function recordSubscriptionAgents(deps: Pick<AgentsDeps, 'records' | 'brains'>): SubscriptionAgents {
-  return {
-    async list() {
-      return deps.brains.list().map((agent) => {
-        if (agent.ownRuntime) {
-          try {
-            const record = deps.records.read(agent.id)
-            if (record.version === 2) return { id: agent.id, name: agent.name, use: record.use, start: record.start }
-          } catch { /* the runtime reports its own problem */ }
-        }
-        return { id: agent.id, name: agent.name, use: null, start: null }
-      })
-    },
-  }
-}
-
 export function createAgents(deps: AgentsDeps): Agents {
   const agentOf = (agentId: string) => deps.brains.list().find((a) => a.id === agentId)
-
-  /** The endpoint of the API a record names for Qwen Code, without its key. */
-  const apiEndpoint = (id: string | null): ModelEndpoint | null => (id && id !== OWN ? deps.subscriptions.get(id)?.endpoint ?? null : null)
-
-  /** Per CLI the record names: whether a session can start on it now; 'own' names its old folders, never run in. */
-  const readyOf = (record: AgentRecordV2): Partial<Record<ProviderId, boolean>> =>
-    Object.fromEntries(PROVIDER_IDS.filter((id) => record.harnesses[id]).map((id) => {
-      const value = record.use[id]
-      return [id, value !== null && value !== OWN && deps.subscriptions.get(value)?.cli === id]
-    }))
 
   /** The agents' choices now, for the usual ones of a new agent. */
   const choicesNow = () => deps.brains.list().flatMap((a) => {
@@ -235,25 +196,23 @@ export function createAgents(deps: AgentsDeps): Agents {
     async details(agentId) {
       const agent = agentOf(agentId)
       if (!agent) throw new AgentError('NO_SUCH_AGENT', 'No such agent')
-      const none = { use: null, start: null, ask: null, codex: null, ready: null }
-      if (!agent.ownRuntime) return { ownRuntime: false, chrome: null, skills: null, qwenEndpoint: null, ...none, problem: null }
+      // What it runs on is each space's choice (Settings › Spaces); the `use` its record of 0.27 names counts for nothing.
+      const none = { start: null, ask: null, codex: null }
+      if (!agent.ownRuntime) return { ownRuntime: false, chrome: null, skills: null, ...none, problem: null }
       let record: AgentRecord
       try {
         record = deps.records.read(agentId)
       } catch (err) {
-        return { ownRuntime: true, chrome: null, skills: null, qwenEndpoint: null, ...none, problem: (err as Error).message }
+        return { ownRuntime: true, chrome: null, skills: null, ...none, problem: (err as Error).message }
       }
       const v2 = record.version === 2 ? record : null
       return {
         ownRuntime: true,
         chrome: record.chrome,
         skills: record.skills,
-        qwenEndpoint: v2 ? apiEndpoint(v2.use.qwen) : null,
-        use: v2?.use ?? null,
         start: v2?.start ?? null,
         ask: v2?.ask ?? null,
         codex: v2?.codex ?? null,
-        ready: v2 ? readyOf(v2) : null,
         problem: null,
       }
     },

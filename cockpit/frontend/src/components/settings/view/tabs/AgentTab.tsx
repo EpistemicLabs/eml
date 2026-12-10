@@ -19,12 +19,12 @@ import type { Engram, ListResponse } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { AgentTile, FOCUS } from '@/shared/view/ui';
 import { useActiveSpace } from '@/stores/useSpaceStore';
-import { cantStart, takeAgentForSettings, useAgents, type AgentInfo } from '../../hooks/useAgents';
+import { takeAgentForSettings, useAgents, type AgentInfo } from '../../hooks/useAgents';
 import SettingsCard, { SettingsLoading } from '../SettingsCard';
 import SettingsTabs from '../SettingsTabs';
 import SettingsRow from '../SettingsRow';
 import SettingsSection from '../SettingsSection';
-import { AgentRuntimeSection, CantStartMark, NewAgent } from './AgentRuntime';
+import { AgentRuntimeSection, NewAgent } from './AgentRuntime';
 
 type AgentEngrams = { persona: Engram | null; rules: Engram[]; situational: Engram[]; people: Engram[] };
 
@@ -104,7 +104,7 @@ export default function AgentTab() {
         problem ?? <SettingsLoading rows={2} label="Reading the agents…" />
       ) : (
         <SettingsTabs
-          items={agents.map((a) => ({ id: a.id, label: <><AgentTile name={a.name} />{a.name}{cantStart(a) && <CantStartMark label="can't start sessions" />}</> }))}
+          items={agents.map((a) => ({ id: a.id, label: <><AgentTile name={a.name} />{a.name}</> }))}
           value={agent?.id}
           onChange={setPickedId}
           ariaLabel="Agents"

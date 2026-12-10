@@ -12,7 +12,7 @@ import type { SetupTokenSignIn } from './infrastructure/providers/claude/setup-t
  *   POST   /api/subscriptions { cli: 'codex', service, baseUrl?, model?, apiKey, name? } → 201 { subscription }: a Codex API
  *   POST   /api/subscriptions { cli: 'qwen', baseUrl, model, apiKey?, name? } → 201 { subscription }: an API
  *   PATCH  /api/subscriptions/:id { name }             → { subscription }, renamed
- *   DELETE /api/subscriptions/:id                      → 204; 409 while an agent runs on it, or its folder can't be set aside
+ *   DELETE /api/subscriptions/:id                      → 204; 409 while a space runs on it, or its folder can't be set aside
  *   POST   /api/subscriptions/claude/sign-in           → the attempt: the host runs `claude setup-token`
  *   GET    /api/subscriptions/claude/sign-in/:attempt  → the attempt as it stands
  *   POST   /api/subscriptions/claude/sign-in/:attempt/code { code } → the attempt, done with its suggestedName; the

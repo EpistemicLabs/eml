@@ -8,7 +8,6 @@ import type { Team } from '@/lib/team';
 import { useTeams } from '@/stores/useTeamStore';
 
 import type { SettingsMainTab } from '../types/types';
-import { cantStart, useAgents } from './useAgents';
 
 export type SettingsMarker = { tone: 'you' | 'stopped' | 'warn'; text: string; label: string };
 
@@ -23,11 +22,9 @@ export const joinsLabel = (count: number) => `${count} ${count === 1 ? 'join wai
 export function useSettingsMarkers(): Partial<Record<SettingsMainTab, SettingsMarker>> {
   const teams = useTeams();
   const { data: connections } = useConnections();
-  const { agents } = useAgents();
   const needs = useSignInNeeds();
   const joins = Object.values(teams).reduce((sum, team) => sum + pendingJoins(team), 0);
   const markers: Partial<Record<SettingsMainTab, SettingsMarker>> = {};
-  if (agents.some(cantStart)) markers.agents = { tone: 'warn', text: '!', label: "An agent can't start sessions" };
   if (needs.length > 0) markers.subscriptions = { tone: 'warn', text: '!', label: "A space can't start until you sign in" };
   if (joins > 0) markers.spaces = { tone: 'you', text: String(joins), label: joinsLabel(joins) };
   if (connections?.some((connection) => connection.signInNeeded)) {

@@ -19,7 +19,7 @@ let teams: Record<string, Team> = {};
 let connections: Partial<ConnectionView>[] = [];
 vi.mock('@/stores/useTeamStore', () => ({ useTeams: () => teams }));
 vi.mock('@/lib/plugins-admin', async (importOriginal) => ({ ...(await importOriginal<object>()), useConnections: () => ({ data: connections }) }));
-// …and the agents, for one whose sessions can't start.
+// …and the agents.
 let agents: Array<Record<string, unknown>> = [];
 vi.mock('../hooks/useAgents', async (importOriginal) => ({ ...(await importOriginal<object>()), useAgents: () => ({ agents, loaded: true }) }));
 // …and the spaces on a browser sign-in whose agent is not signed in there.
@@ -118,14 +118,11 @@ describe('Settings', () => {
     expect(screen.getByRole('img', { name: 'A plugin sign-in needs renewing' }).textContent).toBe('!');
   });
 
-  it('marks Agents when an agent can\'t start sessions: the CLI it starts with has nothing to run on', () => {
-    agents = [
-      { id: 'juno', name: 'Juno', ownRuntime: true, start: 'claude', ready: { claude: true } },
-      { id: 'nova', name: 'Nova', ownRuntime: true, start: 'claude', ready: { claude: false } },
-    ];
+  it('marks no agent for what its record of 0.27 names: what a space runs on is the space\'s choice', () => {
+    agents = [{ id: 'nova', name: 'Nova', ownRuntime: true, start: 'claude' }];
     render(<Settings isOpen onClose={() => {}} />);
     const nav = screen.getByRole('navigation', { name: 'Settings sections' });
-    expect(within(within(nav).getByRole('button', { name: /^Agents/ })).getByRole('img', { name: 'An agent can\'t start sessions' })).toBeTruthy();
+    expect(within(within(nav).getByRole('button', { name: /^Agents/ })).queryByRole('img')).toBeNull();
   });
 
   it('warns on Subscriptions & APIs while a space can\'t start for a missing sign-in, and not once it is signed in', () => {
@@ -139,7 +136,7 @@ describe('Settings', () => {
   });
 
   it('shows no marker when nothing needs the user', () => {
-    agents = [{ id: 'juno', name: 'Juno', ownRuntime: true, start: 'claude', ready: { claude: true } }];
+    agents = [{ id: 'juno', name: 'Juno', ownRuntime: true, start: 'claude' }];
     teams = { a: team('owner', 0) };
     connections = [{ id: 'c', plugin: 'gmail', label: 'Work', signInNeeded: false }];
     render(<Settings isOpen onClose={() => {}} />);

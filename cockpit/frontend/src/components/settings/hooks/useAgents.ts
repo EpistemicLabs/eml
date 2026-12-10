@@ -20,16 +20,12 @@ export type AgentInfo = {
   spaces: Array<{ id: string; name: string }>;
   /** Its sessions run in its own environment (its own folders per CLI). Missing from an older host. */
   ownRuntime?: boolean;
-  /** Per CLI what it runs on: a subscription's or an API's id, 'own' (its own sign-in), or null (none). Null without a v2 record. */
-  use?: { claude: string | null; codex: 'own' | null; qwen: string | null } | null;
   /** The CLI its new sessions start with. */
   start?: SubscriptionCli | null;
   /** Its sessions ask before risky actions. */
   ask?: boolean | null;
   /** Its Codex network in the sandbox and reasoning effort; null without a record of its own. */
   codex?: { sandboxNetwork: boolean; reasoningEffort: string } | null;
-  /** Per CLI: its sessions can start with it now. */
-  ready?: Partial<Record<SubscriptionCli, boolean>> | null;
   chrome?: boolean | null;
   skills?: AgentSkills | null;
   /** Why its sessions can't start now; null when they can. */
@@ -103,7 +99,6 @@ async function agentCall(path: string, method: 'POST' | 'PATCH', body: Record<st
 export const createAgent = (name: string) => agentCall('/api/agents', 'POST', { name }, 'Could not create the agent');
 
 export type AgentChange = {
-  use?: { claude?: string | null; qwen?: string | null };
   start?: SubscriptionCli;
   ask?: boolean;
   /** A part of its Codex settings. */
@@ -115,12 +110,6 @@ export type AgentChange = {
 /** What an agent runs on and how: its subscriptions, the CLI it starts with, asking first, Chrome, its skills. */
 export const updateAgent = (id: string, change: AgentChange) =>
   agentCall(`/api/agents/${encodeURIComponent(id)}`, 'PATCH', change, 'Could not change the agent');
-
-/** Whether an agent with its own environment can't start sessions now: the CLI it starts with is not ready for it. */
-export function cantStart(agent: AgentInfo): boolean {
-  if (!agent.ownRuntime || !agent.start || !agent.ready) return false;
-  return agent.ready[agent.start] !== true;
-}
 
 // The agent Settings › Agents opens on next (the migration banner's "Sign in"); taken once.
 let requestedAgent: string | null = null;

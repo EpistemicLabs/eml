@@ -397,7 +397,6 @@ async function main() {
   // Settings › Subscriptions & APIs: the subscriptions agents run on, and a Claude Code one signed in once.
   const subscriptions = createSubscriptions({
     store: subscriptionStore,
-    agents: agentPorts.subscriptionAgents,
     profile: (token) => claudeTokenProfile(token),
     spacesUsing: (id) => openSpaces?.list().filter((space) => Object.values(space.use ?? {}).includes(id)).map((space) => space.name) ?? [],
     folders: subscriptionFolders(COCKPIT_HOME),

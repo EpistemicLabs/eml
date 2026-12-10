@@ -1,8 +1,8 @@
 import type { ProviderId } from '../domain/agent-provider.js'
 import type { SignedInAccount } from '../domain/subscription.js'
 import {
-  SERVICE_NAMES, OWN, accountName, agentsUsing, endpointHost, planLabel, nameOf, subscriptionRemovalProblem, validApi, validClaudeApi, validClaudeToken, validCodexApi, validSubscriptionName,
-  type AgentUse, type Subscription, type SubscriptionEndpoint, type SubscriptionKind, type SubscriptionSecret,
+  SERVICE_NAMES, accountName, endpointHost, planLabel, nameOf, validApi, validClaudeApi, validClaudeToken, validCodexApi, validSubscriptionName,
+  type Subscription, type SubscriptionEndpoint, type SubscriptionKind, type SubscriptionSecret,
 } from '../domain/subscription.js'
 
 /**
@@ -25,19 +25,6 @@ export interface SubscriptionStore {
   remove(id: string): boolean
   /** Whether a subscription was carried over from this login's settings once (it may have been removed since). */
   wasCarried(cli: ProviderId, login: string): boolean
-}
-
-/** An agent as the subscriptions see it. */
-export interface SubscriptionAgentView {
-  id: string
-  name: string
-  /** What its v2 record names per CLI; null without one. */
-  use: AgentUse | null
-  start: ProviderId | null
-}
-
-export interface SubscriptionAgents {
-  list(): Promise<SubscriptionAgentView[]>
 }
 
 /** The tokens sign-ins hold until the page names them (infrastructure/providers/claude/setup-token.ts). */
@@ -66,8 +53,7 @@ export interface SubscriptionView {
   name: string
   label: string | null
   who: string | null
-  agents: Array<{ id: string; name: string }>
-  /** The spaces that run on it, by name. */
+  /** The spaces that run on it, by name: only they hold it (an agent's record of 0.27 names nothing any more). */
   spaces: string[]
   removable: boolean
   removalProblem: string | null
@@ -107,7 +93,6 @@ export interface Subscriptions {
 
 export interface SubscriptionsDeps {
   store: SubscriptionStore
-  agents: SubscriptionAgents
   profile: TokenProfile
   spacesUsing?: (id: string) => string[]
   /** The subscriptions' folders (infrastructure/subscription-folders.ts): a removed one's is set aside with its sign-in. */
@@ -122,19 +107,16 @@ const namesInWords = (names: string[]): string =>
   names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names.join('')
 
 export function createSubscriptions(deps: SubscriptionsDeps): Subscriptions {
-  const removalProblem = (s: Pick<Subscription, 'id' | 'name'>, agents: SubscriptionAgentView[]): string | null => {
-    const id = s.id
-    const spaces = deps.spacesUsing?.(id) ?? []
+  const removalProblem = (s: Pick<Subscription, 'id' | 'name'>): string | null => {
+    const spaces = deps.spacesUsing?.(s.id) ?? []
     return spaces.length
       ? `${namesInWords(spaces)} still ${spaces.length === 1 ? 'runs' : 'run'} on ${s.name}. Switch ${spaces.length === 1 ? 'it' : 'them'} to another subscription first.`
-      : subscriptionRemovalProblem(agentsUsing(id, agents).map((agent) => agent.name))
+      : null
   }
-  const view = (s: Subscription, agents: SubscriptionAgentView[]): SubscriptionView => {
-    const on = agentsUsing(s.id, agents)
-    const problem = removalProblem(s, agents)
+  const view = (s: Subscription): SubscriptionView => {
+    const problem = removalProblem(s)
     return {
       id: s.id, cli: s.cli, kind: s.kind, name: s.name, label: s.label, who: s.who,
-      agents: on.map((a) => ({ id: a.id, name: a.name })),
       spaces: deps.spacesUsing?.(s.id) ?? [],
       removable: problem === null,
       removalProblem: problem,
@@ -142,13 +124,12 @@ export function createSubscriptions(deps: SubscriptionsDeps): Subscriptions {
     }
   }
 
-  const viewOf = async (s: Subscription): Promise<SubscriptionView> => view(s, await deps.agents.list())
+  const viewOf = async (s: Subscription): Promise<SubscriptionView> => view(s)
 
   const subscriptions: Subscriptions = {
     async list() {
-      const agents = await deps.agents.list()
       const order: ProviderId[] = ['claude', 'codex', 'qwen']
-      return deps.store.list().map((s) => view(s, agents)).sort((a, b) => order.indexOf(a.cli) - order.indexOf(b.cli))
+      return deps.store.list().map((s) => view(s)).sort((a, b) => order.indexOf(a.cli) - order.indexOf(b.cli))
     },
 
     async addClaudeToken(raw, name) {
@@ -247,7 +228,7 @@ export function createSubscriptions(deps: SubscriptionsDeps): Subscriptions {
     async remove(id) {
       const s = deps.store.get(id)
       if (!s) throw new SubscriptionError('NO_SUCH_SUBSCRIPTION', 'There is no such subscription.')
-      const problem = removalProblem(s, await deps.agents.list())
+      const problem = removalProblem(s)
       if (problem) throw new SubscriptionError('IN_USE', problem)
       // Its sign-in goes first, into the backups (its chats are in the shared chat folders); when it can't, nothing is
       // removed, so no sign-in is left behind unsaid.

@@ -13,29 +13,26 @@ import AgentTab from './AgentTab';
 const JUNO = {
   id: 'juno', name: 'Juno', brainId: 'b-juno', spaces: [{ id: 'main-id', name: 'Main' }],
   ownRuntime: true, chrome: true, skills: 'all',
-  use: { claude: 'sub-max', codex: 'own', qwen: null }, start: 'claude', ask: true,
+  start: 'claude', ask: true,
   codex: { sandboxNetwork: false, reasoningEffort: 'default' },
-  ready: { claude: true, codex: true, qwen: false },
   problem: null,
 };
 const NOVA = {
   id: 'nova', name: 'Nova', brainId: 'b-nova', spaces: [{ id: 'nova-id', name: 'Nova home' }],
   ownRuntime: true, chrome: false, skills: ['review', 'deploy'],
-  use: { claude: null, codex: 'own', qwen: 'sub-qwen' }, start: 'claude', ask: false,
+  start: 'claude', ask: false,
   codex: { sandboxNetwork: true, reasoningEffort: 'high' },
-  ready: { claude: false, codex: false, qwen: true },
   problem: null,
 };
 const SACHI = {
   id: 'sachi', name: 'Sachi', brainId: 'b-sachi', spaces: [],
   ownRuntime: true, chrome: true, skills: 'all',
-  use: { claude: 'own', codex: 'own', qwen: null }, start: 'claude', ask: true,
-  ready: { claude: true, codex: false, qwen: false },
+  start: 'claude', ask: true,
   problem: null,
 };
 const OLD = {
   id: 'old', name: 'Old', brainId: 'b-old', spaces: [{ id: 'old-id', name: 'Old work' }], ownRuntime: false, chrome: null, skills: null, problem: null,
-  use: null, start: 'qwen', ask: true, codex: null, ready: null,
+  start: 'qwen', ask: true, codex: null,
 };
 
 const SUBS = [

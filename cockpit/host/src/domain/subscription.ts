@@ -334,26 +334,6 @@ export function endpointHost(baseUrl: string): string {
   }
 }
 
-/** An agent as the subscriptions see it. */
-export interface SubscriptionAgent {
-  id: string
-  name: string
-  /** Null for an agent without a v2 record (it runs on its space's folders). */
-  use: AgentUse | null
-  start: ProviderId | null
-}
-
-/** The agents that run on a subscription. */
-export function agentsUsing<A extends Pick<SubscriptionAgent, 'use'>>(id: string, agents: A[]): A[] {
-  return agents.filter((a) => a.use !== null && Object.values(a.use).includes(id))
-}
-
-/** Why a subscription can't be removed now, or null when it can. */
-export function subscriptionRemovalProblem(usedBy: string[]): string | null {
-  if (usedBy.length === 0) return null
-  return `${usedBy.join(', ')} ${usedBy.length === 1 ? 'runs' : 'run'} on it; pick another subscription for ${usedBy.length === 1 ? 'that agent' : 'those agents'} in Settings › Agents first.`
-}
-
 /** Whoever runs on subscriptions, as usualChoices counts them: what it names per CLI, and the CLI it starts with if it has one. */
 export interface SubscriptionUser {
   use: AgentUse | null

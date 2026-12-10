@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
-  accountName, agentsUsing, endpointHost, KINDS, planLabel, isUseValue, nameOf, subscriptionRemovalProblem, usualChoices, useProblem, validApi, validClaudeApi,
+  accountName, endpointHost, KINDS, planLabel, isUseValue, nameOf, usualChoices, useProblem, validApi, validClaudeApi,
   validClaudeToken, validCodexApi,
   validSubscriptionName,
 } from '../src/domain/subscription.js'
@@ -106,14 +106,6 @@ describe('the subscriptions', () => {
     expect(isUseValue('codex', 'sub-abc123')).toBe(true)
     expect(isUseValue('claude', null)).toBe(true)
     expect(isUseValue('claude', '../x')).toBe(false)
-  })
-
-  it('removes a subscription only when no agent runs on it', () => {
-    const agents = [{ use: { claude: 'sub-aaaaaa', codex: 'own', qwen: null } }, { use: null }]
-    expect(agentsUsing('sub-aaaaaa', agents)).toHaveLength(1)
-    expect(subscriptionRemovalProblem([])).toBeNull()
-    expect(subscriptionRemovalProblem(['atlas'])).toBe('atlas runs on it; pick another subscription for that agent in Settings › Agents first.')
-    expect(subscriptionRemovalProblem(['atlas', 'Sachi'])).toContain('atlas, Sachi run on it')
   })
 
   it('gives a new agent the subscriptions most agents use, else its own sign-in, and the usual start', () => {

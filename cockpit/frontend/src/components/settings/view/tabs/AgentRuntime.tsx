@@ -4,7 +4,7 @@
 // Chrome and its skills; a new agent. A warning shows only when the CLI it starts with can't run for it. A refusal says
 // why in the host's words (a record from before version 2: the migration brings it up first).
 import { useState, type ReactNode } from 'react';
-import { AlertTriangle, Loader2, Plus } from 'lucide-react';
+import { Loader2, Plus } from 'lucide-react';
 
 import { CLI_NAMES, useSubscriptions, type SubscriptionCli } from '@/lib/subscriptions';
 import { cn } from '@/lib/utils';
@@ -20,16 +20,6 @@ import SettingsSegmented from '../SettingsSegmented';
 const CLIS: SubscriptionCli[] = ['claude', 'codex', 'qwen'];
 function Problem({ children }: { children: ReactNode }) {
   return <p role="alert" className="py-2.5 text-ui leading-4.5 text-stopped-ink">{children}</p>;
-}
-
-/** The warning mark: an agent whose sessions can't start. */
-export function CantStartMark({ label }: { label?: string }) {
-  return (
-    <AlertTriangle
-      {...(label ? { role: 'img', 'aria-label': label } : { 'aria-hidden': true })}
-      className="size-3 flex-shrink-0 text-warn-ink"
-    />
-  );
 }
 
 // Codex's own effort ids (host domain/agent-runtime.ts CodexChoices); a model that does not take the chosen one runs

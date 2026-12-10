@@ -27,8 +27,6 @@ export interface Subscription {
   label: string | null;
   /** The email it is signed in with; for an API the endpoint's host. */
   who: string | null;
-  /** The agents that run on it. */
-  agents: Array<{ id: string; name: string }>;
   /** The spaces that run on it, by name. */
   spaces?: string[];
   removable: boolean;

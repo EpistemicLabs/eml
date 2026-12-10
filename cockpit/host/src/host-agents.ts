@@ -1,8 +1,7 @@
 import { createRequire } from 'node:module'
 import type { AgentBrains } from './agents.js'
 import { ownRuntimeOf, type BrainSpace, type BrainSpaces } from './brain-space.js'
-import { createAgents, recordSubscriptionAgents, type AgentBrainStore, type Agents, type AgentSpaces, type LiveAgents } from './application/agents.js'
-import type { SubscriptionAgents } from './application/subscriptions.js'
+import { createAgents, type AgentBrainStore, type Agents, type AgentSpaces, type LiveAgents } from './application/agents.js'
 import type { SpacePluginFiles } from './application/space-plugins.js'
 import type { AgentProvider } from './domain/agent-provider.js'
 import { readBrainInfo } from './brain-info.js'
@@ -38,8 +37,6 @@ export interface HostAgentsDeps {
 export interface HostAgentPorts {
   brains: AgentBrainStore
   live: LiveAgents
-  /** The agents as the subscriptions see them (application/subscriptions.ts). */
-  subscriptionAgents: SubscriptionAgents
 }
 
 /** The agent's name as its brain knows it, else its id. */
@@ -78,7 +75,7 @@ export function hostAgentPorts(deps: HostAgentsDeps): HostAgentPorts {
       }
     },
   }
-  return { brains, live, subscriptionAgents: recordSubscriptionAgents({ records: diskAgentRecords, brains }) }
+  return { brains, live }
 }
 
 /**
