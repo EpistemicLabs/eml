@@ -45,3 +45,22 @@ describe('the home the layout run plans on', () => {
     expect(diskMigrationFiles({ folders }).preflight(plan.ops)).toEqual([])
   })
 })
+
+describe('a laid-out home, read from disk', () => {
+  it('plans nothing more: its subscription folders are there, its spaces chose, its old folders were shared', async () => {
+    const { planSubscriptionFolders } = await import('../src/domain/runtime-migration.js')
+    const { subscriptionFolders } = await import('../src/infrastructure/subscription-folders.js')
+    const { subscriptionStore } = await import('../src/infrastructure/subscription-store.js')
+    const { readMigrationHome } = await import('../src/runtime-migration-host.js')
+    const claude = subscriptionStore.add({ cli: 'claude', kind: 'signin', name: 'Work', label: null, who: null }, {})
+    const codex = subscriptionStore.add({ cli: 'codex', kind: 'signin', name: 'ChatGPT', label: null, who: null }, {})
+    const folders = subscriptionFolders(home)
+    folders.ensureSubscriptionFolder(claude.id, 'claude')
+    folders.ensureSubscriptionFolder(codex.id, 'codex')
+    writeFileSync(join(home, 'config'), JSON.stringify({ token: 'main-token', agent: 'ada', agents: [{ id: 'ada', token: 'ada-token', runtime: true }], mainUse: { claude: claude.id, codex: codex.id, qwen: null } }))
+    const state = await readMigrationHome({ list: () => [], setLoginId: () => {} })
+    const shared = ['claude', 'codex', 'qwen'].flatMap((cli) => state.existing.filter((dir) => /-config$/.test(dir)).map((dir) => `${cli}:${dir}`))
+    const plan = planSubscriptionFolders({ ...state, shared }, subscriptionStore.list(), () => null, '2026-12-10T00:00:00Z')
+    expect(plan.ops).toEqual([])
+  })
+})
