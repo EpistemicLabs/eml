@@ -20,18 +20,42 @@ export function readClaudeJson(configDir: string): Record<string, unknown> | nul
   }
 }
 
-/** Replaces the file in one step (a temp file renamed over it): a session reading it never sees half of it. */
-export function writeClaudeJson(configDir: string, data: Record<string, unknown>): void {
-  const file = claudeJsonIn(configDir)
-  const tmp = `${file}.${process.pid}.tmp`
+/** Errors of a rename over a file another process holds open on Windows. */
+const HELD = new Set(['EPERM', 'EBUSY', 'EACCES'])
+const RENAME_TRIES = 5
+const RENAME_PAUSE_MS = 20
+
+/**
+ * Replaces a file in one step: a temp file beside its real path (a symlinked file stays a link) renamed over it, so a
+ * session reading it never sees half of it. On Windows a rename another process blocks is tried again briefly, then
+ * the file is written in place, as before.
+ */
+export function replaceFile(file: string, text: string, options: { rename?: (from: string, to: string) => void; os?: string } = {}): void {
+  const rename = options.rename ?? fs.renameSync
+  let target = file
+  try { target = fs.realpathSync(file) } catch { /* not there yet */ }
+  const tmp = `${target}.${process.pid}.tmp`
   try {
-    fs.writeFileSync(tmp, JSON.stringify(data, null, 2), { mode: 0o600 })
+    fs.writeFileSync(tmp, text, { mode: 0o600 })
     fs.chmodSync(tmp, 0o600)
-    fs.renameSync(tmp, file)
-  } catch (err) {
+    for (let tries = 1; ; tries += 1) {
+      try {
+        rename(tmp, target)
+        return
+      } catch (err) {
+        if ((options.os ?? process.platform) !== 'win32' || !HELD.has((err as NodeJS.ErrnoException).code ?? '')) throw err
+        if (tries >= RENAME_TRIES) break
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, RENAME_PAUSE_MS)
+      }
+    }
+    fs.writeFileSync(target, text, { mode: 0o600 })
+  } finally {
     fs.rmSync(tmp, { force: true })
-    throw err
   }
+}
+
+export function writeClaudeJson(configDir: string, data: Record<string, unknown>): void {
+  replaceFile(claudeJsonIn(configDir), JSON.stringify(data, null, 2))
 }
 
 /** No choice made is on. A file that cannot be read is off: it may hold an off. */
