@@ -7,10 +7,9 @@ import type {
 import { folderFor, type FolderSet } from '../../../domain/folder-set.js'
 import type { SignedInAccount } from '../../../domain/subscription.js'
 import type { ModelOption, SessionRuntimeFactory, SessionRuntimeKind } from '../../../domain/session-runtime.js'
-import { COCKPIT_SKILLS_DIR, MCP_SKILLS_DIR } from '../../../paths.js'
 import {
   COCKPIT_MCP_SERVER, EML_HOOK_CONFIG_ENV, EML_HOOK_OPTIONS, MCP_TOKEN_ENV, TASK_HOOK_OPTIONS, TURN_HOOK_OPTIONS,
-  agentTempEnv, emlHookCommand, ensureHookNode, chatCapabilities, installManagedSkills, noMessageInTerminal, shellLine, spacesOfHome, taskHookCommand, turnHookCommand,
+  agentTempEnv, emlHookCommand, ensureHookNode, chatCapabilities, linkManagedSkills, noMessageInTerminal, shellLine, spacesOfHome, taskHookCommand, turnHookCommand,
   writeTurnHookConfig, type HookCommand,
 } from '../shared.js'
 import { asAgentRuntime } from '../managed-runtime.js'
@@ -56,7 +55,8 @@ import type { McpServerConfig } from '../../../domain/space-plugins.js'
  *     tools loaded up front; the hooks. Qwen Code keeps its own state in the same file, so only these keys
  *     are replaced. No token in it.
  *   - turn-hook.json (chmod 600): URL and per-boot token for the turn-state hook.
- *   - skills/<name>/SKILL.md: the EML skills and the cockpit's own.
+ *   - skills/<name>: a link to each skill of the library (shared.ts linkManagedSkills), the EML
+ *     skills and the cockpit's own among them.
  *
  * The model endpoint (base URL, model, optional key) is the API the space runs
  * on (settings.ts qwenEndpointOf) and reaches the session as OPENAI_* in its environment. The
@@ -259,7 +259,7 @@ class QwenProvider implements AgentProvider {
   private prepareHome(qwenHome: string, ctx: IsolationContext): void {
     fs.mkdirSync(qwenHome, { recursive: true, mode: 0o700 })
     fs.chmodSync(qwenHome, 0o700)
-    installManagedSkills([MCP_SKILLS_DIR, COCKPIT_SKILLS_DIR], path.join(qwenHome, 'skills'))
+    linkManagedSkills(qwenHome)
 
     writeTurnHookConfig(turnHookConfig(qwenHome), ctx.hookUrl, ctx.hookToken)
     const entry = (cmd: HookCommand, options: Record<string, unknown>) => ({ hooks: [{ type: 'command', command: shellLine(cmd), ...options }] })

@@ -1,6 +1,6 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { CLAUDE_TURN_HOOK_CONFIG, COCKPIT_SKILLS_DIR, LEGACY_EML_HOOK_CONFIG, MCP_SKILLS_DIR, spaceConfigDir, spaceEmlDir } from '../../../paths.js'
+import { CLAUDE_TURN_HOOK_CONFIG, LEGACY_EML_HOOK_CONFIG, spaceConfigDir, spaceEmlDir } from '../../../paths.js'
 import { makeTempDir } from '../../agent-folders.js'
 import { currentVersion } from './runtime.js'
 import { readClaudeJson, writeClaudeJson } from './chrome-default.js'
@@ -15,7 +15,7 @@ import { RELAY_PATH } from '../../plugins/mcp-relay.js'
 import { pluginIdSchema } from '../../../domain/plugin-manifest.js'
 import {
   EML_HOOK_OPTIONS, LEGACY_CURL_CONFIG, LIST_AGENTS_HOOK_OPTIONS, SEND_MESSAGE_HOOK_OPTIONS, TASK_HOOK_OPTIONS, TURN_HOOK_OPTIONS, brainMcpServer, callerHeaders, claudeHook, emlHookCommand, ensureHookNode,
-  installManagedSkills, listAgentsHookCommand, quote, sendMessageHookCommand, taskHookCommand, turnHookCommand, writeEmlHookConfig, writeTurnHookConfig, type HookCommand,
+  linkManagedSkills, listAgentsHookCommand, quote, sendMessageHookCommand, taskHookCommand, turnHookCommand, writeEmlHookConfig, writeTurnHookConfig, type HookCommand,
 } from '../shared.js'
 import { platform } from '../../platform/index.js'
 
@@ -42,9 +42,10 @@ import { platform } from '../../platform/index.js'
  *     folder: a space's settings.json names it by its path, whichever folder
  *     the session runs in.
  * In each folder (writeLoginFiles):
- *   - skills/<name>/SKILL.md: the EML skills (consolidate, checkpoint, getting-started) from the
- *     bundled mcp-server plus the cockpit's own (schedule, task-run), refreshed each
- *     boot; a skill of the same name without the managed marker is left alone.
+ *   - skills/<name>: a link to each skill of the library (shared.ts linkManagedSkills), the EML
+ *     skills (consolidate, checkpoint, getting-started) from the bundled mcp-server and the
+ *     cockpit's own (schedule, task-run) among them, refreshed each boot; a skill of the same
+ *     name without the managed marker is left alone.
  *   - .claude.json: first-run state pre-seeded (onboarding done, theme) so an
  *     INTERACTIVE spawn opens the session instead of the "Choose the text
  *     style" wizard; per-project trust is seeded by ensureProjectTrusted().
@@ -401,7 +402,7 @@ export function writeIsolationFiles(hookUrl: string, hookToken: string, configDi
 /** A login's folder, created owner-only when it is new: the skills, the seeded .claude.json, no stale host files. */
 export function writeLoginFiles(configDir: string, themeMigrated: boolean = claudeThemeMigrated()): void {
   fs.mkdirSync(configDir, { recursive: true, mode: 0o700 })
-  installManagedSkills([MCP_SKILLS_DIR, COCKPIT_SKILLS_DIR], path.join(configDir, 'skills'))
+  linkManagedSkills(configDir)
   seedClaudeJson(configDir, themeMigrated)
 
   // Before spaces, mcp.json and eml/config sat here carrying the brain token

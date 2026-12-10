@@ -1,12 +1,12 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { HOOK_LIST_AGENTS_JS, HOOK_MCP_CLI_JS, HOOK_NODE, HOOK_SEND_MESSAGE_JS, HOOK_TASK_JS, HOOK_TURN_JS } from '../../paths.js'
+import { COCKPIT_SKILLS_DIR, HOOK_LIST_AGENTS_JS, HOOK_MCP_CLI_JS, HOOK_NODE, HOOK_SEND_MESSAGE_JS, HOOK_TASK_JS, HOOK_TURN_JS, LIBRARY_DIR, MCP_SKILLS_DIR } from '../../paths.js'
 import { makeTempDir } from '../agent-folders.js'
 import type { PlatformOs } from '../../domain/platform.js'
 import type { ProviderCapabilities, ProviderId, SessionSpace } from '../../domain/agent-provider.js'
 import type { FolderSet } from '../../domain/folder-set.js'
 import { platform } from '../platform/index.js'
-import { MANAGED_SKILL_MARKER } from '../plugins/skill-library.js'
+import { MANAGED_SKILL_MARKER, reportLines, syncLinks } from '../plugins/skill-library.js'
 
 /**
  * What every provider's isolated config is built from: the brain MCP server,
@@ -267,6 +267,19 @@ export function installManagedSkills(sourceDirs: string[], skillsDir: string): v
       fs.copyFileSync(source, target)
     }
   }
+}
+
+/**
+ * The skills of a CLI folder: the EML skills (consolidate, checkpoint, getting-started, from the bundled mcp-server)
+ * and the cockpit's own (schedule, task-run, …) installed into the skill library (LIBRARY_DIR), and every library
+ * skill linked into <configDir>/skills (plugins/skill-library.ts syncLinks): a copy an older cockpit made there gives
+ * way to its link, a skill of the user's own stays. What is in the way goes to the log.
+ */
+export function linkManagedSkills(configDir: string): void {
+  installManagedSkills([MCP_SKILLS_DIR, COCKPIT_SKILLS_DIR], LIBRARY_DIR)
+  const skillsDir = path.join(configDir, 'skills')
+  removeRetiredSkills(skillsDir)
+  for (const line of reportLines(syncLinks(LIBRARY_DIR, [skillsDir]))) process.stderr.write(`[skills] ${line}\n`)
 }
 
 /** Why a session of a provider whose sessions get no message in a terminal cannot be sent one. */
