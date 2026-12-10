@@ -1,5 +1,6 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+import { platform } from '../../platform/index.js'
 
 /**
  * Claude in Chrome as a login folder of 0.26/0.27 holds it: Claude Code's own "Enabled by default" key,
@@ -43,7 +44,7 @@ export function replaceFile(file: string, text: string, options: { rename?: (fro
         rename(tmp, target)
         return
       } catch (err) {
-        if ((options.os ?? process.platform) !== 'win32' || !HELD.has((err as NodeJS.ErrnoException).code ?? '')) throw err
+        if ((options.os ?? platform.os) !== 'win32' || !HELD.has((err as NodeJS.ErrnoException).code ?? '')) throw err
         if (tries >= RENAME_TRIES) break
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, RENAME_PAUSE_MS)
       }
