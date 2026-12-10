@@ -23,7 +23,7 @@ describe('space colours', () => {
       space: await import('../src/brain-space.js'),
       color: await import('../src/domain/space-color.js'),
       config: await import('../src/config.js'),
-      isolation: isolation.writeIsolationFiles('http://127.0.0.1:4318/api/hook', 'hooktoken0123456789'),
+      isolation: isolation.writeIsolationFiles('http://127.0.0.1:4318/api/hook', 'hooktoken0123456789', []),
       configFile: paths.CONFIG_FILE,
     }
   })

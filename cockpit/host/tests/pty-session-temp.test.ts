@@ -39,8 +39,7 @@ const PRINT_ENV = `for (const k of ${JSON.stringify(VARS)}) console.log(k + '=['
  * A new terminal session whose agent is node printing its temp variables; `launchEnv` is what its provider's launch
  * sets, `envOnly` the names it allows, `sessionEnv` what the host adds to every session.
  */
-const start = (opts: { launchEnv: Record<string, string>; sessionTemp?: SpawnContext['sessionTemp']; envOnly?: readonly string[]; sessionEnv?: Record<string, string> }) => {
-  const login = { id: 'home', label: 'My login', configDirs: { claude: '/h/claude', codex: '/h/codex', qwen: '/h/qwen' } }
+const start = (opts: { launchEnv: Record<string, string>; sessionTemp?: SpawnContext['sessionTemp']; envOnly?: readonly string[]; sessionEnv?: Record<string, string>; rediscoverProjectServers?: SpawnContext['rediscoverProjectServers'] }) => {
   const provider = {
     id: 'claude', label: 'Claude Code',
     runtime: { problem: () => null, problemHint: '' },
@@ -48,16 +47,18 @@ const start = (opts: { launchEnv: Record<string, string>; sessionTemp?: SpawnCon
     trustProject: () => {},
     launch: () => ({ bin: process.execPath, args: ['-e', PRINT_ENV], env: opts.launchEnv, ...(opts.envOnly ? { envOnly: opts.envOnly } : {}) }),
   }
+  // Sessions start only in an agent's own runtime (a space without one is refused).
+  const own = { id: 'nova', configDirs: { claude: '/a/claude', codex: '/a/codex', qwen: '/a/qwen' }, tempDir: '/a/tmp', chrome: false, record: null, problem: () => null }
   const space = withRuntime({
-    id: 'main', ledgerKey: null, login, loginProblem: null,
+    id: 'main', ledgerKey: null, agent: 'nova',
     files: { mcpConfig: '/m.json', settings: '/s.json', emlConfig: '/e' },
     registry: { get: () => ({ projectId: 'p1', path: home }) },
     projects: { cached: () => [] },
-  })
+  }, own)
   const ledger = {
     has: () => false,
     get: () => undefined,
-    ref: (sessionId: string) => ({ sessionId, providerSessionId: null, projectPath: null, greeted: null, login }),
+    ref: (sessionId: string, _projectPath: string | null, runtime: object | null = null) => ({ sessionId, providerSessionId: null, projectPath: null, greeted: null, runtime }),
     expectsOwn: () => false,
     touch: () => {},
     recordSpawn: () => {},
@@ -70,6 +71,7 @@ const start = (opts: { launchEnv: Record<string, string>; sessionTemp?: SpawnCon
     spaces: { get: () => space, main: space, resolve: () => space, movedAway: () => null },
     sessionEnv: opts.sessionEnv ?? { COCKPIT_URL: 'http://host' },
     ...(opts.sessionTemp ? { sessionTemp: opts.sessionTemp } : {}),
+    ...(opts.rediscoverProjectServers ? { rediscoverProjectServers: opts.rediscoverProjectServers } : {}),
   }
   const bridge = new PtyBridge(ctx as unknown as SpawnContext)
   bridges.push(bridge)
@@ -125,5 +127,14 @@ describe('the PTY bridge and a launch that names the environment it allows', () 
       delete process.env.RANDOM_PARENT_VAR
       delete process.env.OPENAI_API_KEY_FAKE
     }
+  })
+})
+
+describe('the PTY bridge and the servers of its space\'s projects', () => {
+  it('looks at them again as a terminal session starts, in the space the session runs in', async () => {
+    const asked: string[] = []
+    const ws = start({ launchEnv: {}, rediscoverProjectServers: (spaceId) => { asked.push(spaceId) } })
+    await until(() => printed(ws, 'NODE_OPTIONS') !== null)
+    expect(asked).toEqual(['main'])
   })
 })

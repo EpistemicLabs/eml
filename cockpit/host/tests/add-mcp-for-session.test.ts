@@ -1,0 +1,220 @@
+import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { addMcpForSession } from '../src/application/add-mcp-for-session.js'
+import { SpacePluginService } from '../src/application/space-plugins.js'
+import { PluginRegistry } from '../src/infrastructure/plugins/plugin-registry.js'
+import { PluginStore } from '../src/infrastructure/plugins/plugin-store.js'
+
+// An agent adds an MCP server for its own space, from its session: the server is on in that space at once, the user is
+// not asked first, a secret never reaches custom.json. Every value here is a placeholder.
+
+let dir: string
+let registry: PluginRegistry
+let store: PluginStore
+let service: SpacePluginService
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), 'cockpit-add-mcp-'))
+  registry = new PluginRegistry({ officialDir: join(dir, 'official'), customFile: join(dir, 'p', 'custom.json') })
+  store = new PluginStore(join(dir, 'p'))
+  service = new SpacePluginService(registry, store, { RELAY: 'http://127.0.0.1:4317/mcp-relay' })
+  await service.adoptSpace('a', 'main')
+  await service.adoptSpace('b', 'main')
+})
+afterEach(() => rmSync(dir, { recursive: true, force: true }))
+
+const caller = { spaceId: 'a', spaceName: 'Work', agent: 'kira', sessionId: 's1' }
+const add = (input: Record<string, unknown>, who = caller) => addMcpForSession({ registry, service }, who, input, () => new Date('2026-12-09T10:00:00Z'))
+
+describe('addMcpForSession', () => {
+  it('adds a local server, on in the caller\'s space only, and says when it loads', async () => {
+    const answer = await add({ name: 'Lookup Tool', command: 'lookup-mcp', args: ['--fast'], env: { MODE: 'fast' } })
+    expect(answer).toEqual({ text: 'Added and on in Work. It loads in sessions started from now on.', isError: false })
+    const manifest = await registry.get('lookup-tool')
+    expect(manifest).toMatchObject({ tier: 'custom', name: 'Lookup Tool', parts: { mcp: { transport: 'stdio', command: 'lookup-mcp', args: ['--fast'], env: { MODE: 'fast' } } } })
+    expect(await service.enabled('a', 'lookup-tool')).toBe(true)
+    expect(await service.enabled('b', 'lookup-tool')).toBe(false)
+    expect(Object.keys((await service.snapshot()).filesFor('a').mcpServers)).toEqual(['lookup-tool'])
+    expect((await service.snapshot()).filesFor('b').mcpServers).toEqual({})
+  })
+
+  it('takes the space from the caller, never from the input', async () => {
+    await add({ name: 'Lookup', command: 'lookup-mcp', space: 'b', spaceId: 'b' })
+    expect(await service.enabled('a', 'lookup')).toBe(true)
+    expect(await service.enabled('b', 'lookup')).toBe(false)
+    await add({ name: 'Other', command: 'other-mcp' }, { ...caller, spaceId: 'b', spaceName: 'Home' })
+    expect(await service.enabled('b', 'other')).toBe(true)
+    expect(await service.enabled('a', 'other')).toBe(false)
+  })
+
+  it('records which agent added it from which session, and when', async () => {
+    await add({ name: 'Lookup', command: 'lookup-mcp' })
+    expect((await store.spaces()).addedBy).toEqual({ lookup: { agent: 'kira', sessionId: 's1', at: '2026-12-09T10:00:00.000Z' } })
+  })
+
+  it('forgets who added a plugin once it is removed', async () => {
+    await add({ name: 'Lookup', command: 'lookup-mcp' })
+    await registry.removeCustom('lookup')
+    await service.forget('lookup')
+    expect((await store.spaces()).addedBy).toEqual({})
+  })
+
+  it('keeps a secret out of custom.json: the manifest names it, a sign-in holds it, the space uses that sign-in', async () => {
+    const answer = await add({ name: 'Lookup', command: 'lookup-mcp', env: { API_KEY: 'sk-placeholder-123', MODE: 'fast' }, secrets: ['API_KEY'] })
+    expect(answer.isError).toBe(false)
+    const custom = readFileSync(join(dir, 'p', 'custom.json'), 'utf8')
+    expect(custom).not.toContain('sk-placeholder-123')
+    expect(JSON.parse(custom).plugins[0].parts.mcp.env).toEqual({ API_KEY: { secret: 'API_KEY' }, MODE: 'fast' })
+    const [connection] = await service.connections()
+    expect(connection).toMatchObject({ plugin: 'lookup', label: 'Lookup', values: { API_KEY: 'sk-placeholder-123' } })
+    if (process.platform !== 'win32') expect(statSync(join(dir, 'p', 'connections.json')).mode & 0o777).toBe(0o600)
+    expect((await store.spaces()).spaces.a?.plugins.lookup?.connections).toEqual([connection?.id])
+    expect((await service.snapshot()).filesFor('a').mcpServers.lookup).toMatchObject({ type: 'stdio', env: { API_KEY: 'sk-placeholder-123', MODE: 'fast' } })
+  })
+
+  it('gives a remote server the cockpit\'s own sign-in, and tells the agent the user signs in', async () => {
+    const answer = await add({ name: 'Docs', url: 'https://docs.example.com/mcp' })
+    expect(answer).toEqual({ text: 'Added and on in Work. It loads in sessions started from now on. It is a remote server: the user signs in under Settings › EML Plugins.', isError: false })
+    expect((await registry.get('docs'))?.auth).toEqual({ kind: 'mcp-oauth', scopes: [] })
+    expect(await service.enabled('a', 'docs')).toBe(true)
+    expect(await service.enabled('b', 'docs')).toBe(false)
+  })
+
+  it('takes a remote server that brings its own key as it is: a header secret is kept in a sign-in, no cockpit sign-in is asked', async () => {
+    const answer = await add({ name: 'Keyed', url: 'https://keyed.example.com/mcp', headers: { Authorization: 'Bearer placeholder-token' }, secrets: ['Authorization'] })
+    expect(answer).toEqual({ text: 'Added and on in Work. It loads in sessions started from now on.', isError: false })
+    const manifest = await registry.get('keyed')
+    expect(manifest?.auth).toBeUndefined()
+    expect(readFileSync(join(dir, 'p', 'custom.json'), 'utf8')).not.toContain('placeholder-token')
+    expect((await service.connections())[0]?.values.Authorization).toBe('Bearer placeholder-token')
+  })
+
+  it('refuses what cannot be added, says why, and changes nothing', async () => {
+    const refused = async (input: Record<string, unknown>) => {
+      const answer = await add(input)
+      expect(answer.isError).toBe(true)
+      expect(answer.text).toMatch(/^Not added: /)
+      return answer.text
+    }
+    expect(await refused({ command: 'x-mcp' })).toContain('name')
+    expect(await refused({ name: 'Both', command: 'x-mcp', url: 'https://x.example.com/mcp' })).toContain('command or a url')
+    expect(await refused({ name: 'Neither' })).toContain('command or a url')
+    expect(await refused({ name: '!!!', command: 'x-mcp' })).toContain('name')
+    expect(await refused({ name: 'Missing', command: 'x-mcp', secrets: ['NOPE'] })).toContain('NOPE')
+    expect(await refused({ name: 'Bad', url: 'not a url' })).toContain('url')
+    await add({ name: 'Taken', command: 'x-mcp' })
+    expect(await refused({ name: 'Taken', command: 'other-mcp' })).toContain('taken')
+    expect((await registry.custom()).map((m) => m.id)).toEqual(['taken'])
+    expect(await service.connections()).toEqual([])
+  })
+
+  it('refuses a malformed args, env, headers or secrets, and an unusable secret list, changing nothing', async () => {
+    const refusals: Array<[Record<string, unknown>, string]> = [
+      [{ name: 'A', command: 'x-mcp', args: 'not-a-list' }, 'args is a list of strings'],
+      [{ name: 'A', command: 'x-mcp', args: ['ok', 3] }, 'args is a list of strings'],
+      [{ name: 'A', command: 'x-mcp', env: { MODE: 3 } }, 'env maps names to strings'],
+      [{ name: 'A', command: 'x-mcp', env: ['MODE'] }, 'env maps names to strings'],
+      [{ name: 'A', url: 'https://a.example.com/mcp', headers: { Authorization: 3 } }, 'headers maps names to strings'],
+      [{ name: 'A', url: 'https://a.example.com/mcp', headers: null }, 'headers maps names to strings'],
+      [{ name: 'A', command: 'x-mcp', secrets: 'API_KEY' }, 'secrets is a list'],
+      [{ name: 'A', command: 'x-mcp', secrets: [1] }, 'secrets is a list'],
+    ]
+    for (const [input, why] of refusals) {
+      const answer = await add(input)
+      expect(answer.isError).toBe(true)
+      expect(answer.text).toContain(why)
+    }
+    expect(await registry.custom()).toEqual([])
+  })
+
+  it('refuses an input that does not apply to the chosen kind, naming the field, instead of dropping it', async () => {
+    const refusals: Array<[Record<string, unknown>, string]> = [
+      [{ name: 'A', url: 'https://a.example.com/mcp', env: { MODE: 'fast' } }, 'env'],
+      [{ name: 'A', url: 'https://a.example.com/mcp', args: ['--fast'] }, 'args'],
+      [{ name: 'A', command: 'x-mcp', headers: { Authorization: 'Bearer placeholder' } }, 'headers'],
+      [{ name: 'A', command: 'x-mcp', transport: 'sse' }, 'transport'],
+    ]
+    for (const [input, field] of refusals) {
+      const answer = await add(input)
+      expect(answer.isError).toBe(true)
+      expect(answer.text).toMatch(/^Not added: /)
+      expect(answer.text).toContain(field)
+    }
+    expect(await registry.custom()).toEqual([])
+    expect(await service.connections()).toEqual([])
+  })
+
+  it('names a secret that sits in the other kind\'s map in the refusal', async () => {
+    const answer = await add({ name: 'A', url: 'https://a.example.com/mcp', env: { API_KEY: 'sk-placeholder-123' }, secrets: ['API_KEY'] })
+    expect(answer.isError).toBe(true)
+    expect(answer.text).toContain('env')
+    expect(await registry.custom()).toEqual([])
+  })
+
+  it('takes empty leftovers of the other kind as nothing given', async () => {
+    expect((await add({ name: 'A', url: 'https://a.example.com/mcp', env: {}, args: [] })).isError).toBe(false)
+    expect((await add({ name: 'B', command: 'x-mcp', headers: {}, args: [] })).isError).toBe(false)
+  })
+
+  it('adds a remote server on the sse transport when asked, and on http otherwise', async () => {
+    expect((await add({ name: 'Events', url: 'https://events.example.com/sse', transport: 'sse' })).isError).toBe(false)
+    expect((await add({ name: 'Plain', url: 'https://plain.example.com/mcp', transport: 'websocket' })).isError).toBe(false)
+    expect((await registry.get('events'))?.parts.mcp).toMatchObject({ transport: 'sse', url: 'https://events.example.com/sse' })
+    expect((await registry.get('plain'))?.parts.mcp).toMatchObject({ transport: 'http' })
+  })
+
+  describe('a failure after the server was added', () => {
+    const nothingLeft = async (id: string) => {
+      expect(await registry.get(id)).toBeNull()
+      expect(await service.connections()).toEqual([])
+      expect((await store.spaces()).addedBy).toEqual({})
+      expect(await service.enabled('a', id)).toBe(false)
+    }
+    const withService = (over: Partial<Pick<SpacePluginService, 'saveConnection' | 'setPlugin' | 'recordAddedBy'>>) => ({
+      saveConnection: service.saveConnection.bind(service),
+      setPlugin: service.setPlugin.bind(service),
+      recordAddedBy: service.recordAddedBy.bind(service),
+      forget: service.forget.bind(service),
+      ...over,
+    })
+    const addWith = (over: Parameters<typeof withService>[0], input: Record<string, unknown>) => addMcpForSession({ registry, service: withService(over) }, caller, input, () => new Date('2026-12-09T10:00:00Z'))
+
+    it('takes the server and its sign-in back when the space refuses to switch it on', async () => {
+      const answer = await addWith({ setPlugin: async () => ({ ok: false, reason: 'no room in this space' }) }, { name: 'Lookup', command: 'lookup-mcp', env: { API_KEY: 'sk-placeholder-123' }, secrets: ['API_KEY'] })
+      expect(answer).toEqual({ text: 'Not added: no room in this space.', isError: true })
+      await nothingLeft('lookup')
+    })
+
+    it('takes the server back when the cockpit sign-in could not be set on a remote server', async () => {
+      const failing = {
+        get: registry.get.bind(registry),
+        addCustom: registry.addCustom.bind(registry),
+        removeCustom: registry.removeCustom.bind(registry),
+        setCustomAuth: async () => false,
+      }
+      const answer = await addMcpForSession({ registry: failing, service: withService({}) }, caller, { name: 'Docs', url: 'https://docs.example.com/mcp' }, () => new Date('2026-12-09T10:00:00Z'))
+      expect(answer.isError).toBe(true)
+      expect(answer.text).toMatch(/^Not added: .*sign-in/)
+      await nothingLeft('docs')
+    })
+
+    it('takes the server back when keeping its sign-in fails', async () => {
+      const answer = await addWith({ saveConnection: async () => { throw new Error('disk full') } }, { name: 'Lookup', command: 'lookup-mcp', env: { API_KEY: 'sk-placeholder-123' }, secrets: ['API_KEY'] })
+      expect(answer).toEqual({ text: 'Not added: disk full.', isError: true })
+      await nothingLeft('lookup')
+    })
+
+    it('takes the server back when noting who added it fails after it was switched on', async () => {
+      const answer = await addWith({ recordAddedBy: async () => { throw new Error('store closed') } }, { name: 'Lookup', command: 'lookup-mcp' })
+      expect(answer.isError).toBe(true)
+      await nothingLeft('lookup')
+      expect((await service.snapshot()).filesFor('a').mcpServers).toEqual({})
+    })
+  })
+
+  it('names a plugin by its name in lower case, with dashes', async () => {
+    expect((await add({ name: 'My  Mail_Server 2', command: 'x-mcp' })).isError).toBe(false)
+    expect((await registry.custom()).map((m) => m.id)).toEqual(['my-mail-server-2'])
+  })
+})

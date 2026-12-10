@@ -19,8 +19,7 @@ afterAll(() => rmSync(home, { recursive: true, force: true }))
 
 describe('a limited channel job reaches its brain through the host endpoint', () => {
   it('keeps the space\'s brain entry as it is (endpoint, space token, the session\'s own id) next to the bridge, and nothing else of the space', () => {
-    const runtime = { configDir: join(home, 'agents', 'test-agent', 'claude-config'), mcpServers: { gmail: { command: 'gmail-mcp' } } }
-    const files = writeSpaceFiles(SPACE, join(home, 'turn-hook.json'), host, { mcpServers: runtime.mcpServers, outsideOn: [] }, runtime.configDir)
+    const files = writeSpaceFiles(SPACE, join(home, 'turn-hook.json'), host, { mcpServers: { gmail: { command: 'gmail-mcp' } }, outsideOn: [] })
     const profile = channelJobProfile(null, [])
     const file = writeLimitedMcpConfig(files.mcpConfig, 'session-1', profile.mcpServers, { channel_bridge: bridge })
 
@@ -33,8 +32,8 @@ describe('a limited channel job reaches its brain through the host endpoint', ()
       headers: { [MCP_TOKEN_HEADER]: host.mcpToken, [MCP_SESSION_HEADER]: '${COCKPIT_SESSION_ID}' },
     })
     expect(written.mcpServers.channel_bridge).toEqual(bridge)
-    // Beside the space's own file, in the agent's folder, owner-only.
-    expect(file).toBe(join(runtime.configDir, 'spaces', SPACE, 'mcp-session-1.json'))
+    // Beside the space's own file, outside every Claude Code folder, owner-only.
+    expect(file).toBe(join(home, 'hooks', 'spaces', SPACE, 'mcp-session-1.json'))
     if (process.platform !== 'win32') expect(statSync(file).mode & 0o777).toBe(0o600)
   })
 })
@@ -54,10 +53,9 @@ describe('a space\'s session files follow its plugins', () => {
     expect(JSON.parse(readFileSync(plain.settings, 'utf8')).allowedMcpServers).toEqual([{ serverUrl: host.mcpUrl }])
   })
 
-  it('writes the same files into an agent\'s own folder', () => {
-    const configDir = join(home, 'agents', 'vega', 'claude-config')
-    const files = writeSpaceFiles(SPACE, join(home, 'turn-hook.json'), host, { mcpServers: {}, outsideOn: [] }, configDir)
-    expect(files.settings).toBe(join(configDir, 'spaces', SPACE, 'settings.json'))
+  it('writes them in hooks/spaces/<id>, outside every Claude Code folder', () => {
+    const files = writeSpaceFiles(SPACE, join(home, 'turn-hook.json'), host, { mcpServers: {}, outsideOn: [] })
+    expect(files.settings).toBe(join(home, 'hooks', 'spaces', SPACE, 'settings.json'))
     expect(JSON.parse(readFileSync(files.settings, 'utf8')).allowedMcpServers).toEqual([{ serverUrl: host.mcpUrl }])
   })
 })

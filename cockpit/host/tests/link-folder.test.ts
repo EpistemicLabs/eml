@@ -14,7 +14,7 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }))
 
 const spaceWith = (missions: string[]) => ({
   id: 'main', main: true, name: 'Main', agent: null, mcpToken: 't', files: {},
-  runtime: { kind: 'login' }, login: { id: 'default', label: 'Default', configDirs: {} },
+  runtime: { kind: 'unbound', configDirs: {}, problem: () => 'no agent' },
   registry: new ProjectRegistry(join(dir, `projects-${randomUUID()}.json`), join(dir, 'workspaces')),
   projects: { list: async () => missions.map((id) => ({ id, name: id.toUpperCase() })) },
 })

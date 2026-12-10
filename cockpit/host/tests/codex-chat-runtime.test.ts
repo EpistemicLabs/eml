@@ -7,10 +7,9 @@ import { historyEvents } from '../src/infrastructure/providers/codex/event-mappe
 import type { Turn } from '../src/infrastructure/providers/codex/protocol.js'
 import { codexRuntime } from '../src/infrastructure/providers/codex/runtime.js'
 import { codexSettings } from '../src/infrastructure/providers/codex/settings.js'
-import { CODEX_CONFIG_DIR, loginById } from '../src/paths.js'
-import type { SessionLogin } from '../src/domain/login.js'
 import type { SessionAgentRuntime } from '../src/domain/agent-provider.js'
 import { FakeAppServer, RefusedRequest, fakeSpawn, recorded } from './helpers/fake-app-server.js'
+import { fakeOwnRuntime } from './helpers/space-runtime.js'
 
 /**
  * The Codex chat runtime against an app-server that is none (helpers/fake-app-server.ts):
@@ -21,7 +20,10 @@ import { FakeAppServer, RefusedRequest, fakeSpawn, recorded } from './helpers/fa
 const flush = async () => { for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setImmediate(resolve)) }
 
 const ENV = { CODEX_HOME: '/codex-home', COCKPIT_SESSION_ID: 's1', PATH: '/bin' }
-const WORK: SessionLogin = { id: 'work', label: 'Work', configDirs: { claude: '/logins/work/claude-config', codex: '/logins/work/codex-config', qwen: '/logins/work/qwen-config' } }
+// The runtimes a session's conversation can be kept in: each agent's own Codex folder.
+const MAIN_HOME = '/agents/atlas/codex-config'
+const MAIN = fakeOwnRuntime({ id: 'atlas', configDirs: { codex: MAIN_HOME } })
+const WORK = fakeOwnRuntime({ id: 'work', configDirs: { codex: '/agents/work/codex-config' } })
 
 interface Started {
   runtime: SessionRuntime
@@ -37,7 +39,7 @@ function start(over: Partial<SessionRuntimeStart> = {}, configure: (server: Fake
   const runtime = createCodexChatRuntimes(spawn, host).start({
     sessionId: 's1', resume: false, conversationId: null, mode: null, model: null, cwd: '/work', env: ENV, address: 'session-address', attachmentsDir: '/chat-files/s',
     launch: { bin: 'codex', args: [], env: {} },
-    space: { id: 'space', mcpToken: 't', login: WORK, files: { mcpConfig: '/m.json', settings: '/s.json', emlConfig: '/e' } },
+    space: { id: 'space', mcpToken: 't', runtime: WORK, files: { mcpConfig: '/m.json', settings: '/s.json', emlConfig: '/e' } },
     onEvent: (event) => events.push(event),
     onSpawn: (pid) => spawned.push(pid),
     ...over,
@@ -61,7 +63,7 @@ describe('the Codex chat runtime, a start', () => {
 
   it('runs an agent on an API with its provider as overrides, and its deployment as the one model', async () => {
     const runtime: SessionAgentRuntime = { id: 'agent', configDirs: { codex: '/codex-home' }, tempDir: '', chrome: false, problem: () => null, setProblem: () => {}, credential: () => ({ kind: 'api', service: 'azure', baseUrl: 'https://res.openai.azure.com/openai/v1', model: 'my-deploy', apiKey: 'az-key-123' }) }
-    const { runtime: chat, events, server } = start({ space: { id: 'space', mcpToken: 't', login: WORK, files: { mcpConfig: '/m.json', settings: '/s.json', emlConfig: '/e' }, runtime } })
+    const { runtime: chat, events, server } = start({ space: { id: 'space', mcpToken: 't', files: { mcpConfig: '/m.json', settings: '/s.json', emlConfig: '/e' }, runtime } })
     await flush()
     expect(server.spawned?.args.slice(0, 3)).toEqual(['app-server', '--config', 'features.memories=false'])
     expect(server.spawned?.args).toContain('model_provider="eml_api"')
@@ -118,14 +120,96 @@ describe('the Codex chat runtime, a start', () => {
     await gone.runtime.close()
   })
 
+  it('waits for a history read of the same thread in its home, then continues the thread: a read never keeps a session from it', async () => {
+    const { threadReads } = await import('../src/infrastructure/providers/codex/chat-runtime.js')
+    let release = () => {}
+    const reading = threadReads.during(ENV.CODEX_HOME, 'thread-9', () => new Promise<void>((resolve) => { release = resolve }))
+    let refused = false
+    const waited = start({ resume: true, conversationId: 'thread-9' }, (server) => {
+      server.answer('thread/resume', () => {
+        if (!refused) { refused = true; throw new RefusedRequest(-32600, 'thread thread-9 already has an active writer') }
+        return { thread: { id: 'thread-9' }, model: null, reasoningEffort: null }
+      })
+    })
+    await flush()
+    expect(waited.events).toEqual([])
+    release()
+    await reading
+    await flush()
+    expect(waited.server.requestsOf('thread/resume')).toHaveLength(2)
+    expect(waited.events[0]).toEqual({ kind: 'conversation', conversationId: 'thread-9' })
+    await waited.runtime.close()
+  })
+
+  it('waits until every history read of its thread in its home is done, two at once too', async () => {
+    const { threadReads } = await import('../src/infrastructure/providers/codex/chat-runtime.js')
+    const releases: Array<() => void> = []
+    const reads = [0, 1].map(() => threadReads.during(ENV.CODEX_HOME, 'thread-9', () => new Promise<void>((resolve) => { releases.push(resolve) })))
+    let refused = false
+    const waited = start({ resume: true, conversationId: 'thread-9' }, (server) => {
+      server.answer('thread/resume', () => {
+        if (!refused) { refused = true; throw new RefusedRequest(-32600, 'thread thread-9 already has an active writer') }
+        return { thread: { id: 'thread-9' }, model: null, reasoningEffort: null }
+      })
+    })
+    await flush()
+    // The later read ends first: the earlier one still holds the thread.
+    releases[1]()
+    await reads[1]
+    await flush()
+    expect(waited.events).toEqual([])
+    expect(waited.server.requestsOf('thread/resume')).toHaveLength(1)
+    releases[0]()
+    await reads[0]
+    await flush()
+    expect(waited.server.requestsOf('thread/resume')).toHaveLength(2)
+    expect(waited.events[0]).toEqual({ kind: 'conversation', conversationId: 'thread-9' })
+    await waited.runtime.close()
+  })
+
+  it('retries a few times when a history read of its thread just ended: the reader may still let go of it', async () => {
+    const { threadReads } = await import('../src/infrastructure/providers/codex/chat-runtime.js')
+    await threadReads.during(ENV.CODEX_HOME, 'thread-7', async () => {})
+    let refusals = 2
+    const waited = start({ resume: true, conversationId: 'thread-7' }, (server) => {
+      server.answer('thread/resume', () => {
+        if (refusals > 0) { refusals -= 1; throw new RefusedRequest(-32600, 'thread thread-7 already has an active writer') }
+        return { thread: { id: 'thread-7' }, model: null, reasoningEffort: null }
+      })
+    })
+    for (let i = 0; i < 40 && waited.events.length === 0; i += 1) await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(waited.server.requestsOf('thread/resume')).toHaveLength(3)
+    expect(waited.events[0]).toEqual({ kind: 'conversation', conversationId: 'thread-7' })
+    await waited.runtime.close()
+  })
+
+  it('forgets when a read ended once that is too long ago to matter', async () => {
+    const { threadReads } = await import('../src/infrastructure/providers/codex/chat-runtime.js')
+    threadReads.ended.set(threadReads.key(ENV.CODEX_HOME, 'thread-old'), Date.now() - 60_000)
+    await threadReads.during(ENV.CODEX_HOME, 'thread-new', async () => {})
+    expect(threadReads.ended.has(threadReads.key(ENV.CODEX_HOME, 'thread-old'))).toBe(false)
+    expect(threadReads.ended.has(threadReads.key(ENV.CODEX_HOME, 'thread-new'))).toBe(true)
+  })
+
+  it('stops retrying after a few tries and refuses as before', async () => {
+    const { threadReads } = await import('../src/infrastructure/providers/codex/chat-runtime.js')
+    await threadReads.during(ENV.CODEX_HOME, 'thread-8', async () => {})
+    const busy = start({ resume: true, conversationId: 'thread-8' }, (server) => {
+      server.answer('thread/resume', () => { throw new RefusedRequest(-32600, 'thread thread-8 already has an active writer') })
+    })
+    for (let i = 0; i < 40 && busy.events.length === 0; i += 1) await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(busy.server.requestsOf('thread/resume').length).toBeLessThanOrEqual(4)
+    expect(busy.events[0]).toEqual({ kind: 'error', message: `Codex did not start: ${OPEN_ELSEWHERE}` })
+  })
+
   it('does not fork a conversation another process still writes to, and reports any other refused resume', async () => {
-    const busy = start({ resume: true, conversationId: 'thread-9' }, (server) => {
-      server.answer('thread/resume', () => { throw new RefusedRequest(-32600, 'thread thread-9 already has an active writer') })
+    const busy = start({ resume: true, conversationId: 'thread-10' }, (server) => {
+      server.answer('thread/resume', () => { throw new RefusedRequest(-32600, 'thread thread-10 already has an active writer') })
     })
     await flush()
     expect(methods(busy.server)).toEqual(['initialize', 'initialized', 'model/list', 'thread/resume'])
     expect(busy.events).toEqual([{ kind: 'error', message: `Codex did not start: ${OPEN_ELSEWHERE}` }, { kind: 'runtime_exit', expected: false }])
-    const odd = start({ resume: true, conversationId: 'thread-9' }, (server) => {
+    const odd = start({ resume: true, conversationId: 'thread-10' }, (server) => {
       server.answer('thread/resume', () => { throw new RefusedRequest(-32603, 'internal error') })
     })
     await flush()
@@ -164,7 +248,7 @@ describe('the Codex chat runtime, a start', () => {
   })
 
   it('says once when Codex skips the cockpit\'s hooks because the user has not trusted them, and nothing when they are trusted', async () => {
-    // The hooks.json of the Codex home the session runs in (its login's, launch).
+    // The hooks.json of the Codex home the session runs in (its runtime's, launch).
     const own = join(ENV.CODEX_HOME, 'hooks.json')
     const hook = (trustStatus: string, sourcePath = own) => ({ key: `${sourcePath}:stop:0:0`, eventName: 'stop', sourcePath, enabled: true, trustStatus })
     const untrusted = start({}, (server) => { server.answer('hooks/list', () => ({ data: [{ cwd: '/work', hooks: [hook('trusted'), hook('untrusted'), hook('modified')] }] })) })
@@ -173,9 +257,9 @@ describe('the Codex chat runtime, a start', () => {
     expect(untrusted.events.filter((event) => event.kind === 'notice')).toEqual([{ kind: 'notice', text: HOOKS_UNTRUSTED }])
     await untrusted.runtime.close()
     // Trusted, or someone else's hooks (a project's own): nothing to say. Nor when the server cannot tell.
-    // Another login's hooks are not this session's.
+    // Another runtime's hooks are not this session's.
     for (const answer of [
-      () => ({ data: [{ cwd: '/work', hooks: [hook('trusted'), hook('untrusted', '/work/.codex/hooks.json'), hook('untrusted', join(CODEX_CONFIG_DIR, 'hooks.json'))] }] }),
+      () => ({ data: [{ cwd: '/work', hooks: [hook('trusted'), hook('untrusted', '/work/.codex/hooks.json'), hook('untrusted', join(MAIN_HOME, 'hooks.json'))] }] }),
       () => { throw new RefusedRequest(-32601, 'unknown method hooks/list') },
     ]) {
       const quiet = start({}, (server) => { server.answer('hooks/list', answer) })
@@ -779,7 +863,7 @@ describe('the Codex chat runtime, reasoning effort', () => {
 describe('the Codex chat runtime, per agent', () => {
   it('starts with its agent\'s reasoning effort and sandbox network, not the cockpit-wide ones', async () => {
     const runtime = { id: 'nova', configDirs: {}, tempDir: '/t', chrome: false, ask: true, codex: { sandboxNetwork: true, reasoningEffort: 'high' }, problem: () => null, setProblem: () => {} }
-    const set = start({ space: { id: 'space', mcpToken: 't', login: WORK, runtime, files: { mcpConfig: '/m.json', settings: '/s.json', emlConfig: '/e' } } })
+    const set = start({ space: { id: 'space', mcpToken: 't', runtime, files: { mcpConfig: '/m.json', settings: '/s.json', emlConfig: '/e' } } })
     await flush()
     expect(set.server.requestsOf('thread/start')[0]).toMatchObject({ config: { model_reasoning_effort: 'high', 'sandbox_workspace_write.network_access': true } })
     await set.runtime.close()
@@ -913,7 +997,7 @@ describe('the Codex chat runtime, tool servers', () => {
 describe('the Codex chat runtime, a stored conversation', () => {
   // Recorded newest first; the runtime asks for the oldest first.
   const turns = [...(recorded('history.jsonl').find((line) => line.dir === 'in')?.msg.result as { data: Turn[] }).data].reverse()
-  const ref = { sessionId: 's1', providerSessionId: 'thread-9', projectPath: '/work', greeted: null, login: loginById('home') }
+  const ref = { sessionId: 's1', providerSessionId: 'thread-9', projectPath: '/work', greeted: null, runtime: MAIN }
 
   it('reads every page with a process of its own, oldest turn first, and ends that process', async () => {
     const { spawn, servers } = fakeSpawn((server) => {
@@ -925,26 +1009,32 @@ describe('the Codex chat runtime, a stored conversation', () => {
     expect(events).toEqual(historyEvents(turns))
     expect(events.filter((event) => event.kind === 'user_message')).toHaveLength(4)
     const [server] = servers
-    expect(methods(server)).toEqual(['initialize', 'initialized', 'thread/turns/list', 'thread/turns/list'])
+    // Opened first: a home lists the turns its own database knows, which is stale or empty for a thread another home
+    // ran on (the shared sessions folder) until it opens the thread again.
+    expect(methods(server)).toEqual(['initialize', 'initialized', 'thread/resume', 'thread/turns/list', 'thread/turns/list'])
+    expect(server.requestsOf('thread/resume')).toEqual([{ threadId: 'thread-9', excludeTurns: true }])
     expect(server.requestsOf('thread/turns/list')).toEqual([
       { threadId: 'thread-9', itemsView: 'full', sortDirection: 'asc', limit: 50 },
       { threadId: 'thread-9', itemsView: 'full', sortDirection: 'asc', limit: 50, cursor: 'page-2' },
     ])
-    expect(server.spawned).toMatchObject({ bin: codexRuntime.bin, args: ['app-server'], env: { CODEX_HOME: CODEX_CONFIG_DIR } })
+    expect(server.spawned).toMatchObject({ bin: codexRuntime.bin, args: ['app-server', '--config', 'features.hooks=false'], env: { CODEX_HOME: MAIN.configDirs.codex } })
     // No session's environment: it only reads files.
     expect(Object.keys(server.spawned?.env ?? {}).sort()).toEqual(['CODEX_HOME', 'HOME', 'PATH'].filter((key) => key !== 'HOME' || process.env.HOME).sort())
     expect(server.exited).toBe(true)
   })
 
-  it('reads a session\'s conversation in the Codex home of the login it started on', async () => {
+  it('reads a session\'s conversation only in the Codex home of its runtime, and none without one', async () => {
     const { spawn, servers } = fakeSpawn((server) => {
       server.answer('thread/turns/list', () => ({ data: turns, nextCursor: null, backwardsCursor: null }))
     })
     const runtimes = createCodexChatRuntimes(spawn)
-    await runtimes.history({ ...ref, login: WORK })
+    await runtimes.history({ ...ref, runtime: WORK })
     await runtimes.history(ref)
-    expect(servers.map((server) => server.spawned?.env.CODEX_HOME)).toEqual([WORK.configDirs.codex, CODEX_CONFIG_DIR])
-    expect(servers.map((server) => server.spawned?.cwd)).toEqual([WORK.configDirs.codex, CODEX_CONFIG_DIR])
+    expect(servers.map((server) => server.spawned?.env.CODEX_HOME)).toEqual([WORK.configDirs.codex, MAIN.configDirs.codex])
+    expect(servers.map((server) => server.spawned?.cwd)).toEqual([WORK.configDirs.codex, MAIN.configDirs.codex])
+    // Without a runtime nothing is read: no process starts in any folder.
+    expect(await runtimes.history({ ...ref, runtime: null })).toEqual([{ kind: 'history_end' }])
+    expect(servers).toHaveLength(2)
   })
 
   it('is empty for a thread the server does not know, and starts no process for a session without one', async () => {
@@ -954,6 +1044,43 @@ describe('the Codex chat runtime, a stored conversation', () => {
     expect(servers).toHaveLength(0)
     expect(await runtimes.history(ref)).toEqual([{ kind: 'history_end' }])
     expect(servers[0].exited).toBe(true)
+  })
+
+  it('reads the turns another home added since this one last opened the thread; one nothing is stored under is empty', async () => {
+    const stale = fakeSpawn((server) => {
+      let opened = false
+      server.answer('thread/resume', () => { opened = true; return { thread: { id: 'thread-9' } } })
+      server.answer('thread/turns/list', () => ({ data: opened ? turns : turns.slice(0, 1), nextCursor: null, backwardsCursor: null }))
+    })
+    expect(await createCodexChatRuntimes(stale.spawn).history(ref)).toEqual(historyEvents(turns))
+    expect(stale.servers[0].exited).toBe(true)
+    const gone = fakeSpawn((server) => {
+      server.answer('thread/resume', () => { throw new RefusedRequest(-32600, 'no rollout found for thread id thread-9') })
+    })
+    expect(await createCodexChatRuntimes(gone.spawn).history(ref)).toEqual([{ kind: 'history_end' }])
+    expect(methods(gone.servers[0])).not.toContain('thread/turns/list')
+    // Held by a session (it runs, so this home's database follows it): read as the home knows it, never failing.
+    const held = fakeSpawn((server) => {
+      server.answer('thread/turns/list', () => ({ data: turns, nextCursor: null, backwardsCursor: null }))
+      server.answer('thread/resume', () => { throw new RefusedRequest(-32600, 'thread thread-9 already has an active writer') })
+    })
+    expect(await createCodexChatRuntimes(held.spawn).history(ref)).toEqual(historyEvents(turns))
+  })
+
+  it('reads with every MCP server of the home switched off: opening the thread would start them (codex-cli 0.175.0)', async () => {
+    const { mkdtempSync, rmSync, writeFileSync } = await import('node:fs')
+    const { tmpdir } = await import('node:os')
+    const codexHome = mkdtempSync(join(tmpdir(), 'cockpit-codex-read-'))
+    try {
+      writeFileSync(join(codexHome, 'config.toml'), 'model = "x"\n\n[mcp_servers.eml_brain]\nurl = "u"\n\n[mcp_servers."my server"]\ncommand = "c"\n\n[mcp_servers.eml_brain.env_http_headers]\nA = "B"\n')
+      const { spawn, servers } = fakeSpawn((server) => {
+        server.answer('thread/turns/list', () => ({ data: turns, nextCursor: null, backwardsCursor: null }))
+      })
+      await createCodexChatRuntimes(spawn).history({ ...ref, runtime: fakeOwnRuntime({ id: 'atlas', configDirs: { codex: codexHome } }) })
+      expect(servers[0].spawned?.args).toEqual(['app-server', '--config', 'features.hooks=false', '--config', 'mcp_servers.eml_brain.enabled=false', '--config', 'mcp_servers."my server".enabled=false'])
+    } finally {
+      rmSync(codexHome, { recursive: true, force: true })
+    }
   })
 
   it('reports a history it could not read instead of showing an empty conversation', async () => {

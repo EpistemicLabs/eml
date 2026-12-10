@@ -4,11 +4,10 @@ import { hostRuntimeMigration, RUNTIME_MIGRATION_DIR } from './runtime-migration
 import { SessionLedger } from './session-ledger.js'
 
 /**
- * `eml-cockpit migrate-runtimes [--dry-run|--undo]`: the agent runtime migration by hand (runtime-migration-host.ts),
- * on the home EML_COCKPIT_HOME names. --dry-run plans and checks (nothing changes); no flag applies it as the host
- * does at start (and again after an undo); --undo puts the home back as the snapshot had it. Applying and undoing
- * need the host down: they rename the folders its sessions run in. The Claude memory files become notes at the next
- * start, which has the brain server.
+ * `eml-cockpit migrate-runtimes [--dry-run]`: the agent runtime migration by hand (runtime-migration-host.ts), on the
+ * home EML_COCKPIT_HOME names. --dry-run plans and checks (nothing changes); no flag applies it as the host does at
+ * start, which needs the host down: it changes the folders its sessions run in. There is no undo: the way back is the
+ * backup made before the update. The Claude memory files become notes at the next start, which has the brain server.
  */
 
 const PORT = Number(process.env.COCKPIT_PORT) || 4317
@@ -26,7 +25,7 @@ export function renderMigrationReport(report: MigrationReport): string {
   for (const agent of report.agents) {
     lines.push(`  ${agent.kind}  ${agent.name} (${agent.id}): ${agent.from} → ${agent.to}${agent.signInNeeded.length ? `; sign in once: ${agent.signInNeeded.join(', ')}` : ''}`)
   }
-  for (const held of report.held) lines.push(`  held: ${held.spaceName} (${held.space}), logins ${held.logins.join(' / ')}: answer split or merge in Settings`)
+  for (const held of report.held) lines.push(`  held: ${held.spaceName} (${held.space}), logins ${held.logins.join(' / ')}: the cockpit will recheck sign-ins on restart`)
   lines.push(`memory notes: ${report.memoryNotes}`)
   for (const file of report.unmatched) lines.push(`  no space for: ${file}`)
   for (const problem of report.problems) lines.push(`  ${problem}`)
@@ -35,11 +34,11 @@ export function renderMigrationReport(report: MigrationReport): string {
 
 export async function runMigrateRuntimesCommand(argv: string[]): Promise<boolean> {
   if (argv[0] !== 'migrate-runtimes') return false
+  if (argv.includes('--undo')) throw new Error('There is no undo of the migration. Restore the home from a backup made before the update: the release notes of 0.28.0-alpha.4 have the steps.')
   const dry = argv.includes('--dry-run')
-  const undo = argv.includes('--undo')
-  if (!dry && await portResponds(PORT)) throw new Error(`the cockpit host answers on port ${PORT} — stop it first (the migration renames the folders its sessions run in)`)
+  if (!dry && await portResponds(PORT)) throw new Error(`the cockpit host answers on port ${PORT} — stop it first (the migration changes folders used by sessions)`)
   const migration = hostRuntimeMigration({ ledger: new SessionLedger(), log: (line) => process.stderr.write(`${line}\n`), running: () => false })
-  const report = dry ? await migration.dryRun() : undo ? await migration.undo() : await migration.apply()
+  const report = dry ? await migration.dryRun() : await migration.apply()
   process.stdout.write(`${renderMigrationReport(report)}\n${dry ? '(dry run — the home is unchanged; run without --dry-run to apply)\n' : `runs, snapshots and journals: ${RUNTIME_MIGRATION_DIR}\n`}`)
   return true
 }

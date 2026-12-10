@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { CAPABILITY_IDS, type AgentProvider, type ProviderId, type SessionSpace, type TurnSignal } from '../src/domain/agent-provider.js'
-import type { SessionLogin } from '../src/domain/login.js'
+import { fakeOwnRuntime } from './helpers/space-runtime.js'
 
 /**
  * What every agent provider owes the host, checked for each adapter the same
@@ -35,15 +35,15 @@ const NEXT_BOOT: Boot = {
   mcpUrl: 'http://127.0.0.1:60002/mcp', cockpitMcpUrl: 'http://127.0.0.1:60002/mcp/cockpit', hooksUrl: 'http://127.0.0.1:60002/hooks',
 }
 
-// The home login: the home's own folders (paths.ts loginConfigDirs).
-const HOME_LOGIN: SessionLogin = { id: 'home', label: 'Home', configDirs: { claude: join(home, 'claude-config'), codex: join(home, 'codex-config'), qwen: join(home, 'qwen-config') } }
+// The runtime of the space's agent: its folders, one per CLI, where its sessions run.
+const RUNTIME = fakeOwnRuntime({ id: 'atlas', configDirs: { claude: join(home, 'claude-config'), codex: join(home, 'codex-config'), qwen: join(home, 'qwen-config') } })
 
 // The space a session runs in. Claude Code reads its files (written by brain-space.ts); Codex and Qwen Code get the token through the session env.
 const space: SessionSpace = {
-  id: SPACE_ID, mcpToken: MCP_TOKEN, login: HOME_LOGIN,
+  id: SPACE_ID, mcpToken: MCP_TOKEN, runtime: RUNTIME,
   files: {
-    mcpConfig: join(home, 'claude-config', 'spaces', SPACE_ID, 'mcp.json'),
-    settings: join(home, 'claude-config', 'spaces', SPACE_ID, 'settings.json'),
+    mcpConfig: join(home, 'hooks', 'spaces', SPACE_ID, 'mcp.json'),
+    settings: join(home, 'hooks', 'spaces', SPACE_ID, 'settings.json'),
     emlConfig: join(home, 'eml', 'spaces', SPACE_ID, 'config'),
   },
 }
@@ -100,12 +100,12 @@ const ADAPTERS: Adapter[] = [
     id: 'claude',
     create: async () => (await import('../src/infrastructure/providers/claude/index.js')).createClaudeProvider(),
     boot: async (provider, boot) => {
-      provider.prepare({ ...boot, writableDirs: [] }, [space.login])
+      provider.prepare({ ...boot, writableDirs: [] }, [RUNTIME])
       const { writeSpaceFiles } = await import('../src/infrastructure/providers/claude/isolation.js')
-      writeSpaceFiles(SPACE_ID, join(claudeDir, 'turn-hook.json'), { mcpUrl: boot.mcpUrl, hooksUrl: boot.hooksUrl, mcpToken: MCP_TOKEN })
+      writeSpaceFiles(SPACE_ID, join(home, 'hooks', 'claude-turn-hook.json'), { mcpUrl: boot.mcpUrl, hooksUrl: boot.hooksUrl, mcpToken: MCP_TOKEN })
     },
     configFiles: [space.files.mcpConfig, space.files.settings],
-    turnHookConfig: join(claudeDir, 'turn-hook.json'),
+    turnHookConfig: join(home, 'hooks', 'claude-turn-hook.json'),
     servers: () => Object.fromEntries(Object.entries(JSON.parse(read(space.files.mcpConfig)).mcpServers as Record<string, Server>).map(([name, { url, headers }]) => [name, { url, headers }])),
     hooks: () => Object.fromEntries(Object.entries(JSON.parse(read(space.files.settings)).hooks as Record<string, Array<{ hooks: Array<{ command: string; args?: string[] }> }>>)
       .map(([name, entries]) => [name, entries.flatMap((entry) => entry.hooks)])),
@@ -123,7 +123,7 @@ const ADAPTERS: Adapter[] = [
   {
     id: 'codex',
     create: async () => (await import('../src/infrastructure/providers/codex/index.js')).createCodexProvider(),
-    boot: async (provider, boot) => provider.prepare({ ...boot, writableDirs: [join(home, 'spawn-inbox'), join(home, 'tasks')] }, [HOME_LOGIN]),
+    boot: async (provider, boot) => provider.prepare({ ...boot, writableDirs: [join(home, 'spawn-inbox'), join(home, 'tasks')] }, [RUNTIME]),
     configFiles: [join(codexDir, 'config.toml'), join(codexDir, 'hooks.json')],
     turnHookConfig: join(codexDir, 'turn-hook.json'),
     servers: () => codexServers(read(join(codexDir, 'config.toml'))),
@@ -143,7 +143,7 @@ const ADAPTERS: Adapter[] = [
   {
     id: 'qwen',
     create: async () => (await import('../src/infrastructure/providers/qwen/index.js')).createQwenProvider(),
-    boot: async (provider, boot) => provider.prepare({ ...boot, writableDirs: [join(home, 'spawn-inbox'), join(home, 'tasks')] }, [HOME_LOGIN]),
+    boot: async (provider, boot) => provider.prepare({ ...boot, writableDirs: [join(home, 'spawn-inbox'), join(home, 'tasks')] }, [RUNTIME]),
     configFiles: [join(qwenDir, 'settings.json')],
     turnHookConfig: join(qwenDir, 'turn-hook.json'),
     servers: () => Object.fromEntries(Object.entries(JSON.parse(read(join(qwenDir, 'settings.json'))).mcpServers as Record<string, { httpUrl: string; headers: Record<string, string> }>)

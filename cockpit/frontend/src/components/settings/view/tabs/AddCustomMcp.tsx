@@ -1,17 +1,13 @@
-// Settings › Plugins › Add plugin: any MCP server, by command or
-// URL, becomes a custom plugin with an mcp part. Its secret values are stored
+// Settings › EML Plugins › Add plugin › Your own server: any MCP server, by command or
+// URL, becomes a custom plugin with an mcp part, on in the space it is added to. Its secret values are stored
 // once in a sign-in of its own; the plain ones go into the plugin.
-import { ChevronLeft, Plus, Trash2 } from 'lucide-react';
+import { Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 
 import { idFromName, useAddCustomMcp } from '@/lib/plugins-admin';
 import { cn } from '@/lib/utils';
 import { Button, HUE, Input } from '@/shared/view/ui';
-import type { SpaceInfo } from '@/stores/useSpaceStore';
 
-import SettingsCard from '../SettingsCard';
-import SettingsRow from '../SettingsRow';
-import SettingsSection from '../SettingsSection';
 import SettingsSegmented from '../SettingsSegmented';
 
 type Row = { name: string; value: string; secret: boolean };
@@ -24,27 +20,12 @@ export function splitCommand(line: string): string[] {
   return [...line.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3]);
 }
 
-export default function AddCustomMcp({ spaces, onAdded }: { spaces: SpaceInfo[]; onAdded: (id: string) => void }) {
-  const [form, setForm] = useState(false);
-  if (form) return <CustomForm spaces={spaces} onAdded={onAdded} onCancel={() => setForm(false)} />;
-  return (
-    <SettingsSection title="Add custom MCP">
-      <SettingsCard>
-        <SettingsRow label="Custom MCP server" description="Any MCP server, by command or URL. It becomes a plugin with an mcp part.">
-          <Button variant="outline" size="sm" onClick={() => setForm(true)}>Add custom MCP…</Button>
-        </SettingsRow>
-      </SettingsCard>
-    </SettingsSection>
-  );
-}
-
-function CustomForm({ spaces, onAdded, onCancel }: { spaces: SpaceInfo[]; onAdded: (id: string) => void; onCancel: () => void }) {
+export default function AddCustomMcp({ spaceId, onAdded }: { spaceId: string; onAdded: (id: string) => void }) {
   const add = useAddCustomMcp();
   const [name, setName] = useState('');
   const [transport, setTransport] = useState<'stdio' | 'http'>('stdio');
   const [target, setTarget] = useState('');
   const [rows, setRows] = useState<Row[]>([{ name: '', value: '', secret: true }]);
-  const [chosen, setChosen] = useState<string[]>([]);
 
   const id = idFromName(name);
   // An empty row left over is no value.
@@ -56,8 +37,6 @@ function CustomForm({ spaces, onAdded, onCancel }: { spaces: SpaceInfo[]; onAdde
 
   return (
     <div className="flex flex-col gap-4">
-      <Button variant="ghost" size="sm" className="-ml-2 self-start" aria-label="Back to Add plugin" onClick={onCancel}><ChevronLeft aria-hidden="true" /> Add plugin</Button>
-      <h3 className="text-body font-semibold text-foreground">Add custom MCP</h3>
       <p className="rounded-lg bg-(--color-v2-band) px-3 py-2.5 text-body text-foreground">
         <b className={cn('font-semibold', HUE.warn.ink)}>Runs with your user rights.</b> The server starts as its own process on the cockpit's machine and can do what your user can. It only gets the values you enter here. From another device it can be added once remote access lets the shell in too (eml-cockpit remote shell on).
       </p>
@@ -67,7 +46,7 @@ function CustomForm({ spaces, onAdded, onCancel }: { spaces: SpaceInfo[]; onAdde
           event.preventDefault();
           const [command, ...args] = parts;
           add.mutate(
-            { id, name: name.trim(), transport, target: transport === 'stdio' ? command : target.trim(), args: transport === 'stdio' ? args : [], values, spaces: chosen },
+            { id, name: name.trim(), transport, target: transport === 'stdio' ? command : target.trim(), args: transport === 'stdio' ? args : [], values, spaces: [spaceId] },
             { onSuccess: () => onAdded(id) },
           );
         }}
@@ -109,21 +88,7 @@ function CustomForm({ spaces, onAdded, onCancel }: { spaces: SpaceInfo[]; onAdde
           </Button>
           <span className="text-ui text-muted-foreground">Secrets are stored once, readable by the owner only, and never shown again.</span>
         </div>
-        <fieldset className="flex flex-col gap-1.5 text-body">
-          <legend className="mb-1 text-ui font-semibold text-(--color-v2-faint)">Switch on in</legend>
-          <div className="flex flex-wrap gap-x-4 gap-y-1">
-            {spaces.map((space) => (
-              <label key={space.id} className="flex min-h-(--target-min) cursor-pointer items-center gap-2 text-foreground max-md:min-h-(--target-touch)">
-                <input type="checkbox" className="accent-foreground" checked={chosen.includes(space.id)} onChange={(e) => setChosen(e.target.checked ? [...chosen, space.id] : chosen.filter((s) => s !== space.id))} />
-                {space.name}
-              </label>
-            ))}
-          </div>
-        </fieldset>
-        <div className="flex gap-2">
-          <Button type="submit" disabled={!complete} loading={add.isPending}>Add plugin</Button>
-          <Button variant="outline" onClick={onCancel}>Cancel</Button>
-        </div>
+        <Button type="submit" className="self-start" disabled={!complete} loading={add.isPending}>Add plugin</Button>
         {add.isError && <p role="alert" className="text-ui leading-4.5 text-stopped-ink">{add.error.message}</p>}
       </form>
     </div>

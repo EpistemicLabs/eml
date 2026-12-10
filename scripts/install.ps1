@@ -50,6 +50,38 @@ function VerifyRefusal($status, $invite) {
   return $null
 }
 
+# Whether v<version> may be installed into this home: below 0.26 never on a home the runtime model touched (a
+# migration run, an agent's record, an agent marked runtime, or set up on a newer version); below 0.28.0-alpha.4 never
+# on a home that runs on one folder per subscription (a layout run, subscriptions/ or chats/ there, or set up on the
+# newer version: mainUse, and no migration run ever); 0.26/0.27 not while a run is unfinished. The same script as install.sh older_version_refusal,
+# kept the same by a test (no double quotes: it is passed as one argument).
+$olderVersionCheck = @'
+const fs = require(`fs`), p = require(`path`);
+const [home, v] = process.argv.slice(1);
+const m = /^(\d+)\.(\d+)\./.exec(v || ``);
+const minor = !m ? Infinity : Number(m[1]) > 0 ? Infinity : Number(m[2]);
+const read = (f) => { try { return JSON.parse(fs.readFileSync(f, `utf8`)) } catch { return null } };
+const list = (d) => { try { return fs.readdirSync(d) } catch { return [] } };
+const config = read(p.join(home, `config`)) || {};
+const runs = p.join(home, `backups`, `agent-runtime`);
+const state = read(p.join(runs, `state.json`)) || {};
+const ran = list(runs).some((d) => fs.existsSync(p.join(runs, d, `plan.json`)));
+const setUpHere = Boolean(config.mainUse) && !ran;
+const records = list(p.join(home, `agents`)).some((d) => fs.existsSync(p.join(home, `agents`, d, `agent.json`)));
+const runtimes = (config.agents || []).some((a) => Boolean(a && a.runtime === true));
+const laidOut = state.spaceSubscriptions === true || setUpHere || fs.existsSync(p.join(home, `subscriptions`)) || fs.existsSync(p.join(home, `chats`))
+  || list(runs).some((d) => (read(p.join(runs, d, `plan.json`)) || {}).kind === `subscription-folders`);
+const touched = laidOut || fs.existsSync(runs) || records || runtimes;
+// 0.28.0-alpha.4 is the first version with one folder per subscription: alpha.0 and alpha.1 were withdrawn, and
+// alpha.2 and alpha.3 are releases without them.
+const knowsSubscriptionFolders = minor > 28 || (minor === 28 && !/^0\.28\.0-alpha\.[0-3]$/.test(v));
+if (knowsSubscriptionFolders || !touched) process.exit(0);
+const say = (text) => { console.log(text); process.exit(1) };
+if (minor < 26) say(`There is no way back below 0.26; restore the home from a backup made before the update.`);
+if (laidOut) say(`There is no way back to v${v} on this home: it runs on one folder per subscription. Go back by the backup made before the update: the release notes of 0.28.0-alpha.4 have the steps.`);
+if (state.inProgress === true) say(`A migration run of this home is unfinished; start the newer cockpit once so it finishes, then install v${v}.`);
+'@
+
 # Why redeeming the website's install code failed with this status (anything but 200). A network error (status 0)
 # is the caller's.
 function InstallCodeRefusal($status) {
@@ -283,6 +315,10 @@ function Install-EmlCockpit {
         & $node $npmCli install --no-fund --no-audit --omit=dev --loglevel=error ".\tarballs\engramprotocol-mcp-server-$v.tgz" ".\tarballs\eml-cockpit-$v.tgz"
         if ($LASTEXITCODE -ne 0) { Fail "setting up EML Cockpit failed. Run the command again; if it stops here again, $help." }
       } finally { Pop-Location }
+
+      # The same rules as install.sh older_version_refusal and the way back (app-update.ts).
+      $refusal = & $node -e $olderVersionCheck $homeDir $v
+      if ($LASTEXITCODE -ne 0) { Fail "$refusal Nothing was installed." }
 
       $versionDir = Join-Path (Join-Path $app 'versions') $v
       if (Test-Path $versionDir) { Remove-Item -LiteralPath $versionDir -Recurse -Force }
