@@ -12,7 +12,7 @@ import { TARGET } from './tool-icons';
 
 const LABELS: Record<string, string> = {
   brief: 'Task brief', session: 'Message from another session', outside: 'Message from an outside service', schedule: 'Scheduled run',
-  reminder: 'Reminder', hand_back: 'Hand-back from a step', restart: 'Continued after a restart', notice: 'Note from the cockpit',
+  reminder: 'Reminder', hand_back: 'Hand-back from a sub-task', restart: 'Continued after a restart', notice: 'Note from the cockpit',
 };
 
 /** The host marked the message: its text is only read for the count and for what a hand-back is about, never to tell who wrote it. */
@@ -26,7 +26,7 @@ export function systemLabel({ origin, text }: Pick<SystemMessage, 'origin' | 'te
     return messages > 0 ? `WhatsApp · ${count(messages, 'new message')} in a chat` : 'WhatsApp · new messages in a chat';
   }
   // A hand-back that starts the goal check (host domain/hand-back.ts GOAL); any other is a step's update.
-  if (origin.kind === 'hand_back' && text.includes('No step of your task is open any more')) return 'All steps done';
+  if (origin.kind === 'hand_back' && /No (?:sub-task|step) of your task is open any more/.test(text)) return 'All sub-tasks done';
   return LABELS[origin.kind] ?? 'Message from the cockpit';
 }
 
@@ -38,7 +38,7 @@ const LINE = cn('mx-auto block max-w-full break-words rounded px-2 py-1 text-cen
 const OPENED = 'ml-3 border-l border-border pl-2 whitespace-pre-wrap break-words text-muted-foreground';
 
 /** What a read says of itself, after the words before it. */
-const readWords = ({ count: n, same }: Pick<StepsRead, 'count' | 'same'>): string => (n === 0 ? 'steps could not be read' : `read ${count(n, 'step')}${same ? ', nothing new' : ''}`);
+const readWords = ({ count: n, same }: Pick<StepsRead, 'count' | 'same'>): string => (n === 0 ? 'sub-tasks could not be read' : `read ${count(n, 'sub-task')}${same ? ', nothing new' : ''}`);
 
 /** The steps as the agent read them, without the ids only it needs. */
 const readText = (lines: readonly string[]): string => lines.join('\n').replace(/ \([0-9a-f]{8}-[0-9a-f-]{27}\)/g, '');

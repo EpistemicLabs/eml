@@ -577,7 +577,7 @@ function NewTaskForm({ prefill, onClose, say }: { prefill: NewTaskPrefill; onClo
             </Select>
             {partOf && (
               <Select aria-label="How it relates" value={partOf.relation} className="w-full" onChange={(e) => setPartOf({ ...partOf, relation: e.target.value as Relation })}>
-                <option value="sub">as a step (it closes only once this is done)</option>
+                <option value="sub">as a sub-task (it closes only once this is done)</option>
                 <option value="spun">spun off (linked, on its own)</option>
               </Select>
             )}

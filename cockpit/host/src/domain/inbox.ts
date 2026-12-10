@@ -156,8 +156,8 @@ function ago(since: string, now: number): string {
 
 /** The text of a stall item. */
 export function stallText(stall: Stall, now: number): string {
-  if (stall.why === 'due') return `Step ${stall.name} stalled: it was due ${stall.due!.slice(0, 10)} and is still open.`
-  return `Step ${stall.name} stalled: nothing happened on it for ${ago(stall.since, now)}, and nothing will start it.`
+  if (stall.why === 'due') return `Sub-task ${stall.name} stalled: it was due ${stall.due!.slice(0, 10)} and is still open.`
+  return `Sub-task ${stall.name} stalled: nothing happened on it for ${ago(stall.since, now)}, and nothing will start it.`
 }
 
 /** One item per stalled step, for the owner of its main task. */

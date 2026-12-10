@@ -177,7 +177,7 @@ describe('session task', () => {
     brain.tasks.set('orphan', { id: 'orphan', title: 'lost-step', content: 'A step.', status: 'active', properties: {}, relations: [{ relation: 'part_of', source_id: 'orphan', target_id: 'gone' }] })
     const { ledger, tasks } = setup({ shared: false }, brain)
     ledger.recordSpawn(id(15), null, 'bp-eml', 'claude', true, 'step')
-    expect(await tasks.context(id(15))).toContain('Step of **Keep Acme as a customer** (rescue). Parent goal: Acme renewed.')
+    expect(await tasks.context(id(15))).toContain('Sub-task of **Keep Acme as a customer** (rescue). Parent goal: Acme renewed.')
     ledger.recordSpawn(id(16), null, 'bp-eml', 'claude', true, 'orphan')
     const orphan = await tasks.context(id(16))
     expect(orphan).toContain('**lost-step** · orphan')

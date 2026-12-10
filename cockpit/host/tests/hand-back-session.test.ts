@@ -40,7 +40,7 @@ describe('an end_turn call with for_parent', () => {
   }
   it('is refused whole on a task that is no step, and recorded on one that is', async () => {
     const none = deps()
-    await expect(recordEndTurn(none, 's1', call)).rejects.toThrow('only for a step')
+    await expect(recordEndTurn(none, 's1', call)).rejects.toThrow('only for a sub-task')
     expect(none.kept).toEqual([])
     await expect(recordEndTurn({ ...none, turnOf: async () => ({ ctx, task: null, unread: true }) }, 's1', call)).rejects.toThrow('could not be read')
     const some = deps(true)

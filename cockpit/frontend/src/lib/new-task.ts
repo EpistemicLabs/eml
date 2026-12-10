@@ -24,7 +24,7 @@ export const PRIORITIES = ['low', 'normal', 'high', 'urgent'] as const;
 export type Priority = typeof PRIORITIES[number];
 
 export type Relation = 'sub' | 'spun';
-export const RELATION_WORD: Record<Relation | 'unrelated', string> = { sub: 'a step of', spun: 'spun off from', unrelated: 'unrelated to' };
+export const RELATION_WORD: Record<Relation | 'unrelated', string> = { sub: 'a sub-task of', spun: 'spun off from', unrelated: 'unrelated to' };
 
 /** What the window opens with. Every entry point fills only what it knows; the rest has its default. */
 export interface NewTaskPrefill {

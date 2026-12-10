@@ -79,7 +79,7 @@ describe('what the main task reads', () => {
     expect(batchMessage({ rows: [row()], goalOnly: true })).toContain('you do not take it over')
   })
   it('its journal entry is the step\'s outcome in one line', () => {
-    expect(journalEntry(row({ result: 'All\nrepaired.' }))).toBe('From step Repair links (s): closed: All repaired. [hand-back h1]')
+    expect(journalEntry(row({ result: 'All\nrepaired.' }))).toBe('From sub-task Repair links (s): closed: All repaired. [hand-back h1]')
     expect(journalEntry(row({ result: 'x'.repeat(600) }))).toContain(`: ${'x'.repeat(499)}… [hand-back h1]`)
   })
 })

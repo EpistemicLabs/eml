@@ -140,7 +140,7 @@ export function stepPrompt(step: { id: string; title: string; content: string; b
       ? `Autonomy level 2: act, then ask for review. ${CHECKPOINT_STOP.after}`
       : step.ofJob
         ? 'Autonomy level 3: run on its own. Do this run to the end on your own; ask only when you cannot go on.'
-        : 'Autonomy level 3: run on its own. Do the step to the end on your own and close it; ask only when you cannot go on.'
+        : 'Autonomy level 3: run on its own. Do the task to the end on your own and close it; ask only when you cannot go on.'
   const reviewed = approval === 'before' || approval === 'after'
   return [
     // A session that already works on the task (domain/own-session.ts) carries on; any other one starts on it.

@@ -44,17 +44,17 @@ afterEach(() => { cleanup(); setTimeZoneForTest(null); });
 describe('the list\'s helpers', () => {
   it('gives each kind its sign and what it needs; a question its own text; an unknown kind reads as a question', () => {
     expect(kindOf(item({ kind: 'question' }))).toEqual({ glyph: '?', tone: 'you', need: null });
-    expect(kindOf(item({ kind: 'do' }))).toEqual({ glyph: '→', tone: 'neutral', need: 'Your step: do it, then mark it done' });
+    expect(kindOf(item({ kind: 'do' }))).toEqual({ glyph: '→', tone: 'neutral', need: 'Your move: do it, then mark it done' });
     expect(kindOf(item({ kind: 'review' }))).toEqual({ glyph: '✓', tone: 'neutral', need: 'Check the result and close it' });
     expect(kindOf(item({ kind: 'stopped' }))).toEqual({ glyph: '!', tone: 'stopped', need: 'Look at why the agent stopped' });
-    expect(kindOf(item({ kind: 'stalled' }))).toEqual({ glyph: '!', tone: 'stopped', need: 'Restart, switch to autonomous or close the step' });
+    expect(kindOf(item({ kind: 'stalled' }))).toEqual({ glyph: '!', tone: 'stopped', need: 'Restart, switch to autonomous or close the sub-task' });
     expect(kindOf(item({ kind: 'contact' }))).toEqual({ glyph: '+', tone: 'neutral', need: 'Create a task, add it to one or ignore it' });
     expect(needOf(item({ kind: 'contact', text: '2 new messages on WhatsApp' }))).toBe('Create a task, add it to one or ignore it');
     expect(kindOf(item({ kind: 'later' as never }))).toEqual(kindOf(item({ kind: 'question' })));
     expect(needOf(item({ kind: 'question', text: 'Which warehouse?' }))).toBe('Which warehouse?');
     expect(needOf(item({ kind: 'later' as never, text: 'Take over the rollout' }))).toBe('Take over the rollout');
     expect(needOf(item({ kind: 'review', text: 'Review: the draft is ready' }))).toBe('Check the result and close it');
-    expect(needOf(item({ kind: 'stalled', text: 'Step x stalled: nothing happened on it for 25 h, and nothing will start it.' }))).toBe('Restart, switch to autonomous or close the step');
+    expect(needOf(item({ kind: 'stalled', text: 'Step x stalled: nothing happened on it for 25 h, and nothing will start it.' }))).toBe('Restart, switch to autonomous or close the sub-task');
   });
 
   it('keeps the items of the picked space, all without one, in the host\'s order', () => {
@@ -136,7 +136,7 @@ describe('the list column', () => {
 
   it('says what a stalled step needs, not the host\'s text with its title', () => {
     show(board([item({ kind: 'stalled', title: 'check-the-links', text: 'Step check-the-links stalled: nothing happened on it for 25 h, and nothing will start it.' })]));
-    expect(screen.getByText('Restart, switch to autonomous or close the step')).toBeTruthy();
+    expect(screen.getByText('Restart, switch to autonomous or close the sub-task')).toBeTruthy();
     expect(screen.queryByText(/Step check-the-links stalled/)).toBeNull();
   });
 

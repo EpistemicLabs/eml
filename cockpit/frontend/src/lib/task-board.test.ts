@@ -104,13 +104,13 @@ describe('what a card says', () => {
     expect(cardLine(blocked(dep({ turn: 'review', waitingOn: { who: 'lara', kind: 'review', why: 'Review: PR #252 is open against alpha' } })), NOW)).toBe('Waits for your review of PR #252.');
     expect(cardLine(blocked(dep({ turn: 'review', waitingOn: { who: 'lara', kind: 'review', why: 'Review: copy done' } })), NOW)).toBe('Waits for your review of “Open the pr”.');
     expect(cardLine(blocked(dep({ turn: 'needs_you', group: 'asked', waitingOn: { who: 'lara', kind: 'go' } })), NOW)).toBe('Waits for your go on “Open the pr”.');
-    expect(cardLine(blocked(dep({ turn: 'agent_working', agent: 'motti', mode: 'autonomous' }, 2)), NOW)).toBe('Waits for “Open the pr”, which Motti is working on (and 2 more steps).');
+    expect(cardLine(blocked(dep({ turn: 'agent_working', agent: 'motti', mode: 'autonomous' }, 2)), NOW)).toBe('Waits for “Open the pr”, which Motti is working on (and 2 more sub-tasks).');
     expect(cardLine(blocked(dep({ turn: 'waiting_on_others', waitingOn: { who: 'kim@acme' } })), NOW)).toBe('Waits for “Open the pr”, which waits on kim@acme.');
     expect(cardLine(blocked({ kind: 'cap', running: 5, max: 5, standalone: true }), NOW)).toBe('Waits for a free slot: 5 of 5 autonomous tasks run.');
-    expect(cardLine(blocked({ kind: 'cap', running: 5, max: 5, standalone: false }), NOW)).toBe('Waits for a free slot: 5 of 5 steps of its parent run.');
+    expect(cardLine(blocked({ kind: 'cap', running: 5, max: 5, standalone: false }), NOW)).toBe('Waits for a free slot: 5 of 5 sub-tasks of its parent run.');
     expect(cardLine(blocked({ kind: 'busy' }), NOW)).toBe('A session is open on it, so the runner leaves it to that session.');
     expect(cardLine(blocked({ kind: 'held' }), NOW)).toMatch(/^Just switched to autonomous, or you work on it with Atlas/);
-    expect(cardLine(task({ turn: 'needs_you', group: 'nobody', reason: 'step_dropped', agent: 'atlas', mode: 'autonomous', runner: { kind: 'depends', stepId: 'x', title: 'old-step', status: 'invalidated', more: 0 } }), NOW)).toBe('Waits for “Old step”, which was dropped. Remove the dependency or drop this step.');
+    expect(cardLine(task({ turn: 'needs_you', group: 'nobody', reason: 'step_dropped', agent: 'atlas', mode: 'autonomous', runner: { kind: 'depends', stepId: 'x', title: 'old-step', status: 'invalidated', more: 0 } }), NOW)).toBe('Waits for “Old step”, which was dropped. Remove the dependency or drop this sub-task.');
     expect(cardLine(task({ turn: 'needs_you', group: 'nobody', reason: 'no_project', agent: 'atlas', mode: 'autonomous', runner: { kind: 'no_project', scope: 'global' } }), NOW)).toMatch(/^Autonomous outside a project/);
     expect(cardLine(task({ turn: 'agent_scheduled', group: 'runner', agent: 'motti', mode: 'autonomous', runner: { kind: 'other_member', owner: 'dominik' } }), NOW)).toBe("Motti is next in line on Dominik's cockpit.");
     expect(cardLine(task({ turn: 'agent_scheduled', group: 'runner', agent: 'atlas', mode: 'autonomous' }), NOW)).toBe('Atlas is next in line for the runner.');
@@ -131,7 +131,7 @@ describe('what a card says', () => {
       [{ turn: 'agent_scheduled', group: 'blocked', runner: { kind: 'depends', stepId: 'x', title: 'old-step', status: 'active', more: 0 }, coverage: { ok: true, how: 'runner' } }, 'old'],
       [{ turn: 'agent_scheduled', group: 'blocked', runner: { kind: 'cap', running: 5, max: 5, standalone: true }, coverage: { ok: true, how: 'runner' } }, 'free slot'],
       [{ turn: 'agent_scheduled', group: 'runner', runner: { kind: 'other_member', owner: 'dominik' }, coverage: { ok: true, how: 'runner' } }, 'cockpit'],
-      [{ turn: 'agent_scheduled', group: 'steps', coverage: { ok: true, how: 'steps' } }, 'on its steps'],
+      [{ turn: 'agent_scheduled', group: 'steps', coverage: { ok: true, how: 'steps' } }, 'on its sub-tasks'],
       [{ turn: 'waiting_on_others', waitingOn: { who: 'outside:Kim', kind: 'outside', why: 'the invoice' }, coverage: { ok: false, group: 'nofollow' } }, 'Kim'],
       [{ turn: 'agent_scheduled', group: 'at_time', waitingOn: { who: 'outside:Kim', kind: 'outside', why: 'the invoice' }, nextRunAt: '2030-01-01T09:00:00.000Z', coverage: { ok: true, how: 'checks_back', at: '2030-01-01T09:00:00.000Z' } }, 'Kim'],
     ] as Array<[object, string]>) {
@@ -294,8 +294,8 @@ describe('the Tasks page', () => {
     expect(wait({ who: 'jonas', kind: 'review' })).toEqual({ text: "Jonas's move · review", you: true });
     expect(wait({ who: 'lara', kind: 'outside', why: 'The supplier sends the key.' })).toEqual({ text: 'The supplier sends the key', you: false });
     // Waiting without a person's wait says on what: its steps, the step it depends on, a session's check, another member.
-    expect(cardWaiting(task({ turn: 'waiting_on_others', group: 'steps', steps: { open: [{ id: 's', name: 'Build', how: 'working', who: 'nova' }], covered: true } as never }), 'lara', NOW)).toEqual({ text: 'Step “Build” · Nova working', you: false });
-    expect(cardWaiting(task({ turn: 'waiting_on_others', group: 'depends', runner: { kind: 'depends', stepId: 'pr', title: 'open-the-pr', status: 'active', more: 0 } as never }), 'lara')).toEqual({ text: 'Step “Open the pr”', you: false });
+    expect(cardWaiting(task({ turn: 'waiting_on_others', group: 'steps', steps: { open: [{ id: 's', name: 'Build', how: 'working', who: 'nova' }], covered: true } as never }), 'lara', NOW)).toEqual({ text: 'Sub-task “Build” · Nova working', you: false });
+    expect(cardWaiting(task({ turn: 'waiting_on_others', group: 'depends', runner: { kind: 'depends', stepId: 'pr', title: 'open-the-pr', status: 'active', more: 0 } as never }), 'lara')).toEqual({ text: 'Sub-task “Open the pr”', you: false });
     expect(cardWaiting(task({ turn: 'waiting_on_others', group: 'mission', agent: 'atlas', mode: 'autonomous', schedule: { at: local(20, 9), by: 'atlas', by_session: 's1', why: 'Check the CI run.' } }), 'lara')).toEqual({ text: 'Check the CI run.', you: false });
     expect(cardWaiting(task({ turn: 'waiting_on_others', group: 'mission', agent: 'atlas', mode: 'autonomous', schedule: { at: local(20, 9), by: 'atlas', by_session: 's1' } }), 'lara')).toEqual({ text: 'Atlas\'s check', you: false });
     expect(cardWaiting(task({ turn: 'waiting_on_others', group: undefined, owner: 'kim' }), 'lara')).toEqual({ text: 'Kim\'s move', you: false });
@@ -315,7 +315,7 @@ describe('the Tasks page', () => {
 
   it('explains each red ! note: No owner and Nobody on it say different things', () => {
     expect(stuckHelp(task({ owner: undefined, place: 'nobody', group: 'nobody', reason: 'no_owner' }))).toContain('No person owns this task');
-    expect(stuckHelp(task({ place: 'nobody', group: 'nobody', reason: 'step_dropped' }))).toBe('Waits for a step that will never finish: change the plan.');
+    expect(stuckHelp(task({ place: 'nobody', group: 'nobody', reason: 'step_dropped' }))).toBe('Waits for a sub-task that will never finish: change the plan.');
     expect(stuckHelp(task({ place: 'with_you', group: 'own' }))).toBeNull();
     expect(stuckHelp(task({ place: 'idle', group: 'own' }))).toBeNull();
     expect(stuckHelp(task({ place: 'not_running', group: 'own', mode: 'autonomous' }))).toBeNull();
@@ -441,8 +441,8 @@ describe('the task state screens (v0.23)', () => {
     expect(cardLine(task({ turn: 'waiting_on_others', group: 'mission', agent: 'atlas', mode: 'autonomous', nextRunAt: at, schedule: { at, by: 'atlas', by_session: 's1', why: 'Check whether CI on PR #12 is green.' } }), NOW)).toMatch(/^Atlas checks back .+: Check whether CI on PR #12 is green\.$/);
     expect(cardLine(task({ turn: 'waiting_on_others', group: 'mission', agent: 'atlas', mode: 'autonomous', nextRunAt: at, schedule: { at, by: 'atlas', by_session: 's1', why: 'The check you set with end_turn is due. See where the task stands and act on it.' } }), NOW)).toBe(`Atlas checks back ${when(at, NOW)}.`);
     expect(checkWhy({ at, why: `${'word '.repeat(60)}end` })).toMatch(/^(word ){31}word…$/);
-    // Waiting on its steps or on a step it depends on adds when an agent checks back.
-    expect(cardLine(task({ turn: 'waiting_on_others', group: 'steps', agent: 'atlas', mode: 'autonomous', nextRunAt: at, steps: { open: [{ id: 's', name: 'Build', how: 'working', who: 'nova' }], covered: true } as never }), NOW)).toMatch(/^Waiting on step “Build” · Nova working; Atlas checks back /);
+    // Waiting on its sub-tasks or on a step it depends on adds when an agent checks back.
+    expect(cardLine(task({ turn: 'waiting_on_others', group: 'steps', agent: 'atlas', mode: 'autonomous', nextRunAt: at, steps: { open: [{ id: 's', name: 'Build', how: 'working', who: 'nova' }], covered: true } as never }), NOW)).toMatch(/^Waiting on sub-task “Build” · Nova working; Atlas checks back /);
     expect(cardLine(task({ turn: 'waiting_on_others', group: 'depends', agent: 'atlas', mode: 'autonomous', runner: { kind: 'depends', stepId: 'pr', title: 'open-the-pr', status: 'active', more: 0 } as never }), NOW)).toBe('Waits for “Open the pr” (active).');
     expect(cardLine(task({ turn: 'agent_scheduled', group: 'routine', agent: 'atlas', mode: 'autonomous', nextRunAt: at, schedule: { crons: ['0 8 * * 1-5'] } }), NOW)).toMatch(/^Repeats on weekdays at 08:00\. Next /);
     // past its end the repeating times repeat no more; a wake-up ahead is still its next run
@@ -806,13 +806,13 @@ describe('waiting on its steps', () => {
 
   it('says which step it waits on and what covers it', () => {
     const working = waiting([{ id: 'a', name: 'Delete the legacy service', how: 'working', who: 'atlas' }, { id: 'b', name: 'Tell Acme', how: 'waits', who: 'outside:Kim' }]);
-    expect(cardLine(working, NOW)).toBe('Waiting on 2 steps · Atlas working on “Delete the legacy service”.');
-    expect(cardLine(waiting([{ id: 'a', name: 'Check the service', how: 'checks_back', at: local(20, 9), who: 'atlas' }]), NOW)).toBe('Waiting on step “Check the service” · checks back 20 Nov 09:00.');
-    expect(cardLine(waiting([{ id: 'b', name: 'Tell Acme', how: 'waits', who: 'outside:Kim' }]), NOW)).toBe('Waiting on step “Tell Acme” · waits on Kim.');
+    expect(cardLine(working, NOW)).toBe('Waiting on 2 sub-tasks · Atlas working on “Delete the legacy service”.');
+    expect(cardLine(waiting([{ id: 'a', name: 'Check the service', how: 'checks_back', at: local(20, 9), who: 'atlas' }]), NOW)).toBe('Waiting on sub-task “Check the service” · checks back 20 Nov 09:00.');
+    expect(cardLine(waiting([{ id: 'b', name: 'Tell Acme', how: 'waits', who: 'outside:Kim' }]), NOW)).toBe('Waiting on sub-task “Tell Acme” · waits on Kim.');
   });
 
   it('with several steps and none working, names the first and what covers it', () => {
-    expect(cardLine(waiting([{ id: 'a', name: 'Check', how: 'checks_back', at: local(20, 9) }, { id: 'b', name: 'B', how: 'parked' }]), NOW)).toBe('Waiting on 2 steps · checks back 20 Nov 09:00: “Check”.');
+    expect(cardLine(waiting([{ id: 'a', name: 'Check', how: 'checks_back', at: local(20, 9) }, { id: 'b', name: 'B', how: 'parked' }]), NOW)).toBe('Waiting on 2 sub-tasks · checks back 20 Nov 09:00: “Check”.');
   });
 
 });

@@ -490,7 +490,7 @@ function TurnEnd({ call, owner, agent }: { call: TurnEndCall; owner: string | nu
 
 /** What goes with the next message, for the line under the message box; null for nothing. */
 export const readsNote = (reads: number | undefined): string | null =>
-  reads ? `The agent reads ${count(reads, 'step')} before it answers` : null;
+  reads ? `The agent reads ${count(reads, 'sub-task')} before it answers` : null;
 
 /** A passage shown on a jump back to it carries this for a moment: index.css flashes it, or marks it under reduced motion. */
 const FLASH_ATTR = 'data-reply-flash';

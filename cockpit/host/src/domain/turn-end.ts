@@ -309,7 +309,7 @@ export function readEndTurn(raw: unknown): { ok: true; call: EndTurn } | { ok: f
     if (!itemKind && !line) continue
     if (!(FOR_PARENT_KINDS as readonly string[]).includes(itemKind)) return refused(`for_parent kind "${itemKind}" is none of fact, proposal, open_point; a question goes in questions.`)
     if (!line) return refused('a for_parent item has no text.')
-    if (line.length > FOR_PARENT_TEXT_MAX) return refused(`a for_parent text has ${line.length} characters; keep it to one line of at most ${FOR_PARENT_TEXT_MAX} and put the rest in the step's task.`)
+    if (line.length > FOR_PARENT_TEXT_MAX) return refused(`a for_parent text has ${line.length} characters; keep it to one line of at most ${FOR_PARENT_TEXT_MAX} and put the rest in the sub-task.`)
     items.push({ kind: itemKind as ForParentKind, text: line, ...(ref ? { ref: oneLine(ref) } : {}) })
   }
   if (items.length > FOR_PARENT_MAX) return refused(`for_parent has ${items.length} items; pass at most ${FOR_PARENT_MAX}.`)
@@ -456,9 +456,9 @@ const OTHERS_NEED_CHECK = 'An ask for anyone but the user needs a check, or a ne
 const CHECK_KEEPS = 'It replaces the task\'s wake-up. Leave check out to keep the wake-up the task has; "none" removes it. An ask never removes it: the user\'s move and your check-back stand side by side'
 /** What an open task needs from a call. */
 /** A task that waits on its steps needs no check: said in the tool's description and in the task's rules. */
-export const STEPS_COVER = 'waits on open steps that are each covered (an agent works on it, it has a wake-up or schedule, the runner starts it, or it waits on someone): then say in result which step it waits on'
+export const STEPS_COVER = 'waits on open sub-tasks that are each covered (an agent works on it, it has a wake-up or schedule, the runner starts it, or it waits on someone): then say in result which sub-task it waits on'
 /** No review while steps are open: said in the tool's description and in the task's rules. */
-export const STEPS_HOLD_REVIEW = 'While the task has open steps, ask no review: the cockpit holds it back and asks the user itself once the last step closes'
+export const STEPS_HOLD_REVIEW = 'While the task has open sub-tasks, ask no review: the cockpit holds it back and asks the user itself once the last sub-task closes'
 const OPEN_NEEDS = `While the task is open, a call needs an ask, questions, failed or a check, unless the task has a next run from its schedule or ${STEPS_COVER}. ${STEPS_HOLD_REVIEW}`
 /** Said once, with the next step: an agent that waits for nothing has no reason to stop. */
 const KEEP_WORKING = 'If the next step is yours and you wait for nothing, do not end the turn: keep working.'
@@ -591,8 +591,8 @@ export function endTurnAnswer(call: EndTurn, derived: DerivedTurn, opts: { missi
 /** What the task's open steps do to the call: a review held back, or the steps that bring it back. */
 function stepsLine(derived: DerivedTurn, steps: { open: number; covered: boolean } | undefined): string {
   if (!steps || steps.open === 0) return ''
-  const n = `${steps.open} open step${steps.open === 1 ? '' : 's'}`
-  if (derived.wait?.kind === 'review') return `The task has ${n}: the cockpit holds this review back and asks ${derived.wait.who} itself once the last step closes.`
+  const n = `${steps.open} open sub-task${steps.open === 1 ? '' : 's'}`
+  if (derived.wait?.kind === 'review') return `The task has ${n}: the cockpit holds this review back and asks ${derived.wait.who} itself once the last sub-task closes.`
   if (!derived.wait && steps.covered) return `It waits on its ${n}: the task comes back once the last one closes.`
   return ''
 }
@@ -625,9 +625,9 @@ export function turnEndRules(opts: { owner: string; user?: string | null; agent?
 /** What a step leaves for its main task, and what it looks at before it acts; in its start context only. */
 export const FOR_PARENT_RULES = [
   '## For the main task',
-  `- Your result stays on this step. The main task's agent reads it when the user writes there and when the last step is done; nothing you report wakes it. ${END_TURN_TOOL} also takes for_parent: what that agent should read with your result, at most ${FOR_PARENT_MAX} items { kind, text, ref? }. kind: fact (what changed for the main task) · proposal (what its agent could do) · open_point (what you leave behind). text: one line of at most ${FOR_PARENT_TEXT_MAX} characters. ref: an id, a link or a path.`,
+  `- Your result stays on this sub-task. The main task's agent reads it when the user writes there and when the last sub-task is done; nothing you report wakes it. ${END_TURN_TOOL} also takes for_parent: what that agent should read with your result, at most ${FOR_PARENT_MAX} items { kind, text, ref? }. kind: fact (what changed for the main task) · proposal (what its agent could do) · open_point (what you leave behind). text: one line of at most ${FOR_PARENT_TEXT_MAX} characters. ref: an id, a link or a path.`,
   '- A question is always your user\'s, also one about the main task\'s work: ask it in questions. The same when you are stuck or failed. Never wait on the main task\'s agent.',
-  '- Before you change, load or switch something live or shared (a deployment, a live number or model, shared data, a benchmark against it), call read_tree: it shows where the whole tree stands, from the top. If something there collides with what you are about to do, stop and ask your user. Without the tool, read the other steps with eml_get first.',
+  '- Before you change, load or switch something live or shared (a deployment, a live number or model, shared data, a benchmark against it), call read_tree: it shows where the whole tree stands, from the top. If something there collides with what you are about to do, stop and ask your user. Without the tool, read the other tasks of the tree with eml_get first.',
   '- The main task\'s agent decides what becomes of a proposal: do not change the main task\'s plan, journal or drafts yourself, and do not look for its session.',
 ].join('\n')
 
@@ -673,8 +673,8 @@ export function untilDoneRules(checkpoint?: string): string {
  * so a later session of the task does not ask again.
  */
 export const CHECKPOINT_STOP = {
-  before: `If the task's journal shows that the owner gave the go, do the work and ${FOR_REVIEW}. Otherwise prepare everything the step needs without acting (nothing sent, deployed, published or changed outside drafts), ask the owner for the go as a question (${END_TURN_TOOL} questions) and stop. Once you have it, do the work and ${FOR_REVIEW}.`,
-  after: `Do the step, then ${FOR_REVIEW}.`,
+  before: `If the task's journal shows that the owner gave the go, do the work and ${FOR_REVIEW}. Otherwise prepare everything the task needs without acting (nothing sent, deployed, published or changed outside drafts), ask the owner for the go as a question (${END_TURN_TOOL} questions) and stop. Once you have it, do the work and ${FOR_REVIEW}.`,
+  after: `Do the task, then ${FOR_REVIEW}.`,
 } as const
 
 /** Sent before the cockpit stops a session nobody has used for a while. */

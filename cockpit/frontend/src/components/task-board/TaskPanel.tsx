@@ -242,7 +242,7 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
   // The first of Close as done / Not needed is set apart from Park and Remove wait above it.
   const firstClosing = menu.findIndex((i) => i.label === 'Close as done' || i.label === 'Not needed');
   if (firstClosing > 0) menu[firstClosing] = { ...menu[firstClosing], divider: true };
-  const menuNote = held ? 'It has open steps: close or move them first.' : cannotClose ? `Its routine is ${task.owner}'s to end.` : null;
+  const menuNote = held ? 'It has open sub-tasks: close or move them first.' : cannotClose ? `Its routine is ${task.owner}'s to end.` : null;
 
 
   // A closed task: Reopen, or why it can't be reopened here. How it ended is the activity box's now line.

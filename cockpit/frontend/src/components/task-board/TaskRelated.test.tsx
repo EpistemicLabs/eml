@@ -68,7 +68,7 @@ describe('TaskRelated', () => {
   it('+ Add step opens the New task window (onAddStep): no inline form here', () => {
     const onAddStep = vi.fn();
     render(<TaskRelated task={self} board={{ tasks }} onOpen={() => {}} onAddStep={onAddStep} />);
-    fireEvent.click(screen.getByRole('button', { name: '+ Add step' }));
+    fireEvent.click(screen.getByRole('button', { name: '+ Add task' }));
     expect(onAddStep).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('textbox')).toBeNull();
   });
@@ -88,7 +88,7 @@ describe('TaskRelated', () => {
     // Adding a step still has its place.
     render(<TaskRelated task={top} board={{ tasks: [top] }} onOpen={() => {}} onAddStep={() => {}} />);
     expect(screen.queryByRole('tree')).toBeNull();
-    expect(screen.getByRole('button', { name: '+ Add step' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '+ Add task' })).toBeTruthy();
   });
 
   it('says a step whose agent stopped "Stopped", in red, not "Needs you"', () => {

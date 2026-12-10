@@ -101,11 +101,11 @@ describe('a split in the chat pane', () => {
 });
 
 it('says under the message box how many steps the agent reads, in one, several and none', () => {
-  expect([undefined, 0, 1, 4].map(readsNote)).toEqual([null, null, 'The agent reads 1 step before it answers', 'The agent reads 4 steps before it answers']);
+  expect([undefined, 0, 1, 4].map(readsNote)).toEqual([null, null, 'The agent reads 1 sub-task before it answers', 'The agent reads 4 sub-tasks before it answers']);
   live.board = { viewer: 'me', tasks: [{ id: 'other', sessionIds: ['s-x'], reads: 9 }, { id: 'main', sessionIds: ['s-note'], reads: 4 }] };
   const pane = (sessionId: string) => <QueryClientProvider client={new QueryClient()}><ChatPane paneId="p1" projectId="proj" sessionId={sessionId} session={null} isActive /></QueryClientProvider>;
   const { rerender } = render(pane('s-note'));
-  expect(screen.getByTestId('note').textContent).toBe('The agent reads 4 steps before it answers');
+  expect(screen.getByTestId('note').textContent).toBe('The agent reads 4 sub-tasks before it answers');
   rerender(pane('s-without-task'));
   expect(screen.getByTestId('note').textContent).toBe('');
   live.board = undefined;

@@ -494,9 +494,9 @@ describe('the texts', () => {
     expect(missingOf(call, { taskOpen: true, ctx: covered })).toEqual([])
     expect(missingOf({ ...call, ask: { who: 'outside:Acme', what: 'Answers.' } }, { taskOpen: true, ctx: covered })).toEqual([])
     expect(missingOf(call, { taskOpen: true, ctx: { ...ctx, steps: { open: 2, covered: false } } })).toEqual(['next'])
-    expect(answer(call, { missing: [], steps: covered.steps }, covered)).toBe(`Recorded: done, nobody has to act. It waits on its 2 open steps: the task comes back once the last one closes. ${REPLY}`)
+    expect(answer(call, { missing: [], steps: covered.steps }, covered)).toBe(`Recorded: done, nobody has to act. It waits on its 2 open sub-tasks: the task comes back once the last one closes. ${REPLY}`)
     const review: EndTurn = { ...call, ask: { who: 'kim', what: 'Read it.' } }
-    expect(answer(review, { missing: [], steps: { open: 1, covered: false } }, covered)).toBe(`Recorded: review for kim. The task has 1 open step: the cockpit holds this review back and asks kim itself once the last step closes. ${REPLY}`)
+    expect(answer(review, { missing: [], steps: { open: 1, covered: false } }, covered)).toBe(`Recorded: review for kim. The task has 1 open sub-task: the cockpit holds this review back and asks kim itself once the last sub-task closes. ${REPLY}`)
   })
 
   it('says what helps when a check could not be set: another time, the same call again, or nothing', () => {
@@ -551,7 +551,7 @@ describe('the texts', () => {
     expect(END_TURN_DESCRIPTION).toContain('questions: what only the user can decide, before you go on or before the task can close. Every open decision goes here, never into a review\'s what. On an autonomous task at autonomy level 1 (checkpoint before), the go you ask for is a question here. One entry per question. Ask them in your reply as a numbered list and copy that list here. For an either/or or a choice between a few concrete paths, give the entry as { text, options }: 2 to 4 short labels the user picks from, also named in your reply. A yes/no question needs none.')
     expect(END_TURN_DESCRIPTION.split('\n').at(-1)).toBe('The answer says what the task holds after the call: its asks, its check, its repeating times and its next run. Check it against what you meant.')
     // An agent that waits for nothing has no reason to stop: said with what an open task needs, once.
-    expect(END_TURN_DESCRIPTION.split('\n')[5]).toBe('While the task is open, a call needs an ask, questions, failed or a check, unless the task has a next run from its schedule or waits on open steps that are each covered (an agent works on it, it has a wake-up or schedule, the runner starts it, or it waits on someone): then say in result which step it waits on. While the task has open steps, ask no review: the cockpit holds it back and asks the user itself once the last step closes. If the next step is yours and you wait for nothing, do not end the turn: keep working.')
+    expect(END_TURN_DESCRIPTION.split('\n')[5]).toBe('While the task is open, a call needs an ask, questions, failed or a check, unless the task has a next run from its schedule or waits on open sub-tasks that are each covered (an agent works on it, it has a wake-up or schedule, the runner starts it, or it waits on someone): then say in result which sub-task it waits on. While the task has open sub-tasks, ask no review: the cockpit holds it back and asks the user itself once the last sub-task closes. If the next step is yours and you wait for nothing, do not end the turn: keep working.')
     expect(END_TURN_DESCRIPTION.match(/keep working/g)).toHaveLength(1)
     // The older next is no field of the tool any more.
     expect(END_TURN_DESCRIPTION).not.toMatch(/^next:|next\.(?:who|when)/m)
