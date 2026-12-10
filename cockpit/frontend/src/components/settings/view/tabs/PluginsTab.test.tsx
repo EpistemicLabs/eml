@@ -300,6 +300,15 @@ describe('Settings › Plugins', () => {
     expect(await screen.findByText(/Asking Claude Code/)).toBeTruthy();
   });
 
+  it('has Skills read its catalogue again once Check again settles, as the Claude Code plugins were read again too', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+    client.setQueryData(['skills-catalogue'], { spaces: [], entries: [], checkedAt: new Date().toISOString(), checking: false });
+    render(<QueryClientProvider client={client}><PluginsTab /></QueryClientProvider>);
+    expect(await screen.findByText(/Checked 2m ago/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
+    await waitFor(() => expect(client.getQueryState(['skills-catalogue'])?.isInvalidated).toBe(true));
+  });
+
   it('says Claude Code could not be asked when no check has ever answered', async () => {
     catalogue.spaces[0].checkedAt = null;
     renderTab();

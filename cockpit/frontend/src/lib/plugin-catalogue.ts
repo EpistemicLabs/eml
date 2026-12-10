@@ -2,7 +2,7 @@
 // claude.ai connector, Claude Code plugin, `claude mcp add` server and project server is one entry with its state in each space.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { pluginCatalogueKey } from './catalogue-keys';
+import { pluginCatalogueKey, skillCatalogueKey } from './catalogue-keys';
 import { adminKey, request, send, type PluginPart, type RepairNotice } from './plugins-admin';
 
 /** Where an entry comes from: a cockpit plugin's tier, Claude Code's own config, or the project that defines it. */
@@ -89,12 +89,18 @@ function refreshAll(qc: ReturnType<typeof useQueryClient>) {
   void qc.invalidateQueries({ queryKey: ['cockpit-plugins'] });
 }
 
-/** "Check again": the space's Claude folder and its projects' files are read again in the background. */
+/**
+ * "Check again": the space's Claude folder and its projects' files are read again in the background, and the Claude Code
+ * plugins the Claude folders enable, so Settings › Skills reads its catalogue again too.
+ */
 export function useCheckAgain() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (space: string) => request('/api/v1/plugins/catalogue/check', send('POST', { space })),
-    onSettled: () => refreshAll(qc),
+    onSettled: () => {
+      refreshAll(qc);
+      void qc.invalidateQueries({ queryKey: skillCatalogueKey });
+    },
   });
 }
 
