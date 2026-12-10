@@ -39,6 +39,20 @@ describe('the skill service', () => {
   })
 })
 
+describe('a space made while the cockpit runs', () => {
+  it('opens with the off list it has after a restart, for skills on in new spaces and not', async () => {
+    const file = join(home, 'created', 'skills.json')
+    const store = new SkillStore(file)
+    await store.update(() => ({ version: 1, skills: { 'lib:review': { on: ['space-a'], newSpaces: true }, 'lib:notes': { on: ['space-a'], newSpaces: false } }, done: [] }))
+    const service = new SpaceSkillService(store, () => [])
+    const opened = await service.onSpaceCreated('space-new')
+    expect(opened).toEqual({ claude: { skillOverrides: { notes: 'off' }, enabledPlugins: {} }, codex: ['notes'], qwen: ['notes'] })
+    const restarted = new SpaceSkillService(new SkillStore(file), () => [])
+    expect(await restarted.filesFor('space-new')).toEqual(opened)
+    expect(await restarted.onSpaceCreated('space-new')).toEqual(opened)
+  })
+})
+
 describe('a space\'s skills', () => {
   const turnHook = join(home, 'turn-hook.json')
   writeFileSync(turnHook, '{}')

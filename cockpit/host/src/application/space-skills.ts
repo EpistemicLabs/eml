@@ -1,4 +1,4 @@
-import { offListFor, setSkill, type FoundSkill, type SkillOffLists } from '../domain/space-skills.js'
+import { offListFor, setSkill, spaceCreated, type FoundSkill, type SkillOffLists } from '../domain/space-skills.js'
 import type { SkillStore } from '../infrastructure/plugins/skill-store.js'
 
 /**
@@ -23,6 +23,15 @@ export class SpaceSkillService {
   /** What a space's sessions start with switched off. A broken skills.json throws. */
   async filesFor(spaceId: string): Promise<SkillOffLists> {
     return offListFor(await this.store.read(), this.found(), spaceId)
+  }
+
+  /**
+   * A space made while the cockpit runs: it takes in the skills on in new spaces (domain/space-skills.ts spaceCreated),
+   * once, and opens with the off list it has after a restart. A broken skills.json throws.
+   */
+  async onSpaceCreated(spaceId: string): Promise<SkillOffLists> {
+    const state = await this.store.update((current) => spaceCreated(current, spaceId))
+    return offListFor(state, this.found(), spaceId)
   }
 
   /** Switch a skill on or off in a space (`spaceIds`: every space there is); its next session starts with it. */

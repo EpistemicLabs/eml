@@ -167,3 +167,21 @@ export function setNewSpaces(state: SpaceSkills, id: string, newSpaces: boolean,
   if (parseSkillId(id)?.kind === 'eml') return state
   return withRecord(state, id, { ...recordOf(state, id, spaceIds), newSpaces }, spaceIds)
 }
+
+/** The step a space made later takes once (spaceCreated). */
+const createdStep = (spaceId: string) => `space-created:${spaceId}`
+
+/**
+ * A space made after the switches: on in it what a new space gets (newSpaces), off what it does not; a skill without a
+ * record is on anyway. Once per space, so a switch made in it later stays. Pure: returns the new state, the same one
+ * when the space was taken in before.
+ */
+export function spaceCreated(state: SpaceSkills, spaceId: string): SpaceSkills {
+  const step = createdStep(spaceId)
+  if (state.done.includes(step)) return state
+  const skills = Object.fromEntries(Object.entries(state.skills).map(([id, record]) => [
+    id,
+    record.newSpaces && !record.on.includes(spaceId) ? { ...record, on: [...record.on, spaceId] } : record,
+  ]))
+  return { ...state, skills, done: [...state.done, step] }
+}

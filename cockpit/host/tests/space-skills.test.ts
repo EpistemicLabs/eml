@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
-  emptySpaceSkills, isSkillName, noSkillsOff, offListFor, parseSkillId, setNewSpaces, setSkill, spaceSkillsSchema, type SpaceSkills,
+  emptySpaceSkills, isSkillName, noSkillsOff, offListFor, parseSkillId, setNewSpaces, setSkill, spaceCreated, spaceSkillsSchema, type SpaceSkills,
 } from '../src/domain/space-skills.js'
 
 // Which skills each space's sessions load (domain/space-skills.ts): no record is on everywhere; a record names the
@@ -88,6 +88,20 @@ describe('switching a skill', () => {
     expect(before.skills).toEqual({})
     expect(after.skills).toEqual({ 'synced:anthropic-skills:pdf': { on: ['space-a', 'space-b'], newSpaces: false } })
     expect(setNewSpaces(after, 'synced:anthropic-skills:pdf', true, SPACES).skills).toEqual({})
+  })
+})
+
+describe('a space made later', () => {
+  it('gets on what is on in new spaces, and not what is not; pure and once only', () => {
+    const before = state({ 'lib:review': { on: ['space-a'], newSpaces: true }, 'lib:notes': { on: ['space-a'], newSpaces: false } })
+    const after = spaceCreated(before, 'space-new')
+    expect(before.skills['lib:review'].on).toEqual(['space-a'])
+    expect(after.skills).toEqual({ 'lib:review': { on: ['space-a', 'space-new'], newSpaces: true }, 'lib:notes': { on: ['space-a'], newSpaces: false } })
+    expect(offListFor(after, [], 'space-new').codex).toEqual(['notes'])
+    expect(spaceCreated(after, 'space-new')).toBe(after)
+    // Switched off there afterwards, it stays off: the space is made once.
+    const off = setSkill(after, 'lib:review', 'space-new', false, ['space-a', 'space-new'])
+    expect(spaceCreated(off, 'space-new')).toBe(off)
   })
 })
 
