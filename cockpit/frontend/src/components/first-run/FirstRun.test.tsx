@@ -38,13 +38,13 @@ describe('FirstRunSignIn', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Sign in to Claude' }));
     await screen.findByRole('link', { name: /Open the sign-in page/ });
     expect(calls).toContain('POST /api/setup/sign-in');
-    expect(calls).toContain('POST /api/providers/claude/sign-in?agent=juno&subscription=sub-abc123');
+    expect(calls).toContain('POST /api/providers/claude/sign-in?subscription=sub-abc123');
     // Never the open space's sign-in, which is the agent's main folder.
     expect(calls).not.toContain('POST /api/providers/claude/sign-in');
     fireEvent.change(screen.getByLabelText('Code from the sign-in page'), { target: { value: 'fake-code' } });
     fireEvent.click(screen.getByRole('button', { name: 'Finish' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    expect(calls).toContain('POST /api/providers/claude/sign-in/a1/code?agent=juno&subscription=sub-abc123');
+    expect(calls).toContain('POST /api/providers/claude/sign-in/a1/code?subscription=sub-abc123');
   });
 
   it('closes when the host says the main space is signed in already', async () => {

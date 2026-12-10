@@ -46,7 +46,7 @@ export interface SubscriptionFolder {
   name: string;
   cli: string;
   dir: string;
-  /** The agent its sign-in runs for (the agent of its first space); never shown. Null: no space runs on it. */
+  /** The agent of its first space; never shown. Null: no space runs on it, so no sign-in is offered for it. */
   agent: string | null;
   /** A browser sign-in: signed in once after the move, nothing is carried into its folder. */
   signInNeeded: boolean;

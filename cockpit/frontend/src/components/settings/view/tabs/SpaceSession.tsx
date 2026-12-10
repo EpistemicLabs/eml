@@ -46,7 +46,7 @@ function stateOf(sub: Subscription): string {
 
 /** A browser sign-in a space runs on: its name and whether it is signed in on this computer, and Sign in or Change. */
 function SignInRow({ cli, space, sub, open }: { cli: 'claude' | 'codex'; space: SpaceInfo; sub: Subscription; open: (subscription?: string) => void }) {
-  const status = useBrowserSubscriptionSignIn(cli, space.agent, sub.id);
+  const status = useBrowserSubscriptionSignIn(cli, sub.id);
   if (status.isSuccess && !status.data.signedIn) {
     return (
       <SettingsRow

@@ -1,6 +1,6 @@
 // What the agents' sessions run on (host: /api/subscriptions): a Claude Code subscription signed in once (a token
-// from `claude setup-token`) or an agent's own sign-in, a Qwen Code API (endpoint, model, key), and per Codex
-// account the agents signed in to it (Codex signs in per agent; its sign-in can't be shared). Each has a name the user
+// from `claude setup-token`) or an agent's own sign-in, a Qwen Code API (endpoint, model, key), and browser sign-ins of
+// Claude Code and Codex (one folder each on this computer, signed in once for every agent and space). Each has a name the user
 // gives (an agent's own sign-in is named by its plan and email). Settings › Subscriptions & APIs lists them, adds,
 // renames or removes one, and puts spaces on one (setSpaceSubscriptions). Secrets never come back from the host.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -141,20 +141,23 @@ export function setSpaceSubscriptions(id: string, use: SpaceUse) {
   return request<{ kept: number }>(`/api/spaces/${encodeURIComponent(id)}`, send('PATCH', { use }));
 }
 
-/** Whether an agent is signed in to a browser sign-in (its folder for it): one query, whoever asks (sign-in-needs.ts). */
-export function browserSignInQuery(cli: SubscriptionCli, agent: string | null, subscription: string | null) {
+/**
+ * Whether a browser sign-in is signed in on this computer: its one folder serves every agent and space on it, so it is
+ * one query per subscription, whoever asks (sign-in-needs.ts).
+ */
+export function browserSignInQuery(cli: SubscriptionCli, subscription: string | null) {
   return {
-    queryKey: ['browser-subscription-sign-in', cli, agent, subscription] as const,
-    enabled: !!agent && !!subscription,
+    queryKey: ['browser-subscription-sign-in', cli, subscription] as const,
+    enabled: !!subscription,
     // account: who is signed in there; expected: who the subscription names (either null when unknown).
     queryFn: () => request<{ signedIn: boolean; account?: string | null; expected?: string | null }>(
-      `/api/providers/${cli}/sign-in?agent=${encodeURIComponent(agent ?? '')}&subscription=${encodeURIComponent(subscription ?? '')}`,
+      `/api/providers/${cli}/sign-in?subscription=${encodeURIComponent(subscription ?? '')}`,
     ),
     staleTime: 0,
     retry: false,
   };
 }
 
-export function useBrowserSubscriptionSignIn(cli: SubscriptionCli, agent: string | null, subscription: string | null) {
-  return useQuery(browserSignInQuery(cli, agent, subscription));
+export function useBrowserSubscriptionSignIn(cli: SubscriptionCli, subscription: string | null) {
+  return useQuery(browserSignInQuery(cli, subscription));
 }

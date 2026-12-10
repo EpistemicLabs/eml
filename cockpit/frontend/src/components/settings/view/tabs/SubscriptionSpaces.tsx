@@ -1,10 +1,10 @@
 // Settings › Subscriptions & APIs: which spaces run on a subscription, and the sign-ins that takes. The list of spaces
-// ("Add spaces", and step 2 of adding one), the sign-in a space's agent needs first (one per agent: the
-// spaces of one agent share it, and the agent is never named), the flow that adds a browser sign-in (Name → Spaces →
-// Sign in, saved only once every sign-in is done), and the line that stands in for a Codex sign-in while Codex is not
-// installed. A space changes with one PATCH /api/spaces/:id (setSpaceSubscriptions).
+// ("Add spaces", and step 2 of adding one), the sign-in a browser subscription needs first (one per subscription:
+// its one folder on this computer serves every agent and space on it, and no agent is named), the flow that adds a
+// browser sign-in (Name → Spaces → Sign in, saved only once the sign-in is done), and the line that stands in for a
+// Codex sign-in while Codex is not installed. A space changes with one PATCH /api/spaces/:id (setSpaceSubscriptions).
 import { useEffect, useId, useRef, useState } from 'react';
-import { useQueries, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { TriangleAlert } from 'lucide-react';
 
 import AgentSignIn from '@/components/sign-in/AgentSignIn';
@@ -129,10 +129,10 @@ export function CodexMissing() {
 }
 
 /**
- * The sign-in of one agent to a browser sign-in, for some of its spaces: what it is for, then the sign-in steps; what
- * goes wrong is said under it. While Codex is missing, its line instead.
+ * The one sign-in of a browser subscription, for the spaces that should run on it: what it is for, then the sign-in
+ * steps; what goes wrong is said under it. While Codex is missing, its line instead.
  */
-function SignInBlock({ sub, agent, forWhat, onDone }: { sub: Pick<Subscription, 'id' | 'name' | 'cli'>; agent: string; forWhat: string; onDone: () => void }) {
+function SignInBlock({ sub, forWhat, onDone }: { sub: Pick<Subscription, 'id' | 'name' | 'cli'>; forWhat: string; onDone: () => void }) {
   const codexMissing = useCodexMissing();
   const [problem, setProblem] = useState<string | null>(null);
   return (
@@ -143,7 +143,6 @@ function SignInBlock({ sub, agent, forWhat, onDone }: { sub: Pick<Subscription, 
         <>
           <AgentSignIn
             provider={sub.cli as 'claude' | 'codex'}
-            agent={agent}
             subscription={sub.id}
             quiet
             ariaLabel={`Sign in to ${sub.name}`}
@@ -157,29 +156,14 @@ function SignInBlock({ sub, agent, forWhat, onDone }: { sub: Pick<Subscription, 
   );
 }
 
-/** The spaces of one agent among the picked, in their order; the agent is only ever an id here. */
-function byAgent(spaces: SpaceInfo[]): Array<{ agent: string; spaces: SpaceInfo[] }> {
-  const groups: Array<{ agent: string; spaces: SpaceInfo[] }> = [];
-  for (const space of spaces) {
-    if (!space.agent) continue;
-    const group = groups.find((item) => item.agent === space.agent);
-    if (group) group.spaces.push(space);
-    else groups.push({ agent: space.agent, spaces: [space] });
-  }
-  return groups;
-}
-
 /** The spaces that can run (an agent of their own runtime) and are not on it yet. */
 const candidatesFor = (spaces: SpaceInfo[], cli: SubscriptionCli, id: string | null) =>
   spaces.filter((space) => space.agent && spaceRuns(space) && (id === null || space.use?.[cli] !== id));
 
-/**
- * The options of a list of spaces with what each runs on for the tool now, and under them what checking them does.
- * `suffix` adds to a space's effect line (the sign-in it needs first).
- */
-function SpaceChoice({ cli, name, candidates, subs, checked, toggle, busy, refused, suffix }: {
+/** The options of a list of spaces with what each runs on for the tool now, and under them what checking them does. */
+function SpaceChoice({ cli, name, candidates, subs, checked, toggle, busy, refused }: {
   cli: SubscriptionCli; name: string; candidates: SpaceInfo[]; subs: Subscription[]; checked: ReadonlySet<string>;
-  toggle: (id: string) => void; busy: boolean; refused: Record<string, Refusal>; suffix?: (space: SpaceInfo) => string;
+  toggle: (id: string) => void; busy: boolean; refused: Record<string, Refusal>;
 }) {
   const runsOn = (space: SpaceInfo) => runsOnNow(space, cli, subs);
   const hint = (space: SpaceInfo): string => {
@@ -217,7 +201,6 @@ function SpaceChoice({ cli, name, candidates, subs, checked, toggle, busy, refus
               <p key={space.id}>
                 <strong className="font-semibold">{space.name}</strong>
                 {now ? ` switches from ${now} to ${name}.` : ` starts running on ${name}.`}
-                {suffix?.(space) ?? ''}
               </p>
             );
           })}
@@ -246,8 +229,9 @@ const useToggle = () => {
 /**
  * Which spaces should run on a subscription: the other spaces that can run, each with what it runs on for that tool
  * now, and under them what checking them does. One change per checked space; what the host refuses is said next to
- * that space, which stays checked. On a browser sign-in, a checked space whose agent is not signed in to it gets the
- * sign-in right here, and switches as soon as that is done; the others switch with the button.
+ * that space, which stays checked. On a browser sign-in its state is asked once, for the subscription (its one folder
+ * serves every agent and space on it): signed in, every checked space switches with the button; not signed in, its one
+ * sign-in is right here and every checked space switches as soon as that is done.
  */
 export function AddSpaces({ sub, onClose, onKept }: { sub: Pick<Subscription, 'id' | 'name' | 'cli' | 'kind'>; onClose: () => void; onKept: (names: string[]) => void }) {
   const refresh = useRefresh();
@@ -260,12 +244,10 @@ export function AddSpaces({ sub, onClose, onKept }: { sub: Pick<Subscription, 'i
   const [refused, setRefused] = useState<Record<string, Refusal>>({});
   const [busy, setBusy] = useState(false);
   const picked = candidates.filter((space) => checked.has(space.id));
-  const groups = browser ? byAgent(picked) : [];
-  const answers = useQueries({ queries: groups.map((group) => browserSignInQuery(cli, group.agent, sub.id)) });
-  const needing = groups.filter((_, index) => answers[index]?.data?.signedIn === false);
-  const needs = (space: SpaceInfo) => needing.some((group) => group.agent === space.agent);
-  const known = (space: SpaceInfo) => !browser || groups.some((group, index) => group.agent === space.agent && answers[index]?.data?.signedIn === true);
-  const ready = picked.filter(known);
+  const signedIn = useQuery(browserSignInQuery(cli, browser ? sub.id : null)).data?.signedIn;
+  const needsSignIn = browser && signedIn === false && picked.length > 0;
+  // Until the sign-in state is known, nothing switches on a browser sign-in.
+  const ready = !browser || signedIn === true ? picked : [];
 
   const switching = ready.some((space) => runsOnNow(space, cli, subs) !== null);
   const count = ready.length;
@@ -286,22 +268,18 @@ export function AddSpaces({ sub, onClose, onKept }: { sub: Pick<Subscription, 'i
   return (
     <div role="group" aria-label={`Add spaces to ${sub.name}`} className={cn(BOX, 'px-3 py-2.5 md:max-w-md')}>
       <p className="pb-1 text-ui text-muted-foreground">{`Which spaces should run on ${sub.name}?`}</p>
-      <SpaceChoice
-        cli={cli} name={sub.name} candidates={candidates} subs={subs} checked={checked} toggle={toggle} busy={busy} refused={refused}
-        suffix={(space) => (needs(space) ? ' It needs a sign-in first:' : '')}
-      />
-      {needing.map((group) => (
-        <div key={group.agent} className="pt-2.5">
+      <SpaceChoice cli={cli} name={sub.name} candidates={candidates} subs={subs} checked={checked} toggle={toggle} busy={busy} refused={refused} />
+      {needsSignIn && (
+        <div className="pt-2.5">
           <SignInBlock
             sub={sub}
-            agent={group.agent}
-            forWhat={`${namesInWords(group.spaces.map((space) => space.name))} ${group.spaces.length === 1 ? 'switches' : 'switch'} as soon as you finish.`}
-            onDone={() => void apply(group.spaces)}
+            forWhat={`${namesInWords(picked.map((space) => space.name))} ${picked.length === 1 ? 'switches' : 'switch'} as soon as you finish.`}
+            onDone={() => void apply(picked)}
           />
         </div>
-      ))}
+      )}
       <div className="flex items-center gap-2 pt-2">
-        {(needing.length === 0 || count > 0) && <Button size="sm" disabled={count === 0} loading={busy} onClick={() => void apply(ready)}>{label}</Button>}
+        {!needsSignIn && <Button size="sm" disabled={count === 0} loading={busy} onClick={() => void apply(ready)}>{label}</Button>}
         <Button variant="ghost" size="sm" disabled={busy} onClick={onClose}>Cancel</Button>
       </div>
     </div>
@@ -323,19 +301,17 @@ function Steps({ current }: { current: 1 | 2 | 3 }) {
   );
 }
 
-/** What one agent's sign-in serves, said without the agent. */
-function servesLine(group: { spaces: SpaceInfo[] }, index: number, total: number): string {
-  const names = group.spaces.map((space) => space.name);
-  if (total > 1) return `Sign-in ${index + 1} of ${total} · for ${namesInWords(names)}.`;
-  if (names.length === 1) return `For ${names[0]}.`;
-  return names.length === 2 ? 'One sign-in serves both spaces.' : `One sign-in serves all ${names.length} spaces.`;
+/** What the one sign-in of a subscription serves: every space picked for it, whatever their agents. */
+function servesLine(spaces: SpaceInfo[]): string {
+  if (spaces.length === 1) return `For ${spaces[0].name}.`;
+  return spaces.length === 2 ? 'One sign-in serves both spaces.' : `One sign-in serves all ${spaces.length} spaces.`;
 }
 
 /**
- * Adding a browser sign-in (Claude Code or Codex) as one flow: its name, the spaces that should run on it, and the
- * sign-in of each of their agents in turn. The subscription is made when the sign-ins start (they land in its folder);
- * Cancel or Back takes it out again and ends an open sign-in. The spaces switch only once every sign-in is done.
- * Without spaces it is added as it is.
+ * Adding a browser sign-in (Claude Code or Codex) as one flow: its name, the spaces that should run on it, and its one
+ * sign-in (its one folder on this computer serves every agent and space on it). The subscription is made when the
+ * sign-in starts (it lands in its folder); Cancel or Back takes it out again and ends an open sign-in. The spaces
+ * switch only once the sign-in is done. Without spaces it is added as it is.
  */
 export function BrowserSignInFlow({ cli, title, lead, placeholder, otherWays, onClose, onPending }: {
   cli: 'claude' | 'codex'; title: string; lead: string; placeholder: string; otherWays: React.ReactNode;
@@ -350,12 +326,10 @@ export function BrowserSignInFlow({ cli, title, lead, placeholder, otherWays, on
   const [name, setName] = useState('');
   const [checked, , toggle] = useToggle();
   const [created, setCreated] = useState<Subscription | null>(null);
-  const [turn, setTurn] = useState(0);
   const [refused, setRefused] = useState<Record<string, Refusal>>({});
   const [saving, setSaving] = useState(false);
   const candidates = candidatesFor(spaces, cli, null);
   const picked = candidates.filter((space) => checked.has(space.id));
-  const groups = byAgent(picked);
   const trimmed = name.trim();
 
   // A subscription made for the sign-ins, while the flow is not done: taken out again when it goes away.
@@ -374,7 +348,6 @@ export function BrowserSignInFlow({ cli, title, lead, placeholder, otherWays, on
   const takeBack = () => {
     if (created) remove.mutate(created.id);
     setCreated(null);
-    setTurn(0);
     onPending(null);
   };
   const cancel = () => { takeBack(); finished.current = true; onClose(); };
@@ -386,7 +359,6 @@ export function BrowserSignInFlow({ cli, title, lead, placeholder, otherWays, on
   const withoutSpaces = () => add.mutate({ cli, kind: 'signin', name: trimmed }, { onSuccess: onClose });
   const signedIn = async () => {
     if (!created) return;
-    if (turn + 1 < groups.length) { setTurn(turn + 1); return; }
     setSaving(true);
     const { refusals } = await putOn(picked, cli, created.id);
     finished.current = true;
@@ -445,14 +417,8 @@ export function BrowserSignInFlow({ cli, title, lead, placeholder, otherWays, on
               {picked.filter((space) => refused[space.id]).map((space) => <Problem key={space.id}>{refused[space.id].message}</Problem>)}
               <Button variant="ghost" size="sm" onClick={onClose}>Close</Button>
             </div>
-          ) : groups[turn] && (
-            <SignInBlock
-              key={turn}
-              sub={created}
-              agent={groups[turn].agent}
-              forWhat={servesLine(groups[turn], turn, groups.length)}
-              onDone={() => void signedIn()}
-            />
+          ) : (
+            <SignInBlock sub={created} forWhat={servesLine(picked)} onDone={() => void signedIn()} />
           )}
           {!done && (
             <div className="flex items-center gap-2">
