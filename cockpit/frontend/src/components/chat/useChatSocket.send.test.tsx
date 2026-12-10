@@ -70,6 +70,22 @@ it('shows a waiting message with its files again when the host starts the view o
   expect(Socket.all[0].sends()).toEqual([{ type: 'send', id: expect.any(String), text: 'later', files: [report.id] }]);
 });
 
+it('keeps the chat through a reset that history follows, and shows the history and the waiting message at once', async () => {
+  const { result } = renderHook(() => ({ socket: useChatSocket('p', 'proj', 's-send-history'), snapshot: useChatSession('s-send-history') }));
+  await settle();
+  act(() => { Socket.all[0].onopen?.(); });
+  act(() => { result.current.socket.send('later'); });
+  act(() => { Socket.all[0].host({ type: 'switching', reason: 'Loading the conversation…' }); });
+  act(() => { Socket.all[0].host({ type: 'reset', epoch: 2, history: true }); });
+  expect(result.current.snapshot.chat.items).toHaveLength(1);
+  const earlier = { kind: 'user_message', id: 'h1', text: 'earlier', queued: false };
+  act(() => { Socket.all[0].host({ type: 'history', epoch: 2, events: [{ seq: 1, event: earlier }], last: false }); });
+  expect(result.current.snapshot.chat.items).toEqual([expect.objectContaining({ text: 'later' })]);
+  act(() => { Socket.all[0].host({ type: 'history', epoch: 2, events: [], last: true }); });
+  expect(result.current.snapshot.chat.items.map((item) => 'text' in item && item.text)).toEqual(['earlier', 'later']);
+  expect(result.current.snapshot.switching).toBeNull();
+});
+
 it('keeps a waiting message in its own chat when the view changes to another session', async () => {
   const { result, rerender } = renderHook(({ sessionId }) => ({ socket: useChatSocket('p', 'proj', sessionId), chat: useChatSession(sessionId).chat }), { initialProps: { sessionId: 's-wait-a' } });
   await settle();

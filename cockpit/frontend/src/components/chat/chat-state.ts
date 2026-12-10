@@ -337,6 +337,14 @@ export function reduceChat(state: ChatState, event: ChatEvent, seq: number): Cha
   return next.process === 'starting' && SHOWS_IT_RUNS.has(event.kind) ? { ...next, process: 'ready' } : next;
 }
 
+/** An event with its number in the session's log. */
+export interface LoggedEvent { seq: number; event: ChatEvent }
+
+/** The events folded in one go, for what comes in a batch. */
+export function foldEvents(state: ChatState, events: readonly LoggedEvent[]): ChatState {
+  return events.reduce((chat, { seq, event }) => reduceChat(chat, event, seq), state);
+}
+
 function foldEvent(state: ChatState, event: ChatEvent, seq: number): ChatState {
   const { items } = state;
   switch (event.kind) {
