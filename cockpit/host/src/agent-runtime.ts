@@ -111,14 +111,13 @@ const stop = (agentId: string, why: string) => `Agent "${agentId}": ${why}. The 
  * files are looked at again before every launch, since they can go at any time.
  * `generated` names the file the cockpit writes into a CLI's folder with the MCP servers its sessions get
  * (Claude Code: the space's mcp.json; Codex: config.toml; Qwen Code: settings.json).
- * `use` names what its sessions sign in with per CLI, asked at every launch; null names nothing (its own folders'
- * sign-ins). Absent: what its record names.
+ * `spaceUse` names the subscription per CLI: every CLI runs in its subscription's folder; one it names none for runs
+ * nowhere, never in the agent's own folder (an old folder).
  */
 export function openSpaceRuntime(
   agentId: string,
   generated: (provider: ProviderId, configDir: string) => string,
   store: SubscriptionStore = subscriptionStore,
-  use?: () => AgentUse | null,
   spaceUse?: SpaceUse,
 ): OwnSpaceRuntime {
   let record: AgentRecord | null = null
@@ -128,7 +127,6 @@ export function openSpaceRuntime(
   } catch (err) {
     bootProblem = (err as Error).message
   }
-  const useNow = use ?? (() => spaceUse ?? useOfRecord(record))
   /** The subscription the space names for this CLI; undefined when it names none, or one that is gone. */
   function chosen(provider: ProviderId): Subscription | undefined {
     const id = spaceUse?.[provider]
@@ -140,11 +138,10 @@ export function openSpaceRuntime(
       return undefined
     }
   }
-  /** The subscription's folder for a CLI the space names one for (any kind); else the record's folder. */
+  /** The subscription's folder for a CLI the space names one for (any kind); none else. */
   function configDirFor(provider: ProviderId): string | undefined {
     const subscription = chosen(provider)
-    if (subscription) return subscriptionFolderOf(COCKPIT_HOME, subscription.id, provider)
-    return record?.harnesses[provider]?.configDir
+    return subscription ? subscriptionFolderOf(COCKPIT_HOME, subscription.id, provider) : undefined
   }
   const runtime: OwnSpaceRuntime = {
     kind: 'own',
@@ -159,27 +156,22 @@ export function openSpaceRuntime(
     tempDir: record?.tempDir ?? '',
     chrome: record?.chrome ?? false,
     ...(record?.version === 2 ? { ask: record.ask, start: record.start, codex: record.codex } : {}),
-    credential: (provider) => !spaceUse || configDirFor(provider) ? credentialOf(useNow(), provider, store) : null,
+    credential: (provider) => (spaceUse && configDirFor(provider) ? credentialOf(spaceUse, provider, store) : null),
     setProblem(why) { bootProblem = why },
     problem(provider) {
       if (bootProblem) return stop(agentId, bootProblem)
       // What is named per CLI: none, or a subscription that is gone, starts nothing.
-      const selected = useNow()
-      const choice = spaceUse
-        ? (selected?.[provider] === null
-            ? `it has no ${CLI_LABEL[provider]} subscription in this space; pick one in Settings › Subscriptions & APIs`
-            : choiceProblem(selected, provider, store)?.replace('Settings › Agents', 'Settings › Subscriptions & APIs'))
-        : choiceProblem(selected, provider, store)
+      if (!spaceUse?.[provider]) return stop(agentId, `it has no ${CLI_LABEL[provider]} subscription in this space; pick one in Settings › Subscriptions & APIs`)
+      const choice = choiceProblem(spaceUse, provider, store)?.replace('Settings › Agents', 'Settings › Subscriptions & APIs')
       if (choice) return stop(agentId, choice)
-      // A CLI without a sign-in of its own (Qwen Code) runs on an API only: one with nothing named (a v1 record) has none.
-      if (!KINDS[provider].includes('own') && credentialOf(selected, provider, store)?.kind !== 'api') {
+      // A CLI without a sign-in of its own (Qwen Code) runs on an API only.
+      if (!KINDS[provider].includes('own') && credentialOf(spaceUse, provider, store)?.kind !== 'api') {
         return stop(agentId, `${CLI_LABEL[provider]} runs on an API only; pick one for this space in Settings › Subscriptions & APIs`)
       }
       const configDir = configDirFor(provider)
-      if (!configDir && spaceUse) return signInHere(spaceUse[provider], provider, store)
-      if (!configDir) return stop(agentId, `it has no config folder for ${provider}`)
+      if (!configDir) return signInHere(spaceUse[provider], provider, store)
       // A browser sign-in whose folder is not made yet: nobody signed in to it on this computer.
-      if (chosen(provider)?.kind === 'signin' && !isPresent(configDir)) return signInHere(spaceUse?.[provider], provider, store)
+      if (chosen(provider)?.kind === 'signin' && !isPresent(configDir)) return signInHere(spaceUse[provider], provider, store)
       if (!isPresent(configDir)) return stop(agentId, `its config folder ${configDir} is missing`)
       // Only a v1 record keeps MCP definitions of its own; a v2 record's tools are the space's plugins.
       if (record?.version === 1 && !isPresent(agentMcpFile(agentId))) return stop(agentId, `its MCP file ${agentMcpFile(agentId)} is missing`)

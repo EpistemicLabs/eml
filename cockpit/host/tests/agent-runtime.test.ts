@@ -254,38 +254,39 @@ describe('a space\'s runtime', () => {
   // What the cockpit writes for each CLI and the runtime looks for before a launch: Claude Code's per space, the others' per folder.
   const generated = (provider: string, folder: string) => provider === 'claude' ? join(folder, 'spaces', 'space-1', 'mcp.json') : join(folder, `${provider}.generated`)
 
-  it('opens with the record\'s folders and reports nothing when every file is there', () => {
+  /** A subscription of the store at the test's home and its folder. */
+  const subscribed = (cli: 'claude' | 'codex' | 'qwen', kind: 'token' | 'api' | 'signin' = 'token') => {
+    const store = fileSubscriptionStore(join(dir, '..', 'subscriptions.json'))
+    const sub = store.add({ cli, kind, name: `${cli} ${kind}`, label: null, who: null, ...(kind === 'api' ? { endpoint: { baseUrl: 'https://h/v1', model: 'm' } } : {}) }, kind === 'token' ? { token: 'sk-ant-oat01-x' } : kind === 'api' ? { apiKey: 'k' } : {})
+    return { store, sub, folder: join(COCKPIT_HOME, 'subscriptions', sub.id, `${cli}-config`) }
+  }
+  const only = (cli: 'claude' | 'codex' | 'qwen', id: string) => ({ claude: null, codex: null, qwen: null, [cli]: id })
+
+  it('opens on its subscription\'s folder and reports nothing when every file is there', () => {
     writeRecord({ ...valid(), chrome: true })
-    mkdirSync(join(configDir, 'spaces', 'space-1'), { recursive: true })
     writeFileSync(mcpFile, JSON.stringify({ mcpServers: {} }))
-    writeFileSync(generated('claude', configDir), '{}')
-    const runtime = openSpaceRuntime(AGENT, generated)
-    expect(runtime).toMatchObject({ kind: 'own', id: AGENT, record: validRead(true), configDirs: { claude: configDir }, tempDir: join(dir, 'tmp'), chrome: true })
+    const { store, sub, folder } = subscribed('claude')
+    mkdirSync(join(folder, 'spaces', 'space-1'), { recursive: true })
+    writeFileSync(generated('claude', folder), '{}')
+    const runtime = openSpaceRuntime(AGENT, generated, store, only('claude', sub.id))
+    expect(runtime).toMatchObject({ kind: 'own', id: AGENT, record: validRead(true), configDirs: { claude: folder }, tempDir: join(dir, 'tmp'), chrome: true })
     expect(runtime.problem('claude')).toBeNull()
     expect(existsSync(join(dir, 'tmp'))).toBe(false)
+    store.remove(sub.id)
   })
 
-  it('reports, in order, a missing folder, MCP file and generated MCP file, and a CLI it has no folder for', () => {
+  it('reports, in order, a missing folder, MCP file and generated MCP file, and a CLI it names no subscription for', () => {
     writeRecord(valid())
-    const runtime = openSpaceRuntime(AGENT, generated)
-    expect(runtime.problem('codex')).toBe(stop('it has no config folder for codex'))
-    expect(runtime.problem('claude')).toBe(stop(`its config folder ${configDir} is missing`))
-    expect(existsSync(configDir)).toBe(false)
-    mkdirSync(configDir, { recursive: true })
+    const { store, sub, folder } = subscribed('claude')
+    rmSync(folder, { recursive: true, force: true })
+    const runtime = openSpaceRuntime(AGENT, generated, store, only('claude', sub.id))
+    expect(runtime.problem('codex')).toBe(stop('it has no Codex subscription in this space; pick one in Settings › Subscriptions & APIs'))
+    expect(runtime.problem('claude')).toBe(stop(`its config folder ${folder} is missing`))
+    mkdirSync(folder, { recursive: true })
     expect(runtime.problem('claude')).toBe(stop(`its MCP file ${mcpFile} is missing`))
     writeFileSync(mcpFile, JSON.stringify({ mcpServers: {} }))
-    expect(runtime.problem('claude')).toBe(stop(`its generated MCP file ${generated('claude', configDir)} is missing; restart the cockpit to write it`))
-  })
-
-  it('starts no Qwen Code on a v1 record, which names no API: it runs on an API only', () => {
-    const qwenDir = join(dir, 'qwen-config')
-    writeRecord({ ...valid(), harnesses: { claude: { configDir }, qwen: { configDir: qwenDir } } })
-    mkdirSync(qwenDir, { recursive: true })
-    writeFileSync(mcpFile, JSON.stringify({ mcpServers: {} }))
-    writeFileSync(generated('qwen', qwenDir), '{}')
-    const runtime = openSpaceRuntime(AGENT, generated)
-    expect(runtime.problem('qwen')).toBe(stop('Qwen Code runs on an API only; pick one for this space in Settings › Subscriptions & APIs'))
-    expect(runtime.credential?.('qwen')).toEqual({ kind: 'own' })
+    expect(runtime.problem('claude')).toBe(stop(`its generated MCP file ${generated('claude', folder)} is missing; restart the cockpit to write it`))
+    store.remove(sub.id)
   })
 
   it('without a readable record: no folders, and the record\'s problem for every CLI', () => {
@@ -302,87 +303,43 @@ describe('a space\'s runtime', () => {
     expect(runtime.problem('claude')).toBe(stop('the listed skills mine are not in its folder'))
   })
 
-  it('stops a v2 record\'s sessions for a CLI it names nothing for, or a subscription that is gone; the login its file names is not read', () => {
-    const store = fileSubscriptionStore(join(dir, '..', 'subscriptions.json'))
-    const kept = store.add({ cli: 'claude', kind: 'token', name: 'Max', label: null, who: null }, { token: 'sk-ant-oat01-x' })
-    // A login with no folder anywhere: the file keeps the field for 0.27, nothing reads it.
-    writeRecord({ ...v2(), login: 'work', use: { claude: kept.id, codex: 'own', qwen: null } })
-    mkdirSync(join(configDir, 'spaces', 'space-1'), { recursive: true })
-    writeFileSync(generated('claude', configDir), '{}')
-    const runtime = openSpaceRuntime(AGENT, generated, store)
+  it('stops a space\'s sessions for a subscription that is gone or a store that can\'t be read; the login its record names is not read', () => {
+    writeRecord({ ...v2(), login: 'work' })
+    const { store, sub, folder } = subscribed('claude')
+    mkdirSync(join(folder, 'spaces', 'space-1'), { recursive: true })
+    writeFileSync(generated('claude', folder), '{}')
+    const runtime = openSpaceRuntime(AGENT, generated, store, only('claude', sub.id))
     expect(runtime.problem('claude')).toBeNull()
     expect(runtime.credential?.('claude')).toEqual({ kind: 'token', token: 'sk-ant-oat01-x' })
-    expect(runtime.credential?.('codex')).toEqual({ kind: 'own' })
-    expect(runtime.problem('qwen')).toBe(stop('it has no Qwen Code API; pick one in Settings › Agents'))
+    expect(runtime.problem('qwen')).toBe(stop('it has no Qwen Code subscription in this space; pick one in Settings › Subscriptions & APIs'))
     expect(runtime.credential?.('qwen')).toBeNull()
-    // A store that can't be read stops the session and says why; it is not "gone".
     const storeFile = join(dir, '..', 'subscriptions.json')
     const whole = readFileSync(storeFile, 'utf8')
     writeFileSync(storeFile, '{')
     expect(runtime.problem('claude')).toMatch(/subscriptions\.json can't be read/)
     expect(runtime.credential?.('claude')).toBeNull()
     writeFileSync(storeFile, whole)
-    store.remove(kept.id)
-    expect(runtime.problem('claude')).toBe(stop('its Claude Code subscription is gone; pick another one in Settings › Agents'))
+    store.remove(sub.id)
+    expect(runtime.problem('claude')).toBe(stop('its Claude Code subscription is gone; pick another one in Settings › Subscriptions & APIs'))
     expect(runtime.credential?.('claude')).toBeNull()
   })
 
-  it('signs in with what `use` names, asked at every call; without it, with what its record names', () => {
-    const store = fileSubscriptionStore(join(dir, '..', 'subscriptions.json'))
-    const kept = store.add({ cli: 'claude', kind: 'token', name: 'Max', label: null, who: null }, { token: 'sk-ant-oat01-x' })
-    writeRecord({ ...v2(), use: { claude: 'own', codex: 'own', qwen: null } })
-    mkdirSync(join(configDir, 'spaces', 'space-1'), { recursive: true })
-    writeFileSync(generated('claude', configDir), '{}')
-    let use: { claude: string | null; codex: string | null; qwen: string | null } | null = { claude: kept.id, codex: 'own', qwen: null }
-    const runtime = openSpaceRuntime(AGENT, generated, store, () => use)
-    expect(runtime.credential?.('claude')).toEqual({ kind: 'token', token: 'sk-ant-oat01-x' })
-    use = { claude: null, codex: 'own', qwen: null }
-    expect(runtime.credential?.('claude')).toBeNull()
-    expect(runtime.problem('claude')).toBe(stop('it has no Claude Code subscription; pick one in Settings › Agents'))
-    // Nothing named: its own folders' sign-ins, as a v1 record.
-    use = null
-    expect(runtime.credential?.('claude')).toEqual({ kind: 'own' })
-    expect(runtime.problem('claude')).toBeNull()
-    expect(openSpaceRuntime(AGENT, generated, store).credential?.('claude')).toEqual({ kind: 'own' })
-  })
-
-  it('hands a v2 record\'s start, ask and API to its sessions', () => {
-    const store = fileSubscriptionStore(join(dir, '..', 'subscriptions.json'))
-    const api = store.add({ cli: 'qwen', kind: 'api', name: 'm · h', label: 'm', who: 'h', endpoint: { baseUrl: 'https://h/v1', model: 'm' } }, { apiKey: 'k' })
-    writeRecord({ ...v2(), use: { claude: 'own', codex: 'own', qwen: api.id }, start: 'qwen', ask: false, codex: { sandboxNetwork: true, reasoningEffort: 'high' } })
-    const runtime = openSpaceRuntime(AGENT, generated, store)
+  it('hands a v2 record\'s start, ask and Codex settings to its sessions, and the API its space names', () => {
+    writeRecord({ ...v2(), start: 'qwen', ask: false, codex: { sandboxNetwork: true, reasoningEffort: 'high' } })
+    const { store, sub, folder } = subscribed('qwen', 'api')
+    const runtime = openSpaceRuntime(AGENT, generated, store, only('qwen', sub.id))
     expect(runtime).toMatchObject({ start: 'qwen', ask: false, codex: { sandboxNetwork: true, reasoningEffort: 'high' } })
     expect(runtime.credential?.('qwen')).toEqual({ kind: 'api', baseUrl: 'https://h/v1', model: 'm', apiKey: 'k' })
-    // A v1 record: its own folders' sign-ins, the cockpit-wide start and mode.
+    mkdirSync(folder, { recursive: true })
+    expect(runtime.problem('qwen')).toBe(stop(`its generated MCP file ${generated('qwen', folder)} is missing; restart the cockpit to write it`))
+    writeFileSync(generated('qwen', folder), '')
+    expect(runtime.problem('qwen')).toBeNull()
+    // A v1 record: the cockpit-wide start and mode.
     writeRecord(valid())
-    const v1 = openSpaceRuntime(AGENT, generated, store)
+    const v1 = openSpaceRuntime(AGENT, generated, store, only('qwen', sub.id))
     expect(v1.ask).toBeUndefined()
     expect(v1.codex).toBeUndefined()
-    expect(v1.credential?.('qwen')).toEqual({ kind: 'own' })
-  })
-
-  it('opens a v2 record with a folder per CLI it names; its tools are the space\'s plugins, so it needs no MCP file', () => {
-    writeRecord(v2())
-    mkdirSync(join(configDir, 'spaces', 'space-1'), { recursive: true })
-    writeFileSync(generated('claude', configDir), '{}')
-    const runtime = openSpaceRuntime(AGENT, generated)
-    expect(runtime).toMatchObject({ kind: 'own', record: v2(), configDirs: { claude: configDir, codex: join(dir, 'codex-config'), qwen: join(dir, 'qwen-config') }, chrome: true })
-    expect(runtime.problem('claude')).toBeNull()
-    expect(runtime.problem('codex')).toBe(stop(`its config folder ${join(dir, 'codex-config')} is missing`))
-  })
-
-  it('runs Codex and Qwen Code in the folders a v2 record names, once the cockpit wrote their files there', () => {
-    const store = fileSubscriptionStore(join(dir, '..', 'subscriptions.json'))
-    const api = store.add({ cli: 'qwen', kind: 'api', name: 'm · h', label: 'm', who: 'h', endpoint: { baseUrl: 'https://h/v1', model: 'm' } }, {})
-    writeRecord({ ...v2(), use: { claude: 'own', codex: 'own', qwen: api.id } })
-    const runtime = openSpaceRuntime(AGENT, generated, store)
-    for (const cli of ['codex', 'qwen'] as const) {
-      const folder = join(dir, `${cli}-config`)
-      mkdirSync(folder, { recursive: true })
-      expect(runtime.problem(cli)).toBe(stop(`its generated MCP file ${generated(cli, folder)} is missing; restart the cockpit to write it`))
-      writeFileSync(generated(cli, folder), '')
-      expect(runtime.problem(cli)).toBeNull()
-    }
+    store.remove(sub.id)
   })
 })
 
@@ -395,8 +352,8 @@ it('two agents on one subscription run in the same folder per CLI: the subscript
   const generated = (_provider: string, folder: string) => join(folder, 'generated')
   writeAgentRuntime({ ...v2(), accounts: { claude: { [claude.id]: { configDir: join(dir, 'accounts', claude.id, 'claude-config') } } } })
   writeAgentRuntime({ ...v2(), agentId: 'juno', tempDir: join(AGENTS_DIR, 'juno', 'tmp'), harnesses: { claude: { configDir: join(AGENTS_DIR, 'juno', 'claude-config') } } })
-  const kira = openSpaceRuntime(AGENT, generated, store, undefined, use)
-  const juno = openSpaceRuntime('juno', generated, store, undefined, use)
+  const kira = openSpaceRuntime(AGENT, generated, store, use)
+  const juno = openSpaceRuntime('juno', generated, store, use)
   const expected = { claude: join(COCKPIT_HOME, 'subscriptions', claude.id, 'claude-config'), codex: join(COCKPIT_HOME, 'subscriptions', codex.id, 'codex-config'), qwen: join(COCKPIT_HOME, 'subscriptions', qwen.id, 'qwen-config') }
   expect(kira.configDirs).toEqual(expected)
   expect(juno.configDirs).toEqual(expected)
@@ -407,8 +364,8 @@ it('two agents on one subscription run in the same folder per CLI: the subscript
   expect(kira.credential?.('claude')).toEqual({ kind: 'own' })
   expect(juno.problem('claude')).toBeNull()
   expect(juno.credential?.('qwen')).toEqual({ kind: 'api', baseUrl: 'https://h/v1', model: 'm', apiKey: 'k' })
-  // Without a choice: the record's folders, as before.
-  expect(openSpaceRuntime('juno', generated, store).configDirs.claude).toBe(join(AGENTS_DIR, 'juno', 'claude-config'))
+  // Without a choice: none, never the record's folders.
+  expect(openSpaceRuntime('juno', generated, store).configDirs).toEqual({})
 })
 
 it('a sign-in target for a subscription is its folder, made when asked; the record is not written', () => {
@@ -432,6 +389,17 @@ it('refuses a start on a browser sign-in the agent has no folder for yet with th
   const store = fileSubscriptionStore(join(dir, 'subscriptions.json'))
   const rp = store.add({ cli: 'claude', kind: 'signin', name: 'Lasse rpvibat', who: null, label: null }, {})
   writeAgentRuntime(v2())
-  const runtime = openSpaceRuntime(AGENT, (_p, folder) => join(folder, 'mcp.json'), store, undefined, { claude: rp.id, codex: null, qwen: null })
+  const runtime = openSpaceRuntime(AGENT, (_p, folder) => join(folder, 'mcp.json'), store, { claude: rp.id, codex: null, qwen: null })
   expect(runtime.problem('claude')).toBe('Sign in to Lasse rpvibat for this space in Settings › Subscriptions & APIs.')
+})
+
+it('a space that names no subscription for a CLI runs it nowhere: never in its agent\'s own folder', () => {
+  writeAgentRuntime(v2())
+  mkdirSync(configDir, { recursive: true })
+  const generated = (_provider: string, folder: string) => join(folder, 'generated')
+  const runtime = openSpaceRuntime(AGENT, generated)
+  expect(runtime.configDirs).toEqual({})
+  expect(runtime.problem('claude')).toBe(stop('it has no Claude Code subscription in this space; pick one in Settings › Subscriptions & APIs'))
+  const none = openSpaceRuntime(AGENT, generated, undefined, { claude: null, codex: null, qwen: null })
+  expect(none.configDirs).toEqual({})
 })

@@ -309,7 +309,7 @@ export function openBrainSpace(opts: OpenSpaceOptions): BrainSpace {
   const host = { mcpUrl: opts.mcpUrl, hooksUrl: opts.hooksUrl, mcpToken }
   let use = opts.use
   const openOwn = (agent: string | null, ownRuntime: boolean | undefined) => (agent && ownRuntime
-    ? openSpaceRuntime(agent, generatedFile(opts.id), undefined, undefined, use)
+    ? openSpaceRuntime(agent, generatedFile(opts.id), undefined, use)
     : null)
   // Bound anew when the space moves to another agent (rebind).
   let own = openOwn(opts.agent, opts.ownRuntime)

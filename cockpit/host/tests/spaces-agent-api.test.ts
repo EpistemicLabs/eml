@@ -141,6 +141,21 @@ describe('a space and its agent over HTTP', () => {
     expect(provisioned.at(-1)).toEqual(['Garden', 'nova'])
   })
 
+  it('gives a new space a subscription for Claude Code and Codex: a browser sign-in to sign in to where the home has none', async () => {
+    const { subscriptionStore } = await import('../src/infrastructure/subscription-store.js')
+    const made = await call('POST', '/api/spaces', { name: 'Fresh' })
+    expect(made.status).toBe(201)
+    const use = made.body?.space.use as { claude: string | null; codex: string | null; qwen: string | null } | undefined
+    expect(use?.qwen).toBeNull()
+    expect(subscriptionStore.get(use!.claude!)).toMatchObject({ cli: 'claude', kind: 'signin', who: null })
+    expect(subscriptionStore.get(use!.codex!)).toMatchObject({ cli: 'codex', kind: 'signin', who: null })
+    // The next new space takes the same ones: they are the ones the spaces use.
+    const count = subscriptionStore.list().length
+    await call('POST', '/api/spaces', { name: 'Fresh two' })
+    expect(subscriptionStore.list()).toHaveLength(count)
+    for (const sub of subscriptionStore.list()) subscriptionStore.remove(sub.id)
+  })
+
   it('makes the folder of every subscription a new space runs on, of any kind, so it starts without a restart', async () => {
     const { existsSync } = await import('node:fs')
     const { subscriptionStore } = await import('../src/infrastructure/subscription-store.js')

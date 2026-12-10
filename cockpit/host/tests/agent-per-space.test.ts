@@ -13,17 +13,29 @@ const TOKEN = 'eml_testprefix_testsecret'
 const SPACE = 'fe2dcdfb-0000-4bb3-a3b4-d5261f93e165'
 const AGENT = 'test-agent'
 const agentRoot = join(home, 'agents', AGENT)
+// The agent's own folder its record names: an old folder, no session runs there.
 const configDir = join(agentRoot, 'claude-config')
+// The subscription the test spaces run Claude Code on, and its folder: where their sessions run.
+const SUB = 'sub-testsub00001'
+const runDir = join(home, 'subscriptions', SUB, 'claude-config')
+const USE = { claude: SUB, codex: null, qwen: null }
 // A space's session files live outside every Claude Code folder, in hooks/spaces/<id> (isolation.ts writeSpaceFiles).
 const mcpFile = join(home, 'hooks', 'spaces', SPACE, 'mcp.json')
 
 function writeAgent(record: Record<string, unknown> = {}, definitions: Record<string, unknown> = { alpha: { command: 'a' }, beta: { command: 'b' } }) {
   mkdirSync(configDir, { recursive: true })
+  mkdirSync(runDir, { recursive: true })
   writeFileSync(join(agentRoot, 'mcp-servers.json'), JSON.stringify({ mcpServers: definitions }))
   writeFileSync(join(agentRoot, 'agent.json'), JSON.stringify({
     agentId: AGENT, mcpServers: ['alpha'], skills: [], tempDir: join(agentRoot, 'tmp'),
     harnesses: { claude: { configDir } }, ...record,
   }))
+}
+
+/** The subscription the spaces run on, in the store at the test's home. */
+async function putSubscription() {
+  const { subscriptionStore } = await import('../src/infrastructure/subscription-store.js')
+  subscriptionStore.put({ id: SUB, cli: 'claude', kind: 'signin', name: 'Work', label: null, who: null, since: '2026-12-10T00:00:00Z' })
 }
 
 describe('a space with its own agent', () => {
@@ -39,7 +51,7 @@ describe('a space with its own agent', () => {
   }
   const open = (agent?: string, opts: { id?: string; ownRuntime?: boolean } = {}) => mods.openBrainSpace({
     id: opts.id ?? SPACE, name: 'Test', agent: agent ?? null, upgrade: null, main: false, url: 'http://127.0.0.1:60000', token: TOKEN, turnHookConfig: mods.turnHookConfig,
-    mcpUrl: 'http://127.0.0.1:60001/mcp', hooksUrl: 'http://127.0.0.1:60001/hooks', ownRuntime: opts.ownRuntime ?? !!agent,
+    mcpUrl: 'http://127.0.0.1:60001/mcp', hooksUrl: 'http://127.0.0.1:60001/hooks', ownRuntime: opts.ownRuntime ?? !!agent, use: USE,
   })
   const sessionSpace = (space: BrainSpace): SessionSpace => mods.space.sessionSpaceOf(space)
   const launchReq = (space: SessionSpace) => ({ sessionId: 'abc-1', address: 'eml-abc1', space, providerSessionId: null, resume: false, initialPrompt: null, unattended: false })
@@ -51,6 +63,7 @@ describe('a space with its own agent', () => {
     const paths = await import('../src/paths.js')
     const summary = await import('../src/infrastructure/providers/claude/session-summary.js')
     const config = await import('../src/config.js')
+    await putSubscription()
     provider = createClaudeProvider()
     // As at boot (index.ts): no folder set of its own; an agent's folders get their files when its runtime opens.
     provider.prepare({ hookUrl: 'http://127.0.0.1:60001/api/hook', hookToken: '0123456789abcdef', mcpUrl: 'http://127.0.0.1:60001/mcp', cockpitMcpUrl: 'http://127.0.0.1:60001/cockpit-mcp', writableDirs: [] }, [])
@@ -72,14 +85,14 @@ describe('a space with its own agent', () => {
     expect(readFileSync(space.files.emlConfig, 'utf8')).not.toContain('EML_AGENT')
   })
 
-  it('runs in the agent\'s folder, held to its space\'s allowlist, with its own temp folder', () => {
+  it('runs in its subscription\'s folder, held to its space\'s allowlist, with its agent\'s temp folder', () => {
     writeAgent()
     const space = open(AGENT)
     expect(space.runtime?.problem('claude')).toBeNull()
     const launch = provider.launch(launchReq(sessionSpace(space)))
     expect(launch.args.slice(0, 2)).toEqual(['--mcp-config', mcpFile])
     expect(launch.args).not.toContain('--strict-mcp-config')
-    expect(launch.env.CLAUDE_CONFIG_DIR).toBe(configDir)
+    expect(launch.env.CLAUDE_CONFIG_DIR).toBe(runDir)
     expect(launch.env).not.toHaveProperty('ENABLE_CLAUDEAI_MCP_SERVERS')
     // The brain and the allowed servers, nothing else: no connector is on in this space.
     expect(JSON.parse(readFileSync(space.files.settings, 'utf8')).allowedMcpServers).toEqual([{ serverUrl: 'http://127.0.0.1:60001/mcp' }, { serverName: 'alpha' }])
@@ -118,14 +131,14 @@ describe('a space with its own agent', () => {
     expect(() => provider.launch(launchReq(sessionSpace(space)))).toThrow('This space has no agent with its own runtime; bind one in Settings › Spaces.')
   })
 
-  it('the runtime follows the agent: two spaces share its folder, each with its own session files', () => {
+  it('two spaces of the agent on one subscription share its folder, each with its own session files', () => {
     writeAgent()
     const other = 'aaaaaaaa-0000-4bb3-a3b4-d5261f93e165'
     const first = open(AGENT)
     const second = open(AGENT, { id: other })
     expect(first.runtime?.problem('claude')).toBeNull()
     expect(second.runtime?.problem('claude')).toBeNull()
-    expect(provider.launch(launchReq(sessionSpace(second))).env.CLAUDE_CONFIG_DIR).toBe(configDir)
+    expect(provider.launch(launchReq(sessionSpace(second))).env.CLAUDE_CONFIG_DIR).toBe(runDir)
     expect(second.files.mcpConfig).toBe(join(home, 'hooks', 'spaces', other, 'mcp.json'))
     expect(first.files.mcpConfig).not.toBe(second.files.mcpConfig)
   })
@@ -148,21 +161,22 @@ describe('a space with its own agent', () => {
     }
   })
 
-  it('resume, trust, summary and transcripts use the agent\'s folder', () => {
+  it('resume, trust, summary and transcripts use the subscription\'s folder, never the agent\'s own', () => {
     writeAgent()
     const space = open(AGENT)
     const ref = { sessionId: 'sess-a', providerSessionId: null, projectPath: '/work/p', greeted: null, runtime: mods.space.ownRuntimeOf(space) }
     expect(provider.canResume(ref)).toBe(false)
-    const transcript = mods.readSummary('/work/p', 'sess-a', configDir)
+    const transcript = mods.readSummary('/work/p', 'sess-a', runDir)
     mkdirSync(join(transcript, '..'), { recursive: true })
-    writeFileSync(transcript, JSON.stringify({ type: 'user', message: { role: 'user', content: 'in the agent folder' } }) + '\n')
+    writeFileSync(transcript, JSON.stringify({ type: 'user', message: { role: 'user', content: 'in the subscription folder' } }) + '\n')
     expect(provider.canResume(ref)).toBe(true)
     expect(provider.canResume({ ...ref, runtime: null })).toBe(false)
-    expect(provider.summary(ref).summary).toBe('in the agent folder')
+    expect(provider.summary(ref).summary).toBe('in the subscription folder')
     // As at boot, when the space opens (host-agents.ts prepareSpaceRuntime): the folder's first-run state.
     provider.prepareRuntime?.(mods.space.ownRuntimeOf(space)!)
     provider.trustProject('/work/p', sessionSpace(space))
-    const stored = JSON.parse(readFileSync(join(configDir, '.claude.json'), 'utf8'))
+    const stored = JSON.parse(readFileSync(join(runDir, '.claude.json'), 'utf8'))
+    expect(existsSync(join(configDir, '.claude.json'))).toBe(false)
     expect(stored.projects['/work/p'].hasTrustDialogAccepted).toBe(true)
     expect(stored.hasCompletedOnboarding).toBe(true)
     // The shared folder is never written to: no session runs there.
@@ -221,17 +235,18 @@ describe('a space with its own agent', () => {
   it('does not start, recreate or fall back when the folder or an MCP file goes', () => {
     writeAgent()
     const space = open(AGENT)
-    const away = `${configDir}.away`
-    renameSync(configDir, away)
-    expect(space.runtime?.problem('claude')).toMatch(/config folder .* is missing/)
-    expect(() => provider.launch(launchReq(sessionSpace(space)))).toThrow(/never falls back/)
+    // A browser sign-in whose folder went: to be signed in again, nothing falls back to the agent's own folder.
+    const away = `${runDir}.away`
+    renameSync(runDir, away)
+    expect(space.runtime?.problem('claude')).toBe('Sign in to Work for this space in Settings › Subscriptions & APIs.')
+    expect(() => provider.launch(launchReq(sessionSpace(space)))).toThrow(/Sign in to Work/)
     provider.trustProject('/work/q', sessionSpace(space))
-    expect(existsSync(configDir)).toBe(false)
-    // Across a boot too: nothing recreates the folder.
+    expect(existsSync(runDir)).toBe(false)
+    // Across a boot too: opening the space recreates nothing.
     const reopened = open(AGENT)
-    expect(existsSync(configDir)).toBe(false)
-    expect(reopened.runtime?.problem('claude')).toMatch(/is missing/)
-    renameSync(away, configDir)
+    expect(existsSync(runDir)).toBe(false)
+    expect(reopened.runtime?.problem('claude')).toMatch(/Sign in to Work/)
+    renameSync(away, runDir)
 
     rmSync(mcpFile)
     expect(space.runtime?.problem('claude')).toMatch(/generated MCP file/)
@@ -282,7 +297,7 @@ describe('a space whose agent has no record of its own (not migrated) starts no 
   const WORK_SPACE = 'bbbbbbbb-0000-4bb3-a3b4-d5261f93e165'
   const open = (agent: string | null, ownRuntime = false, upgrade: BrainSpace['upgrade'] = null, id = SPACE) => space.openBrainSpace({
     id, name: 'Test', agent, upgrade, main: false, url: 'http://127.0.0.1:60000', token: TOKEN, turnHookConfig,
-    mcpUrl: 'http://127.0.0.1:60001/mcp', hooksUrl: 'http://127.0.0.1:60001/hooks', ownRuntime,
+    mcpUrl: 'http://127.0.0.1:60001/mcp', hooksUrl: 'http://127.0.0.1:60001/hooks', ownRuntime, use: USE,
   })
   const launchReq = (session: SessionSpace) => ({ sessionId: 'abc-1', address: 'eml-abc1', space: session, providerSessionId: null, resume: false, initialPrompt: null, unattended: false })
 
@@ -291,6 +306,7 @@ describe('a space whose agent has no record of its own (not migrated) starts no 
     space = await import('../src/brain-space.js')
     const paths = await import('../src/paths.js')
     turnHookConfig = paths.CLAUDE_TURN_HOOK_CONFIG
+    await putSubscription()
     provider = createClaudeProvider()
     provider.prepare({ hookUrl: 'http://127.0.0.1:60001/api/hook', hookToken: '0123456789abcdef', mcpUrl: 'http://127.0.0.1:60001/mcp', cockpitMcpUrl: 'http://127.0.0.1:60001/cockpit-mcp', writableDirs: [] }, [])
   })
@@ -322,23 +338,24 @@ describe('a space whose agent has no record of its own (not migrated) starts no 
     for (const cli of ['claude', 'codex', 'qwen'] as const) expect(space.launchProblem(s, cli)).toBe(reason)
   })
 
-  it('a space with a v1 runtime keeps it: its own folders, its problems, the same launch as every space', () => {
+  it('a space of a v1 record runs on its subscriptions as every space: never in the agent\'s own folder', () => {
     const agentRoot = join(home, 'agents', AGENT)
     const configDir = join(agentRoot, 'claude-config')
     mkdirSync(configDir, { recursive: true })
+    mkdirSync(runDir, { recursive: true })
     writeFileSync(join(agentRoot, 'mcp-servers.json'), JSON.stringify({ mcpServers: { alpha: { command: 'a' } } }))
     writeFileSync(join(agentRoot, 'agent.json'), JSON.stringify({ agentId: AGENT, mcpServers: ['alpha'], skills: [], tempDir: join(agentRoot, 'tmp'), harnesses: { claude: { configDir } } }))
     const s = open(AGENT, true, null, WORK_SPACE)
     const own = space.ownRuntimeOf(s)
     expect(s.runtime.kind).toBe('own')
     expect(own).toBe(s.runtime)
-    expect(s.runtime.configDirs).toEqual({ claude: configDir })
+    expect(s.runtime.configDirs).toEqual({ claude: runDir })
     expect(space.launchProblem(s, 'claude')).toBeNull()
-    expect(space.launchProblem(s, 'codex')).toMatch(/no config folder for codex/)
+    expect(space.launchProblem(s, 'codex')).toMatch(/it has no Codex subscription in this space/)
     expect(space.sessionSpaceOf(s)).toEqual({ id: s.id, mcpToken: s.mcpToken, runtime: own, files: s.files, tempDir: own!.tempDir })
     const launch = provider.launch(launchReq(space.sessionSpaceOf(s)))
     expect(launch.args).not.toContain('--strict-mcp-config')
-    expect(launch.env.CLAUDE_CONFIG_DIR).toBe(configDir)
+    expect(launch.env.CLAUDE_CONFIG_DIR).toBe(runDir)
     expect(space.spaceView(s)).toMatchObject({ problem: null })
     // Chrome and the claude.ai connectors work for Claude Code on its folder's sign-in, whatever the agent's switch; a
     // token takes them away.
@@ -360,11 +377,12 @@ describe('a space moved to another agent', () => {
     const { newAgentRecord } = await import('../src/domain/agent-runtime.js')
     const { diskAgentRecords } = await import('../src/infrastructure/agent-records.js')
     const config = await import('../src/config.js')
+    await putSubscription()
     diskAgentRecords.create(newAgentRecord({ agentId: NEW_AGENT, folder: novaRoot, skills: 'all' }))
     await config.writeCockpitConfig({ token: 'eml_main', spaces: [{ token: 'eml_moved', name: 'Moved', agent: 'motti' }] })
     const s = space.openBrainSpace({
       id: MOVED, name: 'Moved', agent: 'motti', upgrade: null, main: false, url: 'http://127.0.0.1:60000', token: 'eml_moved', turnHookConfig: paths.CLAUDE_TURN_HOOK_CONFIG,
-      mcpUrl: 'http://127.0.0.1:60001/mcp', hooksUrl: 'http://127.0.0.1:60001/hooks', ownRuntime: false,
+      mcpUrl: 'http://127.0.0.1:60001/mcp', hooksUrl: 'http://127.0.0.1:60001/hooks', ownRuntime: false, use: USE,
     })
     const spaces = new space.BrainSpaces(s)
     const rebound: string[] = []
@@ -378,8 +396,8 @@ describe('a space moved to another agent', () => {
     expect(s.files.mcpConfig).toBe(join(paths.spaceConfigDir(MOVED), 'mcp.json'))
     expect(existsSync(s.files.mcpConfig)).toBe(true)
     expect(rebound).toEqual([MOVED])
-    // Its sessions run in the agent's folders, and only those.
-    expect(space.sessionSpaceOf(s).runtime?.configDirs).toEqual({ claude: join(novaRoot, 'claude-config'), codex: join(novaRoot, 'codex-config'), qwen: join(novaRoot, 'qwen-config') })
+    // Its sessions run in its subscriptions' folders, never in the agent's own.
+    expect(space.sessionSpaceOf(s).runtime?.configDirs).toEqual({ claude: runDir })
 
     await spaces.bindAgent(s, 'motti', false)
     expect(s.runtime.kind).toBe('unbound')

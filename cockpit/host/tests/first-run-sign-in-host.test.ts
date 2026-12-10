@@ -57,7 +57,7 @@ describe('the first run\'s sign-in on a fresh home', () => {
       store,
       subscriptions,
       // What BrainSpaces.setUse does to the space: its runtime opened on the selection.
-      async setMainUse(use) { uses.push(use); main.use = use; main.runtime = openSpaceRuntime(AGENT, generated, store, undefined, use) },
+      async setMainUse(use) { uses.push(use); main.use = use; main.runtime = openSpaceRuntime(AGENT, generated, store, use) },
       log: () => {},
     })
 
@@ -75,8 +75,10 @@ describe('the first run\'s sign-in on a fresh home', () => {
     writeFileSync(join(accountFolder, SIGNED_IN), '')
     expect(await firstRun.settle()).toBe(true)
     expect(store.get(target.subscription)).toMatchObject({ name: 'Claude Max · you@example.com', label: 'Claude Max', who: 'you@example.com' })
-    // The agent's record names "own" for Codex: no browser subscription for it yet, so none is selected.
-    expect(uses).toEqual([{ claude: target.subscription, codex: null, qwen: null }])
+    // Codex runs on a subscription too: a browser sign-in to sign in to.
+    const codex = store.list().find((sub) => sub.cli === 'codex')!
+    expect(codex).toMatchObject({ kind: 'signin', who: null })
+    expect(uses).toEqual([{ claude: target.subscription, codex: codex.id, qwen: null }])
     // The main space runs Claude Code in the subscription's folder, signed in; the main folder holds no sign-in.
     expect(main.runtime.configDirs.claude).toBe(accountFolder)
     expect(await signedInFor(main, claude)).toBe(true)

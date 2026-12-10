@@ -68,8 +68,11 @@ describe('the first run\'s sign-in', () => {
     signIn(subscription, { email: 'you@example.com', plan: 'max' })
     expect(await firstRun.settle()).toBe(true)
     expect(store.get(subscription)).toMatchObject({ name: 'Claude Max · you@example.com', label: 'Claude Max', who: 'you@example.com' })
-    // Claude Code on the new subscription; what the agent's record names for the other CLIs stays.
-    expect(uses).toEqual([{ claude: subscription, codex: null, qwen: 'sub-qwen01' }])
+    // Claude Code on the new subscription, Codex on a browser sign-in to sign in to (every CLI with a sign-in of its own
+    // runs on a subscription); what the agent's record names for Qwen Code stays.
+    const codex = store.list().find((sub) => sub.cli === 'codex')
+    expect(codex).toMatchObject({ kind: 'signin', name: 'Codex subscription', who: null })
+    expect(uses).toEqual([{ claude: subscription, codex: codex!.id, qwen: 'sub-qwen01' }])
     expect(logs.join('\n')).toContain(subscription)
     expect(logs.join('\n')).toContain('juno')
     expect(logs.join('\n')).not.toContain('you@example.com')

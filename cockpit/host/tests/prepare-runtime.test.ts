@@ -26,11 +26,14 @@ describe('prepareRuntime', () => {
     diskAgentRecords.create(record)
   })
 
-  it('runs when a space is opened on an agent\'s own runtime', async () => {
+  it('runs when a space is opened on an agent\'s own runtime, in its subscription\'s folder only', async () => {
     const { BrainSpaces, openBrainSpace } = await import('../src/brain-space.js')
     const { prepareSpaceRuntime } = await import('../src/host-agents.js')
+    const { subscriptionStore } = await import('../src/infrastructure/subscription-store.js')
+    const sub = subscriptionStore.add({ cli: 'codex', kind: 'signin', name: 'ChatGPT', label: null, who: null }, {})
     const open = (id: string, main: boolean) => openBrainSpace({
       id, name: id, agent: 'old', main, url: 'http://127.0.0.1:1', token: `t-${id}`, turnHookConfig: join(home, 'turn-hook.json'), mcpUrl: 'http://127.0.0.1:1/mcp', hooksUrl: 'http://127.0.0.1:1/hooks',
+      use: { claude: null, codex: sub.id, qwen: null },
     })
     const spaces = new BrainSpaces(open('main', true))
     const space = open('life', false)
@@ -38,31 +41,12 @@ describe('prepareRuntime', () => {
     spaces.onRebind((s) => prepareSpaceRuntime(s, [provider], () => {}))
     prepared.length = 0
     spaces.rebindSpace(space, 'kira', true)
-    expect(prepared).toEqual([{ id: 'kira', codex: join(home, 'agents', 'kira', 'codex-config') }])
+    expect(prepared).toEqual([{ id: 'kira', codex: join(home, 'subscriptions', sub.id, 'codex-config') }])
     // A space whose agent has no runtime of its own is unbound: it has no folders to prepare.
     prepared.length = 0
     spaces.rebindSpace(space, 'old', false)
     expect(prepared).toEqual([])
-  })
-
-  it('prepares the folders of the agent\'s record once each, never alpha.1\'s account folders: no session runs there', async () => {
-    const { BrainSpaces, openBrainSpace } = await import('../src/brain-space.js')
-    const { prepareSpaceRuntime } = await import('../src/host-agents.js')
-    const { newAgentRecord } = await import('../src/domain/agent-runtime.js')
-    const { diskAgentRecords } = await import('../src/infrastructure/agent-records.js')
-    const folder = join(home, 'agents', 'vela')
-    const account = join(folder, 'accounts', 'sub-codex1', 'codex-config')
-    diskAgentRecords.create({ ...newAgentRecord({ agentId: 'vela', folder, skills: 'all' }), accounts: { codex: { 'sub-codex1': { configDir: account } } } })
-    const open = (id: string, main: boolean) => openBrainSpace({
-      id, name: id, agent: 'old', main, url: 'http://127.0.0.1:1', token: `t-${id}`, turnHookConfig: join(home, 'turn-hook.json'), mcpUrl: 'http://127.0.0.1:1/mcp', hooksUrl: 'http://127.0.0.1:1/hooks',
-    })
-    const spaces = new BrainSpaces(open('main', true))
-    const space = open('work', false)
-    spaces.add(space)
-    spaces.onRebind((s) => prepareSpaceRuntime(s, [provider], () => {}))
-    prepared.length = 0
-    spaces.rebindSpace(space, 'vela', true)
-    expect(prepared).toEqual([{ id: 'vela', codex: join(folder, 'codex-config') }])
+    subscriptionStore.remove(sub.id)
   })
 })
 

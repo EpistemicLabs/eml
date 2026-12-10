@@ -10,7 +10,7 @@ import type { SubscriptionStore, Subscriptions } from './subscriptions.js'
  *   target   the agent and the subscription the card signs in for: a new browser subscription with its folder, or the
  *            one an earlier try left that is not signed in yet (a reload, the card closed early).
  *   settle   once the agent is signed in for it: the subscription is named from the account, and the main space runs
- *            Claude Code on it (its `use`). Before that the main space selects nothing new, so a first run left halfway
+ *            Claude Code on it (its `use`), and Codex on a browser sign-in to sign in to unless it names one. Before that the main space selects nothing new, so a first run left halfway
  *            never points the main space at a subscription that is not signed in; the placeholder stays in Settings ›
  *            Subscriptions & APIs and the next try reuses it.
  *
@@ -75,7 +75,12 @@ export function createFirstRunSignIn(deps: FirstRunSignInDeps): FirstRunSignIn {
       const signedIn = await deps.folders.signedIn(sub.id)
       if (!signedIn) continue
       await deps.subscriptions.nameFromAccount(sub.id, signedIn.account)
-      await deps.main.setUse({ ...deps.main.use(), claude: sub.id })
+      // Codex has a sign-in of its own too: it runs on a subscription, one to sign in to when the home has none.
+      const use = deps.main.use()
+      const codexName = accountName('codex', null).name
+      const codex = use.codex ?? deps.store.list().find((item) => item.cli === 'codex' && item.kind === 'signin' && item.who === null && item.name === codexName)?.id
+        ?? (await deps.subscriptions.addBrowserSignIn('codex', codexName)).id
+      await deps.main.setUse({ ...use, claude: sub.id, codex })
       deps.log(`first run: agent ${agent} signed in for subscription ${sub.id}; the main space runs Claude Code on it`)
       return deps.main.signedIn()
     }

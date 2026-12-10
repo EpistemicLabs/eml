@@ -1,4 +1,4 @@
-import { usualChoices } from './domain/subscription.js'
+import { accountName, usualChoices } from './domain/subscription.js'
 import { parseSpaceUse } from './domain/space-use.js'
 import { subscriptionStore } from './infrastructure/subscription-store.js'
 import * as http from 'node:http'
@@ -804,8 +804,16 @@ async function newSpaceBinding(deps: HostDeps, agentId?: string): Promise<{ agen
 
 /** A space made just now joins the registry with its session files. */
 async function openNewSpace(deps: HostDeps, opts: { id: string; name: string; agent: string; token: string; shared: boolean }): Promise<BrainSpace> {
+  const usual = usualChoices(subscriptionStore.list(), deps.spaces.list().map((space) => ({ use: space.use ?? null })), false)
+  // Every CLI with a sign-in of its own runs on a subscription: a browser sign-in to sign in to where the home has none.
+  const use = { ...usual.use }
+  for (const cli of ['claude', 'codex'] as const) {
+    if (use[cli]) continue
+    const name = accountName(cli, null).name
+    const unsigned = subscriptionStore.list().find((sub) => sub.cli === cli && sub.kind === 'signin' && sub.who === null && sub.name === name)
+    use[cli] = (unsigned ?? subscriptionStore.add({ cli, kind: 'signin', name, label: null, who: null }, {})).id
+  }
   const subscriptions = subscriptionStore.list()
-  const { use } = usualChoices(subscriptions, deps.spaces.list().map((space) => ({ use: space.use ?? null })), false)
   // The folder of every subscription it runs on, of any kind: its files are written there once it opens (onAdd).
   for (const sub of subscriptions) {
     if (use[sub.cli] === sub.id) subscriptionFolders(COCKPIT_HOME).ensureSubscriptionFolder(sub.id, sub.cli)

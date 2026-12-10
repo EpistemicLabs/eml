@@ -45,7 +45,10 @@ const SPACE = 'fe2dcdfb-0000-4bb3-a3b4-d5261f93e165'
 const PLAIN = 'aa2dcdfb-0000-4bb3-a3b4-d5261f93e166'
 const AGENT = 'test-agent'
 const agentRoot = join(home, 'agents', AGENT)
-const configDir = join(agentRoot, 'claude-config')
+// The agent's own folder its record names (an old folder), and the folder of the subscription the space runs on.
+const recordDir = join(agentRoot, 'claude-config')
+const SUB = 'sub-chatagent001'
+const configDir = join(home, 'subscriptions', SUB, 'claude-config')
 
 class FakeSocket extends EventEmitter {
   readyState: number = WebSocket.OPEN
@@ -100,10 +103,13 @@ describe('the chat view in a space with its own agent', () => {
 
   beforeAll(async () => {
     mkdirSync(configDir, { recursive: true })
+    mkdirSync(recordDir, { recursive: true })
     writeFileSync(join(agentRoot, 'mcp-servers.json'), JSON.stringify({ mcpServers: { alpha: { command: 'a' } } }))
     writeFileSync(join(agentRoot, 'agent.json'), JSON.stringify({
-      agentId: AGENT, mcpServers: ['alpha'], skills: [], tempDir: join(agentRoot, 'tmp'), harnesses: { claude: { configDir } },
+      agentId: AGENT, mcpServers: ['alpha'], skills: [], tempDir: join(agentRoot, 'tmp'), harnesses: { claude: { configDir: recordDir } },
     }))
+    const { subscriptionStore } = await import('../src/infrastructure/subscription-store.js')
+    subscriptionStore.put({ id: SUB, cli: 'claude', kind: 'signin', name: 'Work', label: null, who: null, since: '2026-12-10T00:00:00Z' })
     isolation = await import('../src/infrastructure/providers/claude/isolation.js')
     const { createClaudeProvider } = await import('../src/infrastructure/providers/claude/index.js')
     const { openBrainSpace, BrainSpaces } = await import('../src/brain-space.js')
@@ -122,6 +128,7 @@ describe('the chat view in a space with its own agent', () => {
     const open = (id: string, main: boolean, agentId?: string) => openBrainSpace({
       id, name: id, agent: agentId ?? null, upgrade: null, main, url: 'http://127.0.0.1:60000', token: 'eml_testprefix_testsecret',
       turnHookConfig: CLAUDE_TURN_HOOK_CONFIG, mcpUrl: 'http://127.0.0.1:60001/mcp', hooksUrl: 'http://127.0.0.1:60001/hooks', ownRuntime: !!agentId,
+      ...(agentId ? { use: { claude: SUB, codex: null, qwen: null } } : {}),
     })
     spaces = new BrainSpaces(open(PLAIN, true))
     spaces.add(open(SPACE, false, AGENT))
@@ -158,7 +165,7 @@ describe('the chat view in a space with its own agent', () => {
   })
   afterAll(() => rmSync(home, { recursive: true, force: true }))
 
-  it('runs in the agent\'s folder with its space\'s MCP file, held to the allowlist rather than strict, with its temp folder', async () => {
+  it('runs in its subscription\'s folder with its space\'s MCP file, held to the allowlist rather than strict, with its agent\'s temp folder', async () => {
     connect(SPACE, 'chat-a')
     await flush()
     const start = starts.find((s) => s.sessionId === 'chat-a')
@@ -173,7 +180,7 @@ describe('the chat view in a space with its own agent', () => {
     expect(JSON.parse(readFileSync(join(configDir, '.claude.json'), 'utf8')).projects['/work'].hasTrustDialogAccepted).toBe(true)
   })
 
-  it('finds and reads a stored conversation in the agent\'s folder', async () => {
+  it('finds and reads a stored conversation in its subscription\'s folder', async () => {
     ledger.recordSpawn('chat-b', 'pane', 'p1', 'claude', false, null, SPACE)
     const dir = join(configDir, 'projects', '-work')
     mkdirSync(dir, { recursive: true })
@@ -193,12 +200,12 @@ describe('the chat view in a space with its own agent', () => {
     expect(ledger.has('chat-plain')).toBe(false)
   })
 
-  it('refuses when the agent\'s folder is missing, and creates nothing', async () => {
+  it('refuses when its subscription\'s folder is missing (to be signed in), and creates nothing', async () => {
     renameSync(configDir, `${configDir}.away`)
     try {
       const ws = connect(SPACE, 'chat-c')
       await flush()
-      expect(ws.errors().join()).toMatch(/config folder .* is missing/)
+      expect(ws.errors().join()).toMatch(/Sign in to Work for this space/)
       expect(starts.find((s) => s.sessionId === 'chat-c')).toBeUndefined()
       expect(ledger.has('chat-c')).toBe(false)
     } finally {
