@@ -111,8 +111,13 @@ describe('Settings › Skills › one skill', () => {
   it('says where a plugin is off in Claude Code and that the cockpit leaves it off', () => {
     show({ ...PLUGIN, spaces: { 'main-id': 'plugin-off', 'other-id': 'claude-only' } });
     expect(within(panel('Spaces')).getByText('Off in Claude Code')).toBeTruthy();
-    expect(panel('Where it lives').textContent).toContain('The Claude folder of Main does not enable it');
+    expect(panel('Where it lives').textContent).toContain('Main: the Claude folder it runs in does not enable it');
     expect(screen.queryByRole('switch', { name: 'tools@market in Main' })).toBeNull();
+  });
+
+  it('names every space whose Claude folder leaves a plugin off in one sentence', () => {
+    show({ ...PLUGIN, spaces: { 'main-id': 'plugin-off', 'other-id': 'plugin-off' } });
+    expect(panel('Where it lives').textContent).toContain('Main and Other: the Claude folder they run in does not enable it');
   });
 
   it('says a plugin\'s skill is off with its plugin', () => {

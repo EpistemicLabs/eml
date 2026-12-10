@@ -10,6 +10,12 @@ import { useSettingsSubPage } from '../SettingsSubPage';
 import { SpaceName } from './CatalogueSpaces';
 import { APPLIES_TO_NEW_SESSIONS, SkillControl, SkillIcon, sourceWords, switchName } from './SkillShared';
 
+/** Spaces by name, as a sentence lists them: "Main", "Main and Work", "Main, Work and Home". */
+const namesOf = (spaces: SpaceInfo[]): string => {
+  const names = spaces.map((space) => space.name);
+  return names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names.join('');
+};
+
 export default function SkillDetail({ entry, entries, spaces, onBack, onOpen }: {
   entry: SkillEntry;
   /** Every skill: a twin's and a plugin's names, a plugin's skills. */
@@ -81,7 +87,7 @@ export default function SkillDetail({ entry, entries, spaces, onBack, onOpen }: 
           <SettingsPanelLine
             inline
             label={OFF_IN_CLAUDE_CODE}
-            note={`The Claude folder of ${offInFolder.map((space) => space.name).join(', ')} does not enable it, so it does not load there; the cockpit does not switch it on. Enable it with /plugin in a session there, then use Check again.`}
+            note={`${namesOf(offInFolder)}: the Claude folder ${offInFolder.length === 1 ? 'it runs' : 'they run'} in does not enable it, so it does not load there; the cockpit does not switch it on. Enable it with /plugin in a session there, then use Check again.`}
           />
         )}
       </SettingsPanel>
