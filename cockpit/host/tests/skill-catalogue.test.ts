@@ -71,8 +71,9 @@ describe('the state per space', () => {
     expect(row('synced:anthropic-skills:pdf', { 'synced:anthropic-skills:pdf': { on: [], newSpaces: false } }).spaces).toEqual({ a: 'off', b: 'not-in-account', c: 'claude-only' })
   })
 
-  it('a Claude Code plugin: installed in the space\'s Claude folder or not; switching it waits for a later release', () => {
-    expect(row('ccplugin:stripe@market')).toMatchObject({ locked: 'later', spaces: { a: 'on', b: 'not-installed', c: 'claude-only' } })
+  it('a Claude Code plugin: installed in the space\'s Claude folder or not, and switched per space where it is', () => {
+    expect(row('ccplugin:stripe@market')).toMatchObject({ locked: null, newSpaces: true, spaces: { a: 'on', b: 'not-installed', c: 'claude-only' } })
+    expect(row('ccplugin:stripe@market', { 'ccplugin:stripe@market': { on: [], newSpaces: false } })).toMatchObject({ newSpaces: false, spaces: { a: 'off' } })
   })
 
   it('a plugin\'s skill follows the plugin', () => {

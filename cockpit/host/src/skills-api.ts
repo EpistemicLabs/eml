@@ -16,7 +16,7 @@ import type { SkillCatalogueEntry, SkillLock } from './domain/skill-catalogue.js
  *         and every open space's files written again
  *
  * Refusals carry a code: BAD_REQUEST 400, SPACE_UNKNOWN 404, SKILL_UNKNOWN 404 (no such entry, or a project's skill in
- * a space the project is not in), LOCKED 409 (an EML skill, a plugin's skill, a Claude Code plugin).
+ * a space the project is not in), LOCKED 409 (an EML skill, a Claude Code plugin's skill, which follows its plugin).
  */
 
 type Json = (res: http.ServerResponse, status: number, payload: unknown) => void
@@ -28,8 +28,7 @@ export interface SkillsApiDeps {
 
 const LOCKED: Record<SkillLock, string> = {
   'always-on': 'An EML skill is always on.',
-  'follows-plugin': 'A plugin\'s skill goes with its plugin.',
-  later: 'Claude Code plugins are switched per space in a later release.',
+  'follows-plugin': 'A plugin\'s skill goes with its plugin: switch the plugin.',
 }
 
 export async function handleSkillsApi(

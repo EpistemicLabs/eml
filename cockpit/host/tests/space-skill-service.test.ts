@@ -40,6 +40,27 @@ describe('the skill service', () => {
   })
 })
 
+describe('a Claude Code plugin', () => {
+  it('switched off in a space goes into that space\'s enabledPlugins as false, and out again when on', async () => {
+    const service = new SpaceSkillService(new SkillStore(join(home, 'plugin', 'skills.json')), () => [])
+    const rewritten: Array<[string, SkillOffLists]> = []
+    service.onRewrite((spaceId, off) => { rewritten.push([spaceId, off]); return true })
+    await service.setSkill('ccplugin:stripe@market', 'space-a', false, SPACES)
+    await service.setSkill('ccplugin:stripe@market', 'space-a', true, SPACES)
+    expect(rewritten).toEqual([
+      ['space-a', { claude: { skillOverrides: {}, enabledPlugins: { 'stripe@market': false } }, codex: [], qwen: [] }],
+      ['space-a', noSkillsOff()],
+    ])
+    expect(await service.filesFor('space-b')).toEqual(noSkillsOff())
+  })
+
+  it('not on in new spaces is off in a space made later', async () => {
+    const service = new SpaceSkillService(new SkillStore(join(home, 'plugin-new', 'skills.json')), () => [])
+    await service.setNewSpaces('ccplugin:stripe@market', false)
+    expect(await service.onSpaceCreated('space-new')).toEqual({ claude: { skillOverrides: {}, enabledPlugins: { 'stripe@market': false } }, codex: [], qwen: [] })
+  })
+})
+
 describe('a space made while the cockpit runs', () => {
   it('opens with the off list it has after a restart, for skills on in new spaces and not', async () => {
     const file = join(home, 'created', 'skills.json')

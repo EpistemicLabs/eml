@@ -8,9 +8,9 @@ import { isOnIn, parseSkillId, type SpaceSkills } from './space-skills.js'
  *   library   the skills of the library, linked into every CLI folder: on or off per space, in all three CLIs
  *   synced    the skills claude.ai syncs into a Claude folder: Claude Code only, and only in a space whose Claude folder
  *             has them (its account's)
- *   ccplugin  the Claude Code plugins installed in a Claude folder, each followed by its skills as rows of their own,
- *             which go with the plugin; switching a plugin waits for a later release (it takes its MCP servers with it,
- *             which the plugin catalogue switches)
+ *   ccplugin  the Claude Code plugins installed in a Claude folder, each switched on or off per space, followed by its
+ *             skills as rows of their own, which go with the plugin (Claude Code cannot switch one skill of a plugin);
+ *             off, a plugin takes its skills, commands, hooks and MCP servers with it
  *   project   a project's own .claude/skills, in the spaces it is registered in; Claude Code knows a skill by its name,
  *             so one named like a library skill switches with it there (sameNameAs)
  *
@@ -28,8 +28,8 @@ export type SkillGroup = 'eml' | 'library' | 'synced' | 'ccplugin' | 'project'
  */
 export type CellState = 'on' | 'off' | 'always-on' | 'with-plugin' | 'plugin-off' | 'claude-only' | 'not-in-account' | 'not-installed'
 
-/** Why a row cannot be switched: an EML skill, a plugin's skill (its plugin's switch), a plugin (a later release). */
-export type SkillLock = 'always-on' | 'follows-plugin' | 'later'
+/** Why a row cannot be switched: an EML skill, a plugin's skill (its plugin's switch). */
+export type SkillLock = 'always-on' | 'follows-plugin'
 
 /** A skill of the library, as infrastructure/plugins/skill-library.ts reads it: `eml:` or `lib:` by the managed marker. */
 export interface LibrarySkill {
@@ -141,7 +141,7 @@ export function skillCatalogue(input: CatalogueInput): SkillCatalogueEntry[] {
   const childCell = (pluginState: CellState): CellState => (pluginState === 'on' ? 'with-plugin' : pluginState === 'off' ? 'plugin-off' : pluginState)
   const plugins = [...pluginSkills.keys()].sort().flatMap((plugin) => {
     const id = `ccplugin:${plugin}`
-    const pluginRow = row({ id, name: plugin, description: null, group: 'ccplugin', locked: 'later', spaces: cells((space) => pluginCell(space, plugin)) })
+    const pluginRow = row({ id, name: plugin, description: null, group: 'ccplugin', spaces: cells((space) => pluginCell(space, plugin)) })
     const children = [...(pluginSkills.get(plugin) ?? [])].sort().map((skill) => row({
       id: pluginSkillId(plugin, skill), name: skill, description: null, group: 'ccplugin', parent: id, locked: 'follows-plugin', newSpaces: newSpacesOf(id),
       spaces: cells((space) => childCell(pluginCell(space, plugin))),
