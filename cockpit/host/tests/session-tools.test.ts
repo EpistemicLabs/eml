@@ -260,6 +260,12 @@ describe('add_mcp_server', () => {
     expect(Object.keys(SESSION_TOOLS.addMcpServer.input)).toEqual(['name', 'description', 'command', 'args', 'env', 'url', 'transport', 'headers', 'secrets'])
   })
 
+  it('says a refusal carries a code that tells whether calling again can help, and that the same call again from this session is safe', () => {
+    const text = SESSION_TOOLS.addMcpServer.description()
+    expect(text).toContain('with a code that tells whether calling again can help')
+    expect(text).toContain('same call again from this session is safe')
+  })
+
   it('takes no space: the call cannot name where the server goes', () => {
     expect(Object.keys(SESSION_TOOLS.addMcpServer.input)).not.toContain('space')
   })

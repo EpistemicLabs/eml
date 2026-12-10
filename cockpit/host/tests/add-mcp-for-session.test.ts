@@ -92,20 +92,21 @@ describe('addMcpForSession', () => {
   })
 
   it('refuses what cannot be added, says why, and changes nothing', async () => {
-    const refused = async (input: Record<string, unknown>) => {
+    const refused = async (input: Record<string, unknown>, code: string) => {
       const answer = await add(input)
       expect(answer.isError).toBe(true)
       expect(answer.text).toMatch(/^Not added: /)
+      expect(answer.text).toContain(` ${code}: `)
       return answer.text
     }
-    expect(await refused({ command: 'x-mcp' })).toContain('name')
-    expect(await refused({ name: 'Both', command: 'x-mcp', url: 'https://x.example.com/mcp' })).toContain('command or a url')
-    expect(await refused({ name: 'Neither' })).toContain('command or a url')
-    expect(await refused({ name: '!!!', command: 'x-mcp' })).toContain('name')
-    expect(await refused({ name: 'Missing', command: 'x-mcp', secrets: ['NOPE'] })).toContain('NOPE')
-    expect(await refused({ name: 'Bad', url: 'not a url' })).toContain('url')
+    expect(await refused({ command: 'x-mcp' }, 'BAD_INPUT')).toContain('name')
+    expect(await refused({ name: 'Both', command: 'x-mcp', url: 'https://x.example.com/mcp' }, 'BAD_INPUT')).toContain('command or a url')
+    expect(await refused({ name: 'Neither' }, 'BAD_INPUT')).toContain('command or a url')
+    expect(await refused({ name: '!!!', command: 'x-mcp' }, 'BAD_INPUT')).toContain('name')
+    expect(await refused({ name: 'Missing', command: 'x-mcp', secrets: ['NOPE'] }, 'BAD_INPUT')).toContain('NOPE')
+    expect(await refused({ name: 'Bad', url: 'not a url' }, 'BAD_INPUT')).toContain('url')
     await add({ name: 'Taken', command: 'x-mcp' })
-    expect(await refused({ name: 'Taken', command: 'other-mcp' })).toContain('taken')
+    expect(await refused({ name: 'Taken', command: 'other-mcp' }, 'ID_TAKEN')).toContain('taken')
     expect((await registry.custom()).map((m) => m.id)).toEqual(['taken'])
     expect(await service.connections()).toEqual([])
   })
@@ -125,6 +126,7 @@ describe('addMcpForSession', () => {
       const answer = await add(input)
       expect(answer.isError).toBe(true)
       expect(answer.text).toContain(why)
+      expect(answer.text).toContain(' BAD_INPUT: ')
     }
     expect(await registry.custom()).toEqual([])
   })
@@ -141,6 +143,7 @@ describe('addMcpForSession', () => {
       expect(answer.isError).toBe(true)
       expect(answer.text).toMatch(/^Not added: /)
       expect(answer.text).toContain(field)
+      expect(answer.text).toContain(' BAD_INPUT: ')
     }
     expect(await registry.custom()).toEqual([])
     expect(await service.connections()).toEqual([])
@@ -150,6 +153,7 @@ describe('addMcpForSession', () => {
     const answer = await add({ name: 'A', url: 'https://a.example.com/mcp', env: { API_KEY: 'sk-placeholder-123' }, secrets: ['API_KEY'] })
     expect(answer.isError).toBe(true)
     expect(answer.text).toContain('env')
+    expect(answer.text).toContain(' BAD_INPUT: ')
     expect(await registry.custom()).toEqual([])
   })
 
@@ -183,7 +187,7 @@ describe('addMcpForSession', () => {
 
     it('takes the server and its sign-in back when the space refuses to switch it on', async () => {
       const answer = await addWith({ setPlugin: async () => ({ ok: false, reason: 'no room in this space' }) }, { name: 'Lookup', command: 'lookup-mcp', env: { API_KEY: 'sk-placeholder-123' }, secrets: ['API_KEY'] })
-      expect(answer).toEqual({ text: 'Not added: no room in this space.', isError: true })
+      expect(answer).toEqual({ text: 'Not added: no room in this space. REFUSED: do not call again; tell the user.', isError: true })
       await nothingLeft('lookup')
     })
 
@@ -197,21 +201,50 @@ describe('addMcpForSession', () => {
       const answer = await addMcpForSession({ registry: failing, service: withService({}) }, caller, { name: 'Docs', url: 'https://docs.example.com/mcp' }, () => new Date('2026-12-09T10:00:00Z'))
       expect(answer.isError).toBe(true)
       expect(answer.text).toMatch(/^Not added: .*sign-in/)
+      expect(answer.text).toContain(' WRITE_FAILED: ')
       await nothingLeft('docs')
     })
 
     it('takes the server back when keeping its sign-in fails', async () => {
       const answer = await addWith({ saveConnection: async () => { throw new Error('disk full') } }, { name: 'Lookup', command: 'lookup-mcp', env: { API_KEY: 'sk-placeholder-123' }, secrets: ['API_KEY'] })
-      expect(answer).toEqual({ text: 'Not added: disk full.', isError: true })
+      expect(answer).toEqual({ text: 'Not added: disk full. WRITE_FAILED: nothing was kept; calling again with the same input may help.', isError: true })
       await nothingLeft('lookup')
     })
 
     it('takes the server back when noting who added it fails after it was switched on', async () => {
       const answer = await addWith({ recordAddedBy: async () => { throw new Error('store closed') } }, { name: 'Lookup', command: 'lookup-mcp' })
       expect(answer.isError).toBe(true)
+      expect(answer.text).toContain(' WRITE_FAILED: ')
       await nothingLeft('lookup')
       expect((await service.snapshot()).filesFor('a').mcpServers).toEqual({})
     })
+  })
+
+  it('answers a write that rejects with WRITE_FAILED and leaves nothing', async () => {
+    const failing = {
+      get: registry.get.bind(registry),
+      addCustom: async () => { throw new Error('read-only file system') },
+      signInThroughCockpit: registry.signInThroughCockpit.bind(registry),
+      removeCustom: registry.removeCustom.bind(registry),
+    }
+    const answer = await addMcpForSession({ registry: failing, service }, caller, { name: 'Lookup', command: 'lookup-mcp' }, () => new Date('2026-12-09T10:00:00Z'))
+    expect(answer).toEqual({ text: 'Not added: read-only file system. WRITE_FAILED: nothing was kept; calling again with the same input may help.', isError: true })
+    expect(await registry.custom()).toEqual([])
+    expect((await store.spaces()).addedBy).toEqual({})
+  })
+
+  it('answers every refusal as "Not added: <why>. <CODE>: <hint>."', async () => {
+    const shape = /^Not added: .+\. (BAD_INPUT|ID_TAKEN|REFUSED|WRITE_FAILED): .+\.$/
+    await add({ name: 'Taken', command: 'x-mcp' })
+    const answers = [
+      await add({ command: 'x-mcp' }),
+      await add({ name: 'Bad', url: 'not a url' }),
+      await add({ name: 'Taken', command: 'other-mcp' }),
+    ]
+    for (const answer of answers) {
+      expect(answer.isError).toBe(true)
+      expect(answer.text).toMatch(shape)
+    }
   })
 
   it('names a plugin by its name in lower case, with dashes', async () => {
