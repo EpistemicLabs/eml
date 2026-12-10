@@ -217,6 +217,21 @@ describe('what the library holds', () => {
   })
 })
 
+describe('a SKILL.md name', () => {
+  it('is read without a trailing comment or the quotes around it', () => {
+    skill(library, 'one', '---\nname: code-review # the reviewer\n---\n')
+    skill(library, 'two', "---\nname: 'ship-it'  # quoted\n---\n")
+    skill(library, 'three', '---\nname: "hash # inside"\n---\n')
+    skill(library, 'four', '---\nname: plain#not-a-comment\n---\n')
+    expect(foundInLibrary(library).sort((a, b) => a.id.localeCompare(b.id))).toEqual([
+      { id: 'lib:four', name: 'plain#not-a-comment' },
+      { id: 'lib:one', name: 'code-review' },
+      { id: 'lib:three', name: 'hash # inside' },
+      { id: 'lib:two', name: 'ship-it' },
+    ])
+  })
+})
+
 describe('a new subscription folder', () => {
   it('gets the library\'s links where it is made', () => {
     skill(library, 'review')

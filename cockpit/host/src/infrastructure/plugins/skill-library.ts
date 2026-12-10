@@ -205,7 +205,11 @@ function skillMdName(dir: string): string | null {
   try { text = fs.readFileSync(path.join(dir, 'SKILL.md'), 'utf8') } catch { return null }
   const front = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)
   const line = front ? /^name:\s*(.+?)\s*$/m.exec(front[1]) : null
-  return line ? line[1].replace(/^(["'])(.*)\1$/, '$2') || null : null
+  if (!line) return null
+  // A quoted name ends at its closing quote; a plain one at a comment (" #"), as YAML reads it.
+  const quoted = /^(["'])(.*?)\1(?:\s+#.*)?$/.exec(line[1])
+  const name = quoted ? quoted[2] : line[1].replace(/\s+#.*$/, '')
+  return name || null
 }
 
 /**
