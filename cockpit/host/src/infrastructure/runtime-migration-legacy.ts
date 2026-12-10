@@ -19,7 +19,7 @@ import { agentRuntimeFile, writeAgentRuntime } from './agent-records.js'
  * (`logins`, `homeLoginLabel`, `defaultLogin`, `mainLogin`, `login` per space), their folders, the home login's
  * setup-token and its mode, the Qwen Code endpoint and key of each login, and how those become subscriptions and the
  * choices of an agent's record (carryOverChoices, settleAgentChoices). The keys stay in the files, unread by the rest
- * of the cockpit: a rollback to 0.26/0.27 runs on them.
+ * of the cockpit.
  *
  * Only the runtime migration's files (runtime-migration*) import this module (tests/login-model-gone.test.ts).
  */

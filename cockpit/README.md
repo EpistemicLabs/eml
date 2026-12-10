@@ -75,22 +75,10 @@ and a service restart. The service is pinned to the port + home you install it w
 absolute `node` path at install time, so re-run `service install` if you move the repo or reinstall
 node.
 
-Going back to a version older than 0.26 from source takes one step more. Since 0.26 each agent runs in
-an environment of its own; the app's "go back" undoes that move by itself before it switches
-(`app-update.ts` `beforeRollback`), a source checkout does not, and an older version would run its
-agents on folders that are gone. So:
-
-```bash
-# 1. stop the cockpit (and its login service, if it runs as one)
-# 2. on the current, built checkout, with the same home and port the cockpit runs with:
-EML_COCKPIT_HOME=~/.eml-cockpit COCKPIT_PORT=4317 pnpm -F eml-cockpit start migrate-runtimes --undo
-# 3. then check out the older version
-git checkout <older version> && pnpm install && pnpm run cockpit:build
-```
-
-`migrate-runtimes --undo` refuses while the host answers on that port, and puts the home back as the
-snapshot taken before the move had it. A version with an older brain schema also needs the brain
-backup from before the update.
+There is no way back below 0.28.0-alpha.2, from source or in the app (`app-update.ts` `rollbackRefusal`, and the
+installers): it lays every space out on the folders of its subscriptions, and nothing takes them back. Restore the home
+from a backup made before the update. A version with an older brain schema also needs the brain backup from before the
+update.
 
 **Known limits:**
 
@@ -478,7 +466,7 @@ What each agent's sessions run on, per agent CLI (`domain/subscription.ts`, deci
   Settings › Agents › How it works). A CLI that names nothing, or a subscription that is gone, starts no session and
   says why. The boot, the migration and the first run fill them from the settings of before (the default CLI, the
   permission mode, Codex's network and effort, the home login's setup-token, each login's Qwen Code endpoint), once.
-- **An agent without its own environment** (the move not applied, held or undone) runs on the sign-ins of its spaces'
+- **An agent without its own environment** (the move not applied or held) runs on the sign-ins of its spaces'
   folders and on the cockpit-wide start, permission modes and Codex settings. Settings › Agents shows them for it:
   Sign in per CLI into those folders, Qwen Code's endpoint, and How it works, which holds for every such agent.
 - **Routes:** `GET`/`POST /api/subscriptions`, `PATCH`/`DELETE /api/subscriptions/:id`,
@@ -492,16 +480,15 @@ There is no fallback to the home's folders.
 
 - **What stays on disk, unread by the cockpit:** the login keys in `config` (`logins`, `homeLoginLabel`, the default
   and each space's login), the folders under `<home>/logins/<id>/`, `login` in each agent record (`'home'` for one
-  this version makes; 0.26/0.27 refuse a record without it) and `loginId` in old ledger entries. The config writer
-  keeps keys it does not know, so a rollback to 0.26/0.27 finds them.
+  this version makes) and `loginId` in old ledger entries. The config writer keeps keys it does not know.
 - **Only the runtime migration reads them**, through `host/src/infrastructure/runtime-migration-legacy.ts`; only
   files named `runtime-migration*` import it (`tests/login-model-gone.test.ts`).
 - **Every home migrates at start**, also one whose base run 0.26/0.27 undid. Then one layout run gives every space a
   subscription per CLI it runs and makes their folders, from whatever layout the home has (the login model, 0.27's main
   folders, alpha.1's account folders): journaled and resumable, the old folders' chats shared, nothing carried (each
-  browser subscription signs in once), old folders untouched. The undo takes back the layout run and alpha.1's step to
-  account folders, newest first (`migrate-runtimes --undo`, the app rollback to 0.26/0.27); there is no way back to
-  alpha.1 (withdrawn) nor below 0.26.
+  browser subscription signs in once), old folders untouched. A run that fails is taken back alone, leaving the old
+  folders as they were. Nothing else takes it back: there is no way back below 0.28.0-alpha.2, only the backup made
+  before the update.
 
 ## Projects and sessions
 

@@ -257,7 +257,7 @@ function unknownKeys(raw: unknown): { top: Record<string, unknown>; spaces: Map<
 /**
  * The config as it is written: what the type knows from `config`, and every key it does not know from the file as it
  * is: a newer version's, or the login keys of 0.26/0.27 (`logins`, `homeLoginLabel`, the default login, each space's
- * login), which the migration reads (infrastructure/runtime-migration-legacy.ts) and a rollback to 0.26/0.27 runs on.
+ * login), which the migration reads (infrastructure/runtime-migration-legacy.ts).
  */
 async function withUnknownKeys(config: CockpitConfig): Promise<Record<string, unknown>> {
   let raw: unknown = null

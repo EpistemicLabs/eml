@@ -163,7 +163,7 @@ function SubscriptionFolders({ migration }: { migration: RuntimeMigration }) {
         </div>
       )}
     >
-      Each subscription now has one folder on this computer, shared by every space on it. Sign in once to each browser sign-in; your chats are kept.
+      Each subscription now has one folder on this computer, shared by every space on it. Sign in once to each browser sign-in; your chats are kept. There is no way back to an older version: restore the backup made before the update if you need one.
     </Banner>
   );
 }

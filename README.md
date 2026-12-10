@@ -25,14 +25,9 @@ pnpm run cockpit
 This builds everything, starts the cockpit on `127.0.0.1` and opens it in your browser. A fresh brain
 is created under `~/.eml-cockpit/`.
 
-**Going back to an older version from source:** the app's "go back" undoes the move of the agents into
-their own environments by itself; a source checkout does not. Before you check out a version older than
-0.26:
-
-1. Stop the cockpit.
-2. On the current, built checkout, with the same `EML_COCKPIT_HOME` and `COCKPIT_PORT` the cockpit runs
-   with, run `pnpm -F eml-cockpit start migrate-runtimes --undo` (it refuses while the host answers).
-3. Then check out the older version.
+**Going back to an older version:** there is no way back below 0.28.0-alpha.2, in the app or from source:
+nothing takes back the folders of the subscriptions it lays out. Restore the home (`~/.eml-cockpit/`) from a
+backup made before the update.
 
 A version with an older brain schema also needs the brain backup from before the update.
 
