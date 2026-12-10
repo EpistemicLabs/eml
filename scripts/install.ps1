@@ -51,7 +51,7 @@ function VerifyRefusal($status, $invite) {
 }
 
 # Whether v<version> may be installed into this home: below 0.26 never on a home the runtime model touched (a
-# migration run, an agent's record, an agent marked runtime, or set up on a newer version); below 0.28.0-alpha.3 never
+# migration run, an agent's record, an agent marked runtime, or set up on a newer version); below 0.28.0-alpha.4 never
 # on a home that runs on one folder per subscription (a layout run, subscriptions/ or chats/ there, or set up on the
 # newer version: mainUse, and no migration run ever); 0.26/0.27 not while a run is unfinished. The same script as install.sh older_version_refusal,
 # kept the same by a test (no double quotes: it is passed as one argument).
@@ -72,13 +72,13 @@ const runtimes = (config.agents || []).some((a) => Boolean(a && a.runtime === tr
 const laidOut = state.spaceSubscriptions === true || setUpHere || fs.existsSync(p.join(home, `subscriptions`)) || fs.existsSync(p.join(home, `chats`))
   || list(runs).some((d) => (read(p.join(runs, d, `plan.json`)) || {}).kind === `subscription-folders`);
 const touched = laidOut || fs.existsSync(runs) || records || runtimes;
-// 0.28.0-alpha.3 is the first version with one folder per subscription: alpha.0 and alpha.1 were withdrawn, and
-// alpha.2 is the missions release without them.
-const knowsSubscriptionFolders = minor > 28 || (minor === 28 && !/^0\.28\.0-alpha\.[012]$/.test(v));
+// 0.28.0-alpha.4 is the first version with one folder per subscription: alpha.0 and alpha.1 were withdrawn, and
+// alpha.2 and alpha.3 are releases without them.
+const knowsSubscriptionFolders = minor > 28 || (minor === 28 && !/^0\.28\.0-alpha\.[0-3]$/.test(v));
 if (knowsSubscriptionFolders || !touched) process.exit(0);
 const say = (text) => { console.log(text); process.exit(1) };
 if (minor < 26) say(`There is no way back below 0.26; restore the home from a backup made before the update.`);
-if (laidOut) say(`There is no way back to v${v} on this home: it runs on one folder per subscription. Go back by the backup made before the update: the release notes of 0.28.0-alpha.3 have the steps.`);
+if (laidOut) say(`There is no way back to v${v} on this home: it runs on one folder per subscription. Go back by the backup made before the update: the release notes of 0.28.0-alpha.4 have the steps.`);
 if (state.inProgress === true) say(`A migration run of this home is unfinished; start the newer cockpit once so it finishes, then install v${v}.`);
 '@
 

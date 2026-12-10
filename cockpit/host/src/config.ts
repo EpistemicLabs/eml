@@ -35,7 +35,7 @@ export interface CockpitConfig {
   mainUse?: SpaceUse
   /** What the main space's sessions start with and may do (domain/space-run.ts). */
   mainRun?: SpaceRun
-  /** Every space took its agent's session settings once (0.28.0-alpha.3, space-run-host.ts). */
+  /** Every space took its agent's session settings once (0.28.0-alpha.4, space-run-host.ts). */
   spaceRunsCarried?: true
   /**
    * The home's human: the handle every brain token is issued under, so

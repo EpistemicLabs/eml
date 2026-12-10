@@ -7,7 +7,7 @@ import { DEFAULT_CODEX, parseCodexChoices, type AgentRecord, type CodexChoices }
  * Codex's network in the sandbox and reasoning effort. Unattended runs keep their own rules (always auto), sessions
  * started by another session always ask, and a running session keeps what it started with.
  *
- * Until 0.28.0-alpha.3 these were the agent's (its record keeps them, unread): a space without its own takes its
+ * Until 0.28.0-alpha.4 these were the agent's (its record keeps them, unread): a space without its own takes its
  * agent's values once (runOfRecord).
  */
 export interface SpaceRun {
@@ -74,12 +74,12 @@ interface RunsOfSpaces {
   agent?: string
   mainRun?: SpaceRun
   spaces?: Array<{ agent?: string; run?: SpaceRun }>
-  /** The one-time carry of 0.28.0-alpha.3 is done: every space took its agent's values. */
+  /** The one-time carry of 0.28.0-alpha.4 is done: every space took its agent's values. */
   spaceRunsCarried?: true
 }
 
 /**
- * Every space without its own run. Until the one-time carry of 0.28.0-alpha.3 is done (spaceRunsCarried), it takes its
+ * Every space without its own run. Until the one-time carry of 0.28.0-alpha.4 is done (spaceRunsCarried), it takes its
  * agent's values as its record holds them (`recordOf`; a space without an agent the defaults), and one whose record
  * can't be read keeps waiting: the carry is done, and marked, once no space waits. Once it is, a space without its own
  * (made since) takes those of its agent's other space, else the defaults; never the record's. The config with them and

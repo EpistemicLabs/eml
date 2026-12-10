@@ -75,10 +75,10 @@ and a service restart. The service is pinned to the port + home you install it w
 absolute `node` path at install time, so re-run `service install` if you move the repo or reinstall
 node.
 
-There is no way back below 0.28.0-alpha.3, from source or in the app (`app-update.ts` `rollbackRefusal`, and the
+There is no way back below 0.28.0-alpha.4, from source or in the app (`app-update.ts` `rollbackRefusal`, and the
 installers): it lays every space out on the folders of its subscriptions, and nothing takes them back. Restore the home
 from the backup made before the update, the snapshot of this version's first run in `backups/agent-runtime/`: the steps
-are in `docs/release-notes/v0.28.0-alpha.3.md`. A version with an older brain schema also needs the brain backup from before the
+are in `docs/release-notes/v0.28.0-alpha.4.md`. A version with an older brain schema also needs the brain backup from before the
 update.
 
 **Known limits:**
@@ -466,7 +466,7 @@ What each agent's sessions run on, per agent CLI (`domain/subscription.ts`, deci
   auto/bypassPermissions, Codex and Qwen Code auto/off; workers always auto), `chrome`, and `codex` (its network in the
   sandbox and the reasoning effort a chat starts with), set on the space's page in Settings › Spaces. A CLI that names
   nothing, or a subscription that is gone, starts no session and says why. An agent's record still holds `use`, `start`,
-  `ask`, `chrome` and `codex` from before: read once, when each space took its agent's values (0.28.0-alpha.3), and
+  `ask`, `chrome` and `codex` from before: read once, when each space took its agent's values (0.28.0-alpha.4), and
   no more.
 - **An agent without its own environment** (the move not applied or held) starts nothing: its spaces' sessions are
   refused with the reason until the move gives it one.
@@ -489,7 +489,7 @@ There is no fallback to the home's folders.
   folders, alpha.1's account folders): journaled and resumable, the old folders' chats shared, nothing carried (each
   browser subscription signs in once), old folders not rearranged: their chats are shared by hard link where possible,
   so an old chat continued here also grows in its old folder. A run that fails is taken back alone, leaving the old
-  folders where they were. Nothing else takes it back: there is no way back below 0.28.0-alpha.3, only the backup made
+  folders where they were. Nothing else takes it back: there is no way back below 0.28.0-alpha.4, only the backup made
   before the update.
 
 ## Projects and sessions

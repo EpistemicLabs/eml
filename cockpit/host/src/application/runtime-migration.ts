@@ -260,7 +260,7 @@ const sessionOf = (op: Extract<MigrationOp, { op: 'move-session' }>): SpaceSessi
   ({ sessionId: op.sessionId, provider: op.provider, providerSessionId: op.providerSessionId })
 
 /** What the report says of a run with lines but no marks. */
-const UNKNOWN_RUN = 'A migration run has a journal this version cannot read, so nothing more is changed. Restore the home from a backup made before the update: the release notes of 0.28.0-alpha.3 have the steps.'
+const UNKNOWN_RUN = 'A migration run has a journal this version cannot read, so nothing more is changed. Restore the home from a backup made before the update: the release notes of 0.28.0-alpha.4 have the steps.'
 
 export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigration {
   const { runs, effects } = deps
