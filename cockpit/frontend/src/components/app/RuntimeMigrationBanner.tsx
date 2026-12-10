@@ -191,7 +191,7 @@ function SubscriptionSignIn({ sub }: { sub: SubscriptionFolder }) {
   );
 }
 
-/** One moved account, read live: nothing once signed in; else who signs in to what, with the sign-in. */
+/** One moved account's subscription, read live: nothing once signed in; else its one sign-in, for every agent on it. */
 function AccountSignIn({ account }: { account: MovedAccount }) {
   const cli = account.cli === 'codex' ? 'codex' : 'claude';
   const status = useBrowserSubscriptionSignIn(cli, account.subscription);
@@ -200,13 +200,13 @@ function AccountSignIn({ account }: { account: MovedAccount }) {
     <li className="flex flex-wrap items-center gap-x-3 gap-y-1 text-ui">
       <span className="min-w-0">
         <KeyRound aria-hidden className={cn('mr-1.5 inline size-3.5 align-text-bottom', HUE.warn.ink)} />
-        {account.agentName} needs to sign in once more to {account.name}
+        Sign in once more to {account.name}
       </span>
       <AgentSignIn
         provider={cli}
         subscription={account.subscription}
         quiet
-        ariaLabel={`Sign in to ${account.name} for ${account.agentName}`}
+        ariaLabel={`Sign in to ${account.name}`}
         onDone={() => void status.refetch()}
       />
     </li>

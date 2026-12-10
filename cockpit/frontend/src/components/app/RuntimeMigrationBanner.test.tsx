@@ -146,10 +146,12 @@ describe('RuntimeMigrationBanner', () => {
       signedIn = new Set(['/api/providers/claude/sign-in?subscription=sub-nova', '/api/providers/codex/sign-in?subscription=sub-codex']);
       await show();
       expect(await screen.findByText(/Your browser sign-ins now have account folders of their own\. Each space runs on the subscription it is added to in Settings › Subscriptions & APIs\./)).toBeTruthy();
-      expect(await screen.findByText('Juno needs to sign in once more to Claude Max · juno@example.com')).toBeTruthy();
-      expect(screen.queryByText(/Nova needs to sign in/)).toBeNull();
+      expect(await screen.findByText('Sign in once more to Claude Max · juno@example.com')).toBeTruthy();
+      expect(screen.queryByText(/Claude Pro · nova@example.com/)).toBeNull();
       expect(screen.queryByText(/ChatGPT Plus/)).toBeNull();
-      expect(screen.getByRole('button', { name: 'Sign in to Claude Max · juno@example.com for Juno' })).toBeTruthy();
+      // One sign-in serves every agent on the subscription: none is named.
+      expect(screen.getByRole('button', { name: 'Sign in to Claude Max · juno@example.com' })).toBeTruthy();
+      expect(screen.queryByText(/Juno|Nova/)).toBeNull();
     });
 
     it('offers one sign-in per subscription, however many agents moved a folder of it', async () => {
