@@ -3,7 +3,7 @@ import { PROVIDER_IDS } from './domain/agent-provider.js'
 import type { AgentCredential, ProviderId, SessionAgentRuntime, SignInTarget } from './domain/agent-provider.js'
 import type { FolderSet } from './domain/folder-set.js'
 import type { SpaceUse } from './domain/space-use.js'
-import { DEFAULT_RUN, type SpaceRun } from './domain/space-run.js'
+import { runOfRecord, type SpaceRun } from './domain/space-run.js'
 import { KINDS, OWN, SUBSCRIPTION_ID, useProblem, type AgentUse, type Subscription, type SubscriptionSecret } from './domain/subscription.js'
 import { isPresent } from './infrastructure/agent-folders.js'
 import { subscriptionFolders } from './infrastructure/subscription-folders.js'
@@ -110,14 +110,15 @@ const stop = (agentId: string, why: string) => `Agent "${agentId}": ${why}. The 
  * (Claude Code: the space's mcp.json; Codex: config.toml; Qwen Code: settings.json).
  * `spaceUse` names the subscription per CLI: every CLI runs in its subscription's folder; one it names none for runs
  * nowhere, never in the agent's own folder (an old folder). `spaceRun` is what the space's sessions start with and may
- * do (domain/space-run.ts); the record's own values are not read (a space without its own gets the defaults).
+ * do (domain/space-run.ts); a space without its own yet (before the boot carried them) runs on its agent's, so a
+ * switch the agent had off is never turned on.
  */
 export function openSpaceRuntime(
   agentId: string,
   generated: (provider: ProviderId, configDir: string) => string,
   store: SubscriptionStore = subscriptionStore,
   spaceUse?: SpaceUse,
-  spaceRun: SpaceRun = DEFAULT_RUN,
+  spaceRun?: SpaceRun,
 ): OwnSpaceRuntime {
   let record: AgentRecord | null = null
   let bootProblem: string | null = null
@@ -142,6 +143,7 @@ export function openSpaceRuntime(
     const subscription = chosen(provider)
     return subscription ? subscriptionFolderOf(COCKPIT_HOME, subscription.id, provider) : undefined
   }
+  const run = spaceRun ?? runOfRecord(record)
   const runtime: OwnSpaceRuntime = {
     kind: 'own',
     id: agentId,
@@ -153,10 +155,10 @@ export function openSpaceRuntime(
       }))
     },
     tempDir: record?.tempDir ?? '',
-    chrome: spaceRun.chrome,
-    ask: spaceRun.ask,
-    start: spaceRun.start,
-    codex: { ...spaceRun.codex },
+    chrome: run.chrome,
+    ask: run.ask,
+    start: run.start,
+    codex: { ...run.codex },
     credential: (provider) => (spaceUse && configDirFor(provider) ? credentialOf(spaceUse, provider, store) : null),
     setProblem(why) { bootProblem = why },
     problem(provider) {

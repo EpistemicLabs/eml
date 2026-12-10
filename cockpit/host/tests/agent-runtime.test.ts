@@ -335,8 +335,10 @@ describe('a space\'s runtime', () => {
     expect(runtime.problem('qwen')).toBe(stop(`its generated MCP file ${generated('qwen', folder)} is missing; restart the cockpit to write it`))
     writeFileSync(generated('qwen', folder), '')
     expect(runtime.problem('qwen')).toBeNull()
-    // A space without its own yet (before the boot carried them): the defaults, whatever the record says.
-    expect(openSpaceRuntime(AGENT, generated, store, only('qwen', sub.id))).toMatchObject({ start: 'claude', ask: true, chrome: true, codex: { sandboxNetwork: false, reasoningEffort: 'default' } })
+    // A space without its own yet (before the boot carried them): its agent's, so a Chrome it had off is never turned on.
+    expect(openSpaceRuntime(AGENT, generated, store, only('qwen', sub.id))).toMatchObject({ start: 'qwen', ask: false, chrome: true, codex: { sandboxNetwork: true, reasoningEffort: 'high' } })
+    writeRecord({ ...v2(), chrome: false })
+    expect(openSpaceRuntime(AGENT, generated, store, only('qwen', sub.id)).chrome).toBe(false)
     store.remove(sub.id)
   })
 })
