@@ -286,6 +286,37 @@ describe('the restore', () => {
     expect(state.done).toContain(RESTORE_STEP)
   })
 
+  it.runIf(posix)('takes up only a run of its own: a folder in backups/skills without the restore\'s run.json is left alone', async () => {
+    olderHome()
+    const backups = join(home, 'backups', 'skills')
+    fs.mkdirSync(join(backups, '20260101T000000000Z'), { recursive: true })
+    fs.writeFileSync(join(backups, '20260101T000000000Z', 'journal.jsonl'), '{"plan":{}}\n')
+    const first = await restoreSkills(input())
+    const run = join(backups, '20261210T080000000Z')
+    expect(first?.snapshot).toBe(run)
+    expect(JSON.parse(fs.readFileSync(join(run, 'run.json'), 'utf8'))).toEqual({ kind: 'skills-restore' })
+    expect(fs.readFileSync(join(backups, '20260101T000000000Z', 'journal.jsonl'), 'utf8')).toBe('{"plan":{}}\n')
+  })
+
+  it.runIf(posix)('resumes its own run when a foreign folder sorts after it', async () => {
+    olderHome()
+    let updates = 0
+    class CrashingStore extends SkillStore {
+      override update(change: Parameters<SkillStore['update']>[0]) {
+        updates += 1
+        if (updates === 1) return Promise.reject(new Error('disk gone'))
+        return super.update(change)
+      }
+    }
+    await expect(restoreSkills(input({ store: new CrashingStore(store.file) }))).rejects.toThrow('disk gone')
+    const backups = join(home, 'backups', 'skills')
+    fs.mkdirSync(join(backups, 'zz-copied-by-hand'))
+    const report = await restoreSkills(input({ now: () => new Date('2026-12-10T09:00:00.000Z') }))
+    expect(report?.snapshot).toBe(join(backups, '20261210T080000000Z'))
+    expect(fs.readdirSync(backups).sort()).toEqual(['20261210T080000000Z', 'zz-copied-by-hand'])
+    expect(fs.readdirSync(join(backups, 'zz-copied-by-hand'))).toEqual([])
+  })
+
   it.runIf(posix)('puts a subscription folder\'s skill back when its link cannot be made, and tries again on the next boot', async () => {
     skill(subSkills('sub-a'), 'mine')
     await expect(restoreSkills(input({ symlink: () => { throw new Error('no links here') } }))).rejects.toThrow('no links here')

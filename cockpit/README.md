@@ -260,8 +260,9 @@ skill list. A space without one behaves as described above; the main space keeps
                                            agent and space on it
 <home>/library/skills/                one folder per skill, linked into every CLI folder; plugins/skills.json says
                                       which are on in which space
-<home>/backups/skills/<stamp>/        the one-time restore of the agents' own skills into the library: snapshot/
-                                      (plugins/skills.json as it was, files.json) and journal.jsonl
+<home>/backups/skills/<stamp>/        the one-time restore of the agents' own skills into the library: run.json
+                                      (its marker), snapshot/ (plugins/skills.json as it was, files.json) and
+                                      journal.jsonl
 <home>/chats/<cli>/…                  the chats of every subscription folder of a CLI: claude projects and file-history,
                                       codex sessions, qwen projects, each a link (a junction on Windows) from every
                                       subscription folder; chats/<cli>/conflicts/ keeps two copies that went apart

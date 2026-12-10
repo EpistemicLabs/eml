@@ -12,6 +12,7 @@ import type { SkillStore } from './skill-store.js'
 /**
  * The one-time restore of the skills an older cockpit kept outside the library (domain/skill-restore.ts) on a home:
  *
+ *   <backups>/<stamp>/run.json       { kind: 'skills-restore' }: the folder is the restore's run
  *   <backups>/<stamp>/snapshot/      plugins/skills.json as it was, under its path relative to the home
  *   <backups>/<stamp>/snapshot/files.json   the files kept there
  *   <backups>/<stamp>/journal.jsonl  the plan, each step done, and { mark: 'done' } at the end
@@ -170,9 +171,22 @@ function libraryContents(libraryDir: string, ours: Set<string>): Record<string, 
   return out
 }
 
-/** The run a stopped restore left (no done mark), else null. */
+/** What marks a folder in backups/skills as a run of the restore; any other folder there is not taken up. */
+const RUN_FILE = 'run.json'
+const RUN_KIND = 'skills-restore'
+
+const isRestoreRun = (dir: string): boolean => {
+  try {
+    const run: unknown = JSON.parse(fs.readFileSync(path.join(dir, RUN_FILE), 'utf8'))
+    return typeof run === 'object' && run !== null && 'kind' in run && run.kind === RUN_KIND
+  } catch {
+    return false
+  }
+}
+
+/** The run a stopped restore left (the last of its runs, with no done mark), else null. */
 function openRun(backupsDir: string): string | null {
-  const runs = folderEntries(backupsDir).filter((dir) => lstatOf(dir)?.isDirectory())
+  const runs = folderEntries(backupsDir).filter((dir) => lstatOf(dir)?.isDirectory() && isRestoreRun(dir))
   const last = runs.at(-1)
   if (!last) return null
   const journal = readJournal<JournalLine>(path.join(last, 'journal.jsonl'))
@@ -182,6 +196,7 @@ function openRun(backupsDir: string): string | null {
 function newRun(input: RestoreInput): string {
   const stamp = (input.now ?? (() => new Date()))().toISOString().replace(/[-:.]/g, '')
   const dir = newRunDir(input.backupsDir, stamp)
+  fs.writeFileSync(path.join(dir, RUN_FILE), `${JSON.stringify({ kind: RUN_KIND })}\n`, { mode: 0o600 })
   writeSnapshot(dir, input.home, [input.store.file])
   return dir
 }
