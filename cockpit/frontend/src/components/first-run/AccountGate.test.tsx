@@ -31,12 +31,11 @@ describe('AccountGate', () => {
     expect(screen.getByPlaceholderText('you@example.com')).toBeTruthy();
   });
 
-  it('on a fresh home the sign-in is the first of three steps', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ needed: true, account: true }))));
+  it('counts no step and claims no invite rule: it is the way back in, not a step of the first run', () => {
     mockAccount({ signedIn: false, url: 'https://account.test', locked: true });
     render(<AccountGate><div>the cockpit</div></AccountGate>);
-    expect(await screen.findByText('Step 1 of 3')).toBeTruthy();
-    vi.unstubAllGlobals();
+    expect(screen.queryByText(/^Step /)).toBeNull();
+    expect(screen.queryByText(/invite/i)).toBeNull();
   });
 
   it('shows the cockpit once the login is confirmed', () => {

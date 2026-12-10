@@ -1235,7 +1235,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
     if (resource === 'setup' && !id && method === 'GET') {
       const pending = (await readCockpitConfig())?.onboarding === 'pending'
       const claude = deps.providers.get('claude')
-      json(res, 200, { needed: false, account: deps.accountGate.required(), signIn: pending && !(claude && await signedInFor(space, claude)) })
+      json(res, 200, { needed: false, signIn: pending && !(claude && await signedInFor(space, claude)) })
       return true
     }
 
