@@ -222,6 +222,16 @@ describe('PATCH /api/v1/plugins/catalogue', () => {
     expect(entry(await get(), 'outside:plugin:stripe:stripe')?.spaces.a).toEqual({ on: true, state: 'on' })
   })
 
+  it('refuses a server of an off plugin it does not know as it refuses any unknown server, not as LOCKED', async () => {
+    claudePlugins = { a: { 'stripe@market': false } }
+    const off = await patch({ space: 'a', entry: 'outside:plugin:stripe:made-up', enabled: false })
+    expect(off.status).toBe(404)
+    expect((await off.json()).error).toMatchObject({ code: 'ENTRY_UNKNOWN' })
+    const on = await patch({ space: 'a', entry: 'outside:plugin:stripe:made-up', enabled: true })
+    expect(on.status).toBe(422)
+    expect((await on.json()).error).toMatchObject({ code: 'SERVER_UNKNOWN' })
+  })
+
   it('switches a project server in one space only', async () => {
     const res = await patch({ space: 'a', entry: 'project:p1:docs', enabled: false })
     expect(res.status).toBe(200)

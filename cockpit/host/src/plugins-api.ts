@@ -607,18 +607,15 @@ export async function handlePluginsApi(
         const result = await service.setPlugin(target.id, id, body.enabled, body.connections as string[] | undefined)
         if (!result.ok) return refuse(400, 'REFUSED', result.reason)
       } else if (kind === 'outside' && id) {
-        if (pluginOffFor(id, await claudePlugins(target.id))) return refuse(409, 'LOCKED', PLUGIN_OFF)
-        if (body.enabled) {
-          const listed = [...((await target.folder.known()) ?? []), ...target.local()]
-          const server = outsideToSwitchOn(listed, id)
-          if (!server) return refuse(422, 'SERVER_UNKNOWN', serverUnknown(id))
-          await service.setOutside(target.id, server, true)
-        } else {
-          const listed = [...((await target.folder.known()) ?? []), ...target.local()]
+        const listed = [...((await target.folder.known()) ?? []), ...target.local()]
+        const server = body.enabled ? outsideToSwitchOn(listed, id) : null
+        if (body.enabled && !server) return refuse(422, 'SERVER_UNKNOWN', serverUnknown(id))
+        if (!body.enabled) {
           const on = (await ctx.store.spaces()).spaces[target.id]?.on ?? []
-          if (![...listed, ...on].some((server) => server.name === id)) return unknown()
-          await service.setOutside(target.id, { name: id, kind: outsideKindOf(id) }, false)
+          if (![...listed, ...on].some((known) => known.name === id)) return unknown()
         }
+        if (pluginOffFor(id, await claudePlugins(target.id))) return refuse(409, 'LOCKED', PLUGIN_OFF)
+        await service.setOutside(target.id, server ?? { name: id, kind: outsideKindOf(id) }, body.enabled)
       } else if (kind === 'project') {
         const [project, ...named] = rest
         const name = named.join(':')
