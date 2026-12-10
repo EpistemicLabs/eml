@@ -302,6 +302,18 @@ export function appendJournal(file: string, line: unknown): void {
   }
 }
 
+/**
+ * A new run's folder under `root`, owner-only, named by its stamp; a second run of the same stamp gets -002, -003…, so
+ * runs keep their order by name. Its path.
+ */
+export function newRunDir(root: string, stamp: string): string {
+  fs.mkdirSync(root, { recursive: true, mode: OWNER_ONLY })
+  let dir = path.join(root, stamp)
+  for (let n = 2; fs.existsSync(dir); n++) dir = path.join(root, `${stamp}-${String(n).padStart(3, '0')}`)
+  fs.mkdirSync(dir, { mode: OWNER_ONLY })
+  return dir
+}
+
 export function diskMigrationRuns(options: DiskRunsOptions): MigrationRuns {
   const read = (dir: string): MigrationRun | null => {
     const file = readJson(path.join(dir, 'plan.json')) as RunFile | null
@@ -329,9 +341,7 @@ export function diskMigrationRuns(options: DiskRunsOptions): MigrationRuns {
       return null
     },
     create(file) {
-      let dir = path.join(options.root, file.stamp)
-      // Runs of one second keep their order by name.
-      for (let n = 2; fs.existsSync(dir); n++) dir = path.join(options.root, `${file.stamp}-${String(n).padStart(3, '0')}`)
+      const dir = newRunDir(options.root, file.stamp)
       writeSnapshot(dir, options.home, options.files())
       const run: MigrationRun = { dir, file, journal: [] }
       write(run)

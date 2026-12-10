@@ -5,8 +5,8 @@ import { PROVIDER_IDS, type ProviderId } from '../../domain/agent-provider.js'
 import { RESTORE_STEP, restoreDone, restorePlan, type RestoreAgent, type RestoreCandidate, type RestoreClash, type RestoreSource, type RestoreSpaces } from '../../domain/skill-restore.js'
 import { subscriptionFolderOf } from '../../domain/subscription-folders.js'
 import { platform } from '../platform/index.js'
-import { appendJournal, readJournal, writeSnapshot } from '../runtime-migration-files.js'
-import { MANAGED_SKILL_MARKER, linkInPlace, plainLinkTarget, type SkillLinkOptions } from './skill-library.js'
+import { appendJournal, newRunDir, readJournal, writeSnapshot } from '../runtime-migration-files.js'
+import { linkInPlace, managed, plainLinkTarget, within, type SkillLinkOptions } from './skill-library.js'
 import type { SkillStore } from './skill-store.js'
 
 /**
@@ -60,7 +60,6 @@ type JournalLine =
   | { failed: string }
   | { mark: 'done' }
 
-const OWNER_ONLY = 0o700
 /** A copy on its way into the library: no skill's name starts with a dot, so nothing links it meanwhile. */
 const RESTORING = '.restoring-'
 /** Folders of a skills folder that are no skill of the user's. */
@@ -68,12 +67,7 @@ const NOT_SKILLS = new Set(['synced'])
 
 const lstatOf = (file: string): fs.Stats | null => { try { return fs.lstatSync(file) } catch { return null } }
 const statOf = (file: string): fs.Stats | null => { try { return fs.statSync(file) } catch { return null } }
-const within = (parent: string, child: string) => {
-  const rel = path.relative(parent, child)
-  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))
-}
 const linkTarget = (file: string) => path.resolve(path.dirname(file), plainLinkTarget(fs.readlinkSync(file)))
-const isManaged = (dir: string) => { try { return fs.readFileSync(path.join(dir, 'SKILL.md'), 'utf8').includes(MANAGED_SKILL_MARKER) } catch { return false } }
 
 /** A digest of a folder's files and links (their paths, bytes and targets), to tell two copies apart. */
 function digestOf(dir: string): string {
@@ -114,7 +108,7 @@ function skillsIn(dir: string, source: RestoreSource, libraryDir: string, links:
       const target = linkTarget(entry)
       if (within(libraryDir, target) || within(realLibrary, target)) return []
     } else if (!stat.isDirectory()) return []
-    if (!statOf(path.join(entry, 'SKILL.md'))?.isFile() || isManaged(entry)) return []
+    if (!statOf(path.join(entry, 'SKILL.md'))?.isFile() || managed(entry)) return []
     return [{ name, path: entry, source, content: contentOf(entry, stat) }]
   })
 }
@@ -156,10 +150,7 @@ function openRun(backupsDir: string): string | null {
 
 function newRun(input: RestoreInput): string {
   const stamp = (input.now ?? (() => new Date()))().toISOString().replace(/[-:.]/g, '')
-  fs.mkdirSync(input.backupsDir, { recursive: true, mode: OWNER_ONLY })
-  let dir = path.join(input.backupsDir, stamp)
-  for (let n = 2; fs.existsSync(dir); n++) dir = path.join(input.backupsDir, `${stamp}-${String(n).padStart(3, '0')}`)
-  fs.mkdirSync(dir, { mode: OWNER_ONLY })
+  const dir = newRunDir(input.backupsDir, stamp)
   writeSnapshot(dir, input.home, [input.store.file])
   return dir
 }

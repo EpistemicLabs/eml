@@ -62,13 +62,13 @@ export function plainLinkTarget(target: string): string {
 }
 
 /** Whether `child` lies within `parent` (or is it). */
-const within = (parent: string, child: string) => {
+export const within = (parent: string, child: string): boolean => {
   const rel = path.relative(parent, child)
   return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))
 }
 
 /** Whether a SKILL.md says the cockpit installed it. */
-function managed(dir: string): boolean {
+export function managed(dir: string): boolean {
   try { return fs.readFileSync(path.join(dir, 'SKILL.md'), 'utf8').includes(MANAGED_SKILL_MARKER) } catch { return false }
 }
 
