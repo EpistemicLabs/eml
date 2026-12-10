@@ -564,8 +564,10 @@ describe('the layout run and its undo', () => {
     expect(w.paths.has(`${SUBDIR}/.credentials.json`)).toBe(false)
     expect(w.paths.has(`${H}/chats/claude/projects/-x/a1.jsonl`)).toBe(true)
     expect(w.paths.has(`${H}/claude-config/projects/-x/a1.jsonl`)).toBe(true)
-    expect(step.uses).toEqual({ m: { claude: SUB, codex: null, qwen: null } })
-    expect(step.subscriptions).toEqual([SUB])
+    // Codex ran on its own sign-in there too, signed in to nothing: a browser sign-in to sign in to.
+    const codex = step.subscriptions.find((id) => id !== SUB)
+    expect(step.uses).toEqual({ m: { claude: SUB, codex, qwen: null } })
+    expect(step.subscriptions).toEqual([SUB, codex].sort())
   })
 
   it('undo takes back the step only; the base stays in force', async () => {

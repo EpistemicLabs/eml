@@ -92,7 +92,7 @@ describe('the layout run: one folder per subscription', () => {
     })
     const plan = planSubscriptionFolders(state, [], probeOf({ [homeLogin.configDirs.claude]: 'me@example.com' }), SINCE)
     const sub = subscriptionOf(plan, 'claude', 'me@example.com')
-    expect(opsOf(plan, 'subscription')).toHaveLength(1)
+    expect(opsOf(plan, 'subscription').filter((o) => o.subscription.cli === 'claude')).toHaveLength(1)
     expect(opsOf(plan, 'subscription-folder').filter((o) => o.provider === 'claude')).toEqual([
       { op: 'subscription-folder', subscription: sub.id, provider: 'claude', dir: subDir(sub.id, 'claude') },
     ])
@@ -107,8 +107,8 @@ describe('the layout run: one folder per subscription', () => {
     const state = home({ agents: [agent(ada)], spaces: [space('m', 'ada', { main: true })], existing: withChats(main) })
     const plan = planSubscriptionFolders(state, [], probeOf({ [main]: 'ada@example.com' }), SINCE)
     const sub = subscriptionOf(plan, 'claude', 'ada@example.com')
-    expect(opsOf(plan, 'space-use')).toEqual([{ op: 'space-use', space: 'm', use: { claude: sub.id, codex: null, qwen: null }, before: { claude: main, codex: ada.harnesses.codex!.configDir, qwen: ada.harnesses.qwen!.configDir }, after: { claude: subDir(sub.id, 'claude') } }])
-    expect(opsOf(plan, 'subscription-folder')).toEqual([{ op: 'subscription-folder', subscription: sub.id, provider: 'claude', dir: subDir(sub.id, 'claude') }])
+    expect(opsOf(plan, 'space-use')).toEqual([{ op: 'space-use', space: 'm', use: { claude: sub.id, codex: expect.stringMatching(/^sub-/), qwen: null }, before: { claude: main, codex: ada.harnesses.codex!.configDir, qwen: ada.harnesses.qwen!.configDir }, after: { claude: subDir(sub.id, 'claude'), codex: expect.stringContaining('codex-config') } }])
+    expect(opsOf(plan, 'subscription-folder').filter((o) => o.provider === 'claude')).toEqual([{ op: 'subscription-folder', subscription: sub.id, provider: 'claude', dir: subDir(sub.id, 'claude') }])
     expect(opsOf(plan, 'share-chats')).toEqual([{ op: 'share-chats', provider: 'claude', from: main }])
     neverMoves(plan)
   })
@@ -143,7 +143,7 @@ describe('the layout run: one folder per subscription', () => {
     })
     const plan = planSubscriptionFolders(state, [sub], probeOf({ [boMain]: 'bo@example.com' }), SINCE)
     const boSub = subscriptionOf(plan, 'claude', 'bo@example.com')
-    expect(opsOf(plan, 'subscription-folder').map((o) => o.subscription)).toEqual([sub.id, boSub.id])
+    expect(opsOf(plan, 'subscription-folder').filter((o) => o.provider === 'claude').map((o) => o.subscription)).toEqual([sub.id, boSub.id])
     expect(opsOf(plan, 'space-use').map((o) => [o.space, o.use.claude])).toEqual([['b', boSub.id]])
   })
 
@@ -158,8 +158,8 @@ describe('the layout run: one folder per subscription', () => {
       existing: withChats(accountDir('ada', sub.id), boMain),
     })
     const plan = planSubscriptionFolders(state, [sub], probeOf({ [boMain]: 'Me@Example.com' }), SINCE)
-    expect(opsOf(plan, 'subscription')).toEqual([])
-    expect(opsOf(plan, 'subscription-folder')).toEqual([{ op: 'subscription-folder', subscription: sub.id, provider: 'claude', dir: subDir(sub.id, 'claude') }])
+    expect(opsOf(plan, 'subscription').filter((o) => o.subscription.cli === 'claude')).toEqual([])
+    expect(opsOf(plan, 'subscription-folder').filter((o) => o.provider === 'claude')).toEqual([{ op: 'subscription-folder', subscription: sub.id, provider: 'claude', dir: subDir(sub.id, 'claude') }])
   })
 
   it("a space on another login than its agent's: that login's folder is its source", () => {
@@ -203,8 +203,8 @@ describe('the layout run: one folder per subscription', () => {
     const state = home({ agents: [agent(ada)], spaces: [space('m', 'ada', { main: true })], existing: withChats(codex, qwen) })
     const plan = planSubscriptionFolders(state, [api], probeOf({ [codex]: 'ada@example.org' }), SINCE)
     const codexSub = subscriptionOf(plan, 'codex', 'ada@example.org')
-    expect(opsOf(plan, 'space-use')[0].use).toEqual({ claude: null, codex: codexSub.id, qwen: api.id })
-    expect(opsOf(plan, 'subscription-folder')).toEqual([
+    expect(opsOf(plan, 'space-use')[0].use).toEqual({ claude: expect.stringMatching(/^sub-/), codex: codexSub.id, qwen: api.id })
+    expect(opsOf(plan, 'subscription-folder').filter((o) => o.provider !== 'claude')).toEqual([
       { op: 'subscription-folder', subscription: api.id, provider: 'qwen', dir: subDir(api.id, 'qwen') },
       { op: 'subscription-folder', subscription: codexSub.id, provider: 'codex', dir: subDir(codexSub.id, 'codex') },
     ])
@@ -232,14 +232,16 @@ describe('the layout run: one folder per subscription', () => {
     expect(opsOf(plan, 'subscription-folder')).toEqual([])
   })
 
-  it('a space bound after an alpha.1 step: the fresh main folder is never probed (macOS answers through the keychain of the folder that left)', () => {
+  it('a space bound after an alpha.1 step gets a browser sign-in to sign in to, its fresh main folder never probed (macOS answers through the keychain of the folder that left)', () => {
     const ada = record('ada')
     const main = ada.harnesses.claude!.configDir
     const probes: string[] = []
     const state = home({ os: 'darwin', agents: [agent(ada)], spaces: [space('x', 'ada')], stepped: ['ada'], existing: withChats(main) })
     const plan = planSubscriptionFolders(state, [], (cli, folder) => { probes.push(`${cli} ${folder}`); return { email: null, plan: null } }, SINCE)
     expect(probes).toEqual([])
-    expect(opsOf(plan, 'space-use')).toEqual([expect.objectContaining({ space: 'x', use: { claude: null, codex: null, qwen: null } })])
+    const made = opsOf(plan, 'subscription').map((o) => o.subscription)
+    expect(made.map((sub) => [sub.cli, sub.who])).toEqual([['claude', null], ['codex', null]])
+    expect(opsOf(plan, 'space-use')).toEqual([expect.objectContaining({ space: 'x', use: { claude: made[0].id, codex: made[1].id, qwen: null } })])
   })
 
   it('a subscription with no old folder (one added on this version) needs no run: the boot makes its folder', () => {
@@ -250,13 +252,32 @@ describe('the layout run: one folder per subscription', () => {
     expect(planSubscriptionFolders(state, [token, fresh], probeOf({}), SINCE).ops).toEqual([])
   })
 
+  it('every CLI a space ran without a subscription gets one: a sign-in nobody is signed in to becomes a browser sign-in to sign in to', () => {
+    const api: Subscription = { id: 'sub-api000000001', cli: 'qwen', kind: 'api', name: 'Qwen', label: null, who: null, since: SINCE, endpoint: { baseUrl: 'https://example.com', model: 'q' } }
+    const ada = record('ada', { use: { claude: 'own', codex: 'own', qwen: api.id } })
+    const bo = record('bo', { use: { claude: 'own', codex: 'own', qwen: null } })
+    const state = home({ agents: [agent(ada), agent(bo)], spaces: [space('m', 'ada', { main: true }), space('b', 'bo')] })
+    // Claude Code can't say who is signed in (undefined), Codex is signed in to nothing (null).
+    const plan = planSubscriptionFolders(state, [api], (cli) => (cli === 'claude' ? undefined : null), SINCE)
+    const made = opsOf(plan, 'subscription').map((o) => o.subscription)
+    expect(made.map((sub) => [sub.cli, sub.kind, sub.name, sub.who])).toEqual([
+      ['claude', 'signin', 'Claude Code subscription', null], ['codex', 'signin', 'Codex subscription', null],
+      ['claude', 'signin', 'Claude Code subscription', null], ['codex', 'signin', 'Codex subscription', null],
+    ])
+    const uses = Object.fromEntries(opsOf(plan, 'space-use').map((o) => [o.space, o.use]))
+    expect(uses.m).toEqual({ claude: made[0].id, codex: made[1].id, qwen: api.id })
+    // Qwen Code runs on an API only: one that names none has none to run on.
+    expect(uses.b).toEqual({ claude: made[2].id, codex: made[3].id, qwen: null })
+    expect(plan.subscriptions?.filter((need) => need.cli !== 'qwen').every((need) => need.signInNeeded)).toBe(true)
+  })
+
   it('a folder without chats is not shared', () => {
     const ada = record('ada')
     const state = home({ agents: [agent(ada)], spaces: [space('m', 'ada', { main: true, use: { claude: null, codex: null, qwen: null } })], existing: Object.values(ada.harnesses).map((h) => h.configDir) })
     expect(planSubscriptionFolders(state, [], probeOf({}), SINCE).ops).toEqual([])
   })
 
-  it('a second plan is empty; a space bound since shares the folder it ran in again', () => {
+  it('a second plan is empty; a space bound since gets its subscriptions, and no old folder is shared again', () => {
     const sub = signin('sub-aaaaaaaaaaaa', 'claude', 'me@example.com')
     const ada = record('ada', { accounts: { claude: { [sub.id]: { configDir: accountDir('ada', sub.id) } } } })
     const bo = record('bo')
@@ -273,10 +294,7 @@ describe('the layout run: one folder per subscription', () => {
 
     const bound = { ...next.home, spaces: [...next.home.spaces, space('c', 'bo')] }
     const again = planSubscriptionFolders(bound, next.subscriptions, probe, SINCE)
-    const boSub = subscriptionOf(first, 'claude', 'bo@example.com')
-    expect(again.ops).toEqual([
-      { op: 'share-chats', provider: 'claude', from: boMain },
-      { op: 'space-use', space: 'c', use: { claude: boSub.id, codex: null, qwen: null }, before: { claude: boMain, codex: bo.harnesses.codex!.configDir, qwen: bo.harnesses.qwen!.configDir }, after: { claude: subDir(boSub.id, 'claude') } },
-    ])
+    const b = opsOf(first, 'space-use').find((o) => o.space === 'b')!
+    expect(again.ops).toEqual([{ op: 'space-use', space: 'c', use: b.use, before: b.before, after: b.after }])
   })
 })

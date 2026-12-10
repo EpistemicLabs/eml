@@ -393,13 +393,14 @@ const NO_USE: SpaceUse = { claude: null, codex: null, qwen: null }
  * setup-token or an API keeps its secret in the store. Only the chats of the old folders (the logins', the agents' main
  * and account folders) are kept, shared.
  *
- * A space without a choice gets what its agent ran on: a subscription its record names, else, on its own sign-in, the
- * one the CLI names in the folder the space ran in (`probe`; one there by email is reused, one it can't name gets a
- * placeholder named at the next sign-in, no answer none). A space of an agent a base run gave empty folders beside a
- * login's ran in that login's folders (fromLogin). The fresh main folder of an alpha.1 agent is never probed.
+ * A space without a choice gets a subscription for every CLI its agent runs: one its record names, else, on its own
+ * sign-in, the browser sign-in the CLI names in the folder the space ran in (`probe`; one there by email is reused),
+ * else one named at its sign-in (nobody signed in there, or the CLI can't say). A space of an agent a base run gave
+ * empty folders beside a login's ran in that login's folders (fromLogin). The fresh main folder of an alpha.1 agent is
+ * never probed. Qwen Code runs on an API only: a space whose agent names none gets none for it.
  *
- * The chats of an old folder are shared once (MigrationHome.shared), and again when a space runs there no more: the
- * folder a space given a choice now ran in. A folder without a chat folder is not shared. A subscription that is gone
+ * The chats of an old folder are shared once (MigrationHome.shared): no space runs there after the layout run. A folder
+ * without a chat folder is not shared. A subscription that is gone
  * gets no folder; its old folders are shared all the same.
  */
 export function planSubscriptionFolders(
@@ -419,8 +420,6 @@ export function planSubscriptionFolders(
   const stepped = new Set(home.stepped ?? [])
   const fromLogin = home.fromLogin ?? {}
   const shared = new Set(home.shared ?? [])
-  /** The folders a space given a choice now ran in: shared again. */
-  const left = new Set<string>()
   /** The agent of the first space on each subscription. */
   const agentOn = new Map<string, string>()
   const chosenBy = (sub: string, agent: string) => { if (!agentOn.has(sub)) agentOn.set(sub, agent) }
@@ -472,18 +471,20 @@ export function planSubscriptionFolders(
           use[cli] = selected
           continue
         }
-        // Once the alpha.1 step ran for the agent, its main folder is fresh: on macOS it would still answer through the
-        // keychain entry of the folder that left. The space runs on nothing until one is picked.
-        if (selected !== OWN || !folder || stepped.has(id) || !BROWSER_CLIS.includes(cli as BrowserProvider)) continue
-        const account = probe(cli as BrowserProvider, folder)
-        if (account === null) continue
-        use[cli] = subscriptionFor(cli as BrowserProvider, folder, account).id
+        // Its own sign-in becomes a browser sign-in: the account the CLI names in the folder the space ran in, else
+        // (nobody signed in there, or it can't say) one named at its sign-in. Once the alpha.1 step ran for the agent,
+        // its main folder is fresh and not asked: on macOS it would answer through the keychain entry of the folder
+        // that left. Qwen Code runs on an API only: without one it has nothing to run on.
+        if (selected !== OWN || !BROWSER_CLIS.includes(cli as BrowserProvider)) continue
+        const at = folder ?? path.join(home.agentsDir, id, `${cli}-config`)
+        const account = stepped.has(id) ? undefined : probe(cli as BrowserProvider, at)
+        use[cli] = subscriptionFor(cli as BrowserProvider, at, account ?? undefined).id
       }
       const before: Partial<Record<ProviderId, string>> = {}
       const after: Partial<Record<ProviderId, string>> = {}
       for (const cli of PROVIDER_IDS) {
         const was = sourceOf(space, cli)
-        if (was) { before[cli] = was; left.add(sharedKey(cli, was)) }
+        if (was) before[cli] = was
         const sub = use[cli]
         if (sub) { after[cli] = subscriptionFolderOf(cockpitHome, sub, cli); chosenBy(sub, id) }
       }
@@ -517,7 +518,7 @@ export function planSubscriptionFolders(
   for (const [cli, folder] of old) {
     const key = sharedKey(cli, folder)
     if (planned.has(key) || !existing.has(folder) || !SHARED_CHAT_DIRS[cli].some((name) => existing.has(path.join(folder, name)))) continue
-    if (shared.has(key) && !left.has(key)) continue
+    if (shared.has(key)) continue
     planned.add(key)
     push({ op: 'share-chats', provider: cli, from: folder })
   }
