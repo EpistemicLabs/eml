@@ -82,6 +82,23 @@ describe('the Claude Code plugins of a space', () => {
     expect(await service.claudePluginsIn('gone')).toEqual({})
   })
 
+  it('keep what was read of the folder until Check again reads it anew', async () => {
+    const store = new SkillStore(join(home, 'plugins-again', 'skills.json'))
+    let enabled = false
+    const sources: SkillSources = {
+      spaces: () => [{ id: 'space-a', name: 'A', claudeFolder: '/subs/one', projects: [] }],
+      library: () => [],
+      claudeFolder: () => ({ synced: [], plugins: [{ id: 'miro@market', skills: [], enabled, projects: [] }] }),
+      projectSkills: () => [],
+    }
+    const service = new SpaceSkillService(store, () => [], sources)
+    expect(await service.claudePluginsIn('space-a')).toEqual({ 'miro@market': 'not-enabled' })
+    enabled = true
+    expect(await service.claudePluginsIn('space-a')).toEqual({ 'miro@market': 'not-enabled' })
+    await service.checkAgain()
+    expect(await service.claudePluginsIn('space-a')).toEqual({ 'miro@market': 'on' })
+  })
+
   it('count one a project of the folder enables as on, named by the space\'s project in that folder', async () => {
     const store = new SkillStore(join(home, 'plugins-project', 'skills.json'))
     const sources: SkillSources = {

@@ -65,7 +65,8 @@ export interface TimeNames {
  *          or enabled nowhere in the space's Claude folder),
  *          REFUSED 400 (the service said no), SERVER_UNKNOWN 422 (no address to name it by).
  *   POST   /api/v1/plugins/catalogue/check  { space } → 202: "Check again": what was read of the space's Claude folder is
- *          dropped and read again in the background, and the projects' .mcp.json files are looked at again
+ *          dropped and read again in the background, the Claude Code plugins each Claude folder enables with it (as
+ *          Settings › Skills' Check again does), and the projects' .mcp.json files are looked at again
  *   GET    /api/plugins/connections             → { connections: [{ id, plugin, label, secrets }] }
  *   POST   /api/plugins/connections  { plugin, label, values } → { connection }
  *   DELETE /api/plugins/connections/<id>        → { removed }
@@ -349,6 +350,11 @@ export interface PluginsApiDeps {
    */
   claudePlugins?(spaceId: string): Promise<Record<string, ClaudePluginState>>
   /**
+   * Has the skills read the Claude folders again (application/space-skills.ts checkAgain), so what `claudePlugins`
+   * says follows what was enabled with /plugin since; it reads in the background.
+   */
+  checkClaudePlugins?(): Promise<void>
+  /**
    * The outside servers of the Claude folder a given space's sessions run in: what `claude mcp list` reports there and
    * the local-scope servers of its projects; null for no such space.
    */
@@ -594,6 +600,7 @@ export async function handlePluginsApi(
       if (!target) return refuse(404, 'SPACE_UNKNOWN', 'no such space')
       target.folder.forget()
       void target.folder.known()
+      void deps.checkClaudePlugins?.().catch((err: Error) => process.stderr.write(`[plugins] check again, the Claude Code plugins: ${err.message}\n`))
       await service.rediscover(target.id)
       json(res, 202, { checking: true })
       return true

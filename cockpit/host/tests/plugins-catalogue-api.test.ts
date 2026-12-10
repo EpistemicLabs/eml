@@ -59,6 +59,8 @@ let found: FoundProjectServer[]
 let reads: number
 /** The Claude Code plugins the skills service says are installed in each space's folder, and whether each is on there. */
 let claudePlugins: Record<string, Record<string, ClaudePluginState>>
+/** How often the skills service was asked to read the Claude folders again. */
+let skillChecks: number
 
 const listen = (server: http.Server) => new Promise<number>((resolve) => server.listen(0, '127.0.0.1', () => resolve((server.address() as AddressInfo).port)))
 
@@ -84,6 +86,7 @@ beforeAll(async () => {
     spaceIds: () => ['a', 'b'],
     catalogue: { spaces: async () => spaces },
     claudePlugins: async (spaceId) => claudePlugins[spaceId] ?? {},
+    checkClaudePlugins: async () => { skillChecks += 1 },
   }
   host = http.createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1')
@@ -102,6 +105,7 @@ beforeEach(async () => {
   found = [docs]
   reads = 0
   claudePlugins = {}
+  skillChecks = 0
   for (const folder of [folderA, folderB]) folder.reset()
   await store.updateSpaces(() => ({ version: 1, spaces: {}, partsOff: {}, done: [], imported: [], importNoticeDone: false, repaired: {}, addedBy: {} }))
 })
@@ -286,6 +290,11 @@ describe('POST /api/v1/plugins/catalogue/check', () => {
     // Read again in the background: the next answer has the folder's list once more.
     await new Promise((resolve) => setTimeout(resolve, 20))
     expect(folderA.asked).toBe(2)
+  })
+
+  it('has the skills read the Claude folders again too, so a plugin enabled with /plugin is seen on either page', async () => {
+    expect((await send('POST', '/api/v1/plugins/catalogue/check', { space: 'a' })).status).toBe(202)
+    expect(skillChecks).toBe(1)
   })
 
   it('refuses a request without a known space, with a code', async () => {
