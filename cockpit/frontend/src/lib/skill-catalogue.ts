@@ -2,6 +2,7 @@
 // sessions may load is one entry, in its group, with a state in each space; a Claude Code plugin's skills follow it.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
+import { pluginCatalogueKey, skillCatalogueKey } from './catalogue-keys';
 import { request, send } from './plugins-admin';
 import { ageOf } from './time';
 
@@ -10,13 +11,13 @@ export type SkillGroup = 'eml' | 'library' | 'synced' | 'ccplugin' | 'project';
 
 /**
  * A skill's state in a space: `on` / `off` its switch; the others say why it has none there: an EML skill, a plugin's
- * skill by its plugin, a skill only Claude Code loads in a space without it, one the space's account lacks, a plugin
- * not installed there.
+ * skill by its plugin (`plugin-off` also a plugin the space's Claude folder leaves off, and its skills), a skill only
+ * Claude Code loads in a space without it, one the space's account lacks, a plugin not installed there.
  */
 export type CellState = 'on' | 'off' | 'always-on' | 'with-plugin' | 'plugin-off' | 'claude-only' | 'not-in-account' | 'not-installed';
 
-/** Why a skill cannot be switched: an EML skill, a plugin's skill, a Claude Code plugin (switched in a later release). */
-export type SkillLock = 'always-on' | 'follows-plugin' | 'later';
+/** Why a skill cannot be switched: an EML skill, a plugin's skill (it follows its plugin). */
+export type SkillLock = 'always-on' | 'follows-plugin';
 
 export interface SkillEntry {
   /** `eml:<folder>`, `lib:<folder>`, `synced:<name>`, `ccplugin:<plugin>`, `ccplugin:<plugin>:<skill>`, `project:<projectId>:<folder>`. */
@@ -32,6 +33,8 @@ export interface SkillEntry {
   project: { id: string; name: string } | null;
   /** A project skill named like a library skill: that skill's id. Claude Code switches both together. */
   sameNameAs: string | null;
+  /** A Claude Code plugin no space's Claude folder enables in every session: the projects that enable it; else empty. */
+  onlyInProjects: string[];
   /** Its state in each space it can be in; a project's skill is only in the spaces of its project. */
   spaces: Record<string, CellState>;
 }
@@ -45,12 +48,20 @@ export interface SkillCatalogue {
   checking: boolean;
 }
 
-const skillsKey = ['skills-catalogue'] as const;
+
+/**
+ * What a settled change has read again: the catalogue; where it may change a Claude Code plugin (its switch, or Check
+ * again reading the Claude folders), Settings › EML Plugins' catalogue too, whose servers follow their plugin.
+ */
+async function refreshAfter(qc: ReturnType<typeof useQueryClient>, skill: string | null): Promise<void> {
+  const plugins = skill === null || skill.startsWith('ccplugin:') ? [qc.invalidateQueries({ queryKey: pluginCatalogueKey })] : [];
+  await Promise.all([qc.invalidateQueries({ queryKey: skillCatalogueKey }), ...plugins]);
+}
 
 /** The catalogue; while Check again reads, the answer is asked for again every two seconds. */
 export function useSkillCatalogue() {
   return useQuery({
-    queryKey: skillsKey,
+    queryKey: skillCatalogueKey,
     queryFn: () => request<SkillCatalogue>('/api/v1/skills/catalogue'),
     refetchInterval: (query) => (query.state.data?.checking ? 2_000 : false),
   });
@@ -65,8 +76,8 @@ export function useSetSkill() {
   return useMutation({
     mutationFn: ({ space, skill, enabled }: { space: string; skill: string; enabled: boolean }) =>
       request<SkillCatalogue>('/api/v1/skills/catalogue', send('PATCH', { space, skill, enabled })),
-    onSuccess: (answer) => { qc.setQueryData(skillsKey, answer); },
-    onSettled: () => qc.invalidateQueries({ queryKey: skillsKey }),
+    onSuccess: (answer) => { qc.setQueryData(skillCatalogueKey, answer); },
+    onSettled: (_answer, _error, { skill }) => refreshAfter(qc, skill),
   });
 }
 
@@ -76,8 +87,8 @@ export function useSetNewSpaces() {
   return useMutation({
     mutationFn: ({ skill, enabled }: { skill: string; enabled: boolean }) =>
       request<SkillCatalogue>('/api/v1/skills/new-spaces', send('PATCH', { skill, enabled })),
-    onSuccess: (answer) => { qc.setQueryData(skillsKey, answer); },
-    onSettled: () => qc.invalidateQueries({ queryKey: skillsKey }),
+    onSuccess: (answer) => { qc.setQueryData(skillCatalogueKey, answer); },
+    onSettled: (_answer, _error, { skill }) => refreshAfter(qc, skill),
   });
 }
 
@@ -86,7 +97,7 @@ export function useCheckSkills() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: () => request('/api/v1/skills/check', send('POST', {})),
-    onSettled: () => qc.invalidateQueries({ queryKey: skillsKey }),
+    onSettled: () => refreshAfter(qc, null),
   });
 }
 
@@ -120,24 +131,27 @@ const ABSENT: CellState[] = ['claude-only', 'not-in-account', 'not-installed'];
 /** Whether the skill can be switched in a space with that state. */
 export const switchable = (entry: SkillEntry, state: CellState | undefined): boolean => !entry.locked && (state === 'on' || state === 'off');
 
+/** A plugin its space's Claude folder leaves off: the cockpit does not switch it on. */
+export const OFF_IN_CLAUDE_CODE = 'Off in Claude Code';
+
 /** Why a cell has no switch, in words; null where it has one. */
 export function cellWords(entry: SkillEntry, state: CellState): string | null {
   switch (state) {
     case 'always-on': return 'Always on';
     case 'with-plugin': return 'Follows its plugin';
-    case 'plugin-off': return 'Plugin off';
+    case 'plugin-off': return entry.group === 'ccplugin' && !entry.parent ? OFF_IN_CLAUDE_CODE : 'Plugin off';
     case 'claude-only': return 'Claude Code only';
     case 'not-in-account': return 'Not in this account';
     case 'not-installed': return 'Not installed';
     case 'on':
     case 'off':
-      return entry.locked === 'later' ? `${state === 'on' ? 'On' : 'Off'} · switchable soon` : null;
+      return null;
   }
 }
 
 /**
  * A cell without a switch as the Spaces table marks it: On or Off where it is set elsewhere (an EML skill, a plugin's
- * skill, a plugin switched in a later release), – where the space cannot load it; null where it has a switch.
+ * skill, a plugin its Claude folder leaves off), – where the space cannot load it; null where it has a switch.
  */
 export function cellMark(entry: SkillEntry, state: CellState | undefined): 'On' | 'Off' | '–' | null {
   if (state === undefined) return '–';

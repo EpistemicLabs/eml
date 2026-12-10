@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import * as fs from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { readClaudeFolderSkills } from '../src/infrastructure/plugins/claude-plugin-skills.js'
+import { MAX_PROJECT_SETTINGS_BYTES, readClaudeFolderSkills } from '../src/infrastructure/plugins/claude-plugin-skills.js'
 import { MAX_PROJECT_SKILLS, MAX_SKILL_MD_BYTES, foundProjectSkills, readProjectSkills } from '../src/infrastructure/plugins/project-skills.js'
 
 // What the skill catalogue reads from disk: per Claude folder the Claude Code plugins installed there with their
@@ -31,11 +31,58 @@ describe('a Claude folder\'s plugins and synced skills', () => {
         'slack@market': [{ scope: 'user', installPath: join(root, 'cache', 'gone') }],
       },
     }))
+    write(join(folder, 'settings.json'), JSON.stringify({ enabledPlugins: { 'stripe@market': true, 'slack@market': false } }))
     write(join(folder, 'skills', 'synced', 'acct_org', 'manifest.json'), JSON.stringify({ skills: [{ skillId: 'pdf', name: 'pdf' }, { skillId: 'xlsx', name: 'xlsx' }, { name: 7 }] }))
     expect(readClaudeFolderSkills(folder)).toEqual({
       synced: ['anthropic-skills:pdf', 'anthropic-skills:xlsx'],
-      plugins: [{ id: 'slack@market', skills: [] }, { id: 'stripe@market', skills: ['charges', 'refunds'] }],
+      plugins: [{ id: 'slack@market', skills: [], enabled: false, projects: [] }, { id: 'stripe@market', skills: ['charges', 'refunds'], enabled: true, projects: [] }],
     })
+  })
+
+  it('reads a project or local install as enabled in its project where that project\'s own settings enable it', () => {
+    const folder = join(root, 'claude-config')
+    const shop = join(root, 'shop')
+    const docs = join(root, 'docs')
+    const quiet = join(root, 'quiet')
+    write(join(folder, 'plugins', 'installed_plugins.json'), JSON.stringify({
+      version: 2,
+      plugins: {
+        'miro@market': [{ scope: 'local', installPath: join(root, 'cache', 'miro'), projectPath: shop }],
+        'lint@market': [{ scope: 'project', installPath: join(root, 'cache', 'lint'), projectPath: docs }],
+        'noisy@market': [{ scope: 'local', installPath: join(root, 'cache', 'noisy'), projectPath: quiet }],
+        'gone@market': [{ scope: 'project', installPath: join(root, 'cache', 'gone'), projectPath: join(root, 'missing') }],
+      },
+    }))
+    write(join(folder, 'settings.json'), JSON.stringify({ enabledPlugins: {} }))
+    write(join(shop, '.claude', 'settings.local.json'), JSON.stringify({ enabledPlugins: { 'miro@market': true } }))
+    write(join(docs, '.claude', 'settings.json'), JSON.stringify({ enabledPlugins: { 'lint@market': true } }))
+    // The local file of a project sits over its shared one, as Claude Code merges them.
+    write(join(quiet, '.claude', 'settings.json'), JSON.stringify({ enabledPlugins: { 'noisy@market': true } }))
+    write(join(quiet, '.claude', 'settings.local.json'), JSON.stringify({ enabledPlugins: { 'noisy@market': false } }))
+    expect(readClaudeFolderSkills(folder).plugins).toEqual([
+      { id: 'gone@market', skills: [], enabled: false, projects: [] },
+      { id: 'lint@market', skills: [], enabled: false, projects: [docs] },
+      { id: 'miro@market', skills: [], enabled: false, projects: [shop] },
+      { id: 'noisy@market', skills: [], enabled: false, projects: [] },
+    ])
+  })
+
+  it.runIf(posix)('does not follow a project\'s settings file that is a link, nor read one beyond the size cap', () => {
+    const folder = join(root, 'claude-config')
+    const linked = join(root, 'linked')
+    const big = join(root, 'big')
+    write(join(folder, 'plugins', 'installed_plugins.json'), JSON.stringify({
+      version: 2,
+      plugins: {
+        'a@market': [{ scope: 'local', installPath: join(root, 'cache', 'a'), projectPath: linked }],
+        'b@market': [{ scope: 'project', installPath: join(root, 'cache', 'b'), projectPath: big }],
+      },
+    }))
+    write(join(root, 'elsewhere.json'), JSON.stringify({ enabledPlugins: { 'a@market': true } }))
+    fs.mkdirSync(join(linked, '.claude'), { recursive: true })
+    fs.symlinkSync(join(root, 'elsewhere.json'), join(linked, '.claude', 'settings.local.json'))
+    write(join(big, '.claude', 'settings.json'), JSON.stringify({ enabledPlugins: { 'b@market': true }, pad: 'x'.repeat(MAX_PROJECT_SETTINGS_BYTES) }))
+    expect(readClaudeFolderSkills(folder).plugins.map((plugin) => plugin.projects)).toEqual([[], []])
   })
 
   it('reads a broken or missing file as nothing', () => {
@@ -49,7 +96,7 @@ describe('a Claude folder\'s plugins and synced skills', () => {
   it('leaves out a plugin of another shape or a name that is no plugin id', () => {
     const folder = join(root, 'odd')
     write(join(folder, 'plugins', 'installed_plugins.json'), JSON.stringify({ version: 2, plugins: { 'no-market': [{}], 'a@b': 'x', 'c@d': [{ installPath: 7 }] } }))
-    expect(readClaudeFolderSkills(folder).plugins).toEqual([{ id: 'c@d', skills: [] }])
+    expect(readClaudeFolderSkills(folder).plugins).toEqual([{ id: 'c@d', skills: [], enabled: false, projects: [] }])
   })
 })
 

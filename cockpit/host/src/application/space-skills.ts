@@ -1,5 +1,5 @@
 import { carryDisabled, offListFor, setNewSpaces, setSkill, spaceCreated, type FoundSkill, type SkillOffLists } from '../domain/space-skills.js'
-import { skillCatalogue, type ClaudeFolderSkills, type LibrarySkill, type ProjectSkill, type SkillCatalogueEntry } from '../domain/skill-catalogue.js'
+import { claudePluginsOn, skillCatalogue, type ClaudeFolderSkills, type ClaudePluginState, type LibrarySkill, type ProjectSkill, type SkillCatalogueEntry } from '../domain/skill-catalogue.js'
 import type { SkillStore } from '../infrastructure/plugins/skill-store.js'
 
 /** A space as the catalogue reads it: the Claude folder its sessions run in (null: none) and its projects. */
@@ -90,6 +90,17 @@ export class SpaceSkillService {
     return offListFor(await this.store.read(), this.foundNow(), spaceId)
   }
 
+  /**
+   * The Claude Code plugins installed in the Claude folder of an open space, by name@marketplace: whether each loads
+   * there (domain/skill-catalogue.ts claudePluginsOn); none for a space without a Claude folder or not open. A broken
+   * skills.json throws.
+   */
+  async claudePluginsIn(spaceId: string): Promise<Record<string, ClaudePluginState>> {
+    const folder = this.sources.spaces().find((space) => space.id === spaceId)?.claudeFolder
+    if (!folder) return {}
+    return claudePluginsOn(await this.store.read(), this.folderSkills(folder), spaceId)
+  }
+
   /** Every skill with its state per open space. A broken skills.json throws. */
   async catalogue(): Promise<SkillCatalogueAnswer> {
     const spaces = this.sources.spaces()
@@ -110,6 +121,7 @@ export class SpaceSkillService {
         spaces: spaces.map((space) => ({ id: space.id, claudeFolder: space.claudeFolder, projects: space.projects.map((project) => project.projectId) })),
         folders,
         projects: [...projects.values()],
+        projectNames: Object.fromEntries(spaces.flatMap((space) => space.projects.flatMap((project) => (project.path ? [[project.path, project.name]] : [])))),
       }),
     }
   }

@@ -15,11 +15,11 @@ const space = (id: string, name: string): SpaceInfo => ({ id, name, main: id ===
 const SPACES = [space('main-id', 'Main'), space('other-id', 'Other')];
 
 const skill = (id: string, name: string, group: SkillEntry['group'], spaces: Record<string, CellState>, over: Partial<SkillEntry> = {}): SkillEntry => ({
-  id, name, description: null, group, parent: null, locked: null, newSpaces: true, project: null, sameNameAs: null, spaces, ...over,
+  id, name, description: null, group, parent: null, locked: null, newSpaces: true, project: null, sameNameAs: null, onlyInProjects: [], spaces, ...over,
 });
 const REVIEW = skill('lib:review', 'review', 'library', { 'main-id': 'on', 'other-id': 'off' }, { description: 'Reviews a diff for bugs. Use it before every merge, on any branch.' });
 const PROJECT_REVIEW = skill('project:voice:code-review', 'review', 'project', { 'main-id': 'on' }, { project: { id: 'voice', name: 'Voice' }, sameNameAs: 'lib:review' });
-const PLUGIN = skill('ccplugin:tools@market', 'tools@market', 'ccplugin', { 'main-id': 'on', 'other-id': 'claude-only' }, { locked: 'later' });
+const PLUGIN = skill('ccplugin:tools@market', 'tools@market', 'ccplugin', { 'main-id': 'on', 'other-id': 'claude-only' });
 const LINT = skill('ccplugin:tools@market:lint', 'lint', 'ccplugin', { 'main-id': 'with-plugin', 'other-id': 'claude-only' }, { parent: PLUGIN.id, locked: 'follows-plugin' });
 const CONSOLIDATE = skill('eml:eml-consolidate', 'consolidate', 'eml', { 'main-id': 'always-on', 'other-id': 'always-on' }, { locked: 'always-on' });
 const PDF = skill('synced:pdf', 'pdf', 'synced', { 'main-id': 'on', 'other-id': 'claude-only' });
@@ -95,13 +95,54 @@ describe('Settings › Skills › one skill', () => {
     expect(opened).toHaveBeenCalledWith('lib:review');
   });
 
-  it('lists a Claude Code plugin\'s skills, and says its switch comes later', () => {
+  it('switches a Claude Code plugin per space and for new spaces, says what it takes along, and lists its skills', async () => {
     show(PLUGIN);
-    expect(within(panel('Spaces')).getByText('On · switchable soon')).toBeTruthy();
-    expect(within(panel('Spaces')).getByText('Claude Code only')).toBeTruthy();
-    expect(screen.queryByRole('switch')).toBeNull();
+    const spaces = panel('Spaces');
+    expect(within(spaces).getByText('Claude Code only')).toBeTruthy();
+    expect(panel('Where it lives').textContent).toContain('its skills, commands, hooks and MCP servers');
+    fireEvent.click(within(spaces).getByRole('switch', { name: 'tools@market in Main' }));
+    await waitFor(() => expect(calls.find((c) => c.method === 'PATCH')).toEqual({ url: '/api/v1/skills/catalogue', method: 'PATCH', body: { space: 'main-id', skill: PLUGIN.id, enabled: false } }));
+    fireEvent.click(within(spaces).getByRole('switch', { name: 'tools@market in new spaces' }));
+    await waitFor(() => expect(calls.find((c) => c.url === '/api/v1/skills/new-spaces')?.body).toEqual({ skill: PLUGIN.id, enabled: false }));
     fireEvent.click(within(panel('Skills')).getByRole('button', { name: /lint/ }));
     expect(opened).toHaveBeenCalledWith(LINT.id);
+  });
+
+  it('has EML Plugins read its catalogue again once a plugin\'s new spaces switch settles', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+    client.setQueryData(['plugins-admin', 'catalogue'], { spaces: [], entries: [] });
+    render(
+      <QueryClientProvider client={client}>
+        <SkillDetail entry={PLUGIN} entries={ENTRIES} spaces={SPACES} onBack={back} onOpen={opened} />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(within(panel('Spaces')).getByRole('switch', { name: 'tools@market in new spaces' }));
+    await waitFor(() => expect(client.getQueryState(['plugins-admin', 'catalogue'])?.isInvalidated).toBe(true));
+  });
+
+  it('says where a plugin is off in Claude Code and that the cockpit leaves it off', () => {
+    show({ ...PLUGIN, spaces: { 'main-id': 'plugin-off', 'other-id': 'claude-only' } });
+    expect(within(panel('Spaces')).getByText('Off in Claude Code')).toBeTruthy();
+    expect(panel('Where it lives').textContent).toContain('Main: the Claude folder it runs in does not enable it');
+    expect(screen.queryByRole('switch', { name: 'tools@market in Main' })).toBeNull();
+  });
+
+  it('says in which project Claude Code enables a plugin enabled only there, and switches it per space', async () => {
+    show({ ...PLUGIN, onlyInProjects: ['coaching'] });
+    await waitFor(() => expect(page?.blurb).toBe('Claude Code plugin, in coaching'));
+    expect(panel('Where it lives').textContent).toContain('Loads inSessions working in coaching only: that project\'s own settings enable it.');
+    expect(within(panel('Spaces')).getByRole('switch', { name: 'tools@market in Main' })).toBeTruthy();
+  });
+
+  it('names every space whose Claude folder leaves a plugin off in one sentence', () => {
+    show({ ...PLUGIN, spaces: { 'main-id': 'plugin-off', 'other-id': 'plugin-off' } });
+    expect(panel('Where it lives').textContent).toContain('Main and Other: the Claude folder they run in does not enable it');
+  });
+
+  it('says a plugin\'s skill is off with its plugin', () => {
+    show({ ...LINT, spaces: { 'main-id': 'plugin-off', 'other-id': 'claude-only' } });
+    expect(within(panel('Spaces')).getByText('Plugin off')).toBeTruthy();
+    expect(screen.queryByRole('switch')).toBeNull();
   });
 
   it('says a plugin\'s skill follows its plugin, and leads to it', () => {

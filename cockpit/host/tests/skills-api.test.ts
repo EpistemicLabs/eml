@@ -28,7 +28,7 @@ beforeAll(async () => {
       { id: 'b', name: 'B', claudeFolder: '/subs/one', projects: [] },
     ],
     library: () => [{ id: 'eml:consolidate', name: 'consolidate', description: null }, { id: 'lib:review', name: 'review', description: null }],
-    claudeFolder: () => ({ synced: ['anthropic-skills:pdf'], plugins: [{ id: 'stripe@market', skills: ['refunds'] }] }),
+    claudeFolder: () => ({ synced: ['anthropic-skills:pdf'], plugins: [{ id: 'stripe@market', skills: ['refunds'], enabled: true, projects: [] }] }),
     projectSkills: (project) => [{ projectId: project.projectId, projectName: project.name, name: 'lint', skillName: 'lint', description: null }],
   }
   const service = new SpaceSkillService(new SkillStore(join(home, 'plugins', 'skills.json')), () => [], sources)
@@ -79,6 +79,17 @@ describe('the skill catalogue', () => {
     expect(entry(project, 'project:shop:lint')?.spaces).toEqual({ a: 'off' })
   })
 
+  it('switches a Claude Code plugin in one space, its skills with it', async () => {
+    const off = (await (await send('PATCH', '/api/v1/skills/catalogue', { space: 'b', skill: 'ccplugin:stripe@market', enabled: false })).json()) as Answer
+    expect(entry(off, 'ccplugin:stripe@market')?.spaces).toEqual({ a: 'on', b: 'off' })
+    expect(entry(off, 'ccplugin:stripe@market:refunds')?.spaces).toEqual({ a: 'with-plugin', b: 'plugin-off' })
+    const newSpaces = (await (await send('PATCH', '/api/v1/skills/new-spaces', { skill: 'ccplugin:stripe@market', enabled: false })).json()) as Answer
+    expect(entry(newSpaces, 'ccplugin:stripe@market')?.newSpaces).toBe(false)
+    expect(entry(newSpaces, 'ccplugin:stripe@market:refunds')?.newSpaces).toBe(false)
+    const on = (await (await send('PATCH', '/api/v1/skills/catalogue', { space: 'b', skill: 'ccplugin:stripe@market', enabled: true })).json()) as Answer
+    expect(entry(on, 'ccplugin:stripe@market')?.spaces).toEqual({ a: 'on', b: 'on' })
+  })
+
   it('switches whether new spaces get a skill', async () => {
     const res = await send('PATCH', '/api/v1/skills/new-spaces', { skill: 'synced:anthropic-skills:pdf', enabled: false })
     expect(res.status).toBe(200)
@@ -92,10 +103,10 @@ describe('the skill catalogue', () => {
     expect(await errorOf(await send('PATCH', '/api/v1/skills/catalogue', { space: 'b', skill: 'project:shop:lint', enabled: true }))).toEqual([404, 'SKILL_UNKNOWN'])
     expect(await errorOf(await send('PATCH', '/api/v1/skills/catalogue', { space: 'a', skill: 'eml:consolidate', enabled: false }))).toEqual([409, 'LOCKED'])
     expect(await errorOf(await send('PATCH', '/api/v1/skills/catalogue', { space: 'a', skill: 'ccplugin:stripe@market:refunds', enabled: false }))).toEqual([409, 'LOCKED'])
-    expect(await errorOf(await send('PATCH', '/api/v1/skills/catalogue', { space: 'a', skill: 'ccplugin:stripe@market', enabled: false }))).toEqual([409, 'LOCKED'])
     expect(await errorOf(await send('PATCH', '/api/v1/skills/new-spaces', { skill: 'lib:review', enabled: 'no' }))).toEqual([400, 'BAD_REQUEST'])
     expect(await errorOf(await send('PATCH', '/api/v1/skills/new-spaces', { skill: 'lib:nothing', enabled: false }))).toEqual([404, 'SKILL_UNKNOWN'])
     expect(await errorOf(await send('PATCH', '/api/v1/skills/new-spaces', { skill: 'eml:consolidate', enabled: false }))).toEqual([409, 'LOCKED'])
+    expect(await errorOf(await send('PATCH', '/api/v1/skills/new-spaces', { skill: 'ccplugin:stripe@market:refunds', enabled: false }))).toEqual([409, 'LOCKED'])
   })
 
   it('checks again in the background', async () => {

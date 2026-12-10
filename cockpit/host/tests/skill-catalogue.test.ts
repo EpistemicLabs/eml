@@ -21,13 +21,14 @@ const input = (skills: SpaceSkills['skills'] = {}): CatalogueInput => ({
     { id: 'c', claudeFolder: null, projects: [] },
   ],
   folders: {
-    '/subs/one/claude-config': { synced: ['anthropic-skills:pdf'], plugins: [{ id: 'stripe@market', skills: ['refunds'] }] },
+    '/subs/one/claude-config': { synced: ['anthropic-skills:pdf'], plugins: [{ id: 'stripe@market', skills: ['refunds'], enabled: true, projects: [] }] },
     '/subs/two/claude-config': { synced: [], plugins: [] },
   },
   projects: [
     { projectId: 'shop', projectName: 'Shop', name: 'deploy', skillName: 'deploy', description: 'Deploy the shop' },
     { projectId: 'shop', projectName: 'Shop', name: 'lint', skillName: 'lint', description: null },
   ],
+  projectNames: { '/work/shop': 'Shop' },
 })
 
 const row = (id: string, skills?: SpaceSkills['skills']) => {
@@ -71,13 +72,32 @@ describe('the state per space', () => {
     expect(row('synced:anthropic-skills:pdf', { 'synced:anthropic-skills:pdf': { on: [], newSpaces: false } }).spaces).toEqual({ a: 'off', b: 'not-in-account', c: 'claude-only' })
   })
 
-  it('a Claude Code plugin: installed in the space\'s Claude folder or not; switching it waits for a later release', () => {
-    expect(row('ccplugin:stripe@market')).toMatchObject({ locked: 'later', spaces: { a: 'on', b: 'not-installed', c: 'claude-only' } })
+  it('a Claude Code plugin: installed in the space\'s Claude folder or not, and switched per space where it is', () => {
+    expect(row('ccplugin:stripe@market')).toMatchObject({ locked: null, newSpaces: true, spaces: { a: 'on', b: 'not-installed', c: 'claude-only' } })
+    expect(row('ccplugin:stripe@market', { 'ccplugin:stripe@market': { on: [], newSpaces: false } })).toMatchObject({ newSpaces: false, spaces: { a: 'off' } })
   })
 
   it('a plugin\'s skill follows the plugin', () => {
     expect(row('ccplugin:stripe@market:refunds')).toMatchObject({ parent: 'ccplugin:stripe@market', locked: 'follows-plugin', spaces: { a: 'with-plugin', b: 'not-installed', c: 'claude-only' } })
     expect(row('ccplugin:stripe@market:refunds', { 'ccplugin:stripe@market': { on: [], newSpaces: false } }).spaces.a).toBe('plugin-off')
+  })
+
+  it('a plugin its Claude folder does not enable is off there with its skills, whatever its switch', () => {
+    const disabled = input()
+    disabled.folders['/subs/one/claude-config'] = { synced: [], plugins: [{ id: 'stripe@market', skills: ['refunds'], enabled: false, projects: [] }] }
+    const rows = skillCatalogue(disabled)
+    expect(rows.find((entry) => entry.id === 'ccplugin:stripe@market')?.spaces.a).toBe('plugin-off')
+    expect(rows.find((entry) => entry.id === 'ccplugin:stripe@market:refunds')?.spaces.a).toBe('plugin-off')
+  })
+
+  it('a plugin its Claude folder enables only in a project is switched per space, and names that project', () => {
+    const inProject = input()
+    inProject.folders['/subs/one/claude-config'] = { synced: [], plugins: [{ id: 'stripe@market', skills: ['refunds'], enabled: false, projects: ['/work/shop', '/work/notes'] }] }
+    const rows = skillCatalogue(inProject)
+    expect(rows.find((entry) => entry.id === 'ccplugin:stripe@market')).toMatchObject({ locked: null, onlyInProjects: ['notes', 'Shop'], spaces: { a: 'on' } })
+    expect(rows.find((entry) => entry.id === 'ccplugin:stripe@market:refunds')?.spaces.a).toBe('with-plugin')
+    expect(row('ccplugin:stripe@market').onlyInProjects).toEqual([])
+    expect(row('lib:review').onlyInProjects).toEqual([])
   })
 
   it('a project\'s skill is in the spaces the project is registered in only', () => {

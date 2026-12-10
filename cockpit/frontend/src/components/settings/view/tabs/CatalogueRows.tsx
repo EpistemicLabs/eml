@@ -3,12 +3,14 @@
 import { ChevronDown, ChevronRight, Cloud, Download, Folder, Plug, SquareTerminal, type LucideIcon } from 'lucide-react';
 import { Fragment, type ReactNode } from 'react';
 
-import { onButNotLoading, ORIGIN_LABEL, stateIn, type CatalogueEntry, type CatalogueSpace } from '@/lib/plugin-catalogue';
+import { offWith, onButNotLoading, ORIGIN_LABEL, stateIn, type CatalogueEntry, type CatalogueSpace, type PluginOffState } from '@/lib/plugin-catalogue';
+import { OFF_IN_CLAUDE_CODE } from '@/lib/skill-catalogue';
 import type { PluginView } from '@/lib/plugins-admin';
 import { ageOf } from '@/lib/time';
 import { cn } from '@/lib/utils';
-import { FOCUS, Switch } from '@/shared/view/ui';
+import { FOCUS, LINK, Switch } from '@/shared/view/ui';
 
+import { useSettingsNav } from '../SettingsNav';
 import SettingsSign from '../SettingsSign';
 import { IconTile, PART_WORD, PluginIcon, partsInWords } from './PluginShared';
 
@@ -39,6 +41,47 @@ export function problemWords(entry: CatalogueEntry, spaceId: string): string | n
 
 /** The muted note of an entry that is on in a space whose Claude Code cannot load it. */
 export const NOT_LOADING = 'Does not load here';
+
+/**
+ * A Claude Code plugin's server its plugin keeps off, which has no switch there: switched off in Settings › Skills, or
+ * left off by the space's Claude folder (the words Settings › Skills uses for that plugin).
+ */
+export const PLUGIN_OFF_WORDS: Record<PluginOffState, string> = { 'plugin-off': 'Plugin off', 'off-in-claude-code': OFF_IN_CLAUDE_CODE };
+
+/** The same in full, where only a short mark shows (the Spaces table's cell). */
+export const PLUGIN_OFF_REASON: Record<PluginOffState, string> = {
+  'plugin-off': 'Plugin off: its Claude Code plugin is switched off in this space, in Skills',
+  'off-in-claude-code': 'Off in Claude Code: the space\'s Claude folder does not enable its plugin',
+};
+
+/** Why a Claude Code plugin's server has no switch in a space, in words; null where its plugin does not keep it off. */
+export function pluginOffWords(entry: CatalogueEntry, spaceId: string): string | null {
+  const off = offWith(entry, spaceId);
+  return off ? PLUGIN_OFF_WORDS[off.state] : null;
+}
+
+/**
+ * The way to the page in Settings › Skills of the Claude Code plugin that keeps an entry off in a space: to switch it
+ * there, or, where the space's Claude folder leaves it off and Skills has no switch either, to see why; that page goes
+ * back here ("‹ EML Plugins"). None outside the window or where no plugin keeps it off.
+ */
+export function SwitchInSkills({ entry, spaceId, spaceName }: {
+  entry: CatalogueEntry;
+  spaceId: string;
+  /** Where the page lists several spaces: the space, which its name says too. */
+  spaceName?: string;
+}) {
+  const nav = useSettingsNav();
+  const off = offWith(entry, spaceId);
+  if (!nav || !off) return null;
+  const label = off.state === 'plugin-off' ? 'Switch it in Skills' : 'See it in Skills';
+  // Its name starts with what it shows, then says which plugin (and space) "it" is.
+  return (
+    <button type="button" className={LINK} aria-label={`${label}: ${off.plugin}${spaceName ? ` in ${spaceName}` : ''}`} onClick={() => nav('skills', { item: `ccplugin:${off.plugin}` }, { back: true })}>
+      {label}
+    </button>
+  );
+}
 
 /** Whether Claude Code was asked lately, as the line under the space picker says it. */
 export function checkedWords(space: CatalogueSpace): string {
@@ -104,7 +147,8 @@ export function CatalogueRow({ icon, name, sign, pieces, control, onOpen }: {
 
 /**
  * One entry in a space: tile, name, a red sign for a problem, and under the name its origin, parts and what is wrong.
- * The whole row opens the entry's page; the switch beside it does not.
+ * The whole row opens the entry's page; the switch beside it does not. A Claude Code plugin's server whose plugin is off
+ * has the way to the plugin's switch instead.
  */
 export function EntryRow({ entry, plugin, spaceId, spaceName, onOpen, onSwitch, busy }: {
   entry: CatalogueEntry;
@@ -117,7 +161,11 @@ export function EntryRow({ entry, plugin, spaceId, spaceName, onOpen, onSwitch, 
 }) {
   const problem = problemWords(entry, spaceId);
   const first = entry.scope.kind === 'project' ? `Only in ${entry.scope.projectName}` : ORIGIN_LABEL[entry.origin];
-  const pieces: ReactNode[] = [first, entryParts(entry, plugin), ...(problem ? [<span key="problem" className="text-stopped-ink">{problem}</span>] : []), ...(onButNotLoading(entry, spaceId) ? [NOT_LOADING] : [])];
+  const off = pluginOffWords(entry, spaceId);
+  const pieces: ReactNode[] = [
+    first, entryParts(entry, plugin), ...(problem ? [<span key="problem" className="text-stopped-ink">{problem}</span>] : []),
+    ...(onButNotLoading(entry, spaceId) ? [NOT_LOADING] : []), ...(off ? [off] : []),
+  ];
   return (
     <CatalogueRow
       icon={<EntryIcon entry={entry} plugin={plugin} />}
@@ -127,6 +175,7 @@ export function EntryRow({ entry, plugin, spaceId, spaceName, onOpen, onSwitch, 
       onOpen={() => onOpen(entry.id)}
       control={entry.locked
         ? <span className="text-ui text-(--color-v2-faint)">Always on</span>
+        : off ? <SwitchInSkills entry={entry} spaceId={spaceId} />
         : <Switch checked={stateIn(entry, spaceId)?.on ?? false} disabled={busy} onChange={(enabled) => onSwitch(entry.id, enabled)} ariaLabel={`${entry.name} in ${spaceName}`} />}
     />
   );

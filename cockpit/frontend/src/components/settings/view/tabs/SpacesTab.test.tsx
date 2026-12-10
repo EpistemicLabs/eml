@@ -246,7 +246,7 @@ describe('Settings › Spaces › what a space runs on and may do', () => {
   const renderInSettings = () =>
     render(
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-        <SettingsNavProvider value={(tab) => opened.push(tab)}><SpacesTab /></SettingsNavProvider>
+        <SettingsNavProvider value={{ open: (tab) => { opened.push(tab); }, place: null, back: null, here: () => {} }}><SpacesTab /></SettingsNavProvider>
       </QueryClientProvider>,
     );
 

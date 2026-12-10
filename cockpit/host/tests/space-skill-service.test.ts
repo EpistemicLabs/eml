@@ -40,6 +40,80 @@ describe('the skill service', () => {
   })
 })
 
+describe('a Claude Code plugin', () => {
+  it('switched off in a space goes into that space\'s enabledPlugins as false, and out again when on', async () => {
+    const service = new SpaceSkillService(new SkillStore(join(home, 'plugin', 'skills.json')), () => [])
+    const rewritten: Array<[string, SkillOffLists]> = []
+    service.onRewrite((spaceId, off) => { rewritten.push([spaceId, off]); return true })
+    await service.setSkill('ccplugin:stripe@market', 'space-a', false, SPACES)
+    await service.setSkill('ccplugin:stripe@market', 'space-a', true, SPACES)
+    expect(rewritten).toEqual([
+      ['space-a', { claude: { skillOverrides: {}, enabledPlugins: { 'stripe@market': false } }, codex: [], qwen: [] }],
+      ['space-a', noSkillsOff()],
+    ])
+    expect(await service.filesFor('space-b')).toEqual(noSkillsOff())
+  })
+
+  it('not on in new spaces is off in a space made later', async () => {
+    const service = new SpaceSkillService(new SkillStore(join(home, 'plugin-new', 'skills.json')), () => [])
+    await service.setNewSpaces('ccplugin:stripe@market', false)
+    expect(await service.onSpaceCreated('space-new')).toEqual({ claude: { skillOverrides: {}, enabledPlugins: { 'stripe@market': false } }, codex: [], qwen: [] })
+  })
+})
+
+describe('the Claude Code plugins of a space', () => {
+  it('are those installed in its Claude folder, each on where it is switched on and the folder enables it', async () => {
+    const store = new SkillStore(join(home, 'plugins-in', 'skills.json'))
+    const sources: SkillSources = {
+      spaces: () => [
+        { id: 'space-a', name: 'A', claudeFolder: '/subs/one', projects: [] },
+        { id: 'space-b', name: 'B', claudeFolder: null, projects: [] },
+      ],
+      library: () => [],
+      claudeFolder: () => ({ synced: [], plugins: [{ id: 'stripe@market', skills: [], enabled: true, projects: [] }, { id: 'slack@market', skills: [], enabled: false, projects: [] }] }),
+      projectSkills: () => [],
+    }
+    const service = new SpaceSkillService(store, () => [], sources)
+    expect(await service.claudePluginsIn('space-a')).toEqual({ 'stripe@market': 'on', 'slack@market': 'not-enabled' })
+    await service.set('space-a', 'ccplugin:stripe@market', false)
+    await service.set('space-a', 'ccplugin:slack@market', false)
+    expect(await service.claudePluginsIn('space-a')).toEqual({ 'stripe@market': 'switched-off', 'slack@market': 'not-enabled' })
+    expect(await service.claudePluginsIn('space-b')).toEqual({})
+    expect(await service.claudePluginsIn('gone')).toEqual({})
+  })
+
+  it('keep what was read of the folder until Check again reads it anew', async () => {
+    const store = new SkillStore(join(home, 'plugins-again', 'skills.json'))
+    let enabled = false
+    const sources: SkillSources = {
+      spaces: () => [{ id: 'space-a', name: 'A', claudeFolder: '/subs/one', projects: [] }],
+      library: () => [],
+      claudeFolder: () => ({ synced: [], plugins: [{ id: 'miro@market', skills: [], enabled, projects: [] }] }),
+      projectSkills: () => [],
+    }
+    const service = new SpaceSkillService(store, () => [], sources)
+    expect(await service.claudePluginsIn('space-a')).toEqual({ 'miro@market': 'not-enabled' })
+    enabled = true
+    expect(await service.claudePluginsIn('space-a')).toEqual({ 'miro@market': 'not-enabled' })
+    await service.checkAgain()
+    expect(await service.claudePluginsIn('space-a')).toEqual({ 'miro@market': 'on' })
+  })
+
+  it('count one a project of the folder enables as on, named by the space\'s project in that folder', async () => {
+    const store = new SkillStore(join(home, 'plugins-project', 'skills.json'))
+    const sources: SkillSources = {
+      spaces: () => [{ id: 'space-a', name: 'A', claudeFolder: '/subs/one', projects: [{ projectId: 'shop', name: 'Shop', path: '/work/shop' }] }],
+      library: () => [],
+      claudeFolder: () => ({ synced: [], plugins: [{ id: 'miro@market', skills: [], enabled: false, projects: ['/work/shop'] }] }),
+      projectSkills: () => [],
+    }
+    const service = new SpaceSkillService(store, () => [], sources)
+    expect(await service.claudePluginsIn('space-a')).toEqual({ 'miro@market': 'on' })
+    const entry = (await service.catalogue()).entries.find((one) => one.id === 'ccplugin:miro@market')
+    expect(entry).toMatchObject({ onlyInProjects: ['Shop'], spaces: { 'space-a': 'on' } })
+  })
+})
+
 describe('a space made while the cockpit runs', () => {
   it('opens with the off list it has after a restart, for skills on in new spaces and not', async () => {
     const file = join(home, 'created', 'skills.json')

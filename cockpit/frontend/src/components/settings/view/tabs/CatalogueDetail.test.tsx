@@ -7,6 +7,7 @@ import type { CatalogueEntry, EntryScope, Origin, SpaceEntryState } from '@/lib/
 import type { ConnectionView, PluginView } from '@/lib/plugins-admin';
 import type { SpaceInfo } from '@/stores/useSpaceStore';
 
+import { SettingsNavProvider } from '../SettingsNav';
 import CatalogueDetail from './CatalogueDetail';
 
 // Settings › EML Plugins › one entry: the same page for every origin, with the panels that origin has.
@@ -56,6 +57,64 @@ function show(item: CatalogueEntry, pluginView?: PluginView, spaceId = 'main-id'
     </QueryClientProvider>,
   );
 }
+
+describe('a Claude Code plugin\'s server whose plugin is off in a space', () => {
+  it('says Plugin off there instead of a switch, and leads to the plugin in Skills', () => {
+    const opened: Array<[string, string | undefined]> = [];
+    const docs = entry('outside:plugin:tools:docs', 'plugin:tools:docs', 'claude-plugin', { 'main-id': { on: true, state: 'plugin-off', claudePlugin: 'tools@market' }, 'other-id': on });
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <SettingsNavProvider value={{ open: (tab, place) => { opened.push([tab, place?.item]); }, place: null, back: null, here: () => {} }}>
+          <CatalogueDetail entry={docs} plugin={undefined} spaceId="main-id" spaces={SPACES} connections={CONNECTIONS} onBack={() => {}} />
+        </SettingsNavProvider>
+      </QueryClientProvider>,
+    );
+    const spaces = screen.getByRole('heading', { name: 'Spaces' }).closest('section') as HTMLElement;
+    expect(within(spaces).queryByRole('switch', { name: 'plugin:tools:docs in Main' })).toBeNull();
+    expect(within(spaces).getByRole('switch', { name: 'plugin:tools:docs in Other' })).toBeTruthy();
+    expect(within(spaces).getByText('Plugin off')).toBeTruthy();
+    fireEvent.click(within(spaces).getByRole('button', { name: 'Switch it in Skills: tools@market in Main' }));
+    expect(opened).toEqual([['skills', 'ccplugin:tools@market']]);
+  });
+
+  it('says Off in Claude Code where the space\'s Claude folder leaves the plugin off, with no switch to offer, only the way to see it', () => {
+    const opened: Array<[string, string | undefined]> = [];
+    const docs = entry('outside:plugin:tools:docs', 'plugin:tools:docs', 'claude-plugin', { 'main-id': { on: true, state: 'off-in-claude-code', claudePlugin: 'tools@market' }, 'other-id': on });
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <SettingsNavProvider value={{ open: (tab, place) => { opened.push([tab, place?.item]); }, place: null, back: null, here: () => {} }}>
+          <CatalogueDetail entry={docs} plugin={undefined} spaceId="main-id" spaces={SPACES} connections={CONNECTIONS} onBack={() => {}} />
+        </SettingsNavProvider>
+      </QueryClientProvider>,
+    );
+    const spaces = screen.getByRole('heading', { name: 'Spaces' }).closest('section') as HTMLElement;
+    expect(within(spaces).getByText('Off in Claude Code')).toBeTruthy();
+    expect(within(spaces).queryByText('Plugin off')).toBeNull();
+    expect(within(spaces).queryByRole('button', { name: /^Switch/ })).toBeNull();
+    expect(within(spaces).queryByRole('switch', { name: 'plugin:tools:docs in Main' })).toBeNull();
+    fireEvent.click(within(spaces).getByRole('button', { name: 'See it in Skills: tools@market in Main' }));
+    expect(opened).toEqual([['skills', 'ccplugin:tools@market']]);
+  });
+
+  it('leads each space to the plugin that is off there, where two marketplaces have one of that name', () => {
+    const opened: Array<[string, string | undefined]> = [];
+    const docs = entry('outside:plugin:tools:docs', 'plugin:tools:docs', 'claude-plugin', {
+      'main-id': { on: true, state: 'plugin-off', claudePlugin: 'tools@market' },
+      'other-id': { on: true, state: 'plugin-off', claudePlugin: 'tools@other' },
+    });
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <SettingsNavProvider value={{ open: (tab, place) => { opened.push([tab, place?.item]); }, place: null, back: null, here: () => {} }}>
+          <CatalogueDetail entry={docs} plugin={undefined} spaceId="main-id" spaces={SPACES} connections={CONNECTIONS} onBack={() => {}} />
+        </SettingsNavProvider>
+      </QueryClientProvider>,
+    );
+    const spaces = within(screen.getByRole('heading', { name: 'Spaces' }).closest('section') as HTMLElement);
+    fireEvent.click(spaces.getByRole('button', { name: 'Switch it in Skills: tools@market in Main' }));
+    fireEvent.click(spaces.getByRole('button', { name: 'Switch it in Skills: tools@other in Other' }));
+    expect(opened).toEqual([['skills', 'ccplugin:tools@market'], ['skills', 'ccplugin:tools@other']]);
+  });
+});
 
 const panel = (title: string | RegExp) => screen.getByRole('heading', { name: title }).closest('section') as HTMLElement;
 const patches = () => calls.filter((c) => c.url === '/api/v1/plugins/catalogue' && c.method === 'PATCH');

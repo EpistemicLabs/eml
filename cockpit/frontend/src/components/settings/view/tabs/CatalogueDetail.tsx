@@ -2,7 +2,7 @@
 // entry gives agents, where it comes from, its sign-ins, the spaces it is on in, what it may do, and removing it.
 import { useState, type ReactNode } from 'react';
 
-import { onButNotLoading, ORIGIN_LABEL, stateIn, visibleIn, useSetEntry, type CatalogueEntry } from '@/lib/plugin-catalogue';
+import { onButNotLoading, ORIGIN_LABEL, pluginOff, stateIn, visibleIn, useSetEntry, type CatalogueEntry } from '@/lib/plugin-catalogue';
 import { useRemoveCustom, type ConnectionView, type PluginView } from '@/lib/plugins-admin';
 import { formatWhen } from '@/lib/time-zone';
 import { cn } from '@/lib/utils';
@@ -12,7 +12,7 @@ import type { SpaceInfo } from '@/stores/useSpaceStore';
 import SettingsPanel, { SettingsPanelLine } from '../SettingsPanel';
 import SettingsSign from '../SettingsSign';
 import { useSettingsSubPage } from '../SettingsSubPage';
-import { EntryIcon, NOT_LOADING, problemWords } from './CatalogueRows';
+import { EntryIcon, NOT_LOADING, pluginOffWords, problemWords, SwitchInSkills } from './CatalogueRows';
 import { SpaceName } from './CatalogueSpaces';
 import PartsPanel from './PluginParts';
 import { PART_LABEL, needsSignIn, trustNote } from './PluginShared';
@@ -131,11 +131,12 @@ export default function CatalogueDetail({ entry, plugin, spaceId, spaces, connec
                   {state?.state === 'missing-in-account' && <SettingsSign tone="stopped" label="Missing in this account">!</SettingsSign>}
                 </SpaceName>
               )}
-              note={state?.state === 'missing-in-account' ? 'Missing in this account' : onButNotLoading(entry, space.id) ? NOT_LOADING : `${space.agentName ?? space.agent ?? 'No agent'}${space.shared ? ' · shared' : ''}`}
+              note={state?.state === 'missing-in-account' ? 'Missing in this account' : onButNotLoading(entry, space.id) ? NOT_LOADING : pluginOffWords(entry, space.id) ?? `${space.agentName ?? space.agent ?? 'No agent'}${space.shared ? ' · shared' : ''}`}
             >
               {plugin && state?.on && needsSignIn(plugin) && <SignInPicker plugin={plugin} space={space} connections={connections} />}
               {entry.locked
                 ? <span className="text-ui text-(--color-v2-faint)">Always on</span>
+                : pluginOff(entry, space.id) ? <SwitchInSkills entry={entry} spaceId={space.id} spaceName={space.name} />
                 : <Switch checked={state?.on ?? false} disabled={setEntry.isPending} onChange={(enabled) => setEntry.mutate({ space: space.id, entry: entry.id, enabled })} ariaLabel={`${entry.name} in ${space.name}`} />}
             </SettingsPanelLine>
           );

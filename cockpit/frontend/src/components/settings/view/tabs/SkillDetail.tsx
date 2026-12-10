@@ -1,6 +1,7 @@
 // Settings › Skills › one skill: the same page for every source. A clash with a library skill comes first, then what
 // the skill does, where it lives, a plugin's own skills, and its switch in each space and for new spaces.
-import { skillFolder, useSetNewSpaces, useSetSkill, type SkillEntry } from '@/lib/skill-catalogue';
+import { namesInWords } from '@/lib/runtime-migration';
+import { OFF_IN_CLAUDE_CODE, skillFolder, useSetNewSpaces, useSetSkill, type SkillEntry } from '@/lib/skill-catalogue';
 import { LINK, Switch } from '@/shared/view/ui';
 import type { SpaceInfo } from '@/stores/useSpaceStore';
 
@@ -10,30 +11,35 @@ import { useSettingsSubPage } from '../SettingsSubPage';
 import { SpaceName } from './CatalogueSpaces';
 import { APPLIES_TO_NEW_SESSIONS, SkillControl, SkillIcon, sourceWords, switchName } from './SkillShared';
 
-export default function SkillDetail({ entry, entries, spaces, onBack, onOpen }: {
+export default function SkillDetail({ entry, entries, spaces, back = 'Skills', onBack, onOpen }: {
   entry: SkillEntry;
   /** Every skill: a twin's and a plugin's names, a plugin's skills. */
   entries: SkillEntry[];
   spaces: SpaceInfo[];
+  /** Where its back control leads: Skills, or the section whose link opened the page. */
+  back?: string;
   onBack: () => void;
   onOpen: (skillId: string) => void;
 }) {
   const setSkill = useSetSkill();
   const setNewSpaces = useSetNewSpaces();
   const { info } = useBrainInfo();
-  // Its own page: "‹ Skills" and its name with its tile head it; where it comes from under the name.
+  // Its own page: "‹ Skills" (or the section whose link opened it) and its name with its tile head it; where it comes
+  // from under the name.
   useSettingsSubPage({
     key: entry.id,
     title: entry.name,
     lead: <SkillIcon entry={entry} small />,
     blurb: sourceWords(entry, entries),
-    back: 'Skills',
+    back,
     onBack,
   });
   const twin = entry.sameNameAs ? entries.find((e) => e.id === entry.sameNameAs) : undefined;
   const plugin = entry.parent ? entries.find((e) => e.id === entry.parent) : undefined;
   const children = entries.filter((e) => e.parent === entry.id);
   const inScope = spaces.filter((space) => entry.spaces[space.id] !== undefined);
+  // A plugin its space's Claude folder leaves off (a plugin's skill says only that its plugin is off).
+  const offInFolder = entry.group === 'ccplugin' && !entry.parent ? inScope.filter((space) => entry.spaces[space.id] === 'plugin-off') : [];
   const libraryFolder = info ? skillFolder(entry, info.home) : null;
   const openLink = (target: SkillEntry) => (
     <button type="button" className={LINK} aria-label={`Open ${target.name}`} onClick={() => onOpen(target.id)}>{target.name}</button>
@@ -74,7 +80,21 @@ export default function SkillDetail({ entry, entries, spaces, onBack, onOpen }: 
         )}
         {entry.group === 'ccplugin' && (plugin
           ? <SettingsPanelLine inline label="Comes with" note={<>The Claude Code plugin {openLink(plugin)}. It is on wherever its plugin is.</>} />
-          : <SettingsPanelLine inline label="Comes from" note="Claude Code, which installed it in the Claude folder of a space's account. Its MCP servers are switched under EML Plugins." />)}
+          : <SettingsPanelLine inline label="Comes from" note="Claude Code, which installed it in the Claude folder of a space's account. Switched off in a space, its skills, commands, hooks and MCP servers are off there too." />)}
+        {entry.onlyInProjects.length > 0 && (
+          <SettingsPanelLine
+            inline
+            label="Loads in"
+            note={`Sessions working in ${namesInWords(entry.onlyInProjects)} only: ${entry.onlyInProjects.length === 1 ? 'that project\'s' : 'those projects\''} own settings enable it.`}
+          />
+        )}
+        {offInFolder.length > 0 && (
+          <SettingsPanelLine
+            inline
+            label={OFF_IN_CLAUDE_CODE}
+            note={`${namesInWords(offInFolder.map((space) => space.name))}: the Claude folder ${offInFolder.length === 1 ? 'it runs' : 'they run'} in does not enable it, so it does not load there; the cockpit does not switch it on. Enable it with /plugin in a session there, then use Check again.`}
+          />
+        )}
       </SettingsPanel>
 
       {children.length > 0 && (

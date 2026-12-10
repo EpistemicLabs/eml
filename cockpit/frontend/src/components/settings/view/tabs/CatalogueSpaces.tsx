@@ -1,8 +1,10 @@
-// Settings › EML Plugins › Spaces: every plugin in every space at once, one switch per cell. A project's server is
-// not here: it loads only in its own project. The table's frame is shared with the other catalogue pages.
+// Settings › EML Plugins › Spaces: every plugin in every space at once, one switch per cell; a Claude Code plugin's
+// server its plugin keeps off is marked Off, its reason in full as its title, like Settings › Skills' table (the way to
+// Skills is on the entry's row and page). A project's server is not here: it loads only in its own project. The
+// table's frame is shared with the other catalogue pages.
 import type { ReactNode } from 'react';
 
-import { onButNotLoading, ORIGIN_LABEL, stateIn, visibleIn, type CatalogueEntry } from '@/lib/plugin-catalogue';
+import { offWith, onButNotLoading, ORIGIN_LABEL, pluginOff, stateIn, visibleIn, type CatalogueEntry } from '@/lib/plugin-catalogue';
 import { spaceTone } from '@/lib/space-color';
 import { cn } from '@/lib/utils';
 import { FOCUS, Switch } from '@/shared/view/ui';
@@ -10,7 +12,7 @@ import type { SpaceInfo } from '@/stores/useSpaceStore';
 
 import SettingsSection from '../SettingsSection';
 import SettingsSign from '../SettingsSign';
-import { NOT_LOADING } from './CatalogueRows';
+import { NOT_LOADING, PLUGIN_OFF_REASON } from './CatalogueRows';
 
 /** A cell of the table. */
 export const SPACES_CELL = 'border-b border-border py-2 pr-2.5 text-center align-middle';
@@ -94,6 +96,7 @@ export default function CatalogueSpaces({ entries, spaces, onOpen, onSwitch, bus
       description={`A plugin is all or nothing per space: switched on, a space gets every part that is on for the plugin. A red "!" means the space's Claude account does not have it yet.${spaces.some((s) => s.shared) ? ' A channel takes no messages in a shared space yet.' : ''}`}
       label="Plugin"
       spaces={spaces}
+      legend={entries.some((entry) => spaces.some((space) => pluginOff(entry, space.id))) ? 'Off without a switch: its Claude Code plugin is off in that space. Its page says why and leads to the plugin in Skills.' : undefined}
     >
       {entries.filter((entry) => entry.scope.kind === 'space').map((entry) => (
         <tr key={entry.id}>
@@ -102,6 +105,11 @@ export default function CatalogueSpaces({ entries, spaces, onOpen, onSwitch, bus
             const state = stateIn(entry, space.id);
             if (!visibleIn(entry, space.id)) return <td key={space.id} className={cn(SPACES_CELL, 'text-(--color-v2-faint)')}>–</td>;
             if (entry.locked) return <SpacesWordCell key={space.id}>Always on</SpacesWordCell>;
+            const off = offWith(entry, space.id);
+            if (off) {
+              const reason = PLUGIN_OFF_REASON[off.state];
+              return <SpacesWordCell key={space.id}><span title={reason}><span aria-hidden="true">Off</span><span className="sr-only">{reason}</span></span></SpacesWordCell>;
+            }
             return (
               <td key={space.id} className={SPACES_CELL}>
                 <span className="inline-flex items-center gap-2">

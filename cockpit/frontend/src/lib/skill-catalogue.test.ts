@@ -6,7 +6,7 @@ import { cellWords, groupSkills, shortDescription, skillFolder, switchable, type
 // switch says, and where a skill lives.
 
 const skill = (id: string, group: SkillEntry['group'], spaces: Record<string, CellState>, over: Partial<SkillEntry> = {}): SkillEntry => ({
-  id, name: id.split(':').at(-1) ?? id, description: null, group, parent: null, locked: null, newSpaces: true, project: null, sameNameAs: null, spaces, ...over,
+  id, name: id.split(':').at(-1) ?? id, description: null, group, parent: null, locked: null, newSpaces: true, project: null, sameNameAs: null, onlyInProjects: [], spaces, ...over,
 });
 const ids = (entries: SkillEntry[]) => entries.map((e) => e.id);
 
@@ -17,9 +17,9 @@ describe('groupSkills', () => {
     skill('lib:deploy', 'library', { a: 'off' }),
     skill('synced:pdf', 'synced', { a: 'not-in-account' }),
     skill('synced:docx', 'synced', { a: 'on' }),
-    skill('ccplugin:tools@market', 'ccplugin', { a: 'on' }, { name: 'tools@market', locked: 'later' }),
+    skill('ccplugin:tools@market', 'ccplugin', { a: 'on' }, { name: 'tools@market' }),
     skill('ccplugin:tools@market:lint', 'ccplugin', { a: 'with-plugin' }, { parent: 'ccplugin:tools@market', locked: 'follows-plugin' }),
-    skill('ccplugin:other@market', 'ccplugin', { a: 'not-installed' }, { name: 'other@market', locked: 'later' }),
+    skill('ccplugin:other@market', 'ccplugin', { a: 'not-installed' }, { name: 'other@market' }),
     skill('project:voice:notes', 'project', { a: 'on' }, { project: { id: 'voice', name: 'Voice' } }),
     skill('project:web:build', 'project', {}, { project: { id: 'web', name: 'Web' } }),
   ];
@@ -43,7 +43,8 @@ describe('groupSkills', () => {
 
 describe('cellWords', () => {
   it('says why a cell has no switch, and nothing where it has one', () => {
-    const plugin = skill('ccplugin:p', 'ccplugin', {}, { locked: 'later' });
+    const plugin = skill('ccplugin:p', 'ccplugin', {});
+    const pluginSkill = skill('ccplugin:p:s', 'ccplugin', {}, { parent: 'ccplugin:p', locked: 'follows-plugin' });
     const lib = skill('lib:x', 'library', {});
     expect(cellWords(lib, 'on')).toBeNull();
     expect(cellWords(lib, 'off')).toBeNull();
@@ -53,10 +54,14 @@ describe('cellWords', () => {
     expect(cellWords(lib, 'claude-only')).toBe('Claude Code only');
     expect(cellWords(lib, 'not-in-account')).toBe('Not in this account');
     expect(cellWords(lib, 'not-installed')).toBe('Not installed');
-    expect(cellWords(plugin, 'on')).toBe('On · switchable soon');
-    expect(cellWords(plugin, 'off')).toBe('Off · switchable soon');
+    expect(cellWords(plugin, 'on')).toBeNull();
+    expect(cellWords(plugin, 'off')).toBeNull();
+    expect(cellWords(plugin, 'plugin-off')).toBe('Off in Claude Code');
+    expect(cellWords(pluginSkill, 'plugin-off')).toBe('Plugin off');
     expect(switchable(lib, 'on')).toBe(true);
-    expect(switchable(plugin, 'on')).toBe(false);
+    expect(switchable(plugin, 'off')).toBe(true);
+    expect(switchable(plugin, 'plugin-off')).toBe(false);
+    expect(switchable(pluginSkill, 'with-plugin')).toBe(false);
     expect(switchable(lib, 'claude-only')).toBe(false);
   });
 });

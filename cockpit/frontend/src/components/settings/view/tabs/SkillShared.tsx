@@ -2,6 +2,7 @@
 // switch in a space or why it has none.
 import { BookOpen, Cloud, Download, Folder, type LucideIcon } from 'lucide-react';
 
+import { namesInWords } from '@/lib/runtime-migration';
 import { cellWords, GROUP_LABEL, switchable, type SkillEntry, type SkillGroup } from '@/lib/skill-catalogue';
 import { Switch } from '@/shared/view/ui';
 
@@ -20,7 +21,9 @@ export function sourceWords(entry: SkillEntry, entries: SkillEntry[]): string {
     case 'eml': return 'EML';
     case 'library': return 'Library';
     case 'synced': return 'claude.ai';
-    case 'ccplugin': return entry.parent ? `In ${entries.find((e) => e.id === entry.parent)?.name ?? 'its plugin'}` : 'Claude Code plugin';
+    case 'ccplugin':
+      if (entry.parent) return `In ${entries.find((e) => e.id === entry.parent)?.name ?? 'its plugin'}`;
+      return entry.onlyInProjects.length > 0 ? `Claude Code plugin, in ${namesInWords(entry.onlyInProjects)}` : 'Claude Code plugin';
     case 'project': return `Only in ${entry.project?.name ?? 'its project'}`;
   }
 }
