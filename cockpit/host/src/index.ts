@@ -592,11 +592,12 @@ async function main() {
   }
   const carried = (space: BrainSpace) => fromLoginOf(space) !== undefined
   // On a token or an API (the subscription the space runs on) or on none, the folder is read as it is; on the
-  // folder's own sign-in only once it is signed in.
+  // folder's own sign-in only once it is signed in. Claude Code is asked in the folder the space runs in, never in an
+  // old folder (it would write its own files there).
   const claudeSignInOf = async (known: { id: string }): Promise<ClaudeSignIn> => {
     const space = spaces.get(known.id)
     if (!space) return { kind: 'other' }
-    const side = await claudeSideOf(space, claudeFolderOf(space))
+    const side = await claudeSideOf(space)
     return side.kind === 'account' ? { kind: 'folder', signedIn: side.signedIn } : { kind: 'other' }
   }
   const outsideKnown = whenSignedIn(async (known) => {

@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import { diskMigrationFiles, diskMigrationRuns, memoryProjects, setLoginFoldersAside, signedInIn, snapshotFileList } from '../src/infrastructure/runtime-migration-files.js'
+import { accountInFolder, diskMigrationFiles, diskMigrationRuns, memoryProjects, setLoginFoldersAside, signedInIn, snapshotFileList } from '../src/infrastructure/runtime-migration-files.js'
 
 // The runtime migration on disk (infrastructure/runtime-migration-files.ts): a rename keeps the folder as it is, a
 // copy never carries a sign-in, the preflight refuses another disk, the journal survives a torn line.
@@ -180,5 +180,30 @@ describe('the migration on disk', () => {
     expect(memoryProjects(claude)).toEqual([{ name: '-work-eml', files: [path.join(claude, 'projects', '-work-eml', 'memory', 'MEMORY.md')], transcripts: ['abc'] }])
     write(path.join(claude, '.credentials.json'))
     expect(signedInIn({ claude, codex: path.join(root, 'codex'), qwen: path.join(root, 'qwen') }, 'linux')).toEqual(['claude'])
+  })
+
+  it('reads who an old folder is signed in as from its files only, starting no CLI and writing nothing there', () => {
+    const listing = (dir: string) => fs.readdirSync(dir, { recursive: true }).map(String).sort()
+    const jwt = (claims: Record<string, unknown>) => ['{}', JSON.stringify(claims), 'sig'].map((part) => Buffer.from(part).toString('base64url')).join('.')
+    const codex = path.join(root, 'old-codex')
+    write(path.join(codex, 'auth.json'), JSON.stringify({ tokens: { id_token: jwt({ email: 'ada@example.com', 'https://api.openai.com/auth': { chatgpt_plan_type: 'plus' } }), access_token: 'a', refresh_token: 'r' } }))
+    const before = listing(codex)
+    expect(accountInFolder('codex', codex, 'linux')).toEqual({ email: 'ada@example.com', plan: 'plus' })
+    expect(listing(codex)).toEqual(before)
+    // An API key is no browser sign-in; a folder without auth.json has none, unless macOS may keep it in the Keychain.
+    write(path.join(root, 'old-codex-key', 'auth.json'), JSON.stringify({ OPENAI_API_KEY: 'sk-x' }))
+    expect(accountInFolder('codex', path.join(root, 'old-codex-key'), 'linux')).toBeNull()
+    write(path.join(root, 'old-codex-mac', 'config.toml'), 'model = "x"')
+    expect(accountInFolder('codex', path.join(root, 'old-codex-mac'), 'linux')).toBeNull()
+    expect(accountInFolder('codex', path.join(root, 'old-codex-mac'), 'darwin')).toBeUndefined()
+    const claude = path.join(root, 'old-claude')
+    write(path.join(claude, '.credentials.json'), JSON.stringify({ claudeAiOauth: { subscriptionType: 'max', accessToken: 'x' } }))
+    write(path.join(claude, '.claude.json'), JSON.stringify({ oauthAccount: { emailAddress: 'ada@example.com' } }))
+    expect(accountInFolder('claude', claude, 'linux')).toEqual({ email: 'ada@example.com', plan: 'max' })
+    // macOS keeps the token in the Keychain: the account in .claude.json says who, without the plan.
+    const mac = path.join(root, 'old-claude-mac')
+    write(path.join(mac, '.claude.json'), JSON.stringify({ oauthAccount: { emailAddress: 'ada@example.com' } }))
+    expect(accountInFolder('claude', mac, 'darwin')).toEqual({ email: 'ada@example.com', plan: null })
+    expect(accountInFolder('claude', path.join(root, 'nobody'), 'linux')).toBeNull()
   })
 })

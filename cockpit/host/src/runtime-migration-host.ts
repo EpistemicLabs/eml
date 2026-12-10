@@ -10,12 +10,10 @@ import { readCockpitConfig, readRawCockpitConfig, updateCockpitConfig, type Cock
 import { platform } from './infrastructure/platform/index.js'
 import { readAgentRuntime } from './infrastructure/agent-records.js'
 import { subscriptionStore } from './infrastructure/subscription-store.js'
-import { readClaudeAccount } from './infrastructure/providers/claude/login.js'
-import { readCodexAccount, spawnAccountServer } from './infrastructure/providers/codex/account.js'
 import { chromeByDefault } from './infrastructure/providers/claude/chrome-default.js'
 import { brainMemoryNotes } from './infrastructure/brain-memory-notes.js'
 import { subscriptionFolders } from './infrastructure/subscription-folders.js'
-import { diskMigrationFiles, diskMigrationRuns, folderEntries, memoryProjects, presentPaths, registryFolders, setLoginFoldersAside, signedInIn, snapshotFileList } from './infrastructure/runtime-migration-files.js'
+import { accountInFolder, diskMigrationFiles, diskMigrationRuns, folderEntries, memoryProjects, presentPaths, registryFolders, setLoginFoldersAside, signedInIn, snapshotFileList } from './infrastructure/runtime-migration-files.js'
 import { AGENTS_DIR, BACKUPS_DIR, COCKPIT_HOME, CONFIG_DIR, CONFIG_FILE, PLUGINS_HOME, SUBSCRIPTIONS_FILE } from './paths.js'
 import { HOME_LOGIN_ID, LOGINS_DIR, addLogin, carryOverChoices, loginBookOf, loginConfigDirs, loginsOf, removeLoginFromBook, settleAtBoot, spaceLoginsOf, type SpaceLogins } from './infrastructure/runtime-migration-legacy.js'
 import { MAIN_REGISTRY_FILE } from './project-registry.js'
@@ -125,27 +123,6 @@ function memoryPorts(brainUrl: string | undefined): MemoryPorts {
   }
 }
 
-async function browserAccount(cli: 'claude' | 'codex', folder: string): Promise<MigrationAccount | null | undefined> {
-  if (!fs.existsSync(folder)) return null
-  if (cli === 'claude') {
-    // The files say only that there may be a sign-in there. Claude reads the macOS Keychain at this exact path.
-    if (!signedInIn({ claude: folder, codex: folder, qwen: folder }, platform.os).includes('claude')) return null
-    const account = await readClaudeAccount(folder)
-    if (!account) return undefined
-    return account.loggedIn ? { email: account.email, plan: account.subscriptionType } : null
-  }
-  try {
-    const account = await readCodexAccount(() => spawnAccountServer(folder), undefined, true)
-    return account.browserSignedIn ? { email: account.email, plan: account.plan } : null
-  } catch {
-    // No stored evidence on Linux is enough to proceed if the CLI was never installed. On macOS a Keychain
-    // sign-in may have no auth.json, so defer this folder when there are Codex settings or session history.
-    const possible = fs.existsSync(path.join(folder, 'auth.json')) ||
-      (platform.os === 'darwin' && ['config.toml', 'sessions'].some((file) => fs.existsSync(path.join(folder, file))))
-    return possible ? undefined : null
-  }
-}
-
 export function hostRuntimeMigration(deps: HostMigrationDeps): RuntimeMigration {
   const folders = subscriptionFolders(COCKPIT_HOME)
   const files = diskMigrationFiles({ folders })
@@ -238,7 +215,7 @@ export function hostRuntimeMigration(deps: HostMigrationDeps): RuntimeMigration 
           for (const [id, { configDir }] of Object.entries(record.accounts?.[cli] ?? {})) {
             const sub = subscriptions.find((entry) => entry.id === id && entry.kind === 'signin' && entry.cli === cli)
             if (!sub || sub.who) continue
-            const account = await browserAccount(cli, configDir)
+            const account = accountInFolder(cli, configDir, platform.os)
             if (account?.email) sub.who = account.email
           }
         }
@@ -250,7 +227,8 @@ export function hostRuntimeMigration(deps: HostMigrationDeps): RuntimeMigration 
         needed.set(keyOf(cli, folder), { cli, folder })
         return undefined
       }, stamp)
-      for (const { cli, folder } of needed.values()) cache.set(keyOf(cli, folder), await browserAccount(cli, folder))
+      // Read from the folders' files: an old folder is never started (a CLI would write its own files there).
+      for (const { cli, folder } of needed.values()) cache.set(keyOf(cli, folder), fs.existsSync(folder) ? accountInFolder(cli, folder, platform.os) : null)
       return planSubscriptionFolders(home, subscriptions, (cli, folder) => cache.get(keyOf(cli, folder)), stamp)
     },
     memory: memoryPorts(deps.brainUrl),

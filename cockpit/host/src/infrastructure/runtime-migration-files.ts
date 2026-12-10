@@ -5,7 +5,7 @@ import * as path from 'node:path'
 import type { JournalLine, MigrationEffects, MigrationRun, MigrationRuns, MigrationSnapshot, MigrationSummary, RunFile } from '../application/runtime-migration.js'
 import type { ProviderId } from '../domain/agent-provider.js'
 import { agentRecordFile } from '../domain/agent-runtime.js'
-import type { MemoryProject, MigrationOp, SpaceFolder } from '../domain/runtime-migration.js'
+import type { MemoryProject, MigrationAccount, MigrationOp, SpaceFolder } from '../domain/runtime-migration.js'
 import { agentDirTaken } from './agent-folders.js'
 import { agentRuntimeFile } from './agent-records.js'
 import { diskTranscripts } from './session-transcripts.js'
@@ -400,6 +400,41 @@ export function registryFolders(registries: Array<{ space: string; file: string 
       ? [{ space, folder: entry.path, scope: typeof entry.brainProjectId === 'string' ? `mission.${entry.brainProjectId}` : null }]
       : []))
   })
+}
+
+/** The claims of a JWT (its middle part), unverified: only to say whose it is; null when it is not one. */
+function jwtClaims(token: unknown): Record<string, unknown> | null {
+  if (typeof token !== 'string') return null
+  try {
+    const claims = JSON.parse(Buffer.from(token.split('.')[1] ?? '', 'base64url').toString('utf8')) as unknown
+    return claims && typeof claims === 'object' && !Array.isArray(claims) ? claims as Record<string, unknown> : null
+  } catch {
+    return null
+  }
+}
+
+const text = (value: unknown): string | null => (typeof value === 'string' && value ? value : null)
+
+/**
+ * Who an old folder's browser sign-in belongs to, read from its files only: no CLI is started there (it would write
+ * its own files into the folder). Claude Code: the account in .claude.json, the plan in .credentials.json (on macOS
+ * the Keychain holds the token, so no plan). Codex: the claims of the ID token in auth.json. null: nobody is signed in
+ * there; undefined: it can't be told (a Codex sign-in macOS may keep in the Keychain).
+ */
+export function accountInFolder(cli: 'claude' | 'codex', folder: string, os: string): MigrationAccount | null | undefined {
+  if (cli === 'claude') {
+    const oauth = (readJson(path.join(folder, '.credentials.json')) as { claudeAiOauth?: { subscriptionType?: unknown } } | null)?.claudeAiOauth
+    const account = (readJson(path.join(folder, '.claude.json')) as { oauthAccount?: { emailAddress?: unknown } } | null)?.oauthAccount
+    if (oauth) return { email: text(account?.emailAddress), plan: text(oauth.subscriptionType) }
+    return os === 'darwin' && account ? { email: text(account.emailAddress), plan: null } : null
+  }
+  const auth = readJson(path.join(folder, 'auth.json')) as { tokens?: { id_token?: unknown } } | null
+  if (!auth) return os === 'darwin' && ['config.toml', 'sessions'].some((name) => fs.existsSync(path.join(folder, name))) ? undefined : null
+  if (!auth.tokens) return null
+  const claims = jwtClaims(auth.tokens.id_token)
+  if (!claims) return undefined
+  const openai = claims['https://api.openai.com/auth'] as { chatgpt_plan_type?: unknown } | undefined
+  return { email: text(claims.email), plan: text(openai?.chatgpt_plan_type) }
 }
 
 /**
