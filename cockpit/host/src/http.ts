@@ -71,7 +71,7 @@ import { PasteImageError, pastedImageFile, savePastedImage } from './paste-image
 import { ChatFileError, type ChatFileStore } from './chat-files.js'
 import { createRecentFiles, handleFilesApi, type FilesDeps } from './files-api.js'
 import { acknowledgeUpdateStatus, readUpdateStatus } from './update-status.js'
-import { applyUpdate, changesBrainSchema, checkForUpdate, readAppUpdateStatus, releaseNotesBetween, rollbackUpdate, setUpdateChannel, type MigrationRollbackGuard } from './app-update.js'
+import { applyUpdate, changesBrainSchema, checkForUpdate, readAppUpdateStatus, releaseNotesBetween, rollbackUpdate, setUpdateChannel } from './app-update.js'
 import { handleAccountApi } from './account.js'
 import type { AccountGate } from './account-gate.js'
 import { accountRequired } from './domain/account-gate.js'
@@ -1344,7 +1344,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
     // back, and the update channel (stable | alpha, checked again right away).
     // The banner after an update reads the "What's new" of the releases it brought.
     if (resource === 'app-update') {
-      if (!id && method === 'GET') { json(res, 200, readAppUpdateStatus(rollbackGuard(deps))); return true }
+      if (!id && method === 'GET') { json(res, 200, readAppUpdateStatus()); return true }
       if (id === 'notes' && method === 'GET') {
         try {
           json(res, 200, await releaseNotesBetween(url.searchParams.get('from') ?? '', url.searchParams.get('to') ?? ''))
@@ -1362,7 +1362,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
             const behind = await spacesBehindRelay(deps.spaces.list())
             if (behind.length > 0) throw new Error(`This update changes the brain format, and ${behind.length === 1 ? `the shared space "${behind[0]}" is` : `the shared spaces ${behind.map(n => `"${n}"`).join(', ')} are`} not in sync with the relay yet. Update once ${behind.length === 1 ? 'it is' : 'they are'} connected and caught up.`)
           }
-          json(res, 200, id === 'apply' ? await applyUpdate(body?.version) : await rollbackUpdate(rollbackGuard(deps)))
+          json(res, 200, id === 'apply' ? await applyUpdate(body?.version) : await rollbackUpdate())
         } catch (err) {
           json(res, 409, { error: { code: 'UPDATE_FAILED', message: (err as Error).message } })
         }
@@ -1937,21 +1937,4 @@ export function createHostServer(deps: HostDeps, allowedOrigins: string[]): http
   })
 
   return server
-}
-
-/** Going back to a version without the agents' own runtimes undoes the runtime migration first (app-update.ts beforeRollback). */
-function rollbackGuard(deps: Pick<HostDeps, 'runtimeMigration' | 'afterRuntimeMigration'>): MigrationRollbackGuard | undefined {
-  const migration = deps.runtimeMigration
-  if (!migration) return undefined
-  return {
-    state: () => migration.rollbackState(),
-    hasSpaceSubscriptions: () => migration.hasSpaceSubscriptions?.() ?? false,
-    async undo() {
-      try {
-        await migration.undo({ forRollback: true })
-      } finally {
-        await deps.afterRuntimeMigration?.('undone')
-      }
-    },
-  }
 }

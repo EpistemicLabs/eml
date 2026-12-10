@@ -4,24 +4,20 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
-// Going back to the previous version (app-update.ts) on a home the runtime migration changed:
-//   below 0.26   always refused, no undo tried, also on a home set up on this version;
-//   0.26/0.27    the steps are undone first, the layout run before alpha.1's step to account folders; refused while a run
-//                is unfinished, and on a home set up on this version (mainUse, and no migration run ever: nothing to undo);
-//   0.28 below alpha.2   refused: alpha.1 was withdrawn;
-//   later        nothing to do.
-// The installers refuse to put such a version into such a home by the same rules, with the same script.
+// Going back to the previous version (app-update.ts): every version below 0.28.0-alpha.2 is refused on any home, with
+// the backup made before the update as the way back; later versions need nothing. The installers refuse to put such a
+// version into a home this version laid out (or one set up on it) by the same rule, with the same script.
 
 const home = mkdtempSync(join(tmpdir(), 'cockpit-rollback-guard-test-'))
 process.env.EML_COCKPIT_HOME = home
 const configFile = join(home, 'config')
 const writeConfig = (config: Record<string, unknown>) => writeFileSync(configFile, JSON.stringify({ token: 't', ...config }))
-const NO_UNDO = async () => { throw new Error('must not run') }
 /** A run of the runtime migration in the home (backups/agent-runtime/<stamp>/plan.json): one ran here once. */
 const writeRun = (dir: string) => {
   mkdirSync(join(dir, 'backups', 'agent-runtime', '20261206T100000Z'), { recursive: true })
   writeFileSync(join(dir, 'backups', 'agent-runtime', '20261206T100000Z', 'plan.json'), '{}')
 }
+const refused = (version: string) => `There is no way back to v${version}. Restore the home from a backup made before the update.`
 
 describe('the rollback guard', () => {
   let mods: typeof import('../src/app-update.js')
@@ -32,92 +28,21 @@ describe('the rollback guard', () => {
   })
   afterAll(() => rmSync(home, { recursive: true, force: true }))
 
-  it('refuses a version below 0.26 without trying an undo, also on a home set up on this version', async () => {
-    const sentence = 'There is no way back below 0.26; restore the home from a backup made before the update.'
-    await expect(mods.beforeRollback('0.25.3', { state: () => 'applied', hasSpaceSubscriptions: () => true, undo: NO_UNDO })).rejects.toThrow(sentence)
-    writeConfig({ mainUse: { claude: 'sub-aaaaaaaaaaaa', codex: null, qwen: null } })
-    await expect(mods.beforeRollback('0.25.3', { state: () => 'clean', hasSpaceSubscriptions: () => false, undo: NO_UNDO })).rejects.toThrow(sentence)
-    expect(mods.rollbackRefusal('0.25.3', undefined)).toBe(sentence)
-  })
-
-  it('undoes the step first for 0.27 on a migrated home, then goes', async () => {
-    let applied = true
-    await mods.beforeRollback('0.27.1', { state: () => 'applied', hasSpaceSubscriptions: () => applied, undo: async () => { applied = false } })
-    expect(applied).toBe(false)
-  })
-
-  it('refuses when the undo leaves the step in force', async () => {
-    await expect(mods.beforeRollback('0.27.1', { state: () => 'applied', hasSpaceSubscriptions: () => true, undo: async () => {} }))
-      .rejects.toThrow(/could not be undone completely/)
-  })
-
-  it('refuses 0.27 on a home set up on this version: it picks per space, no migration ever ran, nothing to undo', async () => {
-    writeConfig({ mainUse: { claude: 'sub-aaaaaaaaaaaa', codex: null, qwen: null } })
-    const guard = { state: () => 'clean' as const, hasSpaceSubscriptions: () => false, undo: NO_UNDO }
-    await expect(mods.beforeRollback('0.27.1', guard)).rejects.toThrow(/restore the home from a backup made before the update/)
-    expect(mods.rollbackRefusal('0.27.1', guard)).toMatch(/nothing to undo/)
-  })
-
-  it('goes back to 0.27 after the undo, also when spaces made since keep a choice, and on a retry', async () => {
+  it('refuses every version below 0.28.0-alpha.2 on any home, naming the backup', () => {
+    for (const version of ['0.25.3', '0.26.0', '0.27.1', '0.27.0-alpha.14', '0.28.0-alpha.1']) expect(mods.rollbackRefusal(version)).toBe(refused(version))
     writeRun(home)
-    // The undo reset what the run added; a space made since on a setup-token keeps its choice.
-    writeConfig({ spaces: [{ token: 'x', use: { claude: 'sub-token00001', codex: null, qwen: null } }] })
-    let applied = true
-    const guard = { state: () => (applied ? 'applied' as const : 'clean' as const), hasSpaceSubscriptions: () => applied, undo: async () => { applied = false } }
-    await mods.beforeRollback('0.27.1', guard)
-    expect(applied).toBe(false)
-    // The switch failed after the undo, say; the user clicks again.
-    expect(mods.rollbackRefusal('0.27.1', guard)).toBeNull()
-    await expect(mods.beforeRollback('0.27.1', guard)).resolves.toBeUndefined()
-    // The main space had a choice before the run too: a home that ran the migration is not one set up on this version.
-    writeConfig({ mainUse: { claude: 'sub-token00001', codex: null, qwen: null } })
-    expect(mods.rollbackRefusal('0.27.1', guard)).toBeNull()
+    writeConfig({ mainUse: { claude: 'sub-aaaaaaaaaaaa', codex: null, qwen: null } })
+    expect(mods.rollbackRefusal('0.27.1')).toBe(refused('0.27.1'))
   })
 
-  it('refuses 0.26 while a run is unfinished', async () => {
-    const guard = { state: () => 'unfinished' as const, hasSpaceSubscriptions: () => true, undo: NO_UNDO }
-    await expect(mods.beforeRollback('0.26.0', guard)).rejects.toThrow(/in the middle of a run/)
+  it('lets a version with the subscription folders go', () => {
+    for (const version of ['0.28.0-alpha.2', '0.28.0-alpha.3', '0.28.0-beta.1', '0.28.0', '0.29.0']) expect(mods.rollbackRefusal(version)).toBeNull()
   })
 
-  describe('the update status says so before the click', () => {
-    const previous = (version: string) => {
-      mkdirSync(join(home, 'app', 'versions', version, 'node_modules', 'eml-cockpit'), { recursive: true })
-      writeFileSync(join(home, 'app', 'update.json'), JSON.stringify({ previous: version }))
-    }
-    const CLEAN = { state: () => 'clean' as const, hasSpaceSubscriptions: () => false, undo: NO_UNDO }
-
-    it('0.25.x: no way back below 0.26', () => {
-      previous('0.25.3')
-      expect(mods.readAppUpdateStatus(CLEAN).rollbackBlocked).toBe('There is no way back below 0.26; restore the home from a backup made before the update.')
-    })
-
-    it('0.27.x with an unfinished run', () => {
-      previous('0.27.0-alpha.1')
-      expect(mods.readAppUpdateStatus({ state: () => 'unfinished', hasSpaceSubscriptions: () => true, undo: NO_UNDO }).rollbackBlocked).toMatch(/in the middle of a run/)
-    })
-
-    it('0.27.x on a home set up on this version', () => {
-      previous('0.27.0-alpha.1')
-      writeConfig({ mainUse: { claude: 'sub-aaaaaaaaaaaa', codex: null, qwen: null } })
-      expect(mods.readAppUpdateStatus(CLEAN).rollbackBlocked).toMatch(/nothing to undo/)
-    })
-  })
-
-  it('refuses every 0.28 below alpha.2 (alpha.1 was withdrawn), on any home, without trying an undo', async () => {
-    const sentence = 'There is no way back to v0.28.0-alpha.1: it was withdrawn. Restore the home from a backup made before the update.'
-    for (const guard of [
-      { state: () => 'applied' as const, hasSpaceSubscriptions: () => true, undo: NO_UNDO },
-      { state: () => 'clean' as const, hasSpaceSubscriptions: () => false, undo: NO_UNDO },
-    ]) {
-      await expect(mods.beforeRollback('0.28.0-alpha.1', guard)).rejects.toThrow(sentence)
-      expect(mods.rollbackRefusal('0.28.0-alpha.1', guard)).toBe(sentence)
-    }
-  })
-
-  it('needs nothing for a version with the subscription folders, or a clean home', async () => {
-    await expect(mods.beforeRollback('0.28.0-alpha.2', { state: () => 'unfinished', hasSpaceSubscriptions: () => true, undo: NO_UNDO })).resolves.toBeUndefined()
-    await expect(mods.beforeRollback('0.27.1', { state: () => 'clean', hasSpaceSubscriptions: () => false, undo: NO_UNDO })).resolves.toBeUndefined()
-    await expect(mods.beforeRollback('0.27.1', { state: () => 'clean', hasSpaceSubscriptions: () => false, undo: NO_UNDO })).resolves.toBeUndefined()
+  it('says so in the update status before the click', () => {
+    mkdirSync(join(home, 'app', 'versions', '0.27.0-alpha.14', 'node_modules', 'eml-cockpit'), { recursive: true })
+    writeFileSync(join(home, 'app', 'update.json'), JSON.stringify({ previous: '0.27.0-alpha.14' }))
+    expect(mods.readAppUpdateStatus()).toMatchObject({ rollbackBlocked: refused('0.27.0-alpha.14'), canRollback: false })
   })
 })
 
@@ -155,7 +80,7 @@ describe("the installers' check", () => {
         const dir = homeWith({ mainUse: { claude: 'sub-aaaaaaaaaaaa', codex: null, qwen: null } })
         expect(refusal(dir, '0.25.3')).toBe('There is no way back below 0.26; restore the home from a backup made before the update.')
         const migrated = homeWith({})
-        summary(migrated, { state: 'applied', inProgress: false, userUndone: false })
+        summary(migrated, { state: 'applied', inProgress: false })
         expect(refusal(migrated, '0.25.3')).toMatch(/no way back below 0.26/)
         // A fresh home of a version with the model, before anything marked it: an agent's record, or its config entry.
         const recorded = homeWith({})
@@ -169,26 +94,34 @@ describe("the installers' check", () => {
         expect(refusal(mkdtempSync(join(tmpdir(), 'install-check-')), '0.25.3')).toBe('ok')
       })
 
-      it('refuses 0.26/0.27 on a home on subscriptions per space until the step is undone, and while a run is unfinished', () => {
+      it('refuses every version below 0.28.0-alpha.2 on a home this version laid out, naming the backup', () => {
         const dir = homeWith({})
-        summary(dir, { state: 'applied', inProgress: false, userUndone: false, spaceSubscriptions: true })
-        expect(refusal(dir, '0.27.1')).toMatch(/undo that/)
-        summary(dir, { state: 'applied', inProgress: true, userUndone: false })
-        expect(refusal(dir, '0.27.1')).toMatch(/unfinished/)
-        summary(dir, { state: 'applied', inProgress: false, userUndone: false })
-        expect(refusal(dir, '0.27.1')).toBe('ok')
-        expect(refusal(dir, '0.28.0')).toBe('ok')
+        summary(dir, { state: 'applied', inProgress: false, spaceSubscriptions: true })
+        for (const version of ['0.27.1', '0.28.0-alpha.1']) expect(refusal(dir, version)).toBe(`There is no way back to v${version} on this home: it runs on one folder per subscription. Restore the home from a backup made before the update.`)
+        // Cut off in the middle of the layout run: refused the same way.
+        summary(dir, { state: 'applied', inProgress: true, spaceSubscriptions: true })
+        expect(refusal(dir, '0.27.1')).toMatch(/Restore the home from a backup made before the update/)
+        for (const version of ['0.28.0-alpha.2', '0.28.0', '0.29.1']) expect(refusal(dir, version)).toBe('ok')
       })
 
-      it('refuses 0.26/0.27 on a home set up on the newer version, never on one whose step was undone', () => {
+      it('refuses 0.26/0.27 while a run of an older version is unfinished, and lets them go on a home it migrated', () => {
+        const dir = homeWith({})
+        summary(dir, { state: 'applied', inProgress: true })
+        expect(refusal(dir, '0.27.1')).toMatch(/unfinished/)
+        summary(dir, { state: 'applied', inProgress: false })
+        expect(refusal(dir, '0.27.1')).toBe('ok')
+      })
+
+      it('refuses every version below 0.28.0-alpha.2 on a home set up on the newer version', () => {
         const fresh = homeWith({ mainUse: { claude: null, codex: null, qwen: null } })
-        expect(refusal(fresh, '0.26.0')).toMatch(/restore a backup/)
-        // The undo the refusal asked for: a run in the home, spaces made since keep their choices.
-        const undone = homeWith({ mainUse: { claude: 'sub-token00001', codex: null, qwen: null }, spaces: [{ token: 'x', use: { claude: 'sub-token00001', codex: null, qwen: null } }] })
-        writeRun(undone)
-        summary(undone, { state: 'applied', inProgress: false, userUndone: false })
-        expect(refusal(undone, '0.27.1')).toBe('ok')
-        expect(refusal(homeWith({ spaces: [{ token: 'x', use: { claude: null, codex: null, qwen: null } }] }), '0.27.1')).toBe('ok')
+        expect(refusal(fresh, '0.26.0')).toMatch(/Restore the home from a backup made before the update/)
+        expect(refusal(fresh, '0.28.0-alpha.1')).toMatch(/Restore the home from a backup made before the update/)
+        expect(refusal(fresh, '0.28.0-alpha.2')).toBe('ok')
+        // A home an older version migrated, whose spaces chose since: not one set up on the newer version.
+        const migrated = homeWith({ mainUse: { claude: 'sub-token00001', codex: null, qwen: null } })
+        writeRun(migrated)
+        summary(migrated, { state: 'applied', inProgress: false })
+        expect(refusal(migrated, '0.27.1')).toBe('ok')
       })
     })
   }

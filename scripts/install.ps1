@@ -51,10 +51,10 @@ function VerifyRefusal($status, $invite) {
 }
 
 # Whether v<version> may be installed into this home: below 0.26 never on a home the runtime model touched (a
-# migration run, an agent's record, an agent marked runtime, or set up on a newer version); 0.26/0.27 not while it
-# runs on the account folders of subscriptions per space, a run is unfinished, or it was set up on the newer version
-# (mainUse, and no migration run ever). The same script as install.sh older_version_refusal, kept the same by a test
-# (no double quotes: it is passed as one argument).
+# migration run, an agent's record, an agent marked runtime, or set up on a newer version); below 0.28.0-alpha.2 never
+# on a home that runs on one folder per subscription (a layout run, or set up on the newer version: mainUse, and no
+# migration run ever); 0.26/0.27 not while a run is unfinished. The same script as install.sh older_version_refusal,
+# kept the same by a test (no double quotes: it is passed as one argument).
 $olderVersionCheck = @'
 const fs = require(`fs`), p = require(`path`);
 const [home, v] = process.argv.slice(1);
@@ -70,12 +70,13 @@ const setUpHere = Boolean(config.mainUse) && !ran;
 const records = list(p.join(home, `agents`)).some((d) => fs.existsSync(p.join(home, `agents`, d, `agent.json`)));
 const runtimes = (config.agents || []).some((a) => Boolean(a && a.runtime === true));
 const touched = setUpHere || fs.existsSync(runs) || records || runtimes;
-if (minor >= 28 || !touched) process.exit(0);
+// 0.28.0-alpha.2 is the first version with one folder per subscription; alpha.0 and alpha.1 were withdrawn.
+const knowsSubscriptionFolders = minor > 28 || (minor === 28 && !/^0\.28\.0-alpha\.[01]$/.test(v));
+if (knowsSubscriptionFolders || !touched) process.exit(0);
 const say = (text) => { console.log(text); process.exit(1) };
 if (minor < 26) say(`There is no way back below 0.26; restore the home from a backup made before the update.`);
+if (state.spaceSubscriptions === true || setUpHere) say(`There is no way back to v${v} on this home: it runs on one folder per subscription. Restore the home from a backup made before the update.`);
 if (state.inProgress === true) say(`A migration run of this home is unfinished; start the newer cockpit once so it finishes, then install v${v}.`);
-if (state.spaceSubscriptions === true) say(`v${v} does not know the account folders this home runs on; start the newer cockpit and undo that (eml-cockpit migrate-runtimes --undo), then install v${v}.`);
-if (setUpHere) say(`v${v} does not know the account folders this home was set up with, and there is nothing to undo; restore a backup from before the update.`);
 '@
 
 # Why redeeming the website's install code failed with this status (anything but 200). A network error (status 0)
