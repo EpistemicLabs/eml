@@ -1,11 +1,14 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { QWEN_CONFIG_DIR, QWEN_RUNTIME_DIR } from '../../../paths.js'
+import { QWEN_RUNTIME_DIR } from '../../../paths.js'
 import {
   ManagedRuntime, compareVersions, downloadTo, fetchText, fileDigest, isVersion, run,
   type RuntimeSource,
 } from '../managed-runtime.js'
 import { platform } from '../../platform/index.js'
+
+/** The Qwen home the version check runs in (selfTestEnv), inside the runtime's folder. */
+const SELF_TEST_HOME = path.join(QWEN_RUNTIME_DIR, 'self-test-home')
 
 /**
  * The cockpit's own Qwen Code (managed-runtime.ts), under <home>/qwen.
@@ -88,10 +91,12 @@ const source: RuntimeSource = {
     }
   },
 
-  // A neutral env: the app's own Qwen home, and the host's node for the entry's `#!/usr/bin/env node`.
+  // A neutral env: a Qwen home of the runtime's own (no agent's settings or chats), and the host's node for the
+  // entry's `#!/usr/bin/env node`.
   selfTestEnv: () => {
     const env = platform.minimalEnv()
-    return { ...env, PATH: [path.dirname(process.execPath), env.PATH].join(path.delimiter), QWEN_HOME: QWEN_CONFIG_DIR }
+    fs.mkdirSync(SELF_TEST_HOME, { recursive: true, mode: 0o700 })
+    return { ...env, PATH: [path.dirname(process.execPath), env.PATH].join(path.delimiter), QWEN_HOME: SELF_TEST_HOME }
   },
 
   // "0.27.4"

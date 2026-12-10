@@ -4,7 +4,6 @@ import type { AddressInfo } from 'node:net'
 import type { Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { SessionLogin } from '../src/domain/login.js'
 import { openAccountGate } from './helpers/account-gate.js'
 import { withRuntime } from './helpers/space-runtime.js'
 
@@ -27,11 +26,9 @@ vi.mock('../src/brain-info.js', async (importOriginal) => ({
 }))
 
 const ORIGIN = 'http://cockpit.test'
-const homeLogin: SessionLogin = { id: 'home', label: 'My login', configDirs: { claude: '/h/claude', codex: '/h/codex', qwen: '/h/qwen' } }
-
 const fakeSpace = (id: string, agent: string, main = false) => withRuntime({
   id, name: id, main, agent, upgrade: null, shared: false, color: 'slate', token: `token-${id}`,
-  ledgerKey: main ? null : id, url: 'http://127.0.0.1:1', login: homeLogin, loginProblem: null,
+  ledgerKey: main ? null : id, url: 'http://127.0.0.1:1',
   files: { mcpConfig: '/m.json', settings: '/s.json', emlConfig: '/e' },
 })
 
@@ -52,7 +49,7 @@ describe('a space and its agent over HTTP', () => {
     const spaces = new BrainSpaces(fakeSpace('main', 'juno', true) as never)
     spaces.add(fakeSpace('life', 'juno') as never)
     const admin = {
-      details: async () => ({ ownRuntime: false, login: null, chrome: null, skills: null, signedIn: null, problem: null }),
+      details: async () => ({ ownRuntime: false, chrome: null, skills: null, signedIn: null, problem: null }),
       createAgent: async (input: { name: unknown; login: unknown }) => {
         calls.push(['create', input])
         if (input.name === 'Juno') throw new AgentError('AGENT_EXISTS', 'There is already an agent or a person named "juno".')
@@ -66,13 +63,11 @@ describe('a space and its agent over HTTP', () => {
         const space = spaces.get(spaceId)
         if (space) space.agent = agentId
       },
-      setAgentLogin: async () => {},
       setAgentSwitches: async () => {},
     }
     spaces.add(fakeSpace('busy', 'juno') as never)
     const deps = {
       spaces,
-      logins: { catalog: async () => ({ logins: [homeLogin], defaultId: 'home' }), list: async () => ({ logins: [], defaultId: 'home' }) },
       turns: new TurnTracker(),
       providers: { all: () => [], get: () => undefined, default: () => undefined, forSession: () => undefined },
       bridge: { ledger: new SessionLedger(), sessionState: () => 'ended', processes: () => [], isRunning: () => false },
@@ -83,6 +78,7 @@ describe('a space and its agent over HTTP', () => {
         list: () => [],
       },
       agentAdmin: admin,
+      spaceUse: { choose: async (spaceId: string, use: unknown) => { calls.push(['use', spaceId, use]) }, apply: async () => {} },
       mcpUrl: 'http://127.0.0.1:1/mcp',
       hooksUrl: 'http://127.0.0.1:1/hooks',
       spawns: { on: () => {}, off: () => {}, list: () => [] },
@@ -128,7 +124,7 @@ describe('a space and its agent over HTTP', () => {
     expect(provisioned.map(([name]) => name)).not.toContain('Ghost town')
   })
 
-  it('makes the agent a new space asks for, then binds the space to it; a bad name makes no agent', async () => {
+  it('makes the agent a new space asks for, then binds the space to it; a bad name makes no agent, a login it names is ignored', async () => {
     const before = calls.length
     const unnamed = await call('POST', '/api/spaces', { name: '', newAgent: { name: 'Nova', login: 'home' } })
     expect([unnamed.status, unnamed.body?.error.code]).toEqual([400, 'NAME_REQUIRED'])
@@ -140,8 +136,69 @@ describe('a space and its agent over HTTP', () => {
     const made = await call('POST', '/api/spaces', { name: 'Garden', newAgent: { name: 'Nova', login: 'home' } })
     expect(made.status).toBe(201)
     expect(made.body?.space).toMatchObject({ name: 'Garden', agent: 'nova' })
-    expect(calls.at(-1)).toEqual(['create', { name: 'Nova', login: 'home' }])
+    // Agents no longer run on logins (subscription per space): the login the body names never reaches the agent.
+    expect(calls.at(-1)).toEqual(['create', { name: 'Nova' }])
     expect(provisioned.at(-1)).toEqual(['Garden', 'nova'])
+  })
+
+  it('gives a new space a subscription for Claude Code and Codex: a browser sign-in to sign in to where the home has none', async () => {
+    const { subscriptionStore } = await import('../src/infrastructure/subscription-store.js')
+    const made = await call('POST', '/api/spaces', { name: 'Fresh' })
+    expect(made.status).toBe(201)
+    const use = made.body?.space.use as { claude: string | null; codex: string | null; qwen: string | null } | undefined
+    expect(use?.qwen).toBeNull()
+    expect(subscriptionStore.get(use!.claude!)).toMatchObject({ cli: 'claude', kind: 'signin', who: null })
+    expect(subscriptionStore.get(use!.codex!)).toMatchObject({ cli: 'codex', kind: 'signin', who: null })
+    // The next new space takes the same ones: they are the ones the spaces use.
+    const count = subscriptionStore.list().length
+    await call('POST', '/api/spaces', { name: 'Fresh two' })
+    expect(subscriptionStore.list()).toHaveLength(count)
+    for (const sub of subscriptionStore.list()) subscriptionStore.remove(sub.id)
+  })
+
+  it('makes the folder of every subscription a new space runs on, of any kind, so it starts without a restart', async () => {
+    const { existsSync } = await import('node:fs')
+    const { subscriptionStore } = await import('../src/infrastructure/subscription-store.js')
+    const token = subscriptionStore.add({ cli: 'claude', kind: 'token', name: 'Max', label: null, who: null }, { token: 'sk-ant-oat01-test' })
+    const made = await call('POST', '/api/spaces', { name: 'Tokens' })
+    expect(made.status).toBe(201)
+    expect(existsSync(join(home, 'subscriptions', token.id, 'claude-config', 'projects'))).toBe(true)
+    subscriptionStore.remove(token.id)
+  })
+
+  it('answers a switch of its subscriptions with the space and kept 0: no chat is kept behind any more', async () => {
+    const switched = await call('PATCH', '/api/spaces/life', { use: { claude: null, codex: null, qwen: null } })
+    expect(switched.status).toBe(200)
+    expect(Object.keys(switched.body ?? {}).sort()).toEqual(['kept', 'space'])
+    expect(switched.body?.kept).toBe(0)
+    expect(switched.body?.space).toMatchObject({ id: 'life' })
+    expect(calls.at(-1)).toEqual(['use', 'life', { claude: null, codex: null, qwen: null }])
+  })
+
+  it('changes what a space\'s sessions start with and may do, a part at a time, and refuses what is not a setting', async () => {
+    const config = await import('../src/config.js')
+    const changed = await call('PATCH', '/api/spaces/life', { run: { ask: false, codex: { reasoningEffort: 'high' } } })
+    expect(changed.status).toBe(200)
+    const run = { start: 'claude', ask: false, chrome: true, codex: { sandboxNetwork: false, reasoningEffort: 'high' } }
+    expect(changed.body?.space).toMatchObject({ id: 'life', run })
+    expect((await config.readCockpitConfig())?.spaces?.find((s) => s.token === 'token-life')?.run).toEqual(run)
+    const main = await call('PATCH', '/api/spaces/main', { run: { start: 'codex', chrome: false } })
+    expect(main.body?.space).toMatchObject({ run: { start: 'codex', ask: true, chrome: false } })
+    expect((await config.readCockpitConfig())?.mainRun).toMatchObject({ start: 'codex', chrome: false })
+    const refused = await call('PATCH', '/api/spaces/life', { run: { start: 'gpt' } })
+    expect([refused.status, refused.body?.error]).toEqual([400, { code: 'INVALID_INPUT', message: 'start must be one of claude, codex, qwen' }])
+  })
+
+  it('gives a new space the session settings of its agent\'s other space, else the defaults', async () => {
+    const made = await call('POST', '/api/spaces', { name: 'Like life', agent: 'juno' })
+    expect(made.body?.space.run).toMatchObject({ start: 'codex', chrome: false })
+    const fresh = await call('POST', '/api/spaces', { name: 'Fresh agent', newAgent: { name: 'Nova' } })
+    expect(fresh.body?.space.run).toEqual({ start: 'claude', ask: true, chrome: true, codex: { sandboxNetwork: false, reasoningEffort: 'default' } })
+  })
+
+  it('refuses a body that changes more than one thing at a time', async () => {
+    const refused = await call('PATCH', '/api/spaces/life', { name: 'Elsewhere', run: { ask: false } })
+    expect([refused.status, refused.body?.error]).toEqual([400, { code: 'INVALID_INPUT', message: 'Change one of agent, use, run, color or name at a time.' }])
   })
 
   it('moves a space to another agent, and says why it cannot', async () => {

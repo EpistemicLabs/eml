@@ -1,35 +1,28 @@
-// The move of the agents into environments of their own (host GET /api/runtime-migration, lib/runtime-migration.ts),
-// over the panes in every space. Applied: what moved, the agents that need a sign-in in their new folders (each with
-// a way into it in Settings › Agents), the memory notes imported and the problems, with the full report one click
-// away; dismissed once, it stays away. Held: per space whose agent ran on two subscriptions, the choice between merging
-// (the other subscription's chats continue on the agent's subscription) and splitting (a second agent keeps them); it stays
-// until chosen. Not finished (planned, with problems): the host's words why. Failed: why. Undone: that it was, and
-// that it won't run again by itself. Undo lives in Settings ›
-// Agents. A refusal (a choice or an undo) shows the host's message.
+// The move of the agents into environments of their own, then to one folder per subscription (host GET
+// /api/runtime-migration, lib/runtime-migration.ts), over the panes in every space. Applied: what changed, with the full
+// report one click away; for the subscription folders (and alpha.1's account folders), one line per subscription that
+// is not signed in now (read live), each with its sign-in right there; dismissed once, it stays away. Not finished
+// (planned, with problems): the host's words why. Failed: why. Nothing takes it back: the way back is the backup made
+// before the update.
 import { useState } from 'react';
 import { Boxes, KeyRound } from 'lucide-react';
 
-import { showAgentInSettings } from '@/components/settings/hooks/useAgents';
+import AgentSignIn from '@/components/sign-in/AgentSignIn';
 import { usePaletteOps } from '@/contexts/PaletteOpsContext';
-import { cliLabel, namesInWords, useMigrationDecision, useRuntimeMigration, type HeldSpace, type RuntimeMigration } from '@/lib/runtime-migration';
+import { cliLabel, namesInWords, useRuntimeMigration, type MovedAccount, type RuntimeMigration, type SubscriptionFolder } from '@/lib/runtime-migration';
+import { useBrowserSubscriptionSignIn } from '@/lib/subscriptions';
 import { cn } from '@/lib/utils';
 import { HUE } from '@/shared/view/ui';
-import { Banner, BannerButton, BannerLink } from './Banner';
+import { Banner, BannerLink } from './Banner';
 
 export default function RuntimeMigrationBanner() {
   const { data } = useRuntimeMigration();
   if (!data) return null;
+  if (data.state === 'applied' && data.subscriptions.length > 0) return <SubscriptionFolders migration={data} />;
+  if (data.state === 'applied' && data.accounts.length > 0) return <AccountsMoved migration={data} />;
   if (data.state === 'applied') return <Applied migration={data} />;
-  if (data.state === 'held' && data.held.length > 0) return <Held held={data.held} />;
   if (data.state === 'failed') return <Failed migration={data} />;
   if (data.state === 'planned' && data.problems.length > 0) return <NotDone migration={data} />;
-  if (data.state === 'undone') {
-    return (
-      <Banner tone="success" icon={Boxes} dismissKey={`runtime-migration:undone:${data.at ?? ''}`}>
-        The move to own environments was undone. It won't run again by itself.
-      </Banner>
-    );
-  }
   return null;
 }
 
@@ -43,7 +36,7 @@ function Problems({ problems }: { problems: string[] }) {
 }
 
 const KIND_WORDS: Record<'A' | 'B' | 'C', string> = {
-  A: 'its folders moved',
+  A: 'its folders stay in place',
   B: 'new folders of its own',
   C: 'its settings brought up to date',
 };
@@ -57,9 +50,8 @@ function Applied({ migration }: { migration: RuntimeMigration }) {
     moved.length > 0 ? `${namesInWords(moved)} moved` : null,
     migration.memoryNotes > 0 ? `${migration.memoryNotes} memory ${migration.memoryNotes === 1 ? 'note' : 'notes'} imported into the brain` : null,
   ].filter(Boolean).join('; ');
-  const signIn = (id: string) => {
-    showAgentInSettings(id);
-    openSettings('agents');
+  const signIn = () => {
+    openSettings('subscriptions');
   };
 
   return (
@@ -80,7 +72,7 @@ function Applied({ migration }: { migration: RuntimeMigration }) {
                     <KeyRound aria-hidden className={cn('mr-1.5 inline size-3.5 align-text-bottom', HUE.warn.ink)} />
                     {agent.name} needs a sign-in to {namesInWords(agent.signInNeeded.map(cliLabel))} in its new folders.
                   </span>
-                  <BannerLink onClick={() => signIn(agent.id)}>Sign in {agent.name}</BannerLink>
+                  <BannerLink onClick={signIn}>Sign in {agent.name}</BannerLink>
                 </li>
               ))}
             </ul>
@@ -95,7 +87,6 @@ function Applied({ migration }: { migration: RuntimeMigration }) {
                 </div>
               ))}
               {migration.unmatched.length > 0 && <p>Not matched to a space, left where they were: {migration.unmatched.join(', ')}.</p>}
-              <p>Undo the move in Settings › Agents.</p>
             </div>
           )}
         </div>
@@ -106,35 +97,120 @@ function Applied({ migration }: { migration: RuntimeMigration }) {
   );
 }
 
-function Held({ held }: { held: HeldSpace[] }) {
-  const decide = useMigrationDecision();
+/** The browser sign-ins moved into account folders of their own: what changed, and who has to sign in once more. */
+function AccountsMoved({ migration }: { migration: RuntimeMigration }) {
+  const [report, setReport] = useState(false);
+  const predicted = migration.accounts.some((account) => account.signInNeeded);
   return (
     <Banner
-      tone="info"
+      tone={predicted || migration.problems.length > 0 ? 'info' : 'success'}
       icon={Boxes}
-      busy={decide.isPending}
-      detail={decide.isError ? decide.error.message : undefined}
+      dismissKey={`runtime-migration:accounts:${migration.at ?? ''}`}
+      actions={<BannerLink onClick={() => setReport((open) => !open)}>{report ? 'Hide report' : 'Show report'}</BannerLink>}
       below={(
-        <ul className="mt-2 space-y-3 pl-6.5">
-          {held.map((space) => {
-            const others = namesInWords(space.logins.slice(1));
-            return (
-              <li key={space.space} className="text-ui leading-4.5">
-                <p className="font-medium text-foreground">“{space.spaceName}” ran on two subscriptions, {namesInWords(space.logins)}. An agent now runs on one.</p>
-                <p className="mt-0.5 text-muted-foreground">Merge: the chats on {others} continue on the agent's subscription ({space.logins[0]}).</p>
-                <p className="text-muted-foreground">Split: a second agent keeps them, on {others}.</p>
-                <div className="mt-1.5 flex flex-wrap items-center gap-3">
-                  <BannerButton ariaLabel={`Merge ${space.spaceName}`} disabled={decide.isPending} onClick={() => decide.mutate({ space: space.space, choice: 'merge' })}>Merge</BannerButton>
-                  <BannerLink ariaLabel={`Split ${space.spaceName}`} disabled={decide.isPending} onClick={() => decide.mutate({ space: space.space, choice: 'split' })}>Split</BannerLink>
+        <div className="pl-6.5">
+          <ul className="space-y-1">
+            {migration.accounts.filter((account) => account.cli !== 'qwen').map((account) => (
+              <AccountSignIn key={`${account.agent}:${account.cli}:${account.subscription}`} account={account} />
+            ))}
+          </ul>
+          <Problems problems={migration.problems} />
+          {report && (
+            <div className="mt-2 space-y-1.5 border-t border-border pt-2 text-ui leading-4.5 text-muted-foreground">
+              {migration.accounts.map((account) => (
+                <div key={`${account.agent}:${account.cli}:${account.subscription}`}>
+                  <span className="font-medium text-foreground">{account.agentName}</span>, {cliLabel(account.cli)}: {account.name}
+                  {account.moved ? '' : ' (not moved)'}
+                  <div className="font-code break-all">{account.from} → {account.to}</div>
                 </div>
-              </li>
-            );
-          })}
-        </ul>
+              ))}
+            </div>
+          )}
+        </div>
       )}
     >
-      The move to own environments waits for your choice.
+      Your browser sign-ins now have account folders of their own. Each space runs on the subscription it is added to in Settings › Subscriptions &amp; APIs.
     </Banner>
+  );
+}
+
+/** One folder per subscription: what changed in one sentence, and which subscription has to be signed in once more. */
+function SubscriptionFolders({ migration }: { migration: RuntimeMigration }) {
+  const [report, setReport] = useState(false);
+  const predicted = migration.subscriptions.filter((sub) => sub.signInNeeded && sub.agent !== null && sub.cli !== 'qwen');
+  return (
+    <Banner
+      tone={predicted.length > 0 || migration.problems.length > 0 ? 'info' : 'success'}
+      icon={Boxes}
+      dismissKey={`runtime-migration:subscriptions:${migration.at ?? ''}`}
+      actions={<BannerLink onClick={() => setReport((open) => !open)}>{report ? 'Hide report' : 'Show report'}</BannerLink>}
+      below={(
+        <div className="pl-6.5">
+          <ul className="space-y-1">
+            {predicted.map((sub) => <SubscriptionSignIn key={sub.subscription} sub={sub} />)}
+          </ul>
+          <Problems problems={migration.problems} />
+          {report && (
+            <div className="mt-2 space-y-1.5 border-t border-border pt-2 text-ui leading-4.5 text-muted-foreground">
+              {migration.subscriptions.map((sub) => (
+                <div key={sub.subscription}>
+                  <span className="font-medium text-foreground">{sub.name}</span>, {cliLabel(sub.cli)}
+                  <div className="font-code break-all">{sub.dir}</div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    >
+      Each subscription now has one folder on this computer, shared by every space on it. Sign in once to each browser sign-in; your chats are kept. There is no way back to an older version: restore the backup made before the update if you need one.
+    </Banner>
+  );
+}
+
+/** One subscription folder, read live: nothing once signed in; else its sign-in, for the agent of its first space. */
+function SubscriptionSignIn({ sub }: { sub: SubscriptionFolder }) {
+  const cli = sub.cli === 'codex' ? 'codex' : 'claude';
+  const status = useBrowserSubscriptionSignIn(cli, sub.agent, sub.subscription);
+  if (!sub.agent || !status.isSuccess || status.data.signedIn) return null;
+  return (
+    <li className="flex flex-wrap items-center gap-x-3 gap-y-1 text-ui">
+      <span className="min-w-0">
+        <KeyRound aria-hidden className={cn('mr-1.5 inline size-3.5 align-text-bottom', HUE.warn.ink)} />
+        Sign in once more to {sub.name}
+      </span>
+      <AgentSignIn
+        provider={cli}
+        agent={sub.agent}
+        subscription={sub.subscription}
+        quiet
+        ariaLabel={`Sign in to ${sub.name}`}
+        onDone={() => void status.refetch()}
+      />
+    </li>
+  );
+}
+
+/** One moved account, read live: nothing once signed in; else who signs in to what, with the sign-in. */
+function AccountSignIn({ account }: { account: MovedAccount }) {
+  const cli = account.cli === 'codex' ? 'codex' : 'claude';
+  const status = useBrowserSubscriptionSignIn(cli, account.agent, account.subscription);
+  if (!status.isSuccess || status.data.signedIn) return null;
+  return (
+    <li className="flex flex-wrap items-center gap-x-3 gap-y-1 text-ui">
+      <span className="min-w-0">
+        <KeyRound aria-hidden className={cn('mr-1.5 inline size-3.5 align-text-bottom', HUE.warn.ink)} />
+        {account.agentName} needs to sign in once more to {account.name}
+      </span>
+      <AgentSignIn
+        provider={cli}
+        agent={account.agent}
+        subscription={account.subscription}
+        quiet
+        ariaLabel={`Sign in to ${account.name} for ${account.agentName}`}
+        onDone={() => void status.refetch()}
+      />
+    </li>
   );
 }
 

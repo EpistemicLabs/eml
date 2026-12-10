@@ -54,6 +54,7 @@ const checks: Array<[string, string | null]> = []
 const feedback: Array<[string, unknown]> = []
 const held: Array<[string, unknown]> = []
 const linked: Array<[string, unknown]> = []
+const addedMcp: Array<[string, unknown]> = []
 /** The session's task has a next run from its schedule (application/turn-wake.ts settle). */
 let taskHasNextRun = false
 /** The sessions a message sent back would reach, as their providers say (index.ts receives). */
@@ -93,6 +94,7 @@ beforeAll(async () => {
     timeZone: () => ZONE,
     taskHold: async (sessionId, request) => { held.push([sessionId, request]); return null },
     linkFolder: async (sessionId, request) => { linked.push([sessionId, request]); return null },
+    addMcp: async (sessionId, input) => { addedMcp.push([sessionId, input]); return { text: `Added and on in ${sessionId}'s space.`, isError: false } },
     sendFeedback: async (sessionId, f) => {
       if (f.text === 'fail') return { sent: false, why: 'The account service cannot be reached right now.', unsure: true }
       feedback.push([sessionId, f])
@@ -140,7 +142,7 @@ afterAll(async () => {
 })
 
 beforeEach(() => {
-  for (const list of [scheduled, delivered, listed, checks, saidInChat, feedback]) list.length = 0
+  for (const list of [scheduled, delivered, listed, checks, saidInChat, feedback, addedMcp]) list.length = 0
   taskHasNextRun = false
 })
 
@@ -243,8 +245,9 @@ describe('the tools a terminal session gets', () => {
       [T.sendFeedback.name, T.sendFeedback.description()],
       [T.taskHold.name, T.taskHold.description()],
       [T.linkFolder.name, T.linkFolder.description()],
+      [T.addMcpServer.name, T.addMcpServer.description()],
     ])
-    expect(tools.map((t) => t.name)).toEqual(['end_turn', 'schedule', 'thread_read', 'read_tree', 'send_message', 'list_sessions', 'send_feedback', 'task_hold', 'link_folder'])
+    expect(tools.map((t) => t.name)).toEqual(['end_turn', 'schedule', 'thread_read', 'read_tree', 'send_message', 'list_sessions', 'send_feedback', 'task_hold', 'link_folder', 'add_mcp_server'])
     expect(Object.keys(tools[4].inputSchema.properties ?? {})).toEqual(['to', 'text'])
     await client.close()
   })
@@ -315,6 +318,23 @@ describe('the tools a terminal session gets', () => {
     expect(await call(client, 'link_folder', { mission: 'mission.acme', path: '/work/acme' })).toEqual({ text: 'Linked: the mission\'s new sessions start in /work/acme.', isError: false })
     expect(linked).toEqual([['term-2', { mission: 'acme', path: '/work/acme' }]])
     await client.close()
+  })
+
+  it('hands add_mcp_server to the host as the calling session, and reads no space from the input', async () => {
+    const { client } = await connect('term-1')
+    const answer = await call(client, 'add_mcp_server', { name: 'Lookup', command: 'lookup-mcp', args: ['--fast'], space: 'brain-other', spaceId: 'brain-other' })
+    expect(answer).toEqual({ text: 'Added and on in term-1\'s space.', isError: false })
+    expect(addedMcp).toEqual([['term-1', { name: 'Lookup', command: 'lookup-mcp', args: ['--fast'] }]])
+    await client.close()
+  })
+
+  it('refuses add_mcp_server without the space\'s token, and for a session of another space', async () => {
+    const call3 = { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'add_mcp_server', arguments: { name: 'Lookup', command: 'lookup-mcp' } } }
+    expect((await post({ 'x-eml-session': 'term-1' }, call3)).status).toBe(409)
+    expect((await post(as('term-1', 'd'.repeat(64)), call3)).status).toBe(409)
+    expect((await post(as('term-other'), call3)).status).toBe(409)
+    expect((await post(as('term-1', TOKEN_B), call3)).status).toBe(409)
+    expect(addedMcp).toEqual([])
   })
 
   it('closes the MCP sessions of a session that is gone', async () => {

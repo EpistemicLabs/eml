@@ -1,6 +1,5 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { CONFIG_DIR } from '../../../paths.js'
 import { firstPromptIsGreeting } from '../../../session-greeting.js'
 import { replyLine } from '../../../domain/reply-line.js'
 import type { SessionSummary } from '../../../domain/agent-provider.js'
@@ -35,7 +34,7 @@ function encodeProjectDir(projectPath: string): string {
   return projectPath.replace(/[^a-zA-Z0-9]/g, '-')
 }
 
-export function transcriptPathFor(projectPath: string, sessionId: string, configDir: string = CONFIG_DIR): string {
+export function transcriptPathFor(projectPath: string, sessionId: string, configDir: string): string {
   return path.join(configDir, 'projects', encodeProjectDir(projectPath), `${sessionId}.jsonl`)
 }
 
@@ -52,7 +51,7 @@ function extractText(content: unknown): string | null {
   return null
 }
 
-export function readSessionSummary(projectPath: string | null, sessionId: string, greeted: boolean | null, configDir: string = CONFIG_DIR): SessionSummary {
+export function readSessionSummary(projectPath: string | null, sessionId: string, greeted: boolean | null, configDir: string): SessionSummary {
   if (!projectPath) return EMPTY
   const file = transcriptPathFor(projectPath, sessionId, configDir)
   let stats: fs.Stats
@@ -133,7 +132,7 @@ export function readSessionSummary(projectPath: string | null, sessionId: string
 }
 
 /** Delete the transcript (best-effort; the user's isolated config dir). */
-export function deleteTranscript(projectPath: string | null, sessionId: string, configDir: string = CONFIG_DIR): void {
+export function deleteTranscript(projectPath: string | null, sessionId: string, configDir: string): void {
   if (!projectPath) return
   try { fs.unlinkSync(transcriptPathFor(projectPath, sessionId, configDir)) } catch { /* absent */ }
 }

@@ -1,8 +1,8 @@
 // What the agents' sessions run on (host: /api/subscriptions): a Claude Code subscription signed in once (a token
 // from `claude setup-token`) or an agent's own sign-in, a Qwen Code API (endpoint, model, key), and per Codex
 // account the agents signed in to it (Codex signs in per agent; its sign-in can't be shared). Each has a name the user
-// gives (an agent's own sign-in is named by its plan and email). Settings › Subscriptions & APIs lists them and adds,
-// renames or removes one; Settings › Agents picks one per agent, by name. Secrets never come back from the host.
+// gives (an agent's own sign-in is named by its plan and email). Settings › Subscriptions & APIs lists them, adds,
+// renames or removes one, and puts spaces on one (setSpaceSubscriptions). Secrets never come back from the host.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { errorText } from '@/lib/team';
@@ -16,19 +16,19 @@ export type CodexService = 'azure' | 'openai';
 export type ApiService = ClaudeService | CodexService;
 
 export interface Subscription {
-  /** A stored one's id, or "own:<cli>:…" for an agent's own sign-in. */
+  /** Its id in the store. */
   id: string;
   cli: SubscriptionCli;
-  /** token: signed in once, shared; api: an endpoint with its key; own: an agent's own sign-in in its folder. */
-  kind: 'token' | 'api' | 'own';
-  /** What the user calls it (renamable); for an agent's own sign-in its plan and email. What the pickers show. */
+  /** token: signed in once, shared; api: an endpoint with its key; signin: a browser sign-in in its folder. */
+  kind: 'token' | 'api' | 'signin';
+  /** What the user calls it (renamable). What the pickers show. */
   name: string;
   /** The plan as shown ("Claude Max", "ChatGPT Go"); for an API its model. */
   label: string | null;
   /** The email it is signed in with; for an API the endpoint's host. */
   who: string | null;
-  /** The agents that run on it (own: the agents signed in with it). */
-  agents: Array<{ id: string; name: string }>;
+  /** The spaces that run on it, by name. */
+  spaces?: string[];
   removable: boolean;
   removalProblem: string | null;
   /** An API's endpoint; a Claude Code API also says where it runs (Anthropic API or Microsoft Foundry). */
@@ -37,11 +37,21 @@ export interface Subscription {
 
 export const subscriptionsKey = ['subscriptions'] as const;
 
+/** The host's refusal: its message, and its code (SESSIONS_RUNNING, SWITCHING, …) where it names one. */
+export class HostError extends Error {
+  constructor(message: string, readonly code: string | null) {
+    super(message);
+  }
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, init);
   if (res.status === 204) return undefined as T;
   const body = await res.json().catch(() => null);
-  if (!res.ok) throw new Error(errorText(body, `Request failed (${res.status})`));
+  if (!res.ok) {
+    const code = (body as { error?: { code?: unknown } } | null)?.error?.code;
+    throw new HostError(errorText(body, `Request failed (${res.status})`), typeof code === 'string' ? code : null);
+  }
   return body as T;
 }
 
@@ -66,6 +76,7 @@ export function useSubscriptions() {
  * holds it for its attempt), a Claude Code API (Anthropic API or Microsoft Foundry), or a Qwen Code API.
  */
 export type NewSubscription =
+  | { cli: 'claude' | 'codex'; kind: 'signin'; name: string }
   | { cli: 'claude'; token: string; name: string }
   | { cli: 'claude'; attempt: string; name: string }
   | { cli: 'claude'; service: ClaudeService; baseUrl?: string; model?: string; apiKey?: string; name: string }
@@ -122,4 +133,28 @@ export function planName(cli: SubscriptionCli, plan: string | null | undefined):
   if (cli === 'claude') return ['Claude', ...words.filter((w) => w.toLowerCase() !== 'claude').map(capital)].join(' ');
   if (cli === 'codex') return ['ChatGPT', ...words.filter((w) => w.toLowerCase() !== 'chatgpt').map(capital)].join(' ');
   return words.map(capital).join(' ');
+}
+
+export type SpaceUse = Record<SubscriptionCli, string | null>;
+
+export function setSpaceSubscriptions(id: string, use: SpaceUse) {
+  return request<{ kept: number }>(`/api/spaces/${encodeURIComponent(id)}`, send('PATCH', { use }));
+}
+
+/** Whether an agent is signed in to a browser sign-in (its folder for it): one query, whoever asks (sign-in-needs.ts). */
+export function browserSignInQuery(cli: SubscriptionCli, agent: string | null, subscription: string | null) {
+  return {
+    queryKey: ['browser-subscription-sign-in', cli, agent, subscription] as const,
+    enabled: !!agent && !!subscription,
+    // account: who is signed in there; expected: who the subscription names (either null when unknown).
+    queryFn: () => request<{ signedIn: boolean; account?: string | null; expected?: string | null }>(
+      `/api/providers/${cli}/sign-in?agent=${encodeURIComponent(agent ?? '')}&subscription=${encodeURIComponent(subscription ?? '')}`,
+    ),
+    staleTime: 0,
+    retry: false,
+  };
+}
+
+export function useBrowserSubscriptionSignIn(cli: SubscriptionCli, agent: string | null, subscription: string | null) {
+  return useQuery(browserSignInQuery(cli, agent, subscription));
 }

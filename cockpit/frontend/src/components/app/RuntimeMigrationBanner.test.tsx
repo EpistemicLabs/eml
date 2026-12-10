@@ -3,7 +3,6 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { takeAgentForSettings } from '@/components/settings/hooks/useAgents';
 import RuntimeMigrationBanner from './RuntimeMigrationBanner';
 
 // The move of the agents into their own environments (host GET /api/runtime-migration): what moved once it is
@@ -27,6 +26,8 @@ let calls: Call[];
 let answer: Record<string, unknown>;
 let decisionRefusal: unknown;
 let decisionPending: boolean;
+/** The sign-in status URLs that answer signed in. */
+let signedIn: Set<string>;
 
 beforeEach(() => {
   window.localStorage.clear();
@@ -35,10 +36,12 @@ beforeEach(() => {
   answer = NONE;
   decisionRefusal = null;
   decisionPending = false;
+  signedIn = new Set();
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const method = init?.method ?? 'GET';
     calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : null });
+    if (url.startsWith('/api/providers/')) return Response.json({ signedIn: signedIn.has(url), account: null, expected: null });
     if (url === '/api/runtime-migration/decision') {
       if (decisionPending) return new Promise<Response>(() => undefined);
       return decisionRefusal ? Response.json(decisionRefusal, { status: 409 }) : Response.json({ state: 'applied' });
@@ -75,8 +78,7 @@ describe('RuntimeMigrationBanner', () => {
     expect(screen.getByText('Codex could not be checked for Nova.')).toBeTruthy();
     expect(screen.getByText(/Nova needs a sign-in to Claude Code/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Sign in Nova' }));
-    expect(openSettings).toHaveBeenCalledWith('agents');
-    expect(takeAgentForSettings()).toBe('nova');
+    expect(openSettings).toHaveBeenCalledWith('subscriptions');
   });
 
   it('opens the report with the folders and what could not be matched', async () => {
@@ -98,56 +100,16 @@ describe('RuntimeMigrationBanner', () => {
     expect(screen.queryByText('Your agents now run in their own environments.')).toBeNull();
   });
 
-  it('asks split or merge for a held space, explained, and sends the choice', async () => {
+  it('shows no banner for held spaces or an undo: the step holds none, and the undo is the rollback\'s or the CLI\'s', async () => {
     answer = { ...NONE, state: 'held', held: [{ space: 'client-id', spaceName: 'Client', logins: ['Home', 'Work'] }] };
     await show();
-    expect(await screen.findByText(/“Client” ran on two subscriptions, Home and Work/)).toBeTruthy();
-    expect(screen.getByText(/Merge: the chats on Work continue on the agent's subscription/)).toBeTruthy();
-    expect(screen.getByText(/Split: a second agent keeps them/)).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Dismiss' })).toBeNull();
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Merge Client' })); });
-    expect(calls.find((c) => c.url === '/api/runtime-migration/decision')).toEqual({ url: '/api/runtime-migration/decision', method: 'POST', body: { space: 'client-id', choice: 'merge' } });
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Split Client' })); });
-    expect(calls.filter((c) => c.url === '/api/runtime-migration/decision')[1].body).toEqual({ space: 'client-id', choice: 'split' });
-  });
-
-  it('takes one choice at a time: both are off while one is sent', async () => {
-    answer = { ...NONE, state: 'held', held: [{ space: 'client-id', spaceName: 'Client', logins: ['Home', 'Work'] }] };
-    decisionPending = true;
-    await show();
-    await act(async () => { fireEvent.click(await screen.findByRole('button', { name: 'Split Client' })); });
-    await waitFor(() => expect((screen.getByRole('button', { name: 'Split Client' }) as HTMLButtonElement).disabled).toBe(true));
-    expect((screen.getByRole('button', { name: 'Merge Client' }) as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: 'Split Client' }));
-    expect(calls.filter((c) => c.url === '/api/runtime-migration/decision')).toHaveLength(1);
-  });
-
-  it('reads the spaces and the migration again after a choice, also a refused one', async () => {
-    answer = { ...NONE, state: 'held', held: [{ space: 'client-id', spaceName: 'Client', logins: ['Home', 'Work'] }] };
-    decisionRefusal = { error: { code: 'MIGRATION_FAILED', message: 'control.db locked' } };
-    await show();
-    const reads = () => calls.filter((c) => c.url === '/api/runtime-migration').length;
-    const before = reads();
-    await act(async () => { fireEvent.click(await screen.findByRole('button', { name: 'Split Client' })); });
-    await waitFor(() => expect(reads()).toBeGreaterThan(before));
-    await waitFor(() => expect(calls.some((c) => c.url === '/api/spaces')).toBe(true));
-  });
-
-  it('shows the host\'s message when it refuses a choice', async () => {
-    answer = { ...NONE, state: 'held', held: [{ space: 'client-id', spaceName: 'Client', logins: ['Home', 'Work'] }] };
-    decisionRefusal = { error: { code: 'SESSIONS_RUNNING', message: 'Sessions are running in Client. Stop them first.' } };
-    await show();
-    await act(async () => { fireEvent.click(await screen.findByRole('button', { name: 'Merge Client' })); });
-    expect(await screen.findByText('Sessions are running in Client. Stop them first.')).toBeTruthy();
-  });
-
-  it('after an undo says the move was undone and does not run again by itself', async () => {
+    await waitFor(() => expect(calls.length).toBe(1));
+    expect(screen.queryByText(/recheck/)).toBeNull();
+    cleanup();
     answer = { ...NONE, state: 'undone', at: '2026-12-06T11:00:00.000Z' };
     await show();
-    expect(await screen.findByText(/The move to own environments was undone/)).toBeTruthy();
-    expect(screen.getByText(/It won't run again by itself/)).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
-    expect(screen.queryByText(/was undone/)).toBeNull();
+    await waitFor(() => expect(calls.length).toBe(2));
+    expect(screen.queryByText(/undone/)).toBeNull();
   });
 
   it('says what the move waits for when it is not done, with the host\'s words', async () => {
@@ -169,5 +131,72 @@ describe('RuntimeMigrationBanner', () => {
     expect(await screen.findByRole('alert')).toBeTruthy();
     expect(screen.getByText(/The move to own environments stopped/)).toBeTruthy();
     expect(screen.getByText('The folder agents/juno exists already.')).toBeTruthy();
+  });
+
+  describe('after the sign-ins moved into account folders', () => {
+    const account = (agent: string, agentName: string, cli: string, subscription: string, name: string) =>
+      ({ agent, agentName, cli, subscription, name, moved: true, from: `~/.eml-cockpit/agents/${agent}/${cli}-config`, to: `~/.eml-cockpit/agents/${agent}/accounts/${subscription}/${cli}-config`, signInNeeded: cli === 'claude' });
+    const MOVED = {
+      ...NONE, state: 'applied', at: '2026-12-09T10:00:00.000Z',
+      accounts: [account('juno', 'Juno', 'claude', 'sub-juno', 'Claude Max · juno@example.com'), account('nova', 'Nova', 'claude', 'sub-nova', 'Claude Pro · nova@example.com'), account('juno', 'Juno', 'codex', 'sub-codex', 'ChatGPT Plus')],
+    };
+
+    it('says what changed, and lists only the accounts not signed in now, each with its sign-in', async () => {
+      answer = MOVED;
+      signedIn = new Set(['/api/providers/claude/sign-in?agent=nova&subscription=sub-nova', '/api/providers/codex/sign-in?agent=juno&subscription=sub-codex']);
+      await show();
+      expect(await screen.findByText(/Your browser sign-ins now have account folders of their own\. Each space runs on the subscription it is added to in Settings › Subscriptions & APIs\./)).toBeTruthy();
+      expect(await screen.findByText('Juno needs to sign in once more to Claude Max · juno@example.com')).toBeTruthy();
+      expect(screen.queryByText(/Nova needs to sign in/)).toBeNull();
+      expect(screen.queryByText(/ChatGPT Plus/)).toBeNull();
+      expect(screen.getByRole('button', { name: 'Sign in to Claude Max · juno@example.com for Juno' })).toBeTruthy();
+    });
+
+    it('lists in its report what moved, from and to', async () => {
+      answer = MOVED;
+      await show();
+      fireEvent.click(await screen.findByRole('button', { name: 'Show report' }));
+      expect(screen.getByText('~/.eml-cockpit/agents/nova/claude-config → ~/.eml-cockpit/agents/nova/accounts/sub-nova/claude-config')).toBeTruthy();
+      expect(screen.queryByText(/Undo the move/)).toBeNull();
+    });
+  });
+
+  describe('after the move to one folder per subscription', () => {
+    const folder = (subscription: string, name: string, cli: string, signInNeeded: boolean, agent: string | null = 'juno') =>
+      ({ subscription, name, cli, dir: `~/.eml-cockpit/subscriptions/${subscription}/${cli}-config`, agent, signInNeeded });
+    const LAYOUT = {
+      ...NONE, state: 'applied', at: '2026-12-09T12:00:00.000Z', accounts: [],
+      subscriptions: [
+        folder('sub-max', 'Claude Max · me@example.com', 'claude', true),
+        folder('sub-pro', 'Claude Pro · pro@example.com', 'claude', true, 'nova'),
+        folder('sub-gpt', 'ChatGPT Plus', 'codex', false),
+        folder('sub-token', 'Work Max', 'claude', false, null),
+      ],
+    };
+
+    it('says what changed in one sentence, and one line per subscription that needs a sign-in now, never naming an agent', async () => {
+      answer = LAYOUT;
+      signedIn = new Set(['/api/providers/claude/sign-in?agent=nova&subscription=sub-pro']);
+      await show();
+      expect(await screen.findByText('Each subscription now has one folder on this computer, shared by every space on it. Sign in once to each browser sign-in; your chats are kept. There is no way back to an older version: restore the backup made before the update if you need one.')).toBeTruthy();
+      expect(await screen.findByText('Sign in once more to Claude Max · me@example.com')).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Sign in to Claude Max · me@example.com' })).toBeTruthy();
+      // Signed in already, not predicted, or no space on it: no line.
+      expect(screen.queryByText(/Claude Pro/)).toBeNull();
+      expect(screen.queryByText(/ChatGPT Plus/)).toBeNull();
+      expect(screen.queryByText(/Work Max/)).toBeNull();
+      expect(document.body.textContent).not.toMatch(/Juno|Nova|agent/i);
+      expect(calls.some((c) => c.url.includes('subscription=sub-gpt') || c.url.includes('subscription=sub-token'))).toBe(false);
+    });
+
+    it('lists every subscription folder in its report, and is dismissed once', async () => {
+      answer = LAYOUT;
+      await show();
+      fireEvent.click(await screen.findByRole('button', { name: 'Show report' }));
+      expect(screen.getByText('~/.eml-cockpit/subscriptions/sub-gpt/codex-config')).toBeTruthy();
+      expect(document.body.textContent).toContain('Work Max, Claude Code');
+      fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+      expect(screen.queryByText(/Each subscription now has one folder/)).toBeNull();
+    });
   });
 });
