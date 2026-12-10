@@ -84,7 +84,7 @@ describe('a space\'s skills', () => {
 })
 
 describe('the catalogue of the skill service', () => {
-  const setup = (name: string) => {
+  const setup = (name: string, now = () => new Date('2026-12-10T08:00:00.000Z')) => {
     const store = new SkillStore(join(home, name, 'skills.json'))
     const reads = { folders: 0, projects: 0 }
     let synced = ['anthropic-skills:pdf']
@@ -97,7 +97,7 @@ describe('the catalogue of the skill service', () => {
       claudeFolder: () => { reads.folders += 1; return { synced, plugins: [] } },
       projectSkills: (project) => { reads.projects += 1; return [{ projectId: project.projectId, projectName: project.name, name: 'lint', skillName: 'shop-lint', description: null }] },
     }
-    const service = new SpaceSkillService(store, () => [{ id: 'lib:review', name: 'code-review' }], sources)
+    const service = new SpaceSkillService(store, () => [{ id: 'lib:review', name: 'code-review' }], sources, now)
     const rewritten: Array<[string, SkillOffLists]> = []
     service.onRewrite((spaceId, off) => { rewritten.push([spaceId, off]); return true })
     return { service, reads, rewritten, setSynced: (next: string[]) => { synced = next } }
@@ -140,6 +140,22 @@ describe('the catalogue of the skill service', () => {
     expect(reads).toEqual({ folders: 2, projects: 2 })
     expect(rewritten.map(([spaceId]) => spaceId)).toEqual(['space-a', 'space-b'])
     expect((await service.catalogue()).entries.map((entry) => entry.id)).not.toContain('synced:anthropic-skills:pdf')
+  })
+})
+
+describe('when the catalogue was read', () => {
+  it('says when it read the folders last, and that it is reading while Check again runs', async () => {
+    let clock = new Date('2026-12-10T08:00:00.000Z')
+    const store = new SkillStore(join(home, 'checked', 'skills.json'))
+    const sources: SkillSources = { spaces: () => [{ id: 'space-a', name: 'A', claudeFolder: '/subs/one', projects: [] }], library: () => [], claudeFolder: () => ({ synced: [], plugins: [] }), projectSkills: () => [] }
+    const service = new SpaceSkillService(store, () => [], sources, () => clock)
+    expect(await service.catalogue()).toMatchObject({ checkedAt: '2026-12-10T08:00:00.000Z', checking: false })
+    clock = new Date('2026-12-10T09:00:00.000Z')
+    expect(await service.catalogue()).toMatchObject({ checkedAt: '2026-12-10T08:00:00.000Z', checking: false })
+    const check = service.checkAgain()
+    expect(await service.catalogue()).toMatchObject({ checking: true })
+    await check
+    expect(await service.catalogue()).toMatchObject({ checkedAt: '2026-12-10T09:00:00.000Z', checking: false })
   })
 })
 

@@ -5,9 +5,10 @@ import type { SkillCatalogueEntry, SkillLock } from './domain/skill-catalogue.js
 /**
  * The skills per space (application/space-skills.ts) for Settings › Skills:
  *
- *   GET   /api/v1/skills/catalogue            → { spaces: [{ id, name }], entries }: every skill as one entry with its
- *         group and, per space, its state (domain/skill-catalogue.ts). What the Claude folders and the projects bring
- *         is answered from what was read; Check again reads it anew.
+ *   GET   /api/v1/skills/catalogue            → { spaces: [{ id, name }], entries, checkedAt, checking }: every skill as
+ *         one entry with its group and, per space, its state (domain/skill-catalogue.ts). What the Claude folders and
+ *         the projects bring is answered from what was read at checkedAt; Check again reads it anew, `checking` while
+ *         it runs.
  *   PATCH /api/v1/skills/catalogue  { space, skill, enabled } → the same answer: the skill on or off in that space, its
  *         next session starts with it
  *   PATCH /api/v1/skills/new-spaces { skill, enabled } → the same answer: whether a space made later gets it on

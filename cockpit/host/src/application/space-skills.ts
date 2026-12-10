@@ -25,6 +25,10 @@ export interface SkillSources {
 export interface SkillCatalogueAnswer {
   spaces: Array<{ id: string; name: string }>
   entries: SkillCatalogueEntry[]
+  /** When the Claude folders and the projects were last read (ISO). */
+  checkedAt: string
+  /** Check again is reading them now. */
+  checking: boolean
 }
 
 const NO_SOURCES: SkillSources = { spaces: () => [], library: () => [], claudeFolder: () => ({ synced: [], plugins: [] }), projectSkills: () => [] }
@@ -34,7 +38,7 @@ const NO_SOURCES: SkillSources = { spaces: () => [], library: () => [], claudeFo
  * skills there are (domain/space-skills.ts), and the catalogue of them (domain/skill-catalogue.ts). A change rewrites
  * the space's session files at once (`rewrite`), so its next session starts with it; a session already running keeps
  * what it started with. What a Claude folder and a project bring is read once and kept until "Check again"
- * (checkAgain).
+ * (checkAgain); the catalogue says when that was and whether Check again is reading.
  */
 export class SpaceSkillService {
   /** Rewrites one space's session files with its off lists; false when no such space is open. Set once the spaces are. */
@@ -42,12 +46,16 @@ export class SpaceSkillService {
   private readonly folders = new Map<string, ClaudeFolderSkills>()
   /** A project's id and folder → its skills. */
   private readonly projects = new Map<string, ProjectSkill[]>()
+  /** When what is kept was read: null until it is. */
+  private checkedAt: Date | null = null
+  private checking = false
 
   constructor(
     private readonly store: SkillStore,
     /** The skills there are now (the library, infrastructure/plugins/skill-library.ts foundInLibrary): read at every call. */
     private readonly found: () => FoundSkill[],
     private readonly sources: SkillSources = NO_SOURCES,
+    private readonly now: () => Date = () => new Date(),
   ) {}
 
   onRewrite(rewrite: (spaceId: string, off: SkillOffLists) => boolean): void {
@@ -91,8 +99,11 @@ export class SpaceSkillService {
     for (const space of spaces) {
       for (const project of space.projects) for (const skill of this.projectSkills(project)) projects.set(`${skill.projectId}:${skill.name}`, skill)
     }
+    this.checkedAt ??= this.now()
     return {
       spaces: spaces.map(({ id, name }) => ({ id, name })),
+      checkedAt: this.checkedAt.toISOString(),
+      checking: this.checking,
       entries: skillCatalogue({
         state: await this.store.read(),
         library: this.sources.library(),
@@ -150,9 +161,14 @@ export class SpaceSkillService {
 
   /** "Check again": what the Claude folders and the projects bring is read anew, and every open space's files rewritten. */
   async checkAgain(): Promise<void> {
-    this.folders.clear()
-    this.projects.clear()
-    await this.readAndRewrite()
+    this.checking = true
+    try {
+      this.folders.clear()
+      this.projects.clear()
+      await this.readAndRewrite()
+    } finally {
+      this.checking = false
+    }
   }
 
   private async readAndRewrite(): Promise<void> {
@@ -161,6 +177,7 @@ export class SpaceSkillService {
       if (space.claudeFolder) this.folderSkills(space.claudeFolder)
       for (const project of space.projects) this.projectSkills(project)
     }
+    this.checkedAt = this.now()
     const state = await this.store.read()
     const found = this.foundNow()
     for (const space of spaces) this.rewrite(space.id, offListFor(state, found, space.id))

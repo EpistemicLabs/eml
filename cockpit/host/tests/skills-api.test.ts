@@ -55,7 +55,7 @@ afterAll(async () => {
 
 const send = (method: string, path: string, body?: unknown) => fetch(`${base}${path}`, { method, headers: { 'content-type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
 const errorOf = async (res: Response) => [res.status, ((await res.json()) as { error: { code: string } }).error.code]
-type Answer = { spaces: Array<{ id: string; name: string }>; entries: Array<{ id: string; newSpaces: boolean; spaces: Record<string, string> }> }
+type Answer = { spaces: Array<{ id: string; name: string }>; checkedAt: string; checking: boolean; entries: Array<{ id: string; newSpaces: boolean; spaces: Record<string, string> }> }
 const entry = (answer: Answer, id: string) => answer.entries.find((one) => one.id === id)
 
 describe('the skill catalogue', () => {
@@ -64,6 +64,8 @@ describe('the skill catalogue', () => {
     expect(res.status).toBe(200)
     const answer = (await res.json()) as Answer
     expect(answer.spaces).toEqual([{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }])
+    expect(answer.checking).toBe(false)
+    expect(Number.isNaN(Date.parse(answer.checkedAt))).toBe(false)
     expect(answer.entries.map((one) => one.id)).toEqual([
       'eml:consolidate', 'lib:review', 'synced:anthropic-skills:pdf', 'ccplugin:stripe@market', 'ccplugin:stripe@market:refunds', 'project:shop:lint',
     ])
