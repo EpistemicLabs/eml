@@ -93,17 +93,50 @@ describe('a space\'s Qwen Code settings file', () => {
 })
 
 describe.runIf(process.platform === 'darwin' || process.platform === 'linux')('the shared Qwen Code settings.json', () => {
-  it('loses its off list at prepare: skills are switched per space', async () => {
-    const qwenHome = join(home, 'agents', 'atlas', 'qwen-config')
+  const ctx = { hookUrl: 'http://127.0.0.1:60001/api/hook', hookToken: 'h', mcpUrl: host.mcpUrl, cockpitMcpUrl: 'http://127.0.0.1:60001/mcp/cockpit', writableDirs: [] }
+  const qwenHomeOf = (name: string, disabled: unknown[]) => {
+    const qwenHome = join(home, 'agents', name, 'qwen-config')
     mkdirSync(qwenHome, { recursive: true })
-    writeFileSync(join(qwenHome, 'settings.json'), JSON.stringify({ skills: { disabled: ['review', 'notes'], other: true }, ui: { theme: 'Dracula' } }))
-    const { createQwenProvider } = await import('../src/infrastructure/providers/qwen/index.js')
-    createQwenProvider().prepare({
-      hookUrl: 'http://127.0.0.1:60001/api/hook', hookToken: 'h', mcpUrl: host.mcpUrl, cockpitMcpUrl: 'http://127.0.0.1:60001/mcp/cockpit', writableDirs: [],
-    }, [fakeOwnRuntime({ id: 'atlas', configDirs: { qwen: qwenHome } })])
+    writeFileSync(join(qwenHome, 'settings.json'), JSON.stringify({ skills: { disabled, other: true }, ui: { theme: 'Dracula' } }))
+    return qwenHome
+  }
+  const prepare = async (qwenHome: string, name: string) => {
+    const qwen = await import('../src/infrastructure/providers/qwen/index.js')
+    qwen.createQwenProvider().prepare(ctx, [fakeOwnRuntime({ id: name, configDirs: { qwen: qwenHome } })])
+    await qwen.qwenDisabledCarried()
+  }
+
+  it('carries its off list into the skills per space, off everywhere, then loses it; once only', async () => {
+    const { SkillStore } = await import('../src/infrastructure/plugins/skill-store.js')
+    const { SpaceSkillService } = await import('../src/application/space-skills.js')
+    const { onQwenDisabledSkills } = await import('../src/infrastructure/providers/qwen/index.js')
+    const store = new SkillStore(join(home, 'carry', 'skills.json'))
+    await store.update(() => ({ version: 1, skills: { 'lib:notes': { on: ['space-a'], newSpaces: true } }, done: [] }))
+    const service = new SpaceSkillService(store, () => [])
+    onQwenDisabledSkills((qwenHome, names) => service.carryQwenDisabled(qwenHome, names, []))
+    const qwenHome = qwenHomeOf('atlas', ['review', 'notes', 'bad name', 7])
+    await prepare(qwenHome, 'atlas')
     const settings = json(join(qwenHome, 'settings.json'))
     expect(settings.skills).toEqual({ other: true })
     expect(settings.ui).toMatchObject({ theme: 'Dracula' })
+    const carried = await store.read()
+    // A record there already stays as it is; a name outside the rule is not carried.
+    expect(carried.skills).toEqual({ 'lib:notes': { on: ['space-a'], newSpaces: true }, 'lib:review': { on: [], newSpaces: false } })
+    expect(carried.done).toEqual([`qwen-disabled:${qwenHome}`])
+    // Once per folder: a list written there again is taken out, a record switched on since is not switched off again.
+    await store.update((state) => ({ ...state, skills: { ...state.skills, 'lib:review': { on: ['space-a'], newSpaces: true } } }))
+    writeFileSync(join(qwenHome, 'settings.json'), JSON.stringify({ skills: { disabled: ['review'] } }))
+    await prepare(qwenHome, 'atlas')
+    expect((await store.read()).skills['lib:review']).toEqual({ on: ['space-a'], newSpaces: true })
+    expect(json(join(qwenHome, 'settings.json'))).not.toHaveProperty('skills')
+  })
+
+  it('keeps its off list when the skills per space cannot be written', async () => {
+    const { onQwenDisabledSkills } = await import('../src/infrastructure/providers/qwen/index.js')
+    onQwenDisabledSkills(() => Promise.reject(new Error('skills.json is broken')))
+    const qwenHome = qwenHomeOf('vega', ['review'])
+    await prepare(qwenHome, 'vega')
+    expect(json(join(qwenHome, 'settings.json')).skills).toEqual({ disabled: ['review'], other: true })
   })
 })
 

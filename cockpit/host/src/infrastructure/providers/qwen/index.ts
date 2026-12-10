@@ -55,8 +55,8 @@ import type { McpServerConfig } from '../../../domain/space-plugins.js'
  *     brain MCP server (eml_brain) and the cockpit's own session tools
  *     (cockpit, the host's endpoint for terminal sessions) trusted and their
  *     tools loaded up front; the hooks. Qwen Code keeps its own state in the same file, so only these keys
- *     are replaced; skills.disabled goes: the skills a space switches off are in its own system settings
- *     file (system-settings.ts). No token in it.
+ *     are replaced; skills.disabled goes once carried into the skills per space (carryAndStrip): the skills
+ *     a space switches off are in its own system settings file (system-settings.ts). No token in it.
  *   - turn-hook.json (chmod 600): URL and per-boot token for the turn-state hook.
  *   - skills/<name>: a link to each skill of the library (shared.ts linkManagedSkills), the EML
  *     skills and the cockpit's own among them.
@@ -157,6 +157,44 @@ function writePluginEntries(qwenHome: string, servers: Json): void {
   for (const name of previous) delete current[name]
   writeSettings(qwenHome, { ...settings, mcpServers: { ...current, ...servers } })
   fs.writeFileSync(pluginServersFile(qwenHome), JSON.stringify(Object.keys(servers)), { mode: 0o600 })
+}
+
+/** Carries a home's skills.disabled into the skills per space (onQwenDisabledSkills); null until the host sets it. */
+let disabledCarry: ((qwenHome: string, names: string[]) => Promise<void>) | null = null
+/** The carries under way (qwenDisabledCarried). */
+const carrying = new Set<Promise<void>>()
+
+/** Where a home's skills.disabled goes before it leaves settings.json (application/space-skills.ts carryQwenDisabled). */
+export function onQwenDisabledSkills(carry: (qwenHome: string, names: string[]) => Promise<void>): void {
+  disabledCarry = carry
+}
+
+/** Settles once every carry under way is done, carried or not. */
+export async function qwenDisabledCarried(): Promise<void> {
+  await Promise.all([...carrying])
+}
+
+/**
+ * A space switches its skills off in a settings file of its own (system-settings.ts), which adds to the home's list:
+ * one left in the home's would be off in every space on it. So the home's list is carried into the skills per space
+ * first, and taken out of settings.json only once that is written; until then it stays.
+ */
+function carryAndStrip(qwenHome: string, names: string[]): void {
+  if (names.length === 0) return
+  if (!disabledCarry) {
+    process.stderr.write(`[qwen] ${qwenHome}: skills.disabled (${names.join(', ')}) stays in settings.json — nothing to carry it into yet\n`)
+    return
+  }
+  const work = disabledCarry(qwenHome, names).then(() => {
+    const { settings, stripped } = withoutDisabledSkills(readSettings(qwenHome))
+    if (stripped.length === 0) return
+    writeSettings(qwenHome, settings)
+    process.stderr.write(`[qwen] ${qwenHome}: took ${stripped.join(', ')} out of skills.disabled in settings.json — they are off in every space now, switched per space\n`)
+  }, (err: Error) => {
+    process.stderr.write(`[qwen] ${qwenHome}: skills.disabled (${names.join(', ')}) stays in settings.json — the skills per space could not be written: ${err.message}\n`)
+  })
+  carrying.add(work)
+  void work.finally(() => carrying.delete(work))
 }
 
 function writeSettings(qwenHome: string, settings: Json): void {
@@ -273,10 +311,7 @@ class QwenProvider implements AgentProvider {
     const eml = (hook: Parameters<typeof emlHookCommand>[0], flags: string[] = []) =>
       entry(emlHookCommand(hook, undefined, false, flags), EML_HOOK_OPTIONS)
 
-    // A space switches its skills off in a settings file of its own (system-settings.ts), which adds to this one's
-    // list: one left here would be off in every space on the home.
-    const { settings: current, stripped } = withoutDisabledSkills(readSettings(qwenHome))
-    if (stripped.length > 0) process.stderr.write(`[qwen] ${qwenHome}: took ${stripped.join(', ')} out of skills.disabled in settings.json — skills are switched off per space now\n`)
+    const current = readSettings(qwenHome)
     const tools = current.tools && typeof current.tools === 'object' ? current.tools as Json : {}
     const excluded = Array.isArray(tools.exclude) ? tools.exclude.filter((name): name is string => typeof name === 'string') : []
     const settings = merge(current, {
@@ -330,6 +365,7 @@ class QwenProvider implements AgentProvider {
         Stop: [turn, eml('stop')],
       },
     })
+    carryAndStrip(qwenHome, withoutDisabledSkills(current).stripped)
   }
 
   /** Qwen Code's folder trust is off by default (security.folderTrust): no prompt to answer. */

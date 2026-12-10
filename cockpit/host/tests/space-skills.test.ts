@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
-  emptySpaceSkills, isSkillName, noSkillsOff, offListFor, parseSkillId, setNewSpaces, setSkill, spaceCreated, spaceSkillsSchema, type SpaceSkills,
+  carryDisabled, emptySpaceSkills, isSkillName, noSkillsOff, offListFor, parseSkillId, setNewSpaces, setSkill, spaceCreated, spaceSkillsSchema, type SpaceSkills,
 } from '../src/domain/space-skills.js'
 
 // Which skills each space's sessions load (domain/space-skills.ts): no record is on everywhere; a record names the
@@ -102,6 +102,17 @@ describe('a space made later', () => {
     // Switched off there afterwards, it stays off: the space is made once.
     const off = setSkill(after, 'lib:review', 'space-new', false, ['space-a', 'space-new'])
     expect(spaceCreated(off, 'space-new')).toBe(off)
+  })
+})
+
+describe('an off list carried in from elsewhere', () => {
+  it('becomes records off everywhere, a record there already and a name outside the rule left as they are; once per step', () => {
+    const before = state({ 'lib:notes': { on: ['space-a'], newSpaces: true } })
+    const after = carryDisabled(before, 'qwen-disabled:/q', ['review', 'notes', 'bad name'])
+    expect(after.skills).toEqual({ 'lib:notes': { on: ['space-a'], newSpaces: true }, 'lib:review': { on: [], newSpaces: false } })
+    expect(after.done).toEqual(['qwen-disabled:/q'])
+    expect(before.skills).not.toHaveProperty('lib:review')
+    expect(carryDisabled(after, 'qwen-disabled:/q', ['other'])).toBe(after)
   })
 })
 

@@ -38,7 +38,7 @@ import { SkillStore } from './infrastructure/plugins/skill-store.js'
 import { foundInLibrary } from './infrastructure/plugins/skill-library.js'
 import { readAgentMcpDefinitions, readAgentRuntime } from './infrastructure/agent-records.js'
 import { writeCodexPluginServers } from './infrastructure/providers/codex/index.js'
-import { writeQwenPluginServers } from './infrastructure/providers/qwen/index.js'
+import { onQwenDisabledSkills, qwenDisabledCarried, writeQwenPluginServers } from './infrastructure/providers/qwen/index.js'
 import { readRemoteAccess } from './remote-access.js'
 import { ChatBridge, IDLE_STOP, type TurnEndFacts } from './chat-bridge.js'
 import { terminalBusyState } from './domain/session-lifecycle.js'
@@ -376,9 +376,15 @@ async function main() {
       return []
     }
   })
+  // The skills per space (application/space-skills.ts): each space opens with the skills off in it (below). The
+  // skills.disabled a Qwen home kept for every space on it is carried in as skills off everywhere before it leaves
+  // the home's settings.json; at boot before the spaces open, so they open with it.
+  const spaceSkills = new SpaceSkillService(new SkillStore(SKILLS_FILE), () => foundInLibrary(LIBRARY_DIR))
+  onQwenDisabledSkills((qwenHome, names) => spaceSkills.carryQwenDisabled(qwenHome, names, openSpaces?.list().map((space) => space.id) ?? []))
   for (const provider of providers.all()) {
     provider.prepare({ hookUrl, hookToken, mcpUrl, cockpitMcpUrl, writableDirs: [SPAWN_INBOX_DIR, TASKS_DIR] }, subscriptionSets)
   }
+  await qwenDisabledCarried()
   log('isolation files written (CLAUDE_CONFIG_DIR, CODEX_HOME, QWEN_HOME)')
 
   // (4) The agent brains (agents.ts) and the brain spaces (brain-space.ts): the
@@ -458,9 +464,7 @@ async function main() {
     for (const problem of files?.problems ?? []) log(`plugins: space ${spaceId} — ${problem}`)
     return files
   }
-  // The skills per space (application/space-skills.ts): each space opens with the skills off in it. A skills.json
-  // that cannot be read stays as it is, and the spaces start with every skill on until it can.
-  const spaceSkills = new SpaceSkillService(new SkillStore(SKILLS_FILE), () => foundInLibrary(LIBRARY_DIR))
+  // A skills.json that cannot be read stays as it is, and the spaces start with every skill on until it can.
   const skillsOf = (spaceId: string) => spaceSkills.filesFor(spaceId)
     .catch((err: Error) => { log(`skills: space ${spaceId} — ${err.message}; its sessions start with every skill on`); return undefined })
   const main = openBrainSpace({

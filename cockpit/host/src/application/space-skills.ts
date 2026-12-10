@@ -1,4 +1,4 @@
-import { offListFor, setSkill, spaceCreated, type FoundSkill, type SkillOffLists } from '../domain/space-skills.js'
+import { carryDisabled, offListFor, setSkill, spaceCreated, type FoundSkill, type SkillOffLists } from '../domain/space-skills.js'
 import type { SkillStore } from '../infrastructure/plugins/skill-store.js'
 
 /**
@@ -32,6 +32,17 @@ export class SpaceSkillService {
   async onSpaceCreated(spaceId: string): Promise<SkillOffLists> {
     const state = await this.store.update((current) => spaceCreated(current, spaceId))
     return offListFor(state, this.found(), spaceId)
+  }
+
+  /**
+   * The skills.disabled a Qwen home kept for every space on it, carried in once per home as skills off everywhere
+   * (domain/space-skills.ts carryDisabled); the spaces open now (`spaceIds`) get their files rewritten. Throws when the
+   * store cannot be written: the home's list then stays where it is.
+   */
+  async carryQwenDisabled(qwenHome: string, names: string[], spaceIds: string[]): Promise<void> {
+    const state = await this.store.update((current) => carryDisabled(current, `qwen-disabled:${qwenHome}`, names))
+    const found = this.found()
+    for (const spaceId of spaceIds) this.rewrite(spaceId, offListFor(state, found, spaceId))
   }
 
   /** Switch a skill on or off in a space (`spaceIds`: every space there is); its next session starts with it. */

@@ -185,3 +185,18 @@ export function spaceCreated(state: SpaceSkills, spaceId: string): SpaceSkills {
   ]))
   return { ...state, skills, done: [...state.done, step] }
 }
+
+/**
+ * An off list an agent CLI kept for every space (Qwen Code's shared skills.disabled) carried in once (`step` in done):
+ * each name of the rule becomes a library skill off everywhere and in new spaces, unless it has a record already.
+ * Pure: returns the new state, the same one when the step was taken before.
+ */
+export function carryDisabled(state: SpaceSkills, step: string, names: string[]): SpaceSkills {
+  if (state.done.includes(step)) return state
+  const skills = { ...state.skills }
+  for (const name of names) {
+    const id = `lib:${name}`
+    if (isSkillName(name) && !skills[id]) skills[id] = { on: [], newSpaces: false }
+  }
+  return { ...state, skills, done: [...state.done, step] }
+}
