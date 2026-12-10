@@ -60,7 +60,7 @@ const useOfRecord = (record: AgentRecord | null): AgentUse | null => (record?.ve
  *   'own'      the bound agent's own runtime (domain/agent-runtime.ts): its record, read at boot, and the files it
  *              names, looked at before every launch. Its sessions run in the folder of the subscription the space
  *              names per CLI (domain/subscription-folders.ts), the same for every agent on it; a CLI the space names
- *              nothing for runs in the record's folder.
+ *              nothing for runs nowhere. The record's own folders are old folders: never run in.
  *   'unbound'  a space without an agent of its own runtime: no folders, and every session refused with the reason
  *              (the agent upgrade's, or that none is bound). There is no fallback to any other folder.
  *

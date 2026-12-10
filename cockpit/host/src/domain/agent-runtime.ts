@@ -4,16 +4,17 @@ import type { FolderSet } from './folder-set.js'
 import { SUBSCRIPTION_ID, OWN, isUseValue, type AgentUse } from './subscription.js'
 
 /**
- * An agent's own runtime: its config folder per agent CLI, its skill list and
- * its own temp folder. `agent` always means the agent (identity, agent brain,
- * agents.ts); this is where its sessions run when their space names no
- * subscription for a CLI; a space that names one runs in that subscription's
- * folder, the same for every agent on it (domain/subscription-folders.ts). A
- * space whose agent has none starts nothing (agent-runtime.ts, kind 'unbound').
+ * An agent's own runtime: its record, its skill list and its own temp folder.
+ * `agent` always means the agent (identity, agent brain, agents.ts). Its
+ * sessions run in the folder of the subscription their space names per CLI,
+ * the same for every agent on it (domain/subscription-folders.ts). The config
+ * folders its record names are old folders: their chats were shared once by the
+ * migration, nothing runs or writes there any more. A space whose agent has no
+ * runtime starts nothing (agent-runtime.ts, kind 'unbound').
  *
  *   <home>/agents/<agent id>/agent.json        the record, free of any one agent CLI's format
  *   <home>/agents/<agent id>/mcp-servers.json  a v1 record's definitions of its allowed MCP servers (chmod 600)
- *   <folder the record names>                  generated files and the CLI's own state
+ *   <folder the record names>                  an old folder of before (read by the migration only)
  *
  * Two versions are read. A v1 record (no version) names its MCP allowlist: the
  * CLIs keep its sign-in in its own folders. A v2 record names what it runs on
