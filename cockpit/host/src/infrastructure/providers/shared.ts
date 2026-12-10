@@ -167,7 +167,7 @@ export const EML_HOOK_CONFIG_ENV = 'EML_HOOK_CONFIG'
  * JSON envelope (Codex).
  */
 export function emlHookCommand(
-  hook: 'session-start' | 'user-prompt-submit' | 'project-block' | 'stop',
+  hook: 'session-start' | 'user-prompt-submit' | 'mission-block' | 'stop',
   configFile?: string,
   json = false,
   flags: string[] = [],

@@ -60,7 +60,7 @@ function MissionRow({ row, now, onOpen, folded, hidden, showSpace, showOwner }: 
 }) {
   const { node, counts, activity } = row;
   const m = node.mission;
-  const kpi = kpiOf(m.metadata);
+  const kpi = kpiOf(m.kpi);
   const top = node.depth === 0;
   const toggle = node.children.length > 0;
   return (

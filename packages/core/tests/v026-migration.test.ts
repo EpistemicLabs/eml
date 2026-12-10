@@ -7,7 +7,7 @@ import { EML, CURRENT_BRAIN_SCHEMA_VERSION } from '../src'
 import { applyMigration } from '../src/database'
 import { verify } from '../src/log/rebuild'
 import { stateDump, stateHash } from '../src/log/snapshot'
-import { writes } from './fixtures'
+import { before28, writes } from './fixtures'
 
 // Schema 26 (a task names its agent CLI): a task can carry provider (claude ·
 // codex · qwen). The step changes no table and no row; the version moves so a
@@ -48,10 +48,10 @@ describe('v0.26 migration — a task names its agent CLI', () => {
     rmSync(dir, { recursive: true, force: true })
   })
 
-  it('brings the brain to the current schema; only schema 27 changes a row (the task\'s agent and mode)', () => {
+  it('brings the brain to the current schema; only schema 27 changes a row (the task\'s agent and mode), and schema 28 the projects', () => {
     expect((db.prepare('SELECT MAX(version) AS v FROM _eml_migrations').get() as { v: number }).v).toBe(CURRENT_BRAIN_SCHEMA_VERSION)
     const was = JSON.parse(before) as Record<string, Array<Record<string, unknown>>>
-    const now = stateDump(db) as unknown as Record<string, Array<Record<string, unknown>>>
+    const now = before28(stateDump(db) as unknown as Record<string, Array<Record<string, unknown>>>)
     const withoutProps = (d: Record<string, Array<Record<string, unknown>>>) => ({ ...d, engrams: d.engrams.map(({ properties: _p, ...row }) => row) })
     expect(withoutProps(now)).toEqual(withoutProps(was))
     expect(JSON.parse(now.engrams[0].properties as string)).toEqual({ goal: 'done', checkpoint: 'after', agent: 'atlas', mode: 'autonomous', requested_at: AT })

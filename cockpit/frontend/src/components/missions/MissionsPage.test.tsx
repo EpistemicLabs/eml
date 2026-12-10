@@ -8,7 +8,7 @@ import { resetMissionsCollapsed } from '@/stores/useMissionsCollapsedStore';
 import type { Board, BoardTask } from '@/lib/task-board';
 
 const mission = (id: string, o: Partial<Mission> = {}): Mission => ({
-  id, name: id, status: 'active', goal: `Goal of ${id}`, description: null, owner: 'dominik', parent_project: null, started_at: null, ended_at: null,
+  id, name: id, status: 'active', mode: 'grows', goal: `Goal of ${id}`, intent: null, kpi: null, milestones: null, owner: 'dominik', agent: null, autonomy: null, parent_mission: null, follows: null, workspaces: [], started_at: null, ended_at: null,
   metadata: null, created_at: '2026-12-01T00:00:00Z', updated_at: '2026-12-01T00:00:00Z', spaceId: 's1', spaceName: 'EML', ...o,
 });
 const task = (id: string, project: string, o: Partial<BoardTask> = {}): BoardTask => ({
@@ -26,8 +26,8 @@ const board: Board = {
   inbox: [], snoozed: [], events: [], counts: { inbox: 1 },
 };
 const missions = [
-  mission('code', { name: 'EML Code', metadata: { kpi_label: 'Weekly installs', kpi_value: '41', kpi_target: '100', kpi_start: '20' } }),
-  mission('code-ui', { name: 'EML UI/UX', parent_project: 'code' }),
+  mission('code', { name: 'EML Code', kpi: { label: 'Weekly installs', value: 41, target: 100, start: 20 } }),
+  mission('code-ui', { name: 'EML UI/UX', parent_mission: 'code' }),
   mission('outreach', { name: 'EML Outreach', updated_at: '2026-11-01T00:00:00Z' }),
 ];
 

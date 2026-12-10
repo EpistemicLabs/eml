@@ -75,11 +75,11 @@ export function noteTitle(content: string): string {
 
 function scopeForProject(projectId: string): string | null {
   const brainId = brainIdFromProjectId(projectId)
-  return brainId ? `project.${brainId}` : null
+  return brainId ? `mission.${brainId}` : null
 }
 
 function projectForScope(scope: string): string | null {
-  return scope.startsWith('project.') ? projectIdForBrain(scope.slice('project.'.length)) : null
+  return scope.startsWith('mission.') ? projectIdForBrain(scope.slice('mission.'.length)) : null
 }
 
 function toView(e: Engram): NoteView | null {

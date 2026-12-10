@@ -18,17 +18,17 @@ describe('v0.19 review changes', () => {
     eml = new EML({ dbPath: ':memory:', namespace: 'juno' })
     writes(eml).agents.store({ id: 'juno', name: 'Juno' })
     writes(eml).users.create({ id: 'ada', name: 'Ada' })
-    writes(eml).projects.create({ id: 'p', name: 'P' })
+    writes(eml).missions.create({ id: 'p', name: 'P' })
   })
   afterEach(() => { eml.close() })
 
   describe('C1 eml_show: the last five logs, no decisions', () => {
     it('lists the five newest logs and no decisions section', () => {
       for (let i = 1; i <= 6; i++) {
-        writes(eml).store(validLog({ scope: 'project.p', title: `session-${i}`, properties: { what: `what ${i}`, landed: 'l', next: `next ${i}` } }), ctx(`s${i}`))
+        writes(eml).store(validLog({ scope: 'mission.p', title: `session-${i}`, properties: { what: `what ${i}`, landed: 'l', next: `next ${i}` } }), ctx(`s${i}`))
       }
-      writes(eml).store(validDecision({ scope: 'project.p', title: 'some-choice' }), ctx())
-      const state = eml.engrams.buildBrainState('project.p')
+      writes(eml).store(validDecision({ scope: 'mission.p', title: 'some-choice' }), ctx())
+      const state = eml.engrams.buildBrainState('mission.p')
       expect(state.recent_logs).toHaveLength(5)
       const md = renderBrainStateMarkdown(state)
       expect(md).toContain('## Recent sessions (last 5, newest first)')
@@ -46,7 +46,7 @@ describe('v0.19 review changes', () => {
       const orgs = readObject(eml, 'entity', { kind: 'org' }) as Array<{ id: string }>
       expect(orgs.map(e => e.id)).toEqual(['acme'])
       expect((readObject(eml, 'entity') as unknown[]).length).toBe(2)
-      expect(() => readObject(eml, 'project', { kind: 'org' })).toThrow('Invalid object: kind filters entities only.')
+      expect(() => readObject(eml, 'mission', { kind: 'org' })).toThrow('Invalid object: kind filters entities only.')
       expect(() => readObject(eml, 'entity', { kind: 'team' })).toThrow('Invalid object: kind is one of person, org, asset.')
     })
   })
@@ -60,7 +60,7 @@ describe('v0.19 review changes', () => {
       expect(eml.engrams.query({ learning_state: 'ripe' })).toEqual([])
       writes(eml).learn({ id, source: 'observed', happened: 'pushed again' }, ctx('s2'))
       expect(eml.engrams.query({ learning_state: 'ripe' }).map(e => e.id)).toEqual([id])
-      expect(eml.engrams.query({ learning_state: 'ripe', scope: 'project.p' })).toEqual([])
+      expect(eml.engrams.query({ learning_state: 'ripe', scope: 'mission.p' })).toEqual([])
       const state = eml.engrams.buildBrainState('user.ada') as unknown as Record<string, unknown>
       expect(state.ripe_learnings).toBeUndefined()
       expect(renderBrainStateMarkdown(eml.engrams.buildBrainState('user.ada'))).not.toContain('ask-before-push')
@@ -83,7 +83,7 @@ describe('v0.19 review changes', () => {
     it('every check says who decides; the user decides rule agreements, unclear learnings, display titles, task owners and task agents', () => {
       const checks = hygieneCheck(eml).checks
       expect(checks.every(c => c.decides === 'agent' || c.decides === 'user')).toBe(true)
-      expect(checks.filter(c => c.decides === 'user').map(c => c.id)).toEqual(['rule-without-agreement', 'task-without-display-title', 'task-agent-and-mode', 'task-without-owner-or-project', 'learning-unclear'])
+      expect(checks.filter(c => c.decides === 'user').map(c => c.id)).toEqual(['rule-without-agreement', 'task-without-display-title', 'task-agent-and-mode', 'mission-goal-and-kpi', 'task-without-owner-or-mission', 'learning-unclear'])
     })
   })
 })

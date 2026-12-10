@@ -55,7 +55,7 @@ function world(tasks: Task[]) {
     async get(path: string) {
       const t = byId.get(path.slice('/engram/'.length))
       if (!t) throw Object.assign(new Error('not found'), { status: 404 })
-      return { ...t, title: t.id, scope: 'project.eml', relations: [] }
+      return { ...t, title: t.id, scope: 'mission.eml', relations: [] }
     },
     async post(path: string, body: Record<string, unknown>) {
       posts.push({ path, body })

@@ -189,7 +189,7 @@ function world(shape: { agents: HomeAgent[]; spaces: HomeSpace[]; sessions: Arra
       const names = [...new Set(files.map((f) => f.slice(`${dir}/projects/`.length).split('/')[0]))]
       return names.map((name) => ({ name, files: files.filter((f) => f.startsWith(`${dir}/projects/${name}/`)), transcripts: [] }))
     },
-    folders: async () => [{ space: 'm', folder: '/work/eml', scope: 'project.p1' }],
+    folders: async () => [{ space: 'm', folder: '/work/eml', scope: 'mission.p1' }],
     write: async (note) => {
       written.push(note.title)
       if (noteGate) await noteGate

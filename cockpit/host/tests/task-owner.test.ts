@@ -25,7 +25,7 @@ describe('who owns a task', () => {
   })
 
   it('goes into a project scope only', () => {
-    expect(projectScope('project.eml')).toBe('project.eml')
+    expect(projectScope('mission.eml')).toBe('mission.eml')
     expect([projectScope('global'), projectScope('agent.sachi'), projectScope(undefined)]).toEqual([null, null, null])
   })
 })

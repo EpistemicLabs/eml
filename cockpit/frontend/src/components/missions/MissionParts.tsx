@@ -17,16 +17,26 @@ export function KpiBar({ pct, share, className }: { pct: number; share?: string;
  *  the bar with the share of the way. Without a KPI a quiet dash. */
 export function KpiCell({ kpi }: { kpi: Kpi | null }) {
   if (!kpi) return <span aria-label="No KPI yet" className="text-body text-muted-foreground">—</span>;
+  const m = kpi.measure;
+  // A KPI that is only a target date: the date large, the label below.
+  if (!m) {
+    return (
+      <span className="flex min-w-0 flex-col gap-1">
+        <span className="whitespace-nowrap text-display font-semibold tabular-nums">{kpi.due}</span>
+        <span className="truncate text-ui text-muted-foreground" title={kpi.label}>{kpi.label === 'KPI' ? 'target date' : kpi.label}</span>
+      </span>
+    );
+  }
   return (
     <span className="flex min-w-0 flex-col gap-1">
       <span className="flex min-w-0 items-baseline gap-1.5 whitespace-nowrap">
-        <span className="text-display font-semibold tabular-nums">{kpi.amount}</span>
-        <span className="min-w-0 truncate text-body tabular-nums text-muted-foreground" title={`target ${kpi.target}`}>/ {kpi.target}</span>
+        <span className="text-display font-semibold tabular-nums">{m.amount}</span>
+        <span className="min-w-0 truncate text-body tabular-nums text-muted-foreground" title={`target ${m.target}`}>/ {m.target}</span>
       </span>
-      <span className="truncate text-ui text-muted-foreground" title={kpi.label}>{kpi.label}</span>
+      <span className="truncate text-ui text-muted-foreground" title={kpi.label}>{kpi.label}{kpi.due ? ` · by ${kpi.due}` : ''}</span>
       <span className="flex items-center gap-2">
-        <KpiBar pct={kpi.pct} share={kpi.share} className="flex-1" />
-        <span className="text-caption tabular-nums text-muted-foreground">{kpi.share}</span>
+        <KpiBar pct={m.pct} share={m.share} className="flex-1" />
+        <span className="text-caption tabular-nums text-muted-foreground">{m.share}</span>
       </span>
     </span>
   );

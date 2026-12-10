@@ -136,13 +136,13 @@ describe('v0.12 tags', () => {
   })
 
   it('project brain-state snapshot engrams carry their tags', () => {
-    writes(eml).projects.create({ id: 'proj', name: 'Proj' })
+    writes(eml).missions.create({ id: 'proj', name: 'Proj' })
     writes(eml).tags.create({ name: 'deploy' })
     const d = writes(eml).store(validDecision({
-      scope: 'project.proj', title: 'x', content: 'chose X',
+      scope: 'mission.proj', title: 'x', content: 'chose X',
       tags: ['deploy'],
     }))
-    const state = eml.projects.getBrainState('proj')!
+    const state = eml.missions.getBrainState('proj')!
     const found = state.recent_decisions.find(e => e.id === d.id)
     expect(found?.tags).toEqual(['deploy'])
   })

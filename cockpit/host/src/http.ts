@@ -1,6 +1,7 @@
 import { accountName, usualChoices } from './domain/subscription.js'
 import { parseSpaceUse } from './domain/space-use.js'
 import { subscriptionStore } from './infrastructure/subscription-store.js'
+import { registerWorkspace, registerWorkspaces } from './workspace-registration.js'
 import * as http from 'node:http'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
@@ -746,7 +747,7 @@ export async function linkMissionFolder(deps: Pick<HostDeps, 'providers'>, space
   const resolved = path.resolve(folder)
   if (resolved === path.parse(resolved).root || resolved === os.homedir()) return 'that is the whole computer or the home folder, not a mission\'s folder: ask the user for the folder that holds this mission\'s work'
   const { entry, brain } = await resolveEntry(space, projectIdForBrain(mission))
-  if (!entry || !brain) return `there is no mission "${mission}" in this space: use its id, as in scope project.<id>`
+  if (!entry || !brain) return `there is no mission "${mission}" in this space: use its id, as in scope mission.<id>`
   let linked: string | null
   try {
     linked = space.registry.update(entry.projectId, { path: resolved }).path
@@ -755,6 +756,8 @@ export async function linkMissionFolder(deps: Pick<HostDeps, 'providers'>, space
   }
   // Linked either way: a CLI that does not take the trust asks for it at its first session there.
   try { if (linked) trustProject(deps, space, linked) } catch (err) { console.log(`[link-folder] trusting the folder failed: ${(err as Error).message}`) }
+  // Brain schema 28: the folder is the mission's workspace in the brain (tried again at the next start when it fails)
+  if (linked) await registerWorkspace(space, space.registry.get(entry.projectId) ?? entry).catch((err: Error) => console.log(`[link-folder] workspace not registered: ${err.message}`))
   return null
 }
 
@@ -1567,7 +1570,11 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
       if (!brain) { json(res, 404, { error: { code: 'NO_SUCH_PROJECT', message: `No open brain project "${brainId}" in this space.` } }); return true }
       const project = space.registry.link(id, brain.id, brain.name)
       deps.bridge.ledger.reassignProject(id, project.projectId, space.ledgerKey)
-      if (project.path) trustProject(deps, space, project.path)
+      if (project.path) {
+        trustProject(deps, space, project.path)
+        // Brain schema 28: the folder is the mission's workspace in the brain (tried again at the next start when it fails)
+        await registerWorkspace(space, project).catch((err: Error) => console.log(`[projects] workspace not registered: ${err.message}`))
+      }
       json(res, 200, { success: true, project: projectView(deps, space, project, brain) })
       return true
     }
@@ -1586,6 +1593,10 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
       const target = deps.spaces.get(typeof body.target === 'string' ? body.target : '')
       if (!target) { json(res, 404, { error: { code: 'NO_SUCH_SPACE', message: 'No such brain space' } }); return true }
       const answer = await moveProject(space, target, brainProjectOf(id), typeof body.plan_hash === 'string' ? body.plan_hash : '')
+      // Brain schema 28: the moved missions' folders become workspaces in the target's brain (tried again at the next start when it fails)
+      if (answer.status === 200) {
+        await registerWorkspaces(target).catch((err: Error) => console.log(`[move] workspaces not registered in ${target.name}: ${err.message}`))
+      }
       json(res, answer.status, answer.body)
       return true
     }
@@ -1631,7 +1642,11 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
       })
       // The registry keeps a copy of the brain name for when the brain is unreachable.
       if (brainName !== null && entry.brainProjectId) project = space.registry.ensureBrain(entry.brainProjectId, brainName)
-      if (typeof requestedPath === 'string' && project.path) trustProject(deps, space, project.path)
+      if (typeof requestedPath === 'string' && project.path) {
+        trustProject(deps, space, project.path)
+        // Brain schema 28: the folder is the mission's workspace in the brain (tried again at the next start when it fails)
+        await registerWorkspace(space, project).catch((err: Error) => console.log(`[projects] workspace not registered: ${err.message}`))
+      }
       json(res, 200, { success: true, project: projectView(deps, space, project, renamedBrain) })
       return true
     }

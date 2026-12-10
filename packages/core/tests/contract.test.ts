@@ -8,7 +8,7 @@ import { CALL_KEYS, unknownKeys } from '../src/contract/calls'
 import { contractDocument, contractId, contractJson } from '../src/contract/document'
 import { readFrozenLog } from '../src/contract/frozen'
 import { selfTest } from '../src/log/self-test'
-import { validDecision, validNote, validTask, writes } from './fixtures'
+import { MISSION_DEFAULTS, validDecision, validNote, validTask, writes } from './fixtures'
 
 // The contract of the current brain schema (contracts/v<N>.json): the document
 // generated from core's tables, checked in with its id. One contract per
@@ -83,7 +83,7 @@ describe('keys no call takes are refused (schema 22)', () => {
   let eml: EML
   beforeEach(() => {
     eml = new EML({ dbPath: ':memory:', namespace: 'contract' })
-    writes(eml).projects.create({ id: 'q', name: 'Q' })
+    writes(eml).missions.create({ id: 'q', name: 'Q' })
     writes(eml).agents.store({ id: 'juno', name: 'Juno' })
   })
   afterEach(() => eml.close())
@@ -96,8 +96,8 @@ describe('keys no call takes are refused (schema 22)', () => {
     if (typeof message === 'string') expect((error as CommandError).message).toBe(message)
     else expect((error as CommandError).message).toMatch(message)
   }
-  const note = () => writes(eml).store(validNote({ scope: 'project.q' }))
-  const decision = () => writes(eml).store(validDecision({ scope: 'project.q' }))
+  const note = () => writes(eml).store(validNote({ scope: 'mission.q' }))
+  const decision = () => writes(eml).store(validDecision({ scope: 'mission.q' }))
 
   it('engram.confirm_review: its input', () => {
     const d = decision()
@@ -111,8 +111,8 @@ describe('keys no call takes are refused (schema 22)', () => {
   })
 
   it('object.update: its envelope', () => {
-    refused('object.update', { object: 'project', id: 'q', patch: { goal: 'g' }, fields: {} }, 'Invalid command: unknown field fields — object.update takes object, id and patch.')
-    expect(eml.projects.get('q')?.goal ?? null).toBeNull()
+    refused('object.update', { object: 'mission', id: 'q', patch: { goal: 'g' }, fields: {} }, 'Invalid command: unknown field fields — object.update takes object, id and patch.')
+    expect(eml.missions.get('q')?.goal).toBe(MISSION_DEFAULTS.goal)
   })
 
   it('engram.move_out: its target', () => {
@@ -133,7 +133,7 @@ describe('keys no call takes are refused (schema 22)', () => {
   })
 
   it('a name every object inherits: in an engram\'s fields, on create and on update', () => {
-    refused('engram.create', { ...validNote({ scope: 'project.q' }), properties: { toString: 'x' } }, 'Invalid engram: unknown field toString for a note. Allowed: binding, detail.')
+    refused('engram.create', { ...validNote({ scope: 'mission.q' }), properties: { toString: 'x' } }, 'Invalid engram: unknown field toString for a note. Allowed: binding, detail.')
     const n = note()
     refused('engram.update', { id: n.id, patch: { properties: { constructor: 'x' } } }, 'Invalid engram: unknown field constructor for a note. Allowed: binding, detail.')
     expect(eml.engrams.get(n.id)?.properties).toEqual({})
@@ -141,13 +141,13 @@ describe('keys no call takes are refused (schema 22)', () => {
 
   it('a name every object inherits: in an object\'s fields, on create and on update', () => {
     refused('object.create', { object: 'tag', fields: { name: 'ops', valueOf: 'x' } }, 'Invalid object: unknown field valueOf for a tag. Allowed: name, description, status.')
-    refused('object.update', { object: 'project', id: 'q', patch: { toString: 'x' } }, /^Invalid object: unknown field toString for a project\. Allowed: name, /)
+    refused('object.update', { object: 'mission', id: 'q', patch: { toString: 'x' } }, /^Invalid object: unknown field toString for a mission\. Allowed: name, /)
   })
 
   it('engram.create: an unknown field with null, like any other value', () => {
-    refused('engram.create', { ...validNote({ scope: 'project.q' }), properties: { verdict: null } }, 'Invalid engram: unknown field verdict for a note. Allowed: binding, detail.')
+    refused('engram.create', { ...validNote({ scope: 'mission.q' }), properties: { verdict: null } }, 'Invalid engram: unknown field verdict for a note. Allowed: binding, detail.')
     // a field of the type with null is one that is not set
-    const n = writes(eml).store({ ...validNote({ scope: 'project.q' }), properties: { detail: null } } as never)
+    const n = writes(eml).store({ ...validNote({ scope: 'mission.q' }), properties: { detail: null } } as never)
     expect(n.properties).toEqual({})
   })
 
@@ -177,7 +177,7 @@ describe('keys no call takes are refused (schema 22)', () => {
   })
 
   it('task.track: the key of 2026-11-21', () => {
-    const t = writes(eml).store(validTask({ scope: 'project.q' }))
+    const t = writes(eml).store(validTask({ scope: 'mission.q' }))
     refused('task.track', { id: t.id, text: 'progress', done_when: 'it ships' }, /^Invalid engram: unknown field done_when for a task\. Allowed: text, status, /)
     expect(eml.engrams.entries(t.id, ['note'])).toEqual([])
   })

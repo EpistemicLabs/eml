@@ -1,6 +1,7 @@
 import type { StoredEngram, Engram, RelationInput } from '../types'
 import type { LearningState } from '../learning'
 import { beginWrite, type Env } from '../env'
+import { aliasCommandInput } from '../aliases'
 import { CommandError, asCommandError, type CommandContext, type CommandModule } from './types'
 import { engramCreate, type EngramCreateInput, type EngramCreateResult } from './engram-create'
 import { engramUpdate, type EngramUpdateInput } from './engram-update'
@@ -67,7 +68,8 @@ export function runCommand<N extends CommandName>(stores: Omit<CommandContext, '
   const mod = COMMANDS[command?.name] as CommandModule<CommandMap[N][0], CommandMap[N][1]> | undefined
   if (!mod) throw new CommandError('INVALID', `Invalid command: unknown command "${String(command?.name)}". One of ${COMMAND_NAMES.join(', ')}.`)
   try {
-    const input = mod.validate(command.input)
+    // v0.28: the project names still work on the way in (aliases.ts)
+    const input = mod.validate(aliasCommandInput(command.name, command.input) as CommandMap[N][0])
     return mod.apply({ ...stores, stamp: beginWrite(env) }, input)
   } catch (err) {
     throw asCommandError(err)

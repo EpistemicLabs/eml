@@ -7,7 +7,7 @@ import { useQueryClient } from '@tanstack/react-query';
 
 import { LayoutSwitch, ToggleFilter } from '@/components/task-board/FilterBar';
 import { DonePanel, NowBoard } from '@/components/task-board/NowBoard';
-import { journalOf, kpiOf, latestUpdate, type Mission, peopleOn, tasksIn, useEarlierUpdates, useMissionState, withSubMissions } from '@/lib/missions';
+import { journalOf, kpiOf, latestUpdate, type Mission, peopleOn, tasksIn, useEarlierUpdates, useMissionState, useMissionWorkspaces, withSubMissions } from '@/lib/missions';
 import { agentName, agentsOf, type Board, type BoardTask, type TaskFilter, type TasksLayout, when } from '@/lib/task-board';
 import { cn } from '@/lib/utils';
 import { Empty, FOCUS, Input, LABEL } from '@/shared/view/ui';
@@ -45,7 +45,8 @@ export function MissionDetail({ board, now, row, rows, onBack, onOpenMission }: 
   const journal = useMemo(() => journalOf(board, keys), [board, keys]);
   const subs = rows.filter((r) => r.node.parentKey === row.node.key);
   const parent = row.node.parentKey ? rows.find((r) => r.node.key === row.node.parentKey) : undefined;
-  const kpi = kpiOf(m.metadata);
+  const kpi = kpiOf(m.kpi);
+  const workspaces = useMissionWorkspaces(m);
   const openTask = (t: BoardTask) => openTaskFrom(m, t);
   const qc = useQueryClient();
   // Renaming in place: the title becomes a field; Enter saves, Escape or leaving it unchanged cancels.
@@ -109,7 +110,14 @@ export function MissionDetail({ board, now, row, rows, onBack, onOpenMission }: 
               ) : (
                 <h2 className="m-0 text-display font-semibold">{m.name}</h2>
               )}
-              <p className="m-0 mt-1.5 max-w-(--container-measure) text-body text-muted-foreground">{m.goal || 'No goal yet.'}</p>
+              <p className="m-0 mt-1.5 max-w-(--container-measure) text-body text-muted-foreground">{m.goal || 'No goal yet — brain hygiene asks for one.'}</p>
+              {workspaces.length > 0 && (
+                <p aria-label="Workspaces" className="m-0 mt-1 text-ui text-muted-foreground">
+                  Works in {workspaces.map((w, i) => (
+                    <span key={w.id}>{i > 0 && ' · '}<span className="font-medium text-foreground" title={w.repo_url ?? undefined}>{w.name}</span></span>
+                  ))}
+                </p>
+              )}
               {people.length > 0 && (
                 <div aria-label="People on this mission" className="mt-3 flex flex-wrap gap-1.5">
                   {people.map((p) => {
@@ -126,18 +134,23 @@ export function MissionDetail({ board, now, row, rows, onBack, onOpenMission }: 
               )}
             </div>
             <div aria-label="KPI" className="min-w-0">
-              {kpi ? (
+              {kpi?.measure ? (
                 <>
                   <div className={LABEL}>{kpi.label}</div>
-                  <div className="mt-1 text-display font-semibold tabular-nums">{kpi.value}</div>
-                  <div className="text-ui text-muted-foreground">{kpi.start !== null ? `from ${kpi.start} · ` : ''}target {kpi.target}</div>
-                  <KpiBar pct={kpi.pct} className="mt-2 h-1.5" />
-                  <div className="mt-1 text-caption tabular-nums text-muted-foreground">{kpi.pct}% of the way</div>
+                  <div className="mt-1 text-display font-semibold tabular-nums">{kpi.measure.value}</div>
+                  <div className="text-ui text-muted-foreground">{kpi.measure.start !== null ? `from ${kpi.measure.start} · ` : ''}target {kpi.measure.target}{kpi.due ? ` by ${kpi.due}` : ''}</div>
+                  <KpiBar pct={kpi.measure.pct} className="mt-2 h-1.5" />
+                  <div className="mt-1 text-caption tabular-nums text-muted-foreground">{kpi.measure.pct}% of the way</div>
+                </>
+              ) : kpi ? (
+                <>
+                  <div className={LABEL}>{kpi.label === 'KPI' ? 'Target date' : kpi.label}</div>
+                  <div className="mt-1 text-display font-semibold tabular-nums">{kpi.due}</div>
                 </>
               ) : (
                 <>
                   <div className={LABEL}>KPI</div>
-                  <p className="m-0 mt-1 text-ui text-muted-foreground">No KPI yet. An agent sets it on the mission in the brain (kpi_label, kpi_value, kpi_target).</p>
+                  <p className="m-0 mt-1 text-ui text-muted-foreground">No KPI yet. Set one in the ··· menu (KPI…): a target to reach, a target date, or both.</p>
                 </>
               )}
             </div>
@@ -148,13 +161,13 @@ export function MissionDetail({ board, now, row, rows, onBack, onOpenMission }: 
           {subs.length > 0 && (
             <section aria-label="Sub-missions" className="flex shrink-0 flex-wrap gap-2 px-6 pb-4">
               {subs.map((s) => {
-                const sk = kpiOf(s.node.mission.metadata);
+                const sk = kpiOf(s.node.mission.kpi);
                 return (
                   <button key={s.node.key} type="button" onClick={() => onOpenMission(s.node.mission)}
                     className={cn('flex min-w-56 max-w-80 flex-col gap-0.5 rounded-lg border border-border px-3 py-2 text-left hover:border-border-strong', FOCUS)}>
                     <span className="truncate text-body font-medium">↳ {s.node.mission.name}</span>
                     <CountsText counts={s.counts} className="text-caption" />
-                    {sk && <span className="text-caption tabular-nums text-muted-foreground">{sk.value} · {sk.pct}% of the way</span>}
+                    {sk && <span className="text-caption tabular-nums text-muted-foreground">{sk.measure ? `${sk.measure.value} · ${sk.measure.pct}% of the way` : `by ${sk.due}`}</span>}
                   </button>
                 );
               })}

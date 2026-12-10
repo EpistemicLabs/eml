@@ -85,7 +85,7 @@ export async function buildBrain(base: Sut, dataDir: string): Promise<Brain> {
   const now = Date.now()
   try {
     const api = new Api(server.url, prov.tokenPlaintext)
-    const write = compareVersions(base.version, '0.19.0') >= 0 ? writeV19 : writeLegacy
+    const write = compareVersions(base.version, '0.28.0') >= 0 ? writeV28 : compareVersions(base.version, '0.19.0') >= 0 ? writeV19 : writeLegacy
     for (const p of fixture.projects) await write.project(api, p)
     for (const e of fixture.engrams) {
       const properties: Record<string, unknown> = { ...(e.properties ?? {}) }
@@ -169,6 +169,20 @@ const writeV19: Writer = {
     }
     return stored.id
   },
+}
+
+/**
+ * From v0.28 (brain schema 28): the projects are missions, and a new one needs a goal, a KPI and a mode. The
+ * fixture's projects have a goal; they get a target date a year from the run as their KPI and grow (ongoing
+ * work, as the projects were). The engrams name project.<id>, which the brain takes as mission.<id>.
+ */
+const writeV28: Writer = {
+  async project(api, p) {
+    // a year from the run: fixture dates are relative to the run (README)
+    const due = new Date(Date.now() + 365 * DAY_MS).toISOString().slice(0, 10)
+    await api.call('POST', '/object/mission', { ...p, goal: p.goal ?? p.name, kpi: { due }, mode: 'grows' })
+  },
+  engram: writeV19.engram,
 }
 
 function mustId(ids: Record<string, string>, key: string, from: string): string {

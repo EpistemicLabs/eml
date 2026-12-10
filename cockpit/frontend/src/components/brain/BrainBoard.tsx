@@ -35,8 +35,8 @@ function scopesOf(mission: string | null, projects: Project[]): Array<string | u
   if (mission === null) return [undefined];
   if (mission === NO_MISSION) return ['global'];
   const ids = [mission];
-  for (let i = 0; i < ids.length; i++) for (const p of projects) if (p.parent_project === ids[i] && !ids.includes(p.id)) ids.push(p.id);
-  return ids.map((id) => `project.${id}`);
+  for (let i = 0; i < ids.length; i++) for (const p of projects) if (p.parent_mission === ids[i] && !ids.includes(p.id)) ids.push(p.id);
+  return ids.map((id) => `mission.${id}`);
 }
 
 function baseFilters(f: BrainFilter): ListFilters & { tag?: string } {
@@ -102,7 +102,7 @@ function author(e: Engram): string {
 }
 
 function scopeName(scope: string, names: Map<string, string>): string {
-  if (scope.startsWith('project.')) return names.get(scope.slice('project.'.length)) ?? scope.slice('project.'.length);
+  if (scope.startsWith('mission.')) return names.get(scope.slice('mission.'.length)) ?? scope.slice('mission.'.length);
   if (scope === 'global') return 'No mission';
   return scope;
 }
@@ -171,7 +171,7 @@ function MissionFilter({ value, projects }: { value: string | null; projects: Pr
     const ids = new Set(open.map((p) => p.id));
     const out: Array<{ p: Project; depth: number }> = [];
     const walk = (parent: string | null, depth: number) => {
-      for (const p of open.filter((x) => (parent === null ? !x.parent_project || !ids.has(x.parent_project) : x.parent_project === parent)).sort((a, b) => a.name.localeCompare(b.name))) {
+      for (const p of open.filter((x) => (parent === null ? !x.parent_mission || !ids.has(x.parent_mission) : x.parent_mission === parent)).sort((a, b) => a.name.localeCompare(b.name))) {
         out.push({ p, depth });
         walk(p.id, depth + 1);
       }

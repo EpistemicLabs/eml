@@ -4,7 +4,7 @@ import { CURRENT_BRAIN_SCHEMA_VERSION } from './control'
 import { formatProblems, PROFILE_SCOPE, RULE_CONTENT_MAX_CHARS, PROFILE_CONTENT_MAX_CHARS, RULE_TRIGGER_MAX_CHARS } from './validate'
 import { extractSalientTerms, CONFLICT_CANDIDATE_LIMIT, CONFLICT_TYPES } from './engrams'
 import { filterConflictCandidates } from './write/conflicts'
-import { spacePeople } from './objects'
+import { spacePeople, MISSION_GOAL_MAX } from './objects'
 import type { Engram } from './types'
 
 type EngramRow = Record<string, any>
@@ -298,12 +298,12 @@ const SCHEMA_21_CHECKS: readonly HygieneCheck[] = [
     decides: 'agent',
     since_schema: 21,
     what:
-      'A rule has an owner: agent.<id> for how an agent works, project.<id> for work in a project. Global holds no rules.',
+      'A rule has an owner: agent.<id> for how an agent works, mission.<id> for work in a mission. Global holds no rules.',
     how:
       'A rule that says how the agent works (the usual case for a rule written before v0.21): write it anew with eml_rule ' +
       'in agent.<id> (in a brain with one agent, that agent), content, why, trigger and agreed carried over, then ' +
-      'invalidate the old one with eml_update(status=invalidated). A rule that governs a project: re-scope it with ' +
-      'eml_update(scope) to project.<id>.',
+      'invalidate the old one with eml_update(status=invalidated). A rule that governs a mission: re-scope it with ' +
+      'eml_update(scope) to mission.<id>.',
     detect(eml) {
       return ACTIVE(eml)
         .filter(c => c.type === 'rule' && c.scope === 'global')
@@ -317,7 +317,7 @@ const SCHEMA_21_CHECKS: readonly HygieneCheck[] = [
     decides: 'agent',
     since_schema: 21,
     what:
-      'A rule belongs to an agent (agent.<id>) or to a project (project.<id>). user.<id> holds the person\'s profile; ' +
+      'A rule belongs to an agent (agent.<id>) or to a mission (mission.<id>). user.<id> holds the person\'s profile; ' +
       'a rule there was written before v0.21, when a person could own rules.',
     how:
       'Write the rule anew with eml_rule in agent.<id> (in a brain with one agent, that agent), content, why, trigger ' +
@@ -336,7 +336,7 @@ const SCHEMA_21_CHECKS: readonly HygieneCheck[] = [
     since_schema: 21,
     what:
       'A learning is the agent\'s own (agent.<id>): what it learned about how it works, also with a person. ' +
-      'user.<id> holds the person\'s profile, a project and global hold work; a learning there was written before v0.21, ' +
+      'user.<id> holds the person\'s profile, a mission and global hold work; a learning there was written before v0.21, ' +
       'and some are knowledge about the work rather than a lesson.',
     how:
       'Decide per entry what it is. A lesson about how the agent works: write it anew with eml_learning in agent.<id> ' +
@@ -384,9 +384,9 @@ const SCHEMA_22_CHECKS: readonly HygieneCheck[] = [
   },
 ]
 
-// --- Task owner and project (recurring) ------------------------------------------
+// --- Task owner and mission (recurring) ------------------------------------------
 //
-// A task an agent writes has a project — or the space, scope global, when it serves no project (decision
+// A task an agent writes has a mission — or the space, scope global, when it serves no mission (decision
 // space-level-tasks-allowed) — and a person as its owner; the server refuses one without
 // (packages/server/src/write.ts checkAgentTask, decision task-assignee-owner-and-agent-delegate). That
 // check runs where a write is authored, not on replay, so the brain's schema stays and older tasks
@@ -395,16 +395,16 @@ const SCHEMA_22_CHECKS: readonly HygieneCheck[] = [
 
 const TASK_CHECKS: readonly HygieneCheck[] = [
   {
-    id: 'task-without-owner-or-project',
+    id: 'task-without-owner-or-mission',
     kind: 'review',
     decides: 'user',
     what:
-      'An open task belongs to a project (scope project.<id>), or to the space (scope global) when it serves no ' +
-      'project, and has an owner: a person in assignee_ids. The agent ' +
+      'An open task belongs to a mission (scope mission.<id>), or to the space (scope global) when it serves no ' +
+      'mission, and has an owner: a person in assignee_ids. The agent ' +
       'working on it is its agent (the task field agent), never its owner.',
     how:
       'Propose for every task, in one list: the owner — the parent task\'s owner for a sub-task, else the person who ' +
-      'wrote it (ingested_by) — and the project — the parent\'s for a sub-task, else the project its content is ' +
+      'wrote it (ingested_by) — and the mission — the parent\'s for a sub-task, else the mission its content is ' +
       'about, else global. A task nobody needs any more: propose closing it instead (status invalidated). Ask the user to confirm ' +
       'or change the list; then one eml_track_task per confirmed task with assignee_ids and scope, without text.',
     detect(eml) {
@@ -417,7 +417,7 @@ const TASK_CHECKS: readonly HygieneCheck[] = [
           const owners = (c.properties?.assignee_ids as string[] | undefined) ?? []
           const problems = [
             ...(owners.length === 0 ? ['no owner'] : owners.every(h => agents.has(h)) ? [`only an agent as owner (${owners.join(', ')})`] : []),
-            ...(c.scope.startsWith('project.') || c.scope === 'global' ? [] : [`no project (scope ${c.scope})`]),
+            ...(c.scope.startsWith('mission.') || c.scope === 'global' ? [] : [`no mission (scope ${c.scope})`]),
           ]
           return problems.length > 0 ? finding(c, `an open task with ${problems.join(' and ')}.`) : null
         })
@@ -462,6 +462,47 @@ const SCHEMA_27_CHECKS: readonly HygieneCheck[] = [
             ...(p.mode === 'autonomous' && (typeof p.goal !== 'string' || p.goal.trim() === '') ? ['mode autonomous without a goal'] : []),
           ]
           return problems.length > 0 ? finding(c, `an open task with ${problems.join(' and ')}.`) : null
+        })
+        .filter((f): f is HygieneFinding => f !== null)
+    },
+  },
+]
+
+// --- Schema 28: a mission's goal and KPI (migration) -----------------------------
+//
+// Schema 28 turns every project into a mission (decision
+// missions-replace-projects-with-workspaces). A new mission needs a goal of at
+// most MISSION_GOAL_MAX characters and a KPI; a migrated one kept the goal its
+// project had, if any, and a KPI only when the cockpit had stored one with a
+// target. What it lacks needs its owner's word.
+
+const SCHEMA_28_CHECKS: readonly HygieneCheck[] = [
+  {
+    id: 'mission-goal-and-kpi',
+    kind: 'migration',
+    decides: 'user',
+    since_schema: 28,
+    what:
+      `A mission has a goal — what is true when it is reached, in one line of at most ${MISSION_GOAL_MAX} characters — ` +
+      'and a KPI that measures it: a number with a target (label, value, target, unit), a target date (due), or both. ' +
+      'A mission that ends is done when its goal is reached; one that grows moves on milestone by milestone.',
+    how:
+      'Go through the missions one by one with their owner. Read what the mission is about (eml_show mission.<id>: its ' +
+      'status, open tasks, intent) and propose a goal and a KPI — for a mission that grows, the next milestone as the ' +
+      'goal — and whether it ends or grows. Ask the owner to confirm or change it; then one eml_update_object ' +
+      '(object=mission, id, goal, kpi, mode if it changes). A mission nobody works on any more: propose archiving it ' +
+      '(status archived). Never invent a number the owner has not named: a target date alone is a valid KPI.',
+    detect(eml) {
+      return eml.missions.list()
+        .filter(m => m.status === 'active' || m.status === 'paused')
+        .map(m => {
+          const problems = [
+            ...(m.goal === null || m.goal.trim() === '' ? ['no goal'] : m.goal.length > MISSION_GOAL_MAX ? [`a goal of ${m.goal.length} characters (at most ${MISSION_GOAL_MAX})`] : []),
+            ...(m.kpi === null || (m.kpi.target === undefined && m.kpi.due === undefined) ? ['no KPI'] : []),
+          ]
+          return problems.length > 0
+            ? { id: m.id, type: 'mission', scope: `mission.${m.id}`, title: m.name as string | null, reason: `a mission with ${problems.join(' and ')}.` } as HygieneFinding
+            : null
         })
         .filter((f): f is HygieneFinding => f !== null)
     },
@@ -615,6 +656,7 @@ export const HYGIENE_CHECKS: readonly HygieneCheck[] = [
   ...SCHEMA_21_CHECKS,
   ...SCHEMA_22_CHECKS,
   ...SCHEMA_27_CHECKS,
+  ...SCHEMA_28_CHECKS,
   ...SCHEMA_18_CHECKS.filter(c => c.kind === 'review'),
   ...TASK_CHECKS,
   ...LEARNING_CHECKS,

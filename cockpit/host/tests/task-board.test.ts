@@ -25,7 +25,7 @@ function brainOf(rows: Row[], agents = ['atlas'], projects = [{ id: 'acme', name
       if (path === '/list') {
         queries.push(query ?? {})
         if (!knowsOrigin && query && 'with_origin' in query) throw Object.assign(new Error('unknown query params'), { status: 400 })
-        return { engrams: rows.filter((r) => r.status === query?.status).map((r) => ({ title: r.id, scope: 'project.acme', parent_id: null, origin_task_id: null, updated_at: '2026-11-19T09:00:00Z', properties: {}, ...r })) }
+        return { engrams: rows.filter((r) => r.status === query?.status).map((r) => ({ title: r.id, scope: 'mission.acme', parent_id: null, origin_task_id: null, updated_at: '2026-11-19T09:00:00Z', properties: {}, ...r })) }
       }
       if (path.startsWith('/engram/')) {
         const id = path.slice('/engram/'.length)
@@ -38,7 +38,7 @@ function brainOf(rows: Row[], agents = ['atlas'], projects = [{ id: 'acme', name
           // A task replaced by others: the brain returns their supersedes relations onto it.
           ...[...rows, ...unlisted].filter((r) => (r as { supersedes?: string[] }).supersedes?.includes(id)).map((r) => ({ relation: 'supersedes', source_id: r.id, target_id: id })),
         ]
-        return { type: 'task', title: row.id, scope: 'project.acme', updated_at: '2026-01-01T00:00:00Z', ...row, relations }
+        return { type: 'task', title: row.id, scope: 'mission.acme', updated_at: '2026-01-01T00:00:00Z', ...row, relations }
       }
       throw new Error(`unexpected ${path}`)
     },
@@ -916,7 +916,7 @@ describe('the task board', () => {
       main: [{ ...mine('child'), parent_id: 'old-parent' }, { ...mine('lonely', {}, 'planned'), parent_id: 'gone' }],
       unlisted: [
         { id: 'old-parent', status: 'resolved', origin_task_id: 'oldest' },
-        { id: 'oldest', status: 'invalidated', scope: 'project.other' },
+        { id: 'oldest', status: 'invalidated', scope: 'mission.other' },
         { id: 'gone', status: 'resolved' },
       ],
       working: ['child'],
@@ -1376,7 +1376,7 @@ describe('live updates', () => {
       ],
       more: true,
     } })
-    expect(brains.get('main')!.queries.at(-1)).toMatchObject({ type: 'task', scope: 'project.acme', order_by: 'updated_at', limit: 4 })
+    expect(brains.get('main')!.queries.at(-1)).toMatchObject({ type: 'task', scope: 'mission.acme', order_by: 'updated_at', limit: 4 })
     expect(await board.closed('main', 'acme', 4)).toMatchObject({ ok: true, page: { more: false } })
     expect(await board.closed('nowhere', 'acme', 3)).toEqual({ ok: false, refusal: 'unknown_space' })
   })

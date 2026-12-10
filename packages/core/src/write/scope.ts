@@ -10,7 +10,7 @@ import type { WriteContext } from './context'
 export function validateScope(ctx: WriteContext, scope: string): void {
   validateScopePattern(scope)
   validateScopeExists(scope, {
-    projects: ctx.projects,
+    missions: ctx.missions,
     users:    ctx.users,
     agents:   ctx.agents,
     entities: ctx.entities,

@@ -86,8 +86,8 @@ describe('a relation with one end in another brain', () => {
 
   it('is refused in a shared brain: nothing of an agent reaches a team brain', () => {
     const { shared, op, take } = sharedBrain()
-    expect(take(2, op(2, 'object.create', { object: 'project', fields: { id: 'p', name: 'P' } }))).toBeNull()
-    const noteOp = op(3, 'engram.create', validNote({ scope: 'project.p', title: 'n' }))
+    expect(take(2, op(2, 'object.create', { object: 'mission', fields: { goal: 'g', kpi: { due: '2027-06-30' }, mode: 'grows', id: 'p', name: 'P' } }))).toBeNull()
+    const noteOp = op(3, 'engram.create', validNote({ scope: 'mission.p', title: 'n' }))
     expect(take(3, noteOp)).toBeNull()
     const note = raw(shared).prepare('SELECT id FROM engrams WHERE title = ?').get('n') as { id: string }
     expect(take(4, op(4, 'relation.create', { source_id: note.id, target_id: remoteTask, relation: 'related_to', detection_method: 'manual', target_brain: OTHER })))
@@ -157,8 +157,8 @@ describe('provenance.restamp', () => {
 
   it('is refused in a shared brain: a relayed restamp is kept as rejected and changes nothing', () => {
     const { shared, op, take } = sharedBrain()
-    expect(take(2, op(2, 'object.create', { object: 'project', fields: { id: 'p', name: 'P' } }))).toBeNull()
-    expect(take(3, op(3, 'engram.create', validNote({ scope: 'project.p', title: 'by-juno' })))).toBeNull()
+    expect(take(2, op(2, 'object.create', { object: 'mission', fields: { goal: 'g', kpi: { due: '2027-06-30' }, mode: 'grows', id: 'p', name: 'P' } }))).toBeNull()
+    expect(take(3, op(3, 'engram.create', validNote({ scope: 'mission.p', title: 'by-juno' })))).toBeNull()
     expect(take(4, op(4, 'provenance.restamp', { from_handle: 'juno', to_handle: 'lara', agent: 'x' })))
       .toBe('INVALID: Invalid command: a shared brain takes no provenance.restamp — authorship in a team brain is never rewritten.')
     expect(raw(shared).prepare('SELECT ingested_by, agent FROM engrams WHERE title = ?').get('by-juno')).toEqual({ ingested_by: 'juno', agent: null })
@@ -221,13 +221,13 @@ describe('a rule has an owner (v0.21, decision rules-need-a-scope-no-global-rule
     eml = new EML({ dbPath: ':memory:', namespace: 'assistant' })
     writes(eml).agents.store({ id: 'assistant', name: 'Assistant' })
     writes(eml).users.create({ id: 'ada', name: 'Ada' })
-    writes(eml).projects.create({ id: 'p', name: 'P' })
+    writes(eml).missions.create({ id: 'p', name: 'P' })
     writes(eml).entities.create({ id: 'acme', name: 'Acme', kind: 'org' })
   })
   afterEach(() => eml.close())
 
   it('is written in agent or project scope, never in user, global or entity (decision agent-brain-rules-at-agent-user-is-profile)', () => {
-    for (const scope of ['agent.assistant', 'project.p']) expect(writes(eml).store(validRule({ scope, title: `r-${scope}` })).scope).toBe(scope)
+    for (const scope of ['agent.assistant', 'mission.p']) expect(writes(eml).store(validRule({ scope, title: `r-${scope}` })).scope).toBe(scope)
     for (const scope of ['user.ada', 'global', 'entity.acme']) {
       expect(() => writes(eml).store(validRule({ scope, title: `r-${scope}` }))).toThrow(/^Invalid engram: a rule needs an owner — scope agent\.<id> .*; user\.<id> holds a person's profile, global holds no rules\.$/)
     }
@@ -268,14 +268,14 @@ describe('a learning is the agent\'s own (the same decision, extended to learnin
     eml = new EML({ dbPath: ':memory:', namespace: 'assistant' })
     writes(eml).agents.store({ id: 'assistant', name: 'Assistant' })
     writes(eml).users.create({ id: 'ada', name: 'Ada' })
-    writes(eml).projects.create({ id: 'demo', name: 'Demo' })
+    writes(eml).missions.create({ id: 'demo', name: 'Demo' })
   })
   afterEach(() => eml.close())
 
   it('is written in agent.<id> only; user, project and global are refused on create and on a move', () => {
     const own = writes(eml).learn({ scope: 'agent.assistant', title: 'ask-first', content: 'Ask first.', source: 'self', happened: 'h' })
     if (!own.written) throw new Error('not written')
-    for (const scope of ['user.ada', 'project.demo', 'global']) {
+    for (const scope of ['user.ada', 'mission.demo', 'global']) {
       expect(() => writes(eml).learn({ scope, title: `t-${scope}`, content: 'Do X.', source: 'self', happened: 'h' })).toThrow(/a learning is the agent's — scope agent.<id>/)
       expect(() => writes(eml).update(own.engram.id, { scope })).toThrow(/a learning is the agent's/)
     }

@@ -1205,7 +1205,7 @@ export class ChatBridge {
       // A session another one can message knows its own address, to name it when it messages a session.
       // Claude Code's launch sets it too; a Codex session has it only here, in the chat.
       ...(sessionMessaging(provider, { runtime: 'sdk' }).supported ? { COCKPIT_SESSION_ADDRESS: address } : {}),
-      ...(brainId ? { EML_PROJECT_SCOPE: `project.${brainId}` } : {}),
+      ...(brainId ? { EML_MISSION_SCOPE: `mission.${brainId}` } : {}),
     }, launch)
     const stored = this.ctx.ledger.get(sessionId)
     entry.ownTurns = runtimes.reportsTurns === true

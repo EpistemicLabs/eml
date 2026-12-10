@@ -40,7 +40,7 @@ export const MCP_PATH = '/mcp'
 export const HOOKS_PATH = '/hooks'
 
 /** The read routes of the EML API the session hooks call (mcp-server hooks/). */
-const HOOK_ROUTES: ReadonlyArray<[method: string, path: string]> = [['POST', '/boot'], ['POST', '/project-block'], ['GET', '/list']]
+const HOOK_ROUTES: ReadonlyArray<[method: string, path: string]> = [['POST', '/boot'], ['POST', '/mission-block'], ['GET', '/list']]
 
 export interface BrainMcpDeps {
   spaces: BrainSpaces

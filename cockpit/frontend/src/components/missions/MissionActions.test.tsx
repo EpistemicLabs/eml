@@ -20,13 +20,13 @@ vi.mock('@/stores/useTeamStore', () => ({ useWritable: () => ({ writable: true, 
 vi.mock('@/components/brain/MoveProjectDialog', () => ({ default: ({ space }: { space?: string }) => <div role="dialog" aria-label="Move dialog" data-space={space} /> }));
 vi.mock('@/components/project-creation-wizard/ProjectFolderDialog', () => ({ default: () => <div role="dialog" aria-label="Folder dialog" /> }));
 
-import { kpiFieldsOf, withKpi } from '@/lib/missions';
 
 import { MissionMenu, renameMission } from './MissionActions';
 
 const mission = (o: Partial<Mission> = {}): Mission => ({
-  id: 'code', name: 'EML Code', status: 'active', goal: 'Ship it', description: null, owner: 'dominik', parent_project: null, started_at: null,
-  ended_at: null, metadata: { repo: 'eml', kpi_label: 'Installs', kpi_start: '20', kpi_value: '41', kpi_target: '100' },
+  id: 'code', name: 'EML Code', status: 'active', mode: 'grows', goal: 'Ship it', intent: null, owner: 'dominik', agent: null, autonomy: null,
+  parent_mission: null, follows: null, milestones: null, workspaces: [], started_at: null,
+  ended_at: null, metadata: { repo: 'eml' }, kpi: { label: 'Installs', start: 20, value: 41, target: 100 },
   created_at: '2026-12-01T00:00:00Z', updated_at: '2026-12-01T00:00:00Z', spaceId: 'main', spaceName: 'Mine', ...o,
 });
 
@@ -42,7 +42,7 @@ afterEach(() => { cleanup(); brainPut.mockClear(); renameProject.mockClear(); })
 describe('the mission menu', () => {
   it('offers rename, goal, KPI, folder, move and archive, and no pin, hide or remove', () => {
     menu();
-    expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Rename', 'Goal and description…', 'KPI…', 'Folder…', 'Move to shared space…', 'Archive…']);
+    expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Rename', 'Goal and why…', 'KPI…', 'Folder…', 'Move to shared space…', 'Archive…']);
   });
 
   it('offers no move for a mission that is already in a shared space', () => {
@@ -56,19 +56,27 @@ describe('the mission menu', () => {
     expect(onRename).toHaveBeenCalled();
   });
 
-  it('saves goal and description in the mission\'s own space', async () => {
+  it('saves goal, why and mode in the mission\'s own space', async () => {
     menu();
-    pick('Goal and description…');
+    pick('Goal and why…');
     fireEvent.change(screen.getByLabelText('Goal'), { target: { value: 'Ship one product' } });
-    fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'Brain, tools, cockpit.' } });
+    fireEvent.change(screen.getByLabelText('Why'), { target: { value: 'Brain, tools, cockpit.' } });
+    fireEvent.click(screen.getByLabelText('Ends when the goal is reached'));
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(brainPut).toHaveBeenCalledWith('/object/project/code', { goal: 'Ship one product', description: 'Brain, tools, cockpit.' }, 'main'));
+    await waitFor(() => expect(brainPut).toHaveBeenCalledWith('/object/mission/code', { goal: 'Ship one product', intent: 'Brain, tools, cockpit.', mode: 'ends' }, 'main'));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('keeps a goal: an empty one is not saved', () => {
+    menu();
+    pick('Goal and why…');
+    fireEvent.change(screen.getByLabelText('Goal'), { target: { value: '  ' } });
+    expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('counts the goal against 100 characters and saves nothing longer', () => {
     menu();
-    pick('Goal and description…');
+    pick('Goal and why…');
     fireEvent.change(screen.getByLabelText('Goal'), { target: { value: 'x'.repeat(104) } });
     expect(screen.getByText('4 characters too long; shorten it to save.')).toBeTruthy();
     expect(screen.getByText('104 / 100')).toBeTruthy();
@@ -77,23 +85,26 @@ describe('the mission menu', () => {
     expect(brainPut).not.toHaveBeenCalled();
   });
 
-  it('edits the KPI from its current values and keeps the other metadata', async () => {
+  it('edits the KPI from its current values, with a target date', async () => {
     menu();
     pick('KPI…');
     expect((screen.getByLabelText('Now') as HTMLInputElement).value).toBe('41');
     fireEvent.change(screen.getByLabelText('Now'), { target: { value: '55' } });
+    fireEvent.change(screen.getByLabelText('Target date'), { target: { value: '2027-03-31' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(brainPut).toHaveBeenCalledWith('/object/project/code', {
-      metadata: { repo: 'eml', kpi_label: 'Installs', kpi_start: '20', kpi_value: '55', kpi_target: '100' },
+    await waitFor(() => expect(brainPut).toHaveBeenCalledWith('/object/mission/code', {
+      kpi: { label: 'Installs', start: 20, value: 55, target: 100, due: '2027-03-31' },
     }, 'main'));
   });
 
-  it('refuses a KPI without a target and saves nothing', async () => {
+  it('keeps a KPI: without a target and a target date nothing is saved', async () => {
     menu();
     pick('KPI…');
+    fireEvent.change(screen.getByLabelText('Start'), { target: { value: '' } });
+    fireEvent.change(screen.getByLabelText('Now'), { target: { value: '' } });
     fireEvent.change(screen.getByLabelText('Target'), { target: { value: '' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    expect((await screen.findByRole('alert')).textContent).toBe('A KPI needs a target.');
+    expect((await screen.findByRole('alert')).textContent).toBe('A mission needs a KPI: a target to reach, a target date, or both.');
     expect(brainPut).not.toHaveBeenCalled();
   });
 
@@ -103,7 +114,7 @@ describe('the mission menu', () => {
     expect(screen.getByRole('alertdialog', { name: 'Archive EML Code?' })).toBeTruthy();
     expect(brainPut).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Archive' }));
-    await waitFor(() => expect(brainPut).toHaveBeenCalledWith('/object/project/code', { status: 'archived' }, 'main'));
+    await waitFor(() => expect(brainPut).toHaveBeenCalledWith('/object/mission/code', { status: 'archived' }, 'main'));
   });
 
   it('opens the move dialog for the mission\'s space', () => {
@@ -117,11 +128,5 @@ describe('mission helpers', () => {
   it('renames through the host, in the mission\'s space', async () => {
     await renameMission({ id: 'code', spaceId: 'team' }, 'EML');
     expect(renameProject).toHaveBeenCalledWith('bp-code', 'EML', 'team');
-  });
-
-  it('reads the KPI fields as text and replaces only the kpi_ keys', () => {
-    expect(kpiFieldsOf({ kpi_value: 41, kpi_target: '100' })).toEqual({ label: '', unit: '', start: '', value: '41', target: '100' });
-    expect(withKpi({ repo: 'eml', kpi_unit: '%', kpi_value: '1' }, undefined)).toEqual({ repo: 'eml' });
-    expect(withKpi(null, { kpi_target: '5' })).toEqual({ kpi_target: '5' });
   });
 });

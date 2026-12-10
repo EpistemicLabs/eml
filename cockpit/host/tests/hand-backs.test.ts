@@ -17,9 +17,9 @@ afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, f
 function world(opts: { delegate?: string | null; session?: boolean; owner?: string; shared?: boolean } = {}) {
   const eml = new core.EML({ dbPath: ':memory:', namespace: 'test' })
   const run = (name: string, input: unknown) => eml.apply({ name, input })
-  run('object.create', { object: 'project', fields: { id: 'eml', name: 'EML' } })
+  run('object.create', { object: 'mission', fields: { goal: 'g', kpi: { due: '2027-06-30' }, mode: 'grows', id: 'eml', name: 'EML' } })
   let n = 0
-  const task = (over: Record<string, unknown> = {}) => run('engram.create', { type: 'task', title: `task-${++n}`, content: 'a task', scope: 'project.eml', status: 'active', properties: { assignee_ids: [opts.owner ?? 'lara'], ...(opts.delegate ? { agent: opts.delegate, mode: 'autonomous', goal: 'the steps are done' } : {}) }, ...over }).id as string
+  const task = (over: Record<string, unknown> = {}) => run('engram.create', { type: 'task', title: `task-${++n}`, content: 'a task', scope: 'mission.eml', status: 'active', properties: { assignee_ids: [opts.owner ?? 'lara'], ...(opts.delegate ? { agent: opts.delegate, mode: 'autonomous', goal: 'the steps are done' } : {}) }, ...over }).id as string
   const step = (parent: string) => task({ parent_id: parent })
   const state = { now: Date.now() + 1000, running: new Set<string>(), starting: false, reachable: true, outcome: 'delivered' as string, down: false, failPost: false, clients: 1, pending: new Set<string>(), runComing: false, cancelled: [] as string[], known: new Set<string>(['main', 'next']), onRead: null as null | (() => void), problem: null as string | null, lost: false, gate: null as null | Promise<void>, reads: 0 }
   const read = (id: string) => {

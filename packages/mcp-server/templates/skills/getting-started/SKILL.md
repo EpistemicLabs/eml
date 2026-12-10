@@ -38,8 +38,8 @@ they are — brain, engram, mission, task, Inbox, autonomous, desk — the app
 shows them in English.
 
 **Missions:** say *mission* to the user, never *project*. In the brain a
-mission is a project object (scope `project.<id>`, `eml_create_object
-object=project`); that stays between you and the tools.
+mission is a mission object (scope `mission.<id>`, `eml_create_object
+object=mission`).
 
 **In the EML cockpit?** If the `/task-run` skill is available to you, you
 are running in the EML cockpit (a web app with a sidebar: Missions, Tasks,
@@ -95,16 +95,19 @@ space, which belongs to no mission.
      for ongoing work, the next milestone) — and a KPI: one number that shows
      whether it gets there (customers, revenue, kilos, done items …), with a
      target. Ask only for what you can't know: where the number stands now.
-     They confirm or change it. No number fits → leave the KPI out.
+     They confirm or change it. No number fits → a target date is the KPI:
+     ask by when it should be reached. A mission always has a KPI.
+   - Whether it ends (done once the goal is reached) or grows (ongoing: the
+     goal is its next milestone) — pick what fits and say which.
    - Don't ask what its status should track — that is yours to pick: a
      phrase that fits the mission (e.g. "the current phase", "the released
      version").
-   - Create it with all of that in one `eml_create_object` call (object=project,
-     a readable name, a short kebab-case id, `goal`, `status_tracks`, and the
-     KPI in `metadata` as text values: `kpi_label` (what is counted),
-     `kpi_unit` (optional), `kpi_start` and `kpi_value` (where it stands now,
-     a plain number), `kpi_target` (a plain number)). The Missions page shows
-     the KPI from these keys.
+   - Create it with all of that in one `eml_create_object` call (object=mission,
+     a readable name, a short kebab-case id, `goal` (one line, at most 100
+     characters), `mode` (ends or grows), `status_tracks`, and `kpi`:
+     `{label, unit, start, value, target}` as numbers where it stands now and
+     where it should get, and/or `due` (the target date, YYYY-MM-DD)). The
+     Missions page shows the KPI from it.
    - Set its current state with `eml_set_status` (state = a short phrase,
      content = one or two sentences).
    - Propose the first three tasks yourself: the concrete next steps you see
@@ -157,7 +160,7 @@ space, which belongs to no mission.
    - Go on with step 7 meanwhile; when they come back from the review, ask
      what they think of the result.
 
-7. **The brain.** Call `eml_show project.<id>` and present the result in a
+7. **The brain.** Call `eml_show mission.<id>` and present the result in a
    few lines, in the user's language (the engrams stay English): "This is
    what your next session will see." Then explain, in a few lines:
    - **Engrams** are the entries in the brain, each with a type: the *status*

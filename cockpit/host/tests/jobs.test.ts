@@ -28,7 +28,7 @@ class Brain {
     this.made += 1
     const id = `${this.prefix}${String(this.made).padStart(7, '0')}-0000-4000-8000-000000000000`
     const task: ToolTask = {
-      id, type: 'task', title: `kebab-${id}`, content: 'Text of the task.', status: 'active', scope: 'project.eml', ...more,
+      id, type: 'task', title: `kebab-${id}`, content: 'Text of the task.', status: 'active', scope: 'mission.eml', ...more,
       properties: { display_title: name, assignee_ids: ['kim'], ...(schedule ? { schedule } : {}), ...more.properties },
     }
     this.tasks.set(id, task)
@@ -125,7 +125,7 @@ describe('create: a repeating time', () => {
     expect(answer.status, answer.text).toBe(201)
     const task = world.main.tasks.get(answer.taskId!)!
     // The task as the routine-task creation makes it: the member's, in the caller's project, the prompt as its text.
-    expect(task).toMatchObject({ content: 'Write the daily brief.', scope: 'project.eml', status: 'active', properties: { display_title: 'Daily brief', assignee_ids: ['kim'] } })
+    expect(task).toMatchObject({ content: 'Write the daily brief.', scope: 'mission.eml', status: 'active', properties: { display_title: 'Daily brief', assignee_ids: ['kim'] } })
     expect(task.title).toMatch(/^routine-daily-brief-[0-9a-f]{8}$/)
     // Scheduling hands the task to no agent: it gets its schedule, and no agent or mode.
     expect(task.properties?.schedule).toEqual({ crons: [WEEKDAYS_8], time_zone: ZONE })

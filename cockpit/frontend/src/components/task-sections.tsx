@@ -498,7 +498,7 @@ export function TaskRow({
           {task.review_due && <ReviewFlag />}
         </div>
         <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-ui text-muted-foreground">
-          {showScope && <span className="truncate">{task.scope.replace(/^project\./, "")}</span>}
+          {showScope && <span className="truncate">{task.scope.replace(/^mission\./, "")}</span>}
           {showScope && <span aria-hidden>·</span>}
           <span className="inline-flex shrink-0 items-center gap-1.5">
             <span aria-hidden className={cn("inline-block size-1.5 rounded-full", inProgress ? "bg-foreground" : "border border-muted-foreground")} />

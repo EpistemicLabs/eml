@@ -2,7 +2,7 @@ import { TASK_INACTIVITY_DAYS } from './types'
 import { addDays } from './env'
 
 // v0.15: the one definition of "open tasks in a scope" — boot/show dashboards
-// (EngramStore.buildBrainState) and the project brain-state (ProjectStore) both
+// (EngramStore.buildBrainState) and the project brain-state (MissionStore) both
 // read it. Open = planned + active (TASK_OPEN_STATUSES); ordered by priority,
 // then due date, then last activity — the newer of the task's own update and
 // its latest journal entry, most recent first (v0.18.3: was age, oldest first,

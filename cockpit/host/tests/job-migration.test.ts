@@ -29,7 +29,7 @@ const task = (id = 't1', patch: Partial<JobMigrationTask> = {}, properties: JobM
 const plan = (jobs: JobV1[], tasks: Array<JobMigrationTask | [string, null]> = [task()], patch: Partial<JobMigrationInput> = {}) => planJobMigration({
   jobs, runs: {}, keys: {}, space: { key: null, name: 'Main', shared: false }, me: 'member', now: NOW,
   tasks: Object.fromEntries(tasks.map((t) => (Array.isArray(t) ? t : [t.id, t]))),
-  routineTaskOf: (j) => ({ title: `routine-${j.id}`, display_title: j.name, content: j.prompt, scope: 'project.ops', status: 'active', assignee_ids: ['member'] }),
+  routineTaskOf: (j) => ({ title: `routine-${j.id}`, display_title: j.name, content: j.prompt, scope: 'mission.ops', status: 'active', assignee_ids: ['member'] }),
   ...patch,
 })
 
@@ -640,7 +640,7 @@ describe('planning jobs onto their tasks', () => {
   it('a job without a task gets a task made for it; without a project of the brain it stays as it is; one that is over is dropped', () => {
     const loose = cron('0 8 * * 1-5', { taskId: null })
     const [t] = plan([loose], []).tasks
-    expect(t).toMatchObject({ taskId: null, outcome: 'moved', title: 'Daily brief', create: { title: `routine-${loose.id}`, content: 'Write the brief.', scope: 'project.ops' } })
+    expect(t).toMatchObject({ taskId: null, outcome: 'moved', title: 'Daily brief', create: { title: `routine-${loose.id}`, content: 'Write the brief.', scope: 'mission.ops' } })
     // the new task has the prompt as its text: nothing is appended
     expect(t.brain).toEqual({ setSchedule: true, content: null, appended: [], journal: [] })
     expect(t.record).toMatchObject({ id: '', taskId: '' })

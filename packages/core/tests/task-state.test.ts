@@ -16,13 +16,13 @@ describe('task agent and mode (schema 27)', () => {
   let eml: EML
   beforeEach(() => {
     eml = new EML({ dbPath: ':memory:', namespace: 'test' })
-    writes(eml).projects.create({ id: 'eml', name: 'EML' })
+    writes(eml).missions.create({ id: 'eml', name: 'EML' })
   })
   afterEach(() => eml.close())
 
   const props = (id: string) => eml.engrams.getRaw(id)!.properties as Record<string, any>
   const changes = (id: string) => eml.engrams.entries(id, ['change']).map(e => e.text)
-  const task = (properties: Record<string, unknown> = {}) => writes(eml).store(validTask({ scope: 'project.eml', properties }))
+  const task = (properties: Record<string, unknown> = {}) => writes(eml).store(validTask({ scope: 'mission.eml', properties }))
   const GOAL = { goal: 'the thing is done' }
 
   it('a new task works with its owner: mode with_you, no checkpoint and no request', () => {
@@ -109,13 +109,13 @@ describe('task.schedule (schema 24, 25)', () => {
   let eml: EML
   beforeEach(() => {
     eml = new EML({ dbPath: ':memory:', namespace: 'test' })
-    writes(eml).projects.create({ id: 'eml', name: 'EML' })
+    writes(eml).missions.create({ id: 'eml', name: 'EML' })
   })
   afterEach(() => eml.close())
 
   const props = (id: string) => eml.engrams.getRaw(id)!.properties as Record<string, any>
   const changes = (id: string) => eml.engrams.entries(id, ['change']).map(e => e.text)
-  const task = (properties: Record<string, unknown> = {}) => writes(eml).store(validTask({ scope: 'project.eml', properties }))
+  const task = (properties: Record<string, unknown> = {}) => writes(eml).store(validTask({ scope: 'mission.eml', properties }))
   const scheduled = (schedule: unknown) => task({ agent: 'atlas', schedule })
   const stored = (schedule: unknown) => props(scheduled(schedule).id).schedule
   const NEEDS_A_TIME = 'Invalid engram: schedule needs a repeating time (crons) or a wake-up (at).'
@@ -286,12 +286,12 @@ describe('task.waits do and due (schema 25)', () => {
   let eml: EML
   beforeEach(() => {
     eml = new EML({ dbPath: ':memory:', namespace: 'test' })
-    writes(eml).projects.create({ id: 'eml', name: 'EML' })
+    writes(eml).missions.create({ id: 'eml', name: 'EML' })
   })
   afterEach(() => eml.close())
 
   const props = (id: string) => eml.engrams.getRaw(id)!.properties as Record<string, any>
-  const task = (properties: Record<string, unknown> = {}) => writes(eml).store(validTask({ scope: 'project.eml', properties }))
+  const task = (properties: Record<string, unknown> = {}) => writes(eml).store(validTask({ scope: 'mission.eml', properties }))
 
   it('a do sorts above a review and below a stopped run', () => {
     const t = task({ waits: [
@@ -365,13 +365,13 @@ describe('task.waits and waiting_on', () => {
   let eml: EML
   beforeEach(() => {
     eml = new EML({ dbPath: ':memory:', namespace: 'test' })
-    writes(eml).projects.create({ id: 'eml', name: 'EML' })
+    writes(eml).missions.create({ id: 'eml', name: 'EML' })
   })
   afterEach(() => eml.close())
 
   const props = (id: string) => eml.engrams.getRaw(id)!.properties as Record<string, any>
   const changes = (id: string) => eml.engrams.entries(id, ['change']).map(e => e.text)
-  const task = () => writes(eml).store(validTask({ scope: 'project.eml' }))
+  const task = () => writes(eml).store(validTask({ scope: 'mission.eml' }))
 
   it('waiting_on is the most urgent wait: a question above a review, then the oldest, without its id', () => {
     const t = task()
@@ -432,7 +432,7 @@ describe('task.waits and waiting_on', () => {
   })
 
   it('a task created with waiting_on gets its waits', () => {
-    const t = writes(eml).store(validTask({ scope: 'project.eml', properties: { waiting_on: { who: 'lara', kind: 'go', session_id: 's1' } } }))
+    const t = writes(eml).store(validTask({ scope: 'mission.eml', properties: { waiting_on: { who: 'lara', kind: 'go', session_id: 's1' } } }))
     expect(props(t.id).waits).toEqual([{ id: 's1', who: 'lara', kind: 'go', session_id: 's1' }])
   })
 
@@ -453,8 +453,8 @@ describe('the run object', () => {
   const ada = () => eml.env({ handle: 'ada', session_id: 's2', ingestion_method: 'direct' })
   beforeEach(() => {
     eml = new EML({ dbPath: ':memory:', namespace: 'test', clock: () => '2026-11-23T12:00:00.000Z' })
-    writes(eml).projects.create({ id: 'eml', name: 'EML' })
-    taskId = writes(eml).store(validTask({ scope: 'project.eml' })).id
+    writes(eml).missions.create({ id: 'eml', name: 'EML' })
+    taskId = writes(eml).store(validTask({ scope: 'mission.eml' })).id
   })
   afterEach(() => eml.close())
 
@@ -498,7 +498,7 @@ describe('the run object', () => {
   })
 
   it('a member starts runs only for themself, on a task of this brain, once per session', () => {
-    const note = writes(eml).store(validNote({ scope: 'project.eml' })).id
+    const note = writes(eml).store(validNote({ scope: 'mission.eml' })).id
     expect(() => createObject(eml, 'run', { id: 's', task_id: taskId, member: 'ada', origin: 'user', driver: 'human' }, juno())).toThrow('member is the member who writes it (juno), not ada.')
     expect(() => createObject(eml, 'run', { id: 's', task_id: taskId, member: 'juno', origin: 'user', driver: 'human' })).toThrow('this write has no handle')
     expect(() => createObject(eml, 'run', { id: 's', task_id: note, member: 'juno', origin: 'user', driver: 'human' }, juno())).toThrow('is not a task of this brain')
@@ -532,7 +532,7 @@ describe('the run object', () => {
     expect(() => readObject(eml, 'run', { latest: 51 })).toThrow('whole number from 1 to 50')
     expect(() => readObject(eml, 'run', { latest: 0 })).toThrow('whole number from 1 to 50')
     expect(() => readObject(eml, 'run', { latest: Number.NaN })).toThrow('whole number from 1 to 50')
-    expect(() => readObject(eml, 'project', { latest: true })).toThrow('for runs only')
+    expect(() => readObject(eml, 'mission', { latest: true })).toThrow('for runs only')
   })
 })
 
@@ -555,8 +555,8 @@ describe('the run member rule in a shared brain', () => {
   it('every replica refuses one member\'s op on another member\'s run and keeps it as rejected', () => {
     const eml = EML.fromConnection(initDatabase(':memory:', undefined, BRAIN, { log: false }), 'test')
     expect(take(eml, 1, op(1, 'brain.genesis', { state_hash: eml.stateHash() }, NONE))).toBeNull()
-    expect(take(eml, 2, op(2, 'object.create', { object: 'project', fields: { id: 'eml', name: 'EML' } }, as('lara')))).toBeNull()
-    expect(take(eml, 3, op(3, 'engram.create', validTask({ scope: 'project.eml', title: 'shared-task' }), as('lara')))).toBeNull()
+    expect(take(eml, 2, op(2, 'object.create', { object: 'mission', fields: { goal: 'g', kpi: { due: '2027-06-30' }, mode: 'grows', id: 'eml', name: 'EML' } }, as('lara')))).toBeNull()
+    expect(take(eml, 3, op(3, 'engram.create', validTask({ scope: 'mission.eml', title: 'shared-task' }), as('lara')))).toBeNull()
     const taskId = (eml as any).db.prepare(`SELECT id FROM engrams WHERE title = 'shared-task'`).get().id as string
     expect(take(eml, 4, op(4, 'object.create', { object: 'run', fields: { id: 'sess-l', task_id: taskId, member: 'lara', origin: 'user', driver: 'human' } }, as('lara')))).toBeNull()
     expect(take(eml, 5, op(5, 'object.update', { object: 'run', id: 'sess-l', patch: { state: 'ended' } }, as('dominik'))))

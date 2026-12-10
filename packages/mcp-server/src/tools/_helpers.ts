@@ -158,7 +158,7 @@ export function openSubtasksBanner(result: unknown): string | null {
 }
 
 // v0.19 set_status: what the scope's status tracks, or a nudge to set it (only
-// project and entity scopes have an object to hold it).
+// mission and entity scopes have an object to hold it).
 export function statusTracksBanner(result: unknown): string | null {
   const r = result as { type?: string, scope?: string, previous_state?: string | null, properties?: { state?: string }, status_tracks?: string | null, status_tracks_missing?: boolean } | null
   if (!r || r.type !== 'status') return null

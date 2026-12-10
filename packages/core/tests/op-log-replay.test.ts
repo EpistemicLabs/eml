@@ -72,7 +72,7 @@ describe('rebuild from the log equals the live brain', () => {
       const next = writes(eml).store(validDecision({ scope: 'project.p', title: 'pick-again', supersedes: ['d-1'] }), env)
       writes(eml).trackTask('t-1', { status: 'resolved', outcome: 'done', text: 'closed', keep: [plan.id] }, env)
       writes(eml).confirmReview(next.id, 'still holds', env)
-      writes(eml).projects.update('p', { goal: 'ship' }, env)
+      writes(eml).missions.update('p', { goal: 'ship' }, env)
       expect(verify(raw(eml))).toMatchObject({ ok: true, entries: migrated + 8 })
       eml.close()
     })
@@ -98,7 +98,7 @@ describe('ties: one write stamps its rows alike, and order among equal times sur
   it('closing a task with two bound notes of the same created_at (the reviewer\'s probe b)', () => {
     let n = 0
     const fixed = new EML({ dbPath: ':memory:', namespace: 'test', clock: () => '2026-10-26T08:00:00.000Z', newId: () => `00000000-0000-4000-8000-${(n++).toString(16).padStart(12, '0')}` })
-    writes(fixed).projects.create({ id: 'p', name: 'P' })
+    writes(fixed).missions.create({ id: 'p', name: 'P' })
     const t = writes(fixed).store(validTask({ scope: 'project.p', title: 'hub', status: 'active' }))
     writes(fixed).store(validNote({ scope: 'project.p', title: 'zz-first', task_id: t.id, properties: { binding: 'task' } }))
     writes(fixed).store(validNote({ scope: 'project.p', title: 'aa-second', task_id: t.id, properties: { binding: 'task' } }))

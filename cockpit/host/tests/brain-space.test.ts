@@ -138,7 +138,7 @@ describe('brain spaces', () => {
     // the reminder then drops its working-directory guess.
     expect(hooks.SessionStart).toHaveLength(3)
     expect(hooks.SessionStart[1].matcher).toBeUndefined()
-    expect(line(hooks.SessionStart[1].hooks[0])).toContain(`hook project-block --config ${quoted(space.files.emlConfig)}`)
+    expect(line(hooks.SessionStart[1].hooks[0])).toContain(`hook mission-block --config ${quoted(space.files.emlConfig)}`)
     // The task system's hook (task-hook.ts): the host decides per space, so every space names it.
     expect(line(hooks.SessionStart[2].hooks[0])).toContain('task-hook.js')
     expect(hooks.UserPromptSubmit).toHaveLength(2)

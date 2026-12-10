@@ -60,7 +60,7 @@ describe('ensureOnboardingTask', () => {
   it('finds the open task made before, else makes a task of the space owned by the user with their agent', async () => {
     const { ensureOnboardingTask } = await import('../src/onboarding.js')
     const posted: Array<{ path: string; body: Record<string, unknown> }> = []
-    let open: Array<{ id: string; title: string; scope: string }> = [{ id: 'other', title: 'getting-started', scope: 'project.x' }]
+    let open: Array<{ id: string; title: string; scope: string }> = [{ id: 'other', title: 'getting-started', scope: 'mission.x' }]
     const brain = {
       get: async (_path: string, query?: Record<string, unknown>) => ({ engrams: query?.status === 'active' ? open : [] }),
       post: async (path: string, body: Record<string, unknown>) => { posted.push({ path, body }); return { id: 'new-task' } },

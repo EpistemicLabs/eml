@@ -18,7 +18,7 @@ type Mods = {
 }
 
 /** A brain that keeps tasks in memory and refuses scopes it does not know, like the real one. */
-function fakeBrain(knownScopes = ['global', 'project.eml']) {
+function fakeBrain(knownScopes = ['global', 'mission.eml']) {
   const tasks = new Map<string, Record<string, unknown>>()
   const posts: Array<{ path: string; body: Record<string, unknown> }> = []
   let next = 1
@@ -106,7 +106,7 @@ describe('session task', () => {
     ledger.recordSpawn(id(1), null, 'bp-eml', 'claude')
     const [first, second] = await Promise.all([tasks.context(id(1)), tasks.context(id(1))])
     expect(brain.posts.filter((p) => p.path === '/engram/task')).toHaveLength(1)
-    expect(brain.posts[0].body).toMatchObject({ scope: 'project.eml', status: 'active', title: 'session-2026-11-17-00000001', assignee_ids: ['lara'] })
+    expect(brain.posts[0].body).toMatchObject({ scope: 'mission.eml', status: 'active', title: 'session-2026-11-17-00000001', assignee_ids: ['lara'] })
     expect(ledger.get(id(1))).toMatchObject({ taskId: 't1', taskAuto: true })
     expect(first).toBe(second)
     expect(first).toContain('**session-2026-11-17-00000001** · t1 [active · with you]')
@@ -115,15 +115,15 @@ describe('session task', () => {
   })
 
   it('gives a worker a task of its own that notes who started it, a step only when asked, and the requester\'s project and owners for a project the brain does not know', async () => {
-    const { ledger, brain, tasks } = setup({ shared: false }, fakeBrain(['global', 'project.eml']))
-    brain.tasks.set('parent-task', { id: 'parent-task', scope: 'project.eml', properties: { assignee_ids: ['dominik'] } })
+    const { ledger, brain, tasks } = setup({ shared: false }, fakeBrain(['global', 'mission.eml']))
+    brain.tasks.set('parent-task', { id: 'parent-task', scope: 'mission.eml', properties: { assignee_ids: ['dominik'] } })
     ledger.recordSpawn(id(2), null, 'bp-eml', 'claude', false, 'parent-task')
     ledger.setAgentTitle(id(2), 'Email Lord')
     ledger.expectParent(id(3), id(2))
     ledger.recordSpawn(id(3), null, 'bp-unknown', 'claude', true)
     await tasks.context(id(3))
     let created = brain.posts.filter((p) => p.path === '/engram/task')
-    expect(created.map((p) => p.body.scope)).toEqual(['project.unknown', 'project.eml'])
+    expect(created.map((p) => p.body.scope)).toEqual(['mission.unknown', 'mission.eml'])
     expect(created[1].body.assignee_ids).toEqual(['dominik'])
     expect(created[1].body).not.toHaveProperty('parent_id')
     expect(created[1].body.content).toContain('Started by session Email Lord (its task parent-task)')

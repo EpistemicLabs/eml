@@ -6,8 +6,8 @@ import { scopeObject, validateScopePattern } from '../validate'
 import { insertEngramRow, insertRelationRow, type EngramRow, type RelationRow } from '../write/insert'
 import type { WriteContext } from '../write/context'
 import {
-  insertProjectRow, insertEntityRow, insertUserRow, insertAgentRow, insertTagRow, insertSubjectRow,
-  type ProjectRow, type EntityRow, type UserRow, type AgentRow, type TagRow, type SubjectRow,
+  insertMissionRow, insertEntityRow, insertUserRow, insertAgentRow, insertTagRow, insertSubjectRow,
+  type MissionRow, type EntityRow, type UserRow, type AgentRow, type TagRow, type SubjectRow,
 } from '../write/objects'
 import { activeCoreProfileIn, activeStatusIn } from '../write/supersede'
 import { insertEngramTagRow, insertEngramSubjectRow } from '../write/tags-subjects'
@@ -29,7 +29,7 @@ export interface EngramImportResult {
   created: Record<ObjectTable, string[]>
 }
 
-const OBJECT_TABLES = ['projects', 'entities', 'users', 'agents', 'tags', 'subjects'] as const
+const OBJECT_TABLES = ['missions', 'entities', 'users', 'agents', 'tags', 'subjects'] as const
 type ObjectTable = typeof OBJECT_TABLES[number]
 const IMPORT_KEYS = Object.keys(CALL_KEYS['engram.import'])
 
@@ -85,7 +85,11 @@ export const engramImport: CommandModule<EngramImportInput, EngramImportResult> 
 }
 
 const INSERT_OBJECT: Record<ObjectTable, (db: Database.Database, row: MovedRow) => void> = {
-  projects: (db, row) => insertProjectRow(db, row as unknown as ProjectRow),
+  // v0.28: the mission it follows up stays behind when this brain does not have it
+  missions: (db, row) => insertMissionRow(db, {
+    ...(row as unknown as MissionRow),
+    follows: row.follows !== null && db.prepare('SELECT 1 FROM missions WHERE id = ?').get(row.follows) ? row.follows as string : null,
+  }),
   entities: (db, row) => insertEntityRow(db, row as unknown as EntityRow),
   users: (db, row) => insertUserRow(db, row as unknown as UserRow),
   agents: (db, row) => insertAgentRow(db, row as unknown as AgentRow),
@@ -118,7 +122,7 @@ export function checkImportRows(value: unknown): MovedRows {
   return rows
 }
 
-const JSON_COLUMNS = new Set(['properties', 'metadata', 'domains'])
+const JSON_COLUMNS = new Set(['properties', 'metadata', 'domains', 'kpi', 'milestones'])
 const TIME_COLUMNS = new Set(['created_at', 'updated_at', 'at'])
 const DATE_COLUMNS = new Set(['started_at', 'ended_at'])
 export const ISO_MS = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/
@@ -204,7 +208,7 @@ function parses(v: string): boolean {
 
 /**
  * Everything the set's rows point at is in the set or carried with it, and
- * every carried registry row is needed: a scope object by a scope (a project
+ * every carried registry row is needed: a scope object by a scope (a mission
  * also as a parent of one), a tag or subject by a link. A relation appears
  * once per (source, target, relation).
  */
@@ -231,7 +235,7 @@ function checkLinks(rows: MovedRows): void {
   for (const s of rows.engram_subjects) { outside('a subject link names engram', s.engram_id, engrams); outside('a subject link names subject', s.subject_id, subjects) }
 
   const needed: Record<ObjectTable, Set<string>> = {
-    projects: new Set(), entities: new Set(), users: new Set(), agents: new Set(),
+    missions: new Set(), entities: new Set(), users: new Set(), agents: new Set(),
     tags: new Set(rows.engram_tags.map(t => t.tag_id as string)),
     subjects: new Set(rows.engram_subjects.map(s => s.subject_id as string)),
   }
@@ -243,13 +247,13 @@ function checkLinks(rows: MovedRows): void {
   }
   // a carried parent comes before its child, and is needed through it
   const seen = new Set<string>()
-  const carried = ids('projects')
-  for (const p of [...rows.projects].reverse()) {
-    if (needed.projects.has(p.id as string) && p.parent_project !== null) needed.projects.add(p.parent_project as string)
+  const carried = ids('missions')
+  for (const p of [...rows.missions].reverse()) {
+    if (needed.missions.has(p.id as string) && p.parent_mission !== null) needed.missions.add(p.parent_mission as string)
   }
-  for (const p of rows.projects) {
-    if (p.parent_project !== null && carried.has(p.parent_project as string) && !seen.has(p.parent_project as string)) {
-      invalid(`project ${p.id} comes before its parent ${p.parent_project}`)
+  for (const p of rows.missions) {
+    if (p.parent_mission !== null && carried.has(p.parent_mission as string) && !seen.has(p.parent_mission as string)) {
+      invalid(`mission ${p.id} comes before its parent ${p.parent_mission}`)
     }
     seen.add(p.id as string)
   }
@@ -261,21 +265,21 @@ function checkLinks(rows: MovedRows): void {
 
 /**
  * The carried registry rows this brain does not have yet and the set needs:
- * what an import creates. A carried parent project only when a project being
+ * what an import creates. A carried parent mission only when a mission being
  * created needs it.
  */
 export function missingObjects(stores: ImportStores, rows: MovedRows): EngramImportResult['created'] {
   const missing = (table: ObjectTable) => rows[table].map(r => r.id as string).filter(id => !stores[table].exists(id))
-  const parentOf = new Map(rows.projects.map(p => [p.id as string, p.parent_project as string | null]))
+  const parentOf = new Map(rows.missions.map(p => [p.id as string, p.parent_mission as string | null]))
   const projects = new Set<string>()
   for (const e of rows.engrams) {
     const object = scopeObject(e.scope as string)
-    for (let p = object?.[0] === 'projects' ? object[1] : null; p !== null && parentOf.has(p) && !projects.has(p) && !stores.projects.exists(p); p = parentOf.get(p)!) {
+    for (let p = object?.[0] === 'missions' ? object[1] : null; p !== null && parentOf.has(p) && !projects.has(p) && !stores.missions.exists(p); p = parentOf.get(p)!) {
       projects.add(p)
     }
   }
   return {
-    projects: rows.projects.map(p => p.id as string).filter(id => projects.has(id)),
+    missions: rows.missions.map(p => p.id as string).filter(id => projects.has(id)),
     entities: missing('entities'), users: missing('users'), agents: missing('agents'),
     tags: missing('tags'), subjects: missing('subjects'),
   }
@@ -284,7 +288,7 @@ export function missingObjects(stores: ImportStores, rows: MovedRows): EngramImp
 /**
  * Why this brain refuses the rows, all of it (none: the import goes in): an id
  * of the set it has already, an active core profile or active status in the
- * scope of a carried one, a project to create whose parent is neither created
+ * scope of a carried one, a mission to create whose parent is neither created
  * with it nor here.
  */
 export function importProblems(stores: ImportStores, rows: MovedRows): string[] {
@@ -304,11 +308,11 @@ export function importProblems(stores: ImportStores, rows: MovedRows): string[] 
         : undefined
     if (clash) problems.push(`${scope} has an active ${core ? 'core profile' : 'status'} (${clash}) next to the carried ${e.id}`)
   }
-  const created = new Set(missingObjects(stores, rows).projects)
-  for (const p of rows.projects) {
-    if (!created.has(p.id as string) || p.parent_project === null) continue
-    if (!created.has(p.parent_project as string) && !stores.projects.exists(p.parent_project as string)) {
-      problems.push(`project ${p.id} needs its parent ${p.parent_project}, which is neither carried nor in this brain`)
+  const created = new Set(missingObjects(stores, rows).missions)
+  for (const p of rows.missions) {
+    if (!created.has(p.id as string) || p.parent_mission === null) continue
+    if (!created.has(p.parent_mission as string) && !stores.missions.exists(p.parent_mission as string)) {
+      problems.push(`mission ${p.id} needs its parent ${p.parent_mission}, which is neither carried nor in this brain`)
     }
   }
   // v0.21 cross-brain references: a shared brain holds none (relation.create

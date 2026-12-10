@@ -397,51 +397,126 @@ export interface User {
   updated_at: string
 }
 
-// === Projects (v0.4) — First-Class Entity ===
+// === Missions (v0.28; the project of v0.4–v0.27) ===
 
-export type ProjectStatus = 'active' | 'paused' | 'archived'
+export type MissionStatus = 'active' | 'paused' | 'done' | 'archived'
+/** ends: done when its goal is reached · grows: ongoing, moves on milestone by milestone. */
+export type MissionMode = 'ends' | 'grows'
+export type MissionAutonomy = 'before' | 'after' | 'none'
 
-export interface ProjectInput {
+/** How a mission measures progress: a number with a target, a target date, or both. */
+export interface MissionKpi {
+  label?: string
+  unit?: string
+  start?: number
+  value?: number
+  target?: number
+  due?: string
+}
+
+export interface MissionMilestone {
+  title: string
+  goal?: string
+  state: 'open' | 'reached' | 'dropped'
+  due?: string
+}
+
+export interface MissionInput {
   id: string                      // user-chosen, e.g. "eml", "acme-app"
   name: string
-  status?: ProjectStatus          // default 'active'
+  status?: MissionStatus          // default 'active'
+  mode: MissionMode
   goal?: string
-  description?: string
-  owner?: string                  // agent/user id, e.g. "alice"
-  parent_project?: string         // FK projects.id
+  intent?: string
+  kpi?: MissionKpi
+  milestones?: MissionMilestone[]
+  owner?: string                  // a member's handle
+  agent?: string                  // one of the owner's agents
+  autonomy?: MissionAutonomy
+  parent_mission?: string         // FK missions.id
+  follows?: string                // FK missions.id — the mission this one follows up
   started_at?: string
   ended_at?: string
   metadata?: Record<string, unknown>
   status_tracks?: string          // v0.19: what the scope's status is about
 }
 
-export interface ProjectUpdate {
+export interface MissionUpdate {
   name?: string
-  status?: ProjectStatus
-  parent_project?: string | null  // null allowed to detach from the hierarchy
+  status?: MissionStatus
+  mode?: MissionMode
+  parent_mission?: string | null  // null allowed to detach from the hierarchy
+  follows?: string | null
   goal?: string | null
-  description?: string | null
+  intent?: string | null
+  kpi?: MissionKpi | null
+  milestones?: MissionMilestone[] | null
   owner?: string | null
+  agent?: string | null
+  autonomy?: MissionAutonomy | null
   started_at?: string | null
-  ended_at?: string | null        // v0.19: set by the server when the project is archived
+  ended_at?: string | null        // v0.19: set by the server when the mission is archived or done
   metadata?: Record<string, unknown> | null
   status_tracks?: string | null   // v0.19
 }
 
-export interface Project {
+export interface Mission {
   id: string
   name: string
-  status: ProjectStatus
+  status: MissionStatus
+  mode: MissionMode
   goal: string | null
-  description: string | null
+  intent: string | null
+  kpi: MissionKpi | null
+  milestones: MissionMilestone[] | null
   owner: string | null
-  parent_project: string | null
+  agent: string | null
+  autonomy: MissionAutonomy | null
+  parent_mission: string | null
+  follows: string | null
   started_at: string | null
   ended_at: string | null
   metadata: Record<string, unknown> | null
   status_tracks: string | null    // v0.19: what the scope's status is about
+  /** The workspaces the mission works in (mission_workspaces), by id. */
+  workspaces: string[]
   created_at: string
   updated_at: string
+}
+
+// === Workspaces (v0.28) ===
+
+/** A repo or folder missions work in, as every device knows it; its path stays with each device's cockpit. */
+export interface Workspace {
+  id: string
+  name: string
+  kind: 'repo' | 'folder'
+  repo_url: string | null
+  description: string | null
+  status: 'active' | 'archived'
+  /** The missions that work in it (mission_workspaces), by id. */
+  missions: string[]
+  created_at: string
+  updated_at: string
+}
+
+export interface WorkspaceInput {
+  id: string
+  name: string
+  kind: 'repo' | 'folder'
+  repo_url?: string
+  description?: string
+  status?: 'active' | 'archived'
+  missions?: string[]
+}
+
+export interface WorkspaceUpdate {
+  name?: string
+  kind?: 'repo' | 'folder'
+  repo_url?: string | null
+  description?: string | null
+  status?: 'active' | 'archived'
+  missions?: string[] | null
 }
 
 /**
@@ -470,13 +545,18 @@ export interface ScopedBrainState {
   // moved_to / moved_at / moved_to_name in its metadata): where it went, under which
   // name the space was known at the move (null when none was recorded), and when.
   moved?: { to: string, name: string | null, at: string } | null
+  // v0.28: a mission's goal, KPI, mode and the workspaces it works in (eml_show of mission.<id>)
+  mission_facts?: {
+    goal: string | null, kpi: MissionKpi | null, mode: MissionMode, status: MissionStatus, intent: string | null,
+    workspaces: Array<{ id: string, name: string, repo_url: string | null }>,
+  } | null
 }
 
 /**
- * Project-specific BrainState — wraps ScopedBrainState with a project container.
+ * Mission-specific BrainState — wraps ScopedBrainState with a mission container.
  */
-export interface ProjectBrainState extends ScopedBrainState {
-  project: Project
+export interface MissionBrainState extends ScopedBrainState {
+  mission: Mission
 }
 
 export interface Relation {

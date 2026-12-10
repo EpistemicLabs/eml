@@ -9,7 +9,7 @@ import { TYPE_FIELDS } from './fields'
 import { CALL_KEYS } from './contract/calls'
 import { listEntries, type Entry, type EntryKind } from './entries'
 import { learningState, type LearningState } from './learning'
-import { ProjectStore } from './projects'
+import { MissionStore } from './missions'
 import { UserStore } from './users'
 import { AgentStore } from './agents'
 import { EntityStore } from './entities'
@@ -297,7 +297,7 @@ export class EngramStore {
     // v0.9.1 Cluster 1: namespace stays in the constructor as a display aid
     // (e.g. brain.name for logs). No longer used for filtering.
     protected namespace: string,
-    protected projectStore?: ProjectStore,
+    protected missionStore?: MissionStore,
     protected userStore?: UserStore,
     protected agentStore?: AgentStore,
     protected entityStore?: EntityStore,
@@ -319,11 +319,11 @@ export class EngramStore {
     return row ? this.rowToEngram(row) : null
   }
 
-  /** status_tracks of the scope's object (project, entity); agent / user / global have none. */
+  /** status_tracks of the scope's object (mission, entity); agent / user / global have none. */
   statusTracksOf(scope: string): { hasObject: boolean, value: string | null } {
-    const m = /^(project|entity)\.(.+)$/.exec(scope)
+    const m = /^(mission|entity)\.(.+)$/.exec(scope)
     if (!m) return { hasObject: false, value: null }
-    const table = m[1] === 'project' ? 'projects' : 'entities'
+    const table = m[1] === 'mission' ? 'missions' : 'entities'
     const row = this.db.prepare(`SELECT status_tracks FROM ${table} WHERE id = ?`).get(m[2]) as { status_tracks: string | null } | undefined
     return { hasObject: !!row, value: row?.status_tracks ?? null }
   }
@@ -691,7 +691,7 @@ export class EngramStore {
   /**
    * v0.9 Cluster 4: generic BrainState for any scope.
    *
-   * Works for `global`, `project.X`, `entity.X`, `agent.X`, `user.X`.
+   * Works for `global`, `mission.X`, `entity.X`, `agent.X`, `user.X`.
    * Returns a curated snapshot:
    *   - current_status: active status engrams in the scope (top 3 by updated_at DESC)
    *   - open_tasks: planned/active tasks in the scope, sorted by priority, due_date, last activity (limit 10)
@@ -699,7 +699,7 @@ export class EngramStore {
    *   - recent_logs: top 5 logs by created_at DESC
    *   - relations: relations where source or target is in the scope (limit 20)
    *
-   * The caller checks itself whether the scope exists (e.g. a project lookup
+   * The caller checks itself whether the scope exists (e.g. a mission lookup
    * before the call, or an existence check via validate.ts). We only return the
    * engram snapshot here.
    */
@@ -751,17 +751,24 @@ export class EngramStore {
       LIMIT 15
     `, [scope, ...reviewDueParams(now)], now)
 
-    // v0.19: the scope's object (project / entity).
-    const m = /^(project|entity)\.(.+)$/.exec(scope)
+    // v0.19: the scope's object (mission / entity).
+    const m = /^(mission|entity)\.(.+)$/.exec(scope)
     const object = m
-      ? this.db.prepare(`SELECT status_tracks, metadata FROM ${m[1] === 'project' ? 'projects' : 'entities'} WHERE id = ?`).get(m[2]) as { status_tracks: string | null, metadata: string | null } | undefined
+      ? this.db.prepare(`SELECT status_tracks, metadata FROM ${m[1] === 'mission' ? 'missions' : 'entities'} WHERE id = ?`).get(m[2]) as { status_tracks: string | null, metadata: string | null } | undefined
       : undefined
     const metadata = object?.metadata ? JSON.parse(object.metadata) as Record<string, unknown> : null
+    // v0.28: a mission's goal, KPI and workspaces
+    const mission = m?.[1] === 'mission' ? this.missionStore?.get(m[2]) ?? null : null
+    const workspaces = mission
+      ? (this.db.prepare(`SELECT w.id, w.name, w.repo_url FROM workspaces w JOIN mission_workspaces mw ON mw.workspace_id = w.id
+           WHERE mw.mission_id = ? AND w.status = 'active' ORDER BY w.name COLLATE NOCASE, w.id`).all(mission.id) as Array<{ id: string, name: string, repo_url: string | null }>)
+      : []
     return {
       scope, current_status, open_tasks, open_tasks_total, backlog_tasks, recent_decisions, recent_logs, rules, pending_reviews,
       status_tracks: object?.status_tracks ?? null,
       metadata,
       moved: movedFrom(metadata),
+      ...(mission ? { mission_facts: { goal: mission.goal, kpi: mission.kpi, mode: mission.mode, status: mission.status, intent: mission.intent, workspaces } } : {}),
     }
   }
 

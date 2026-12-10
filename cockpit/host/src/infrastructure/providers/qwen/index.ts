@@ -315,7 +315,7 @@ class QwenProvider implements AgentProvider {
         // SessionStart command; it brings the session's project, so the reminder drops
         // its guess from the working directory.
         // The task hook (task-hook.ts) a third: the session's task, as plain stdout like the others.
-        SessionStart: [eml('session-start'), eml('project-block'), entry(taskHookCommand(true), TASK_HOOK_OPTIONS)],
+        SessionStart: [eml('session-start'), eml('mission-block'), entry(taskHookCommand(true), TASK_HOOK_OPTIONS)],
         UserPromptSubmit: [turn, eml('user-prompt-submit', ['--no-cwd-nudge'])],
         PermissionRequest: [turn],
         // Back to "working" once an approved tool ran.

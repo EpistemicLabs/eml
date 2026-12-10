@@ -558,7 +558,7 @@ export class PtyBridge {
         ...tempEnv,
         ...(this.ctx.sessionLimits && this.ctx.memory?.unavailable === null ? heapCapEnv(this.ctx.sessionLimits(), { ...baseAgentEnv(), ...launch.env, ...this.ctx.sessionEnv, ...tempEnv }.NODE_OPTIONS) : {}),
         COCKPIT_SESSION_ID: sessionId,
-        ...(brainId ? { EML_PROJECT_SCOPE: `project.${brainId}` } : {}),
+        ...(brainId ? { EML_MISSION_SCOPE: `mission.${brainId}` } : {}),
       }, launch),
     })
     const { memory, sessionLimits } = this.ctx

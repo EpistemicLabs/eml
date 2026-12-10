@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { MAX_RUNNING, MAX_STANDALONE, START_GRACE_MS, holdsSlot, isStandaloneRunnerTask, newestStart, runnerBlock, type GateInput, type GateTask } from '../src/domain/runner-gate.js'
 
 const t = (id: string, status: string, props: GateTask['properties'] = {}, extra: Partial<GateTask> = {}): GateTask =>
-  ({ id, status, scope: 'project.eml', title: id, properties: props, ...extra })
+  ({ id, status, scope: 'mission.eml', title: id, properties: props, ...extra })
 const REQUESTED = '2026-11-24T10:00:00.000Z'
 /** A planned autonomous step with its checkpoint and a start request (as core settles them). */
 const ready = (props: GateTask['properties'] = {}) =>

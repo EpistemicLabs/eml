@@ -48,20 +48,20 @@ const raw = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
   const method = init?.method ?? 'GET';
   const header = new Headers(init?.headers).get('x-cockpit-space');
   calls.push({ method, url, space: header });
-  if (url.endsWith('/object/project')) {
+  if (url.endsWith('/object/mission')) {
     const body = JSON.parse(String(init?.body)) as { id: string };
     madeIds.push(body.id);
     return new Response(JSON.stringify({ object: { id: body.id }, created: true }));
   }
   if (method === 'PATCH') return folderAnswer();
   if (header && held.delete(header)) return new Promise<Response>(() => {});
-  return new Response(JSON.stringify({ projects: brainProjects[header ?? 'main'] ?? [] }));
+  return new Response(JSON.stringify({ missions: brainProjects[header ?? 'main'] ?? [] }));
 });
 window.fetch = raw as typeof fetch;
 installSpaceHeader();
 
-const projectPost = () => calls.find((c) => c.method === 'POST' && c.url.endsWith('/object/project'));
-const takenReads = () => calls.filter((c) => c.method === 'GET' && c.url.startsWith('/api/brain/projects')).map((c) => c.space);
+const projectPost = () => calls.find((c) => c.method === 'POST' && c.url.endsWith('/object/mission'));
+const takenReads = () => calls.filter((c) => c.method === 'GET' && c.url.startsWith('/api/brain/missions')).map((c) => c.space);
 
 beforeEach(() => { live.spaces = ALL_SPACES; });
 afterEach(() => {
@@ -97,7 +97,12 @@ function openWizard(request: AddProjectRequest, onProjectCreated = vi.fn()) {
   return { onProjectCreated, rerender: () => rerender(tree()) };
 }
 
-const typeName = (name: string) => fireEvent.change(screen.getByPlaceholderText('e.g. Lighthouse'), { target: { value: name } });
+// Brain schema 28: a mission needs a goal and a KPI — the name comes with both here (a target date as the KPI).
+const typeName = (name: string) => {
+  fireEvent.change(screen.getByPlaceholderText('e.g. Lighthouse'), { target: { value: name } });
+  fireEvent.change(screen.getByLabelText('Goal'), { target: { value: `${name} is live` } });
+  fireEvent.change(screen.getByLabelText('Target date'), { target: { value: '2027-03-31' } });
+};
 const pickSpace = (from: string, to: string) => {
   fireEvent.click(screen.getByRole('button', { name: `Space: ${from}` }));
   fireEvent.click(screen.getByRole('menuitemradio', { name: to }));
@@ -128,10 +133,10 @@ describe('the space of a new mission', () => {
     const { onProjectCreated } = openWizard(asked);
     expect(screen.getByRole('button', { name: 'Space: Private' })).toBeTruthy();
     typeName('Launch');
-    expect(await screen.findByText('project.launch')).toBeTruthy();
+    expect(await screen.findByText('mission.launch')).toBeTruthy();
     pickSpace('Private', 'Side');
     // Side has a Launch already: its ids are read again and the new one steps around it.
-    expect(await screen.findByText('project.launch-2')).toBeTruthy();
+    expect(await screen.findByText('mission.launch-2')).toBeTruthy();
     expect(takenReads()).toEqual(['main', 'side']);
     fireEvent.click(screen.getByRole('button', { name: 'Create mission' }));
     await waitFor(() => expect(onProjectCreated).toHaveBeenCalled());

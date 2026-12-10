@@ -46,7 +46,7 @@ export function BrainPane({ paneId, project = null }: { paneId: string; project?
   // A pane in a brain project starts scoped to that project; the chip widens
   // it to the whole brain. Folder-only projects have no brain scope.
   const brainProjectId = project?.brainProjectId ?? null;
-  const scope = brainProjectId && reach === "project" ? `project.${brainProjectId}` : undefined;
+  const scope = brainProjectId && reach === "project" ? `mission.${brainProjectId}` : undefined;
 
   // Recent engrams (newest first); a search swaps in its matches.
   const recent = useList({ limit: 200, order_by: "created_at", scope }, !searching);

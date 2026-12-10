@@ -44,21 +44,21 @@ async function rejected(f: () => Promise<unknown>): Promise<CommandError> {
 function source(dbPath = ':memory:') {
   const eml = brain('source', dbPath)
   const kai = eml.env({ handle: 'kai', session_id: 's1', ingestion_method: 'mcp' })
-  createObject(eml, 'project', { id: 'top', name: 'Top', metadata: { repo: 'r' } }, kai)
-  createObject(eml, 'project', { id: 'child', name: 'Child', parent_project: 'top' }, kai)
-  createObject(eml, 'project', { id: 'leaf', name: 'Leaf', parent_project: 'child' }, kai)
-  createObject(eml, 'project', { id: 'elsewhere', name: 'Elsewhere' }, kai)
-  const task = writes(eml).store(validTask({ scope: 'project.top', title: 'hub', status: 'active' }), kai)
+  createObject(eml, 'mission', { id: 'top', name: 'Top', metadata: { repo: 'r' } }, kai)
+  createObject(eml, 'mission', { id: 'child', name: 'Child', parent_mission: 'top' }, kai)
+  createObject(eml, 'mission', { id: 'leaf', name: 'Leaf', parent_mission: 'child' }, kai)
+  createObject(eml, 'mission', { id: 'elsewhere', name: 'Elsewhere' }, kai)
+  const task = writes(eml).store(validTask({ scope: 'mission.top', title: 'hub', status: 'active' }), kai)
   writes(eml).trackTask(task.id, { text: 'progress' }, kai)
-  const decision = writes(eml).store(validDecision({ scope: 'project.child', title: 'choice', task_id: task.id, properties: { binding: 'task' } }), kai)
-  const outside = writes(eml).store(validNote({ scope: 'project.elsewhere', title: 'outside' }), kai)
+  const decision = writes(eml).store(validDecision({ scope: 'mission.child', title: 'choice', task_id: task.id, properties: { binding: 'task' } }), kai)
+  const outside = writes(eml).store(validNote({ scope: 'mission.elsewhere', title: 'outside' }), kai)
   writes(eml).relate({ source_id: decision.id, target_id: outside.id, relation: 'related_to', detection_method: 'manual' }, kai)
   return { eml, kai, task, decision, outside }
 }
 
 function target(dbPath = ':memory:'): EML {
   const eml = brain('target', dbPath, '2026-11-03T09:00:00.000Z')
-  createObject(eml, 'project', { id: 'there', name: 'There' })
+  createObject(eml, 'mission', { id: 'there', name: 'There' })
   return eml
 }
 
@@ -102,7 +102,7 @@ describe('projectSet', () => {
     expect(tree).toEqual([{ id: 'top', engrams: 1 }, { id: 'child', engrams: 1 }, { id: 'leaf', engrams: 0 }])
     expect(ids).toEqual([s.task.id, s.decision.id])
     expect(projectSet(raw(s.eml), 'leaf')).toEqual({ tree: [{ id: 'leaf', engrams: 0 }], ids: [] })
-    expect(() => projectSet(raw(s.eml), 'nowhere')).toThrow(/project nowhere not found/)
+    expect(() => projectSet(raw(s.eml), 'nowhere')).toThrow(/mission nowhere not found/)
     s.eml.close()
   })
 })
@@ -113,7 +113,7 @@ describe('legacyAuthorship', () => {
     expect(legacyAuthorship(raw(s.eml), [s.task.id, s.decision.id])).toEqual({ engrams: 0, entries: 0, agents: [] })
     createObject(s.eml, 'agent', { id: 'motti', name: 'Motti' })
     const motti = s.eml.env({ handle: 'motti', ingestion_method: 'mcp' })
-    const legacy = writes(s.eml).store(validNote({ scope: 'project.child', title: 'stamped-by-the-agent' }), motti)
+    const legacy = writes(s.eml).store(validNote({ scope: 'mission.child', title: 'stamped-by-the-agent' }), motti)
     writes(s.eml).trackTask(s.task.id, { text: 'also by the agent' }, motti)
     expect(legacyAuthorship(raw(s.eml), [s.task.id, s.decision.id, legacy.id])).toEqual({ engrams: 1, entries: 1, agents: ['motti'] })
     s.eml.close()
@@ -129,7 +129,7 @@ describe('planProjectMove', () => {
     expect(plan.tree).toEqual([{ id: 'top', engrams: 1 }, { id: 'child', engrams: 1 }, { id: 'leaf', engrams: 0 }])
     expect(plan.moved).toEqual({ engrams: 2, entries: 3, relations: 1 })
     expect(plan.crossing.map(c => [c.relation, c.direction, c.other.title])).toEqual([['related_to', 'out', 'outside']])
-    expect(plan.created).toEqual({ projects: ['top', 'child'], entities: [], users: [], agents: [], tags: [], subjects: [] })
+    expect(plan.created).toEqual({ missions: ['top', 'child'], entities: [], users: [], agents: [], tags: [], subjects: [] })
     expect(plan.legacy).toEqual({ engrams: 0, entries: 0, agents: [] })
     expect(plan.collisions).toEqual([])
     expect(plan.payload_bytes).toBeGreaterThan(1000)
@@ -144,7 +144,7 @@ describe('planProjectMove', () => {
     const to = target()
     const hash = () => planProjectMove({ source: raw(s.eml), target: raw(to), project: 'top' }).plan_hash
     const first = hash()
-    writes(s.eml).store(validNote({ scope: 'project.elsewhere', title: 'unrelated' }))
+    writes(s.eml).store(validNote({ scope: 'mission.elsewhere', title: 'unrelated' }))
     createObject(to, 'tag', { name: 'ops' })
     expect(hash()).toBe(first)
     writes(s.eml).trackTask(s.task.id, { text: 'a journal entry in the set' })
@@ -177,21 +177,21 @@ describe('planProjectMove', () => {
 
   it('a project the target has: its engrams join it; the statuses of one with an active status there stay behind, history and all', () => {
     const s = source()
-    const old = writes(s.eml).store(validStatus({ scope: 'project.top', content: 'first' }), s.kai)
-    const current = writes(s.eml).store(validStatus({ scope: 'project.top', content: 'second' }), s.kai)
-    writes(s.eml).store(validStatus({ scope: 'project.child', content: 'child state' }), s.kai)
+    const old = writes(s.eml).store(validStatus({ scope: 'mission.top', content: 'first' }), s.kai)
+    const current = writes(s.eml).store(validStatus({ scope: 'mission.top', content: 'second' }), s.kai)
+    writes(s.eml).store(validStatus({ scope: 'mission.child', content: 'child state' }), s.kai)
     const to = target()
     expect(planProjectMove({ source: raw(s.eml), target: raw(to), project: 'top' })).toMatchObject({ joins: [], kept_statuses: [], moved: { engrams: 5 }, collisions: [] })
 
     // the target has top with a status of its own, and child without one
     createObject(to, 'project', { id: 'top', name: 'Top there' })
-    createObject(to, 'project', { id: 'child', name: 'Child there', parent_project: 'top' })
-    writes(to).store(validStatus({ scope: 'project.top', content: 'theirs' }))
+    createObject(to, 'project', { id: 'child', name: 'Child there', parent_mission: 'top' })
+    writes(to).store(validStatus({ scope: 'mission.top', content: 'theirs' }))
     const plan = planProjectMove({ source: raw(s.eml), target: raw(to), project: 'top' })
     expect(plan).toMatchObject({ joins: ['top', 'child'], kept_statuses: [old.id, current.id], moved: { engrams: 3 }, collisions: [] })
     // the tree counts what moves: top's two statuses stay
     expect(plan.tree).toEqual([{ id: 'top', engrams: 1 }, { id: 'child', engrams: 2 }, { id: 'leaf', engrams: 0 }])
-    expect(plan.created.projects).toEqual([])
+    expect(plan.created.missions).toEqual([])
     expect(plan.crossing.map(c => c.relation)).toEqual(['related_to'])
     to.close(); s.eml.close()
   })
@@ -201,8 +201,8 @@ describe('planProjectMove', () => {
     const t = sharedTarget(shared)
     const to = target()
     // the shared brain gets a project and an engram the way its replica takes them
-    return t.write({ name: 'object.create', input: { object: 'project', fields: { id: 'p', name: 'P' } } })
-      .then(() => t.write({ name: 'engram.create', input: validNote({ scope: 'project.p', title: 'in-the-team-brain' }) as never }))
+    return t.write({ name: 'object.create', input: { object: 'mission', fields: { goal: 'g', kpi: { due: '2027-06-30' }, mode: 'grows', id: 'p', name: 'P' } } })
+      .then(() => t.write({ name: 'engram.create', input: validNote({ scope: 'mission.p', title: 'in-the-team-brain' }) as never }))
       .then(() => {
         const plan = planProjectMove({ source: raw(shared), target: raw(to), project: 'p' })
         expect(plan.collisions).toEqual(['the source is a team brain; a move takes engrams out of a private brain only'])
@@ -218,7 +218,7 @@ describe('moveProject', () => {
   const inSet = (eml: EML, s: ReturnType<typeof source>) => count(eml, 'engrams WHERE id IN (SELECT value FROM json_each(?))', JSON.stringify([s.task.id, s.decision.id]))
   const unlocked = (eml: EML) => {
     expect(raw(eml).inTransaction).toBe(false)
-    writes(eml).store(validNote({ scope: 'project.elsewhere', title: `written-after-${opCount(eml)}` }))
+    writes(eml).store(validNote({ scope: 'mission.elsewhere', title: `written-after-${opCount(eml)}` }))
   }
 
   it('moves the tree into a private target and archives the emptied projects with where they went', async () => {
@@ -227,23 +227,23 @@ describe('moveProject', () => {
     const plan = planProjectMove({ source: raw(s.eml), target: raw(to), project: 'top' })
     const result = await moveProject({ source: raw(s.eml), target: { db: raw(to) }, project: 'top', plan_hash: plan.plan_hash, backup_path: join(dir(), 'source.db'), target_name: 'EML team' }, s.kai)
     expect(result).toMatchObject({ project: 'top', tree: plan.tree, archived: ['top', 'child'], moved: plan.moved, resumed: false, dropped_relations: plan.crossing.map(c => c.id) })
-    expect(result.created.projects).toEqual(['top', 'child'])
+    expect(result.created.missions).toEqual(['top', 'child'])
     expect(inSet(to, s)).toBe(2)
     expect(inSet(s.eml, s)).toBe(0)
     // the emptied projects point at the target, by id and by the name given; leaf had nothing and stays as it was
-    const top = s.eml.projects.get('top')!
+    const top = s.eml.missions.get('top')!
     expect(top.status).toBe('archived')
     expect(top.metadata).toEqual({ repo: 'r', moved_to: plan.target, moved_at: expect.stringMatching(/^2026-11-03T/), moved_to_name: 'EML team' })
-    expect(s.eml.projects.get('child')!.metadata).toEqual({ moved_to: plan.target, moved_at: expect.stringMatching(/^2026-11-03T/), moved_to_name: 'EML team' })
-    expect(s.eml.projects.get('leaf')).toMatchObject({ status: 'active', metadata: null })
+    expect(s.eml.missions.get('child')!.metadata).toEqual({ moved_to: plan.target, moved_at: expect.stringMatching(/^2026-11-03T/), moved_to_name: 'EML team' })
+    expect(s.eml.missions.get('leaf')).toMatchObject({ status: 'active', metadata: null })
     // eml_show on the moved project: the line under the header names the space and the day; the marker is not a metadata fact
-    const shown = renderBrainStateMarkdown(s.eml.engrams.buildBrainState('project.top'))
-    expect(shown).toMatch(/^# project\.top — brain state\n_Moved to the shared space EML team on 2026-11-03 — its engrams live there; nothing new is filed here\._\n\n## Status/)
+    const shown = renderBrainStateMarkdown(s.eml.engrams.buildBrainState('mission.top'))
+    expect(shown).toMatch(/^# mission\.top — brain state\n_Moved to the shared space EML team on 2026-11-03 — its engrams live there; nothing new is filed here\._\n\n## Status/)
     expect(shown).toContain('## Metadata\n- repo: r\n')
     expect(shown).not.toContain('moved_')
-    expect(renderBrainStateMarkdown(s.eml.engrams.buildBrainState('project.leaf'))).not.toContain('Moved to')
+    expect(renderBrainStateMarkdown(s.eml.engrams.buildBrainState('mission.leaf'))).not.toContain('Moved to')
     // the target has the tree's projects as they were in the source, the crossing link is gone
-    expect(to.projects.get('child')!.parent_project).toBe('top')
+    expect(to.missions.get('child')!.parent_mission).toBe('top')
     expect(count(s.eml, 'relations WHERE source_id = ?', s.decision.id)).toBe(0)
     unlocked(s.eml)
     expect(verify(raw(s.eml))).toMatchObject({ ok: true })
@@ -256,28 +256,28 @@ describe('moveProject', () => {
     const to = target()
     const plan = planProjectMove({ source: raw(s.eml), target: raw(to), project: 'top' })
     await moveProject({ source: raw(s.eml), target: { db: raw(to) }, project: 'top', plan_hash: plan.plan_hash, backup_path: join(dir(), 'source.db') }, s.kai)
-    expect(s.eml.projects.get('top')!.metadata).toEqual({ repo: 'r', moved_to: plan.target, moved_at: expect.stringMatching(/^2026-11-03T/) })
-    expect(renderBrainStateMarkdown(s.eml.engrams.buildBrainState('project.top'))).toContain(`_Moved to the shared space ${plan.target} on 2026-11-03 — its engrams live there; nothing new is filed here._`)
+    expect(s.eml.missions.get('top')!.metadata).toEqual({ repo: 'r', moved_to: plan.target, moved_at: expect.stringMatching(/^2026-11-03T/) })
+    expect(renderBrainStateMarkdown(s.eml.engrams.buildBrainState('mission.top'))).toContain(`_Moved to the shared space ${plan.target} on 2026-11-03 — its engrams live there; nothing new is filed here._`)
     unlocked(s.eml)
     to.close(); s.eml.close()
   })
 
   it('into a project the target has: the engrams join it, its status stays the one there, the source keeps its own with the archived project', async () => {
     const s = source()
-    const mine = writes(s.eml).store(validStatus({ scope: 'project.top', content: 'mine' }), s.kai)
+    const mine = writes(s.eml).store(validStatus({ scope: 'mission.top', content: 'mine' }), s.kai)
     const to = target()
     createObject(to, 'project', { id: 'top', name: 'Top there' })
-    const theirs = writes(to).store(validStatus({ scope: 'project.top', content: 'theirs' }))
+    const theirs = writes(to).store(validStatus({ scope: 'mission.top', content: 'theirs' }))
     const plan = planProjectMove({ source: raw(s.eml), target: raw(to), project: 'top' })
     const result = await moveProject({ source: raw(s.eml), target: { db: raw(to) }, project: 'top', plan_hash: plan.plan_hash, backup_path: join(dir(), 'source.db') }, s.kai)
-    expect(result.created.projects).toEqual(['child'])
+    expect(result.created.missions).toEqual(['child'])
     expect(result.archived).toEqual(['top', 'child'])
     expect(inSet(to, s)).toBe(2)
-    expect(to.projects.get('top')!.name).toBe('Top there')
-    const statuses = (eml: EML) => raw(eml).prepare("SELECT id, status FROM engrams WHERE type = 'status' AND scope = 'project.top'").all()
+    expect(to.missions.get('top')!.name).toBe('Top there')
+    const statuses = (eml: EML) => raw(eml).prepare("SELECT id, status FROM engrams WHERE type = 'status' AND scope = 'mission.top'").all()
     expect(statuses(to)).toEqual([{ id: theirs.id, status: 'active' }])
     expect(statuses(s.eml)).toEqual([{ id: mine.id, status: 'active' }])
-    expect(s.eml.projects.get('top')!.status).toBe('archived')
+    expect(s.eml.missions.get('top')!.status).toBe('archived')
     unlocked(s.eml)
     expect(verify(raw(s.eml))).toMatchObject({ ok: true })
     expect(verify(raw(to))).toMatchObject({ ok: true })
@@ -303,7 +303,7 @@ describe('moveProject', () => {
     const s = source()
     const to = target()
     createObject(s.eml, 'agent', { id: 'motti', name: 'Motti' })
-    writes(s.eml).store(validNote({ scope: 'project.child', title: 'by-the-agent' }), s.eml.env({ handle: 'motti', ingestion_method: 'mcp' }))
+    writes(s.eml).store(validNote({ scope: 'mission.child', title: 'by-the-agent' }), s.eml.env({ handle: 'motti', ingestion_method: 'mcp' }))
     const plan = planProjectMove({ source: raw(s.eml), target: raw(to), project: 'top' })
     const before = [opCount(s.eml), opCount(to)]
     const err = await rejected(() => moveProject({ source: raw(s.eml), target: { db: raw(to) }, project: 'top', plan_hash: plan.plan_hash, backup_path: join(dir(), 'a.db') }, s.kai))
@@ -324,7 +324,7 @@ describe('moveProject', () => {
     let busy: unknown
     const t = sharedTarget(shared, {
       before: async () => {
-        try { writes(other).store(validNote({ scope: 'project.elsewhere', title: 'during-the-move' })) } catch (e) { busy = e }
+        try { writes(other).store(validNote({ scope: 'mission.elsewhere', title: 'during-the-move' })) } catch (e) { busy = e }
       },
     })
     const plan = planProjectMove({ source: raw(s.eml), target: raw(shared), project: 'top' })
@@ -337,7 +337,7 @@ describe('moveProject', () => {
     const op = JSON.parse(raw(shared).prepare('SELECT payload FROM op_log WHERE op_id = ?').get(result.import.op_id)!['payload' as never]) as OpEnvelope
     expect(op).toMatchObject({ call: 'engram.import', provenance: { handle: 'kai' }, team: { brain: shared.teamBrain() } })
     // after the move the other connection writes again
-    writes(other).store(validNote({ scope: 'project.elsewhere', title: 'after-the-move' }))
+    writes(other).store(validNote({ scope: 'mission.elsewhere', title: 'after-the-move' }))
     expect(verify(raw(s.eml))).toMatchObject({ ok: true })
     expect(verify(raw(shared))).toMatchObject({ ok: true })
     otherDb.close(); shared.close(); s.eml.close()
@@ -346,14 +346,14 @@ describe('moveProject', () => {
   it('a write that may still land: nothing removed, the source unlocked; the same plan again resumes without a second import', async () => {
     const s = source()
     // a status the set carries: once imported, the target's active status is this one, which holds nothing back
-    writes(s.eml).store(validStatus({ scope: 'project.top', content: 'carried' }), s.kai)
+    writes(s.eml).store(validStatus({ scope: 'mission.top', content: 'carried' }), s.kai)
     const shared = sharedBrain('7c9e6679-7425-40de-944b-e07fc1f90ae7')
     const t = sharedTarget(shared, { after: async () => { throw new Error('the write may still land') } })
     const plan = planProjectMove({ source: raw(s.eml), target: raw(shared), project: 'top' })
     await expect(moveProject({ source: raw(s.eml), target: t, project: 'top', plan_hash: plan.plan_hash, backup_path: join(dir(), 'a.db') }, s.kai)).rejects.toThrow(/may still land/)
     expect(inSet(shared, s)).toBe(2)
     expect(inSet(s.eml, s)).toBe(2)
-    expect(s.eml.projects.get('top')!.status).toBe('active')
+    expect(s.eml.missions.get('top')!.status).toBe('active')
     expect(raw(s.eml).inTransaction).toBe(false)
     const imports = () => count(shared, "op_log WHERE json_extract(payload, '$.call') = 'engram.import'")
     expect(imports()).toBe(1)
@@ -364,10 +364,10 @@ describe('moveProject', () => {
     expect(again.resume).toEqual({ seq: 2, op_id: expect.any(String) })
     expect(again.collisions).toEqual([])
     expect(again).toMatchObject({ kept_statuses: [], joins: [] })
-    expect(again.created).toEqual({ projects: [], entities: [], users: [], agents: [], tags: [], subjects: [] })
+    expect(again.created).toEqual({ missions: [], entities: [], users: [], agents: [], tags: [], subjects: [] })
     const result = await moveProject({ source: raw(s.eml), target: sharedTarget(shared), project: 'top', plan_hash: plan.plan_hash, backup_path: join(dir(), 'b.db') }, s.kai)
     expect(result.resumed).toBe(true)
-    expect(result.created).toEqual({ projects: [], entities: [], users: [], agents: [], tags: [], subjects: [] })
+    expect(result.created).toEqual({ missions: [], entities: [], users: [], agents: [], tags: [], subjects: [] })
     expect(imports()).toBe(1)
     expect(inSet(s.eml, s)).toBe(0)
     expect(result.archived).toEqual(['top', 'child'])
@@ -378,15 +378,15 @@ describe('moveProject', () => {
 
   it('a project whose only engrams are statuses the target outranks is archived with the rest', async () => {
     const s = source()
-    const status = writes(s.eml).store(validStatus({ scope: 'project.leaf', content: 'leaf state' }), s.kai)
+    const status = writes(s.eml).store(validStatus({ scope: 'mission.leaf', content: 'leaf state' }), s.kai)
     const to = target()
     createObject(to, 'project', { id: 'leaf', name: 'Leaf there' })
-    writes(to).store(validStatus({ scope: 'project.leaf', content: 'theirs' }))
+    writes(to).store(validStatus({ scope: 'mission.leaf', content: 'theirs' }))
     const plan = planProjectMove({ source: raw(s.eml), target: raw(to), project: 'top' })
     expect(plan.tree).toEqual([{ id: 'top', engrams: 1 }, { id: 'child', engrams: 1 }, { id: 'leaf', engrams: 0 }])
     const result = await moveProject({ source: raw(s.eml), target: { db: raw(to) }, project: 'top', plan_hash: plan.plan_hash, backup_path: join(dir(), 'source.db') }, s.kai)
     expect(result.archived).toEqual(['top', 'child', 'leaf'])
-    expect(s.eml.projects.get('leaf')!.status).toBe('archived')
+    expect(s.eml.missions.get('leaf')!.status).toBe('archived')
     expect(raw(s.eml).prepare('SELECT status FROM engrams WHERE id = ?').get(status.id)).toEqual({ status: 'active' })
     to.close(); s.eml.close()
   })
@@ -394,13 +394,13 @@ describe('moveProject', () => {
   it('a resume keeps the set its import carried, whatever the target\'s status became since', async () => {
     // the import carried top's status (the target had none); a teammate then writes one there
     const s = source()
-    const mine = writes(s.eml).store(validStatus({ scope: 'project.top', content: 'mine' }), s.kai)
+    const mine = writes(s.eml).store(validStatus({ scope: 'mission.top', content: 'mine' }), s.kai)
     const shared = sharedBrain('7c9e6679-7425-40de-944b-e07fc1f90ae7')
     const plan = planProjectMove({ source: raw(s.eml), target: raw(shared), project: 'top' })
     expect(plan.kept_statuses).toEqual([])
     const lost = sharedTarget(shared, { after: async () => { throw new Error('the write may still land') } })
     await expect(moveProject({ source: raw(s.eml), target: lost, project: 'top', plan_hash: plan.plan_hash, backup_path: join(dir(), 'a.db') }, s.kai)).rejects.toThrow(/may still land/)
-    await sharedTarget(shared).write({ name: 'engram.create', input: validStatus({ scope: 'project.top', content: 'teammate' }) as never })
+    await sharedTarget(shared).write({ name: 'engram.create', input: validStatus({ scope: 'mission.top', content: 'teammate' }) as never })
     const again = planProjectMove({ source: raw(s.eml), target: raw(shared), project: 'top' })
     expect(again).toMatchObject({ plan_hash: plan.plan_hash, kept_statuses: [], collisions: [], resume: { op_id: expect.any(String) } })
     const result = await moveProject({ source: raw(s.eml), target: sharedTarget(shared), project: 'top', plan_hash: plan.plan_hash, backup_path: join(dir(), 'b.db') }, s.kai)
@@ -412,11 +412,11 @@ describe('moveProject', () => {
   it('a resume keeps back what its import kept back, also after the target\'s status is gone', async () => {
     // the import kept top's status back (the target had one); the target's status is then invalidated
     const s = source()
-    const mine = writes(s.eml).store(validStatus({ scope: 'project.top', content: 'mine' }), s.kai)
+    const mine = writes(s.eml).store(validStatus({ scope: 'mission.top', content: 'mine' }), s.kai)
     const shared = sharedBrain('7c9e6679-7425-40de-944b-e07fc1f90ae7')
     const t = sharedTarget(shared)
-    await t.write({ name: 'object.create', input: { object: 'project', fields: { id: 'top', name: 'Top there' } } })
-    const theirs = await t.write({ name: 'engram.create', input: validStatus({ scope: 'project.top', content: 'theirs' }) as never }) as { id: string }
+    await t.write({ name: 'object.create', input: { object: 'mission', fields: { goal: 'g', kpi: { due: '2027-06-30' }, mode: 'grows', id: 'top', name: 'Top there' } } })
+    const theirs = await t.write({ name: 'engram.create', input: validStatus({ scope: 'mission.top', content: 'theirs' }) as never }) as { id: string }
     const plan = planProjectMove({ source: raw(s.eml), target: raw(shared), project: 'top' })
     expect(plan.kept_statuses).toEqual([mine.id])
     const lost = sharedTarget(shared, { after: async () => { throw new Error('the write may still land') } })
@@ -469,7 +469,7 @@ describe('moveProject', () => {
     const plan = planMove({ source: raw(s.eml), target: raw(to), ids })
     const result = await moveEngrams({ source: raw(s.eml), target: { db: raw(to) }, ids, plan_hash: plan.plan_hash, backup_path: join(dir(), 'a.db') }, s.kai)
     expect(result.moved.engrams).toBe(1)
-    expect(s.eml.projects.get('top')!.status).toBe('active')
+    expect(s.eml.missions.get('top')!.status).toBe('active')
     to.close(); s.eml.close()
   })
 })
@@ -492,11 +492,11 @@ describe('relation.move_end', () => {
   /** An agent brain: a learning refining a task in OTHER, and a log of OTHER related to the learning. */
   function agentBrain() {
     const eml = brain('agent')
-    createObject(eml, 'project', { id: 'elsewhere', name: 'Elsewhere' })
-    const l = writes(eml).store(validNote({ scope: 'project.elsewhere', title: 'a-lesson' }))
+    createObject(eml, 'mission', { id: 'elsewhere', name: 'Elsewhere' })
+    const l = writes(eml).store(validNote({ scope: 'mission.elsewhere', title: 'a-lesson' }))
     writes(eml).relate({ source_id: l.id, target_id: REMOTE_TASK, relation: 'refines', detection_method: 'manual', target_brain: OTHER })
     writes(eml).relate({ source_id: REMOTE_LOG, target_id: l.id, relation: 'related_to', detection_method: 'manual', source_brain: OTHER })
-    const local = writes(eml).store(validNote({ scope: 'project.elsewhere', title: 'local' }))
+    const local = writes(eml).store(validNote({ scope: 'mission.elsewhere', title: 'local' }))
     writes(eml).relate({ source_id: local.id, target_id: l.id, relation: 'supports', detection_method: 'manual' })
     const rels = (where: string) => (raw(eml).prepare(`SELECT id, source_brain, target_brain FROM relations WHERE ${where} ORDER BY ord`).all() as Array<{ id: string, source_brain: string | null, target_brain: string | null }>)
     return { eml, l, rels }

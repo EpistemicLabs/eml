@@ -45,8 +45,8 @@ describe('deterministic writes', () => {
     expect([...used].sort()).toEqual([...COMMAND_NAMES].sort())
     writeEverything(b)
     const da = dump(a)
-    expect(Object.keys(da)).toEqual(expect.arrayContaining(['engrams', 'relations', 'entries', 'engram_tags', 'engram_subjects', 'tags', 'subjects', 'projects', 'entities', 'users', 'agents']))
-    for (const t of ['engrams', 'relations', 'entries', 'engram_tags', 'engram_subjects', 'tags', 'subjects', 'projects', 'entities', 'users', 'agents']) {
+    expect(Object.keys(da)).toEqual(expect.arrayContaining(['engrams', 'relations', 'entries', 'engram_tags', 'engram_subjects', 'tags', 'subjects', 'missions', 'workspaces', 'mission_workspaces', 'entities', 'users', 'agents']))
+    for (const t of ['engrams', 'relations', 'entries', 'engram_tags', 'engram_subjects', 'tags', 'subjects', 'missions', 'workspaces', 'mission_workspaces', 'entities', 'users', 'agents']) {
       expect(da[t].length, t).toBeGreaterThan(0)
     }
     expect(dump(b)).toEqual(da)
@@ -83,11 +83,11 @@ describe('deterministic writes', () => {
   it('one timestamp per write: closing a task stamps the task, its entries, the bound items and their entries alike', () => {
     const eml = brain()
     const env = eml.env({ handle: 'juno' })
-    writes(eml).projects.create({ id: 'p', name: 'P' }, env)
-    const task = writes(eml).store(validTask({ scope: 'project.p', title: 'hub', status: 'active' }), env)
-    const closes = writes(eml).store(validNote({ scope: 'project.p', title: 'closes', task_id: task.id, properties: { binding: 'task' } }), env)
-    const stays = writes(eml).store(validDecision({ scope: 'project.p', title: 'stays', task_id: task.id, properties: { binding: 'task' } }), env)
-    const next = writes(eml).store(validTask({ scope: 'project.p', title: 'next', status: 'active' }), env)
+    writes(eml).missions.create({ id: 'p', name: 'P' }, env)
+    const task = writes(eml).store(validTask({ scope: 'mission.p', title: 'hub', status: 'active' }), env)
+    const closes = writes(eml).store(validNote({ scope: 'mission.p', title: 'closes', task_id: task.id, properties: { binding: 'task' } }), env)
+    const stays = writes(eml).store(validDecision({ scope: 'mission.p', title: 'stays', task_id: task.id, properties: { binding: 'task' } }), env)
+    const next = writes(eml).store(validTask({ scope: 'mission.p', title: 'next', status: 'active' }), env)
 
     const r = writes(eml).trackTask(next.id, { text: 'takes over', supersedes: [task.id], tags: [] }, env)!
     const at = r.updated_at
@@ -121,10 +121,10 @@ describe('deterministic writes', () => {
       expect(reads).toBe(1)
       return r
     }
-    once(env => writes(eml).projects.create({ id: 'p', name: 'P' }, env))
+    once(env => writes(eml).missions.create({ id: 'p', name: 'P' }, env))
     once(env => writes(eml).agents.store({ id: 'juno', name: 'Juno' }, env))
-    once(env => writes(eml).projects.update('p', { goal: 'ship' }, env))
-    const scope = 'project.p'
+    once(env => writes(eml).missions.update('p', { goal: 'ship' }, env))
+    const scope = 'mission.p'
     const d = once(env => writes(eml).store(validDecision({ scope, title: 'pick-sqlite', content: 'Use SQLite for the brain store.' }), env))
     once(env => writes(eml).store(validDecision({ scope, title: 'pick-sqlite-again', content: 'Use SQLite for the brain store, again.' }), env))
     once(env => writes(eml).update(d.id, { content: 'Use SQLite for the local brain store.' }, env))

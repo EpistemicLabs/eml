@@ -261,7 +261,7 @@ export function writeSpaceFiles(
       skipDangerousModePermissionPrompt: true,
       ...mcpServerRules(host, mcpServers, servers),
       hooks: {
-        SessionStart: [eml('session-start'), eml('project-block'), entry(taskHookCommand(), TASK_HOOK_OPTIONS)],
+        SessionStart: [eml('session-start'), eml('mission-block'), entry(taskHookCommand(), TASK_HOOK_OPTIONS)],
         UserPromptSubmit: [turn, eml('user-prompt-submit', ['--no-cwd-nudge'])],
         // The EML stop hook may block the stop once to consolidate (mcp-server hooks/compaction.ts).
         Stop: [turn, eml('stop')],

@@ -64,17 +64,17 @@ describe('moving a project into a team brain', () => {
     // the source: project top with sub-project child, a task with a journal in
     // top, a note in child linked to a note in project elsewhere (a crossing link)
     const t = own.tokenPlaintext
-    for (const fields of [{ id: 'top', name: 'Top' }, { id: 'child', name: 'Child', parent_project: 'top' }, { id: 'elsewhere', name: 'Elsewhere' }]) {
-      expect((await post(t, '/object/project', fields)).status).toBe(201)
+    for (const fields of [{ id: 'top', name: 'Top' }, { id: 'child', name: 'Child', parent_mission: 'top' }, { id: 'elsewhere', name: 'Elsewhere' }].map(f => ({ ...f, goal: 'g', kpi: { due: '2027-06-30' }, mode: 'grows' }))) {
+      expect((await post(t, '/object/mission', fields)).status).toBe(201)
     }
-    const task = flat(validTask({ scope: 'project.top', title: 'hub', status: 'active' }))
+    const task = flat(validTask({ scope: 'mission.top', title: 'hub', status: 'active' }))
     const created = (await post(t, `/engram/${task.type}`, task.body)).body
     ids.task = created.id
     ids.author = created.ingested_by
     expect((await post(t, `/task/${ids.task}/track`, { text: 'progress' })).status).toBe(200)
-    const note = flat(validNote({ scope: 'project.child', title: 'in-child' }))
+    const note = flat(validNote({ scope: 'mission.child', title: 'in-child' }))
     ids.note = (await post(t, `/engram/${note.type}`, note.body)).body.id
-    const outside = flat(validNote({ scope: 'project.elsewhere', title: 'outside' }))
+    const outside = flat(validNote({ scope: 'mission.elsewhere', title: 'outside' }))
     ids.outside = (await post(t, `/engram/${outside.type}`, outside.body)).body.id
     expect((await post(t, '/relate', { source_id: ids.note, target_id: ids.outside, relation: 'related_to', detection_method: 'manual' })).status).toBe(201)
     // the agent brain: a lesson that refines the task in the source (a cross-brain reference, spec §4)
@@ -96,7 +96,7 @@ describe('moving a project into a team brain', () => {
       project: 'top', source: own.brainId, target: BRAIN,
       tree: [{ id: 'top', engrams: 1 }, { id: 'child', engrams: 1 }],
       moved: { engrams: 2, entries: 2, relations: 0 },
-      created: { projects: ['top', 'child'], entities: [], users: [], agents: [], tags: [], subjects: [] },
+      created: { missions: ['top', 'child'], entities: [], users: [], agents: [], tags: [], subjects: [] },
       legacy: { engrams: 0, entries: 0, agents: [] },
       collisions: [],
     })
@@ -138,18 +138,18 @@ describe('moving a project into a team brain', () => {
     // meanwhile a write to the source is refused at once (BRAIN_BUSY, not the lock's busy timeout), nothing written, reads still work
     for (let i = 0; i < 100 && !relay.log.some(e => e.seq > 1); i++) await new Promise(resolve => setTimeout(resolve, 20))
     expect(relay.log.filter(e => e.seq > 1)).toHaveLength(1)
-    const during = flat(validNote({ scope: 'project.elsewhere', title: 'during-the-move' }))
+    const during = flat(validNote({ scope: 'mission.elsewhere', title: 'during-the-move' }))
     const refused = await post(own.tokenPlaintext, `/engram/${during.type}`, during.body)
-    expect(refused).toMatchObject({ status: 503, body: { code: 'BRAIN_BUSY', error: 'This brain is busy right now: a project is being moved out of it. Reads still work; try the write again in a moment.' } })
+    expect(refused).toMatchObject({ status: 503, body: { code: 'BRAIN_BUSY', error: 'This brain is busy right now: a mission is being moved out of it. Reads still work; try the write again in a moment.' } })
     expect((await get(own.tokenPlaintext, `/engram/${ids.outside}`)).status).toBe(200)
     expect(await post(own.tokenPlaintext, '/move', { target: BRAIN, project: 'top', plan_hash: plan.plan_hash })).toMatchObject({ status: 409, body: { code: 'MOVE_REFUSED', error: 'move refused: a move out of this brain is under way. Nothing was moved.' } })
     const pending = await move
     expect(pending).toMatchObject({ status: 504, body: { code: 'SHARED_WRITE_PENDING' } })
     expect(opLog(own.brainFile)).toBe(before)
     // the move let go: the source takes writes again
-    const after = flat(validNote({ scope: 'project.elsewhere', title: 'after-the-pending-move' }))
+    const after = flat(validNote({ scope: 'mission.elsewhere', title: 'after-the-pending-move' }))
     expect((await post(own.tokenPlaintext, `/engram/${after.type}`, after.body)).status).toBe(201)
-    expect((await get(own.tokenPlaintext, '/project/top')).body.project.status).toBe('active')
+    expect((await get(own.tokenPlaintext, '/mission/top')).body.mission.status).toBe('active')
     // the plan is the same: the source did not change
     expect((await post(own.tokenPlaintext, '/move/plan', { target: BRAIN, project: 'top' })).body.plan_hash).toBe(plan.plan_hash)
     // the import landed in the relay's log; the connection drops, the sync reconnects and the replica takes it
@@ -171,7 +171,7 @@ describe('moving a project into a team brain', () => {
     expect(r.body).toMatchObject({
       project: 'top', tree: plan.tree, archived: ['top', 'child'], moved: plan.moved, resumed: true,
       import: { seq: imports[0].seq, op_id: imports[0].opId },
-      created: { projects: [], entities: [], users: [], agents: [], tags: [], subjects: [] },
+      created: { missions: [], entities: [], users: [], agents: [], tags: [], subjects: [] },
       dropped_relations: plan.crossing.map((c: { id: string }) => c.id),
     })
     ids.import = r.body.import.op_id
@@ -186,18 +186,18 @@ describe('moving a project into a team brain', () => {
     const task = await get(tokens[BRAIN], `/engram/${ids.task}`)
     expect(task.status).toBe(200)
     // as it was written in the source: its author, not the member who imported it
-    expect(task.body).toMatchObject({ scope: 'project.top', title: 'hub', ingested_by: ids.author })
+    expect(task.body).toMatchObject({ scope: 'mission.top', title: 'hub', ingested_by: ids.author })
     expect(ids.author).not.toBe('juno')
     expect(task.body.entries.map((e: { text: string }) => e.text)).toContain('progress')
-    expect((await get(tokens[BRAIN], '/project/child')).body.project.parent_project).toBe('top')
+    expect((await get(tokens[BRAIN], '/mission/child')).body.mission.parent_mission).toBe('top')
     // gone from the source; its projects archived and pointing at the team brain; the crossing link dropped
     expect((await get(own.tokenPlaintext, `/engram/${ids.task}`)).status).toBe(404)
-    const top = (await get(own.tokenPlaintext, '/project/top')).body.project
+    const top = (await get(own.tokenPlaintext, '/mission/top')).body.mission
     expect(top).toMatchObject({ status: 'archived', metadata: { moved_to: BRAIN, moved_at: expect.stringMatching(/^\d{4}-/), moved_to_name: name } })
-    expect((await get(own.tokenPlaintext, '/project/child')).body.project.metadata).toMatchObject({ moved_to: BRAIN, moved_to_name: name })
+    expect((await get(own.tokenPlaintext, '/mission/child')).body.mission.metadata).toMatchObject({ moved_to: BRAIN, moved_to_name: name })
     // what an agent sees of the moved project: the one line under the header
-    const shown = (await get(own.tokenPlaintext, '/brain-state?scope=project.top')).body.markdown as string
-    expect(shown).toContain(`# project.top — brain state\n_Moved to the shared space ${name} on ${top.metadata.moved_at.slice(0, 10)} — its engrams live there; nothing new is filed here._\n`)
+    const shown = (await get(own.tokenPlaintext, '/brain-state?scope=mission.top')).body.markdown as string
+    expect(shown).toContain(`# mission.top — brain state\n_Moved to the shared space ${name} on ${top.metadata.moved_at.slice(0, 10)} — its engrams live there; nothing new is filed here._\n`)
     expect(shown).not.toContain('moved_')
     expect((await get(own.tokenPlaintext, `/engram/${ids.outside}?with_relations=true`)).body.relations).toEqual([])
     // the note after the pending move, then move_out and two archive ops in the source's log; a backup of the source before the move
@@ -213,6 +213,6 @@ describe('moving a project into a team brain', () => {
   }, 20000)
 
   it('a moved project has nothing left to move', async () => {
-    expect(await post(own.tokenPlaintext, '/move/plan', { target: BRAIN, project: 'top' })).toMatchObject({ status: 400, body: { error: 'Invalid move: project top has no engrams to move.' } })
+    expect(await post(own.tokenPlaintext, '/move/plan', { target: BRAIN, project: 'top' })).toMatchObject({ status: 400, body: { error: 'Invalid move: mission top has no engrams to move.' } })
   })
 })

@@ -31,7 +31,7 @@ describe('boot()', () => {
     writes(eml).agents.store({ id: 'assistant', name: 'Assistant' })
     writes(eml).agents.store({ id: 'atlas', name: 'Atlas' })
     writes(eml).users.create({ id: 'alice', name: 'Alice' })
-    writes(eml).projects.create({ id: 'demo', name: 'Demo' })
+    writes(eml).missions.create({ id: 'demo', name: 'Demo' })
   })
 
   afterEach(() => {
@@ -66,7 +66,7 @@ describe('boot()', () => {
     })
 
     it('leaves out project rules, other agents\' rules and non-active rules', () => {
-      rule('project.demo', 'p-rule', 'always')
+      rule('mission.demo', 'p-rule', 'always')
       rule('agent.atlas', 'atlas-rule', 'always')
       const old = rule('global', 'old-rule', 'always', 'old')
       writes(eml).update(old.id, { status: 'invalidated' })
@@ -79,7 +79,7 @@ describe('boot()', () => {
 
     it('ignores properties.boot: a flagged project rule stays out, an unflagged global rule boots', () => {
       // A legacy row still carrying the flag (planted raw: boot is no field since v0.19).
-      const flagged = rule('project.demo', 'flagged', 'always', 'flagged')
+      const flagged = rule('mission.demo', 'flagged', 'always', 'flagged')
       makeLegacy(eml, flagged.id, 'flagged', { applies: 'always', why: 'w', agreed: 'yes', boot: ['*'] })
       rule('global', 'unflagged', 'always')
       const md = boot(eml, 'assistant').markdown

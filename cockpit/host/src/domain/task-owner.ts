@@ -60,4 +60,4 @@ export const ownersFor = (from: OwnedTask | null | undefined, me: string): strin
 }
 
 /** A scope a task the cockpit makes may take: a project's, never global or another scope; null when there is none. */
-export const projectScope = (scope: string | null | undefined): string | null => (scope?.startsWith('project.') ? scope : null)
+export const projectScope = (scope: string | null | undefined): string | null => (scope?.startsWith('mission.') ? scope : null)

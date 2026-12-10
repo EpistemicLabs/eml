@@ -129,7 +129,7 @@ export function createSplitSession(deps: SplitSessionDeps) {
       const sourceTask = facts.taskId
       const source = sourceTask && brain ? await taskOf(brain, sourceTask) : null
       // A folder project has no brain project: the new task goes into the project of the session's task, if it has one.
-      const scope = brainProject ? `project.${brainProject}` : projectScope(source?.scope)
+      const scope = brainProject ? `mission.${brainProject}` : projectScope(source?.scope)
       let existingTask: { id: string; title: string } | undefined
       if (input.existingTaskId) {
         const found = brain ? await taskOf(brain, input.existingTaskId) : null

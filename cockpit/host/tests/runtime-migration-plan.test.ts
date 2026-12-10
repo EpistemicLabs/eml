@@ -273,9 +273,9 @@ describe('the Claude memory files as brain notes', () => {
       { name: '-tmp-x', files: ['/c/projects/-tmp-x/memory/a.md'], transcripts: ['p-e1'] },
       { name: '-nowhere', files: ['/c/projects/-nowhere/memory/b.md'], transcripts: [] },
     ]
-    const result = matchMemoryFiles(projects, [{ space: 'main-space', folder: '/work/eml', scope: 'project.p1' }], [session('e1', 'notes')], 'main-space')
+    const result = matchMemoryFiles(projects, [{ space: 'main-space', folder: '/work/eml', scope: 'mission.p1' }], [session('e1', 'notes')], 'main-space')
     expect(result.notes).toEqual([
-      { space: 'main-space', scope: 'project.p1', title: 'Claude memory: -work-eml/MEMORY.md', file: '/c/projects/-work-eml/memory/MEMORY.md' },
+      { space: 'main-space', scope: 'mission.p1', title: 'Claude memory: -work-eml/MEMORY.md', file: '/c/projects/-work-eml/memory/MEMORY.md' },
       { space: 'notes', scope: 'global', title: 'Claude memory: -tmp-x/a.md', file: '/c/projects/-tmp-x/memory/a.md' },
     ])
     expect(result.unmatched).toEqual(['/c/projects/-nowhere/memory/b.md'])

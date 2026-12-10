@@ -22,9 +22,9 @@ function setup(opts: { session?: SessionFacts | null; failOnce?: string; holder?
   const space = { id: 'main', name: 'Main', shared: false }
   const brain = {
     async get(path: string) {
-      if (path === '/engram/t-root') return { id: 't-root', title: 'session-review-ui', scope: 'project.ui', status: 'active' }
-      if (path === '/engram/t-open') return { id: 't-open', title: 'fix-ended-mail-job', scope: 'project.ui', status: 'planned' }
-      if (path === '/engram/t-closed') return { id: 't-closed', title: 'old', scope: 'project.ui', status: 'resolved' }
+      if (path === '/engram/t-root') return { id: 't-root', title: 'session-review-ui', scope: 'mission.ui', status: 'active' }
+      if (path === '/engram/t-open') return { id: 't-open', title: 'fix-ended-mail-job', scope: 'mission.ui', status: 'planned' }
+      if (path === '/engram/t-closed') return { id: 't-closed', title: 'old', scope: 'mission.ui', status: 'resolved' }
       return null
     },
     async post(path: string, body: Record<string, unknown>) {
@@ -64,7 +64,7 @@ describe('splitting off from a session', () => {
     const answer = await split.submit(input())
     expect(answer.ok && answer.command).toMatchObject({ kind: 'split', state: 'applied', split: { createdTaskId: 't-new', spawnedSessionId: 's-new', sourceTaskId: 't-root' } })
     expect(posts).toEqual([
-      ['/engram/task', { title: 'media-viewer', display_title: 'Media viewer', content: 'Media viewer\n\nGoal: open files in the cockpit.', scope: 'project.ui', assignee_ids: ['lara'], status: 'active' }],
+      ['/engram/task', { title: 'media-viewer', display_title: 'Media viewer', content: 'Media viewer\n\nGoal: open files in the cockpit.', scope: 'mission.ui', assignee_ids: ['lara'], status: 'active' }],
       ['/relate', { source_id: 't-new', target_id: 't-root', relation: 'derived_from', detection_method: 'manual', explanation: 'spun off from' }],
       ['/task/t-new/track', { text: 'Spun off from session-review-ui (session Session review).' }],
       ['/task/t-root/track', { text: 'Media viewer was spun off here as its own task.' }],
@@ -76,7 +76,7 @@ describe('splitting off from a session', () => {
   it('puts a task split into a folder project where the session\'s task is', async () => {
     const { split, posts } = setup()
     await split.submit(input({ projectId: 'p-folder' }))
-    expect(posts[0][1]).toMatchObject({ scope: 'project.ui' })
+    expect(posts[0][1]).toMatchObject({ scope: 'mission.ui' })
   })
 
   it('refuses a new task with no project to go into: a folder project and a session without a task', async () => {
@@ -114,7 +114,7 @@ describe('splitting off from a session', () => {
     const answer = await split.submit(input())
     expect(answer.ok && answer.command.split).toMatchObject({ createdTaskId: 't-new', spawnedSessionId: 's-new', sourceTaskId: null })
     expect(posts).toEqual([
-      ['/engram/task', { title: 'media-viewer', display_title: 'Media viewer', content: 'Media viewer\n\nGoal: open files in the cockpit.\n\nCame up in session Session review.', scope: 'project.ui', assignee_ids: ['lara'], status: 'active' }],
+      ['/engram/task', { title: 'media-viewer', display_title: 'Media viewer', content: 'Media viewer\n\nGoal: open files in the cockpit.\n\nCame up in session Session review.', scope: 'mission.ui', assignee_ids: ['lara'], status: 'active' }],
     ])
     expect(spawned[0].taskId).toBe('t-new')
   })

@@ -220,7 +220,7 @@ describe.each(ADAPTERS)('provider contract: $id', (adapter) => {
     const start = lines('SessionStart')
     expect(start).toHaveLength(3)
     expect(start[0]).toMatch(/ hook session-start( |$)/)
-    expect(start[1]).toMatch(/ hook project-block( |$)/)
+    expect(start[1]).toMatch(/ hook mission-block( |$)/)
     expect(start[2]).toContain('task-hook.js')
   })
 

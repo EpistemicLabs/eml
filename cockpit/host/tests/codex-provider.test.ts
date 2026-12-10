@@ -151,9 +151,9 @@ describe('Codex provider', () => {
     expect(Object.keys(JSON.parse(first).hooks)).toEqual(['SessionStart', 'UserPromptSubmit', 'PermissionRequest', 'PostToolUse', 'Stop'])
     // Codex reads plain output starting with "[" as JSON and cuts long context off — both handled in the hook entry.
     expect(JSON.parse(first).hooks.SessionStart[0].hooks[0]).toMatchObject({ additionalContextLimit: 20000 })
-    // The project block, as for Claude: a second SessionStart command; the reminder then drops its cwd guess.
+    // The mission block, as for Claude: a second SessionStart command; the reminder then drops its cwd guess.
     expect(JSON.parse(first).hooks.SessionStart[1].hooks[0]).toMatchObject({ additionalContextLimit: 20000 })
-    expect(JSON.parse(first).hooks.SessionStart[1].hooks[0].command).toMatch(/ '?hook'? '?project-block'? '?--json'?$/)
+    expect(JSON.parse(first).hooks.SessionStart[1].hooks[0].command).toMatch(/ '?hook'? '?mission-block'? '?--json'?$/)
     // The EML hooks name no config: they read the space's from the session env (EML_HOOK_CONFIG).
     // (Quoted words: the PowerShell line on Windows.)
     expect(JSON.parse(first).hooks.UserPromptSubmit[1].hooks[0].command).toMatch(/ '?hook'? '?user-prompt-submit'? '?--json'? '?--no-cwd-nudge'?$/)

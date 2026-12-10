@@ -47,7 +47,7 @@ describe('the link_folder tool', () => {
     const link = async (r: LinkFolderRequest) => { asked.push(r); return r.mission === 'gone' ? 'there is no mission "gone" in this space' : null }
     expect((await linkFolder({ link }, { mission: 'acme' })).isError).toBe(true)
     expect(asked).toEqual([])
-    expect(await linkFolder({ link }, { mission: 'project.acme', path: '/work/acme' })).toEqual({ text: 'Linked: the mission\'s new sessions start in /work/acme.', isError: false })
+    expect(await linkFolder({ link }, { mission: 'mission.acme', path: '/work/acme' })).toEqual({ text: 'Linked: the mission\'s new sessions start in /work/acme.', isError: false })
     expect(asked).toEqual([{ mission: 'acme', path: '/work/acme' }])
     expect(await linkFolder({ link }, { mission: 'gone', path: '/work/x' })).toEqual({ text: 'Not done: there is no mission "gone" in this space.', isError: true })
   })
