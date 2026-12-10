@@ -130,7 +130,7 @@ describe('Settings › Skills › one skill', () => {
   it('says in which project Claude Code enables a plugin enabled only there, and switches it per space', async () => {
     show({ ...PLUGIN, onlyInProjects: ['coaching'] });
     await waitFor(() => expect(page?.blurb).toBe('Claude Code plugin, in coaching'));
-    expect(panel('Where it lives').textContent).toContain('Enabled in coaching only: it loads in sessions working there.');
+    expect(panel('Where it lives').textContent).toContain('Loads inSessions working in coaching only: that project\'s own settings enable it.');
     expect(within(panel('Spaces')).getByRole('switch', { name: 'tools@market in Main' })).toBeTruthy();
   });
 
