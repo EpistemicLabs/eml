@@ -32,7 +32,7 @@ const catalogueBody = (): SkillCatalogue => ({
     skill('lib:deploy', 'deploy', 'library', { 'main-id': 'off', 'other-id': 'on' }, { newSpaces: false }),
     skill('synced:pdf', 'pdf', 'synced', { 'main-id': 'on', 'other-id': 'claude-only' }),
     skill('synced:xlsx', 'xlsx', 'synced', { 'main-id': 'not-in-account', 'other-id': 'claude-only' }),
-    skill('ccplugin:tools@market', 'tools@market', 'ccplugin', { 'main-id': 'on', 'other-id': 'claude-only' }, { locked: 'later' }),
+    skill('ccplugin:tools@market', 'tools@market', 'ccplugin', { 'main-id': 'on', 'other-id': 'claude-only' }),
     skill('ccplugin:tools@market:lint', 'lint', 'ccplugin', { 'main-id': 'with-plugin', 'other-id': 'claude-only' }, { parent: 'ccplugin:tools@market', locked: 'follows-plugin' }),
     skill('project:voice:review', 'review', 'project', { 'main-id': 'on' }, { project: { id: 'voice', name: 'Voice' }, sameNameAs: 'lib:review', description: 'The project\'s own review.' }),
   ],
@@ -60,6 +60,12 @@ function applySwitch(url: string, body: { space?: string; skill: string; enabled
       return { ...entry, spaces: { ...entry.spaces, [body.space ?? '']: body.enabled ? 'on' : 'off' } };
     }),
   };
+  // A plugin's skills follow it.
+  if (!url.endsWith('/new-spaces')) {
+    catalogue.entries = catalogue.entries.map((entry) => (entry.parent === body.skill
+      ? { ...entry, spaces: { ...entry.spaces, [body.space ?? '']: body.enabled ? 'with-plugin' : 'plugin-off' } }
+      : entry));
+  }
   return structuredClone(catalogue);
 }
 
@@ -183,12 +189,25 @@ describe('Settings › Skills', () => {
     expect(await screen.findByRole('switch', { name: 'pdf (Library) in Other' })).toBeTruthy();
   });
 
-  it('shows a Claude Code plugin with its skills under it, each saying why it has no switch', async () => {
+  it('switches a Claude Code plugin in the space, its skills under it following it without a switch', async () => {
     renderTab();
     await screen.findByRole('heading', { name: 'Claude Code plugins' });
     const plugins = group('Claude Code plugins');
-    expect(within(plugins).getByText('On · switchable soon')).toBeTruthy();
     expect(within(plugins).getByText('Follows its plugin')).toBeTruthy();
+    expect(within(plugins).getAllByRole('switch')).toHaveLength(1);
+    fireEvent.click(within(plugins).getByRole('switch', { name: 'tools@market in Main' }));
+    await waitFor(() => expect(patches()[0]?.body).toEqual({ space: 'main-id', skill: 'ccplugin:tools@market', enabled: false }));
+    await waitFor(() => expect(within(group('Claude Code plugins')).getByRole('switch', { name: 'tools@market in Main' }).getAttribute('aria-checked')).toBe('false'));
+    expect(within(group('Claude Code plugins')).getByText('Plugin off')).toBeTruthy();
+  });
+
+  it('says a plugin its Claude folder leaves off is off in Claude Code, without a switch', async () => {
+    catalogue.entries = catalogue.entries.map((entry) => (entry.group === 'ccplugin' ? { ...entry, spaces: { ...entry.spaces, 'main-id': 'plugin-off' } } : entry));
+    renderTab();
+    await screen.findByRole('heading', { name: 'Claude Code plugins' });
+    const plugins = group('Claude Code plugins');
+    expect(within(plugins).getByText('Off in Claude Code')).toBeTruthy();
+    expect(within(plugins).getByText('Plugin off')).toBeTruthy();
     expect(within(plugins).queryByRole('switch')).toBeNull();
   });
 
@@ -298,7 +317,6 @@ describe('Settings › Skills', () => {
     expect(within(row(/^consolidate/)).getAllByText('Always on')).toHaveLength(2);
     expect(mark(row(/^pdf/), 'Claude Code only')[0].textContent).toBe('–Claude Code only');
     expect(mark(row(/^xlsx/), 'Not in this account')[0].textContent).toBe('–Not in this account');
-    expect(mark(row(/^tools@market/), 'On · switchable soon')[0].textContent).toBe('OnOn · switchable soon');
     expect(mark(row(/^lint/), 'Follows its plugin')[0].textContent).toBe('OnFollows its plugin');
     expect(mark(row(/^review · Only in Voice/), 'Only in Voice')[0].textContent).toBe('–Only in Voice');
     expect(screen.getByText(/^On and Off without a switch: set elsewhere/)).toBeTruthy();
@@ -306,6 +324,15 @@ describe('Settings › Skills', () => {
     fireEvent.click(within(table).getByRole('switch', { name: 'review in Other' }));
     await waitFor(() => expect(patches()[0]?.body).toEqual({ space: 'other-id', skill: 'lib:review', enabled: true }));
     await waitFor(() => expect(within(table).getByRole('switch', { name: 'review in Other' }).getAttribute('aria-checked')).toBe('true'));
+  });
+
+  it('switches a Claude Code plugin in the Spaces view, its skills marked Plugin off', async () => {
+    renderTab();
+    fireEvent.click(await screen.findByRole('tab', { name: 'Spaces' }));
+    const table = await screen.findByRole('table');
+    fireEvent.click(within(table).getByRole('switch', { name: 'tools@market in Main' }));
+    await waitFor(() => expect(patches()[0]?.body).toEqual({ space: 'main-id', skill: 'ccplugin:tools@market', enabled: false }));
+    await waitFor(() => expect(within(screen.getByRole('table')).getByTitle('Plugin off').textContent).toBe('OffPlugin off'));
   });
 
   it('keeps the search and the open EML group when going to a skill\'s page and back', async () => {

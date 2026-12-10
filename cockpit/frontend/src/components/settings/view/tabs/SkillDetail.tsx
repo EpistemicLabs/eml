@@ -1,6 +1,6 @@
 // Settings › Skills › one skill: the same page for every source. A clash with a library skill comes first, then what
 // the skill does, where it lives, a plugin's own skills, and its switch in each space and for new spaces.
-import { skillFolder, useSetNewSpaces, useSetSkill, type SkillEntry } from '@/lib/skill-catalogue';
+import { OFF_IN_CLAUDE_CODE, skillFolder, useSetNewSpaces, useSetSkill, type SkillEntry } from '@/lib/skill-catalogue';
 import { LINK, Switch } from '@/shared/view/ui';
 import type { SpaceInfo } from '@/stores/useSpaceStore';
 
@@ -34,6 +34,8 @@ export default function SkillDetail({ entry, entries, spaces, onBack, onOpen }: 
   const plugin = entry.parent ? entries.find((e) => e.id === entry.parent) : undefined;
   const children = entries.filter((e) => e.parent === entry.id);
   const inScope = spaces.filter((space) => entry.spaces[space.id] !== undefined);
+  // A plugin its space's Claude folder leaves off (a plugin's skill says only that its plugin is off).
+  const offInFolder = entry.group === 'ccplugin' && !entry.parent ? inScope.filter((space) => entry.spaces[space.id] === 'plugin-off') : [];
   const libraryFolder = info ? skillFolder(entry, info.home) : null;
   const openLink = (target: SkillEntry) => (
     <button type="button" className={LINK} aria-label={`Open ${target.name}`} onClick={() => onOpen(target.id)}>{target.name}</button>
@@ -74,7 +76,14 @@ export default function SkillDetail({ entry, entries, spaces, onBack, onOpen }: 
         )}
         {entry.group === 'ccplugin' && (plugin
           ? <SettingsPanelLine inline label="Comes with" note={<>The Claude Code plugin {openLink(plugin)}. It is on wherever its plugin is.</>} />
-          : <SettingsPanelLine inline label="Comes from" note="Claude Code, which installed it in the Claude folder of a space's account. Its MCP servers are switched under EML Plugins." />)}
+          : <SettingsPanelLine inline label="Comes from" note="Claude Code, which installed it in the Claude folder of a space's account. Switched off in a space, its skills, commands, hooks and MCP servers are off there too." />)}
+        {offInFolder.length > 0 && (
+          <SettingsPanelLine
+            inline
+            label={OFF_IN_CLAUDE_CODE}
+            note={`The Claude folder of ${offInFolder.map((space) => space.name).join(', ')} does not enable it, so it does not load there; the cockpit does not switch it on. Enable it with /plugin in a session there, then use Check again.`}
+          />
+        )}
       </SettingsPanel>
 
       {children.length > 0 && (

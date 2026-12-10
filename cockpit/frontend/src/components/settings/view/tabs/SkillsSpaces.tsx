@@ -22,7 +22,7 @@ export default function SkillsSpaces({ entries, spaces, onOpen, onSwitch, busy }
       label="Skill"
       spaces={spaces}
       fit
-      legend="On and Off without a switch: set elsewhere (an EML skill, a plugin's skill, a Claude Code plugin). –: the space cannot load it. A skill's page says why."
+      legend="On and Off without a switch: set elsewhere (an EML skill, a plugin's skill, a plugin its Claude folder leaves off). –: the space cannot load it. A skill's page says why."
     >
       {entries.map((entry) => (
         <tr key={entry.id}>
