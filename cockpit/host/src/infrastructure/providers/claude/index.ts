@@ -6,6 +6,7 @@ import type {
 import { folderFor, type FolderSet } from '../../../domain/folder-set.js'
 import { makeTempDir } from '../../agent-folders.js'
 import { chromeWorksOn } from '../../../domain/subscription.js'
+import { readClaudeJson } from './chrome-default.js'
 import { targetFolder } from './folders.js'
 import { claudeApiEnv, invalidateAccountCache, loginAccountOf, permissionModeOf, readClaudeAccount } from './login.js'
 import { ensureApiKeyApproved, ensureProjectTrusted, writeIsolationFiles, writeLimitedMcpConfig, writeLimitedSettings, writeLoginFiles } from './isolation.js'
@@ -111,7 +112,7 @@ class ClaudeProvider implements AgentProvider {
   prepare(ctx: IsolationContext, folderSets: FolderSet[]): void {
     const dirs = folderSets.flatMap((set) => set.configDirs.claude ?? [])
     writeIsolationFiles(ctx.hookUrl, ctx.hookToken, dirs)
-    for (const dir of dirs) this.prepared.add(dir)
+    for (const dir of dirs) this.markSeeded(dir)
   }
 
   /** The folders prepared since the boot: each once, as sessions of other spaces may run in it meanwhile. */
@@ -126,7 +127,12 @@ class ClaudeProvider implements AgentProvider {
     const configDir = runtime.configDirs.claude
     if (!configDir || this.prepared.has(configDir) || !fs.existsSync(configDir)) return
     writeLoginFiles(configDir)
-    this.prepared.add(configDir)
+    this.markSeeded(configDir)
+  }
+
+  /** Counted as prepared once its .claude.json could be read (and so seeded); one that can't is tried at the next open. */
+  private markSeeded(configDir: string): void {
+    if (readClaudeJson(configDir) !== null) this.prepared.add(configDir)
   }
 
   trustProject(projectPath: string, space?: SessionSpace): void {

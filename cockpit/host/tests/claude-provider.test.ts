@@ -534,6 +534,21 @@ describe('Claude Code on a subscription folder', () => {
     expect(readFileSync(join(dir, '.claude.json'), 'utf8')).toBe(changed)
   })
 
+  it('prepareRuntime counts a folder prepared only once its .claude.json could be read and seeded', async () => {
+    const { createClaudeProvider } = await import('../src/infrastructure/providers/claude/index.js')
+    const provider = createClaudeProvider()
+    provider.prepare({ hookUrl: 'http://127.0.0.1:60001/api/hook', hookToken: '0123456789abcdef', mcpUrl: host.mcpUrl, cockpitMcpUrl: `${host.mcpUrl}/cockpit`, writableDirs: [] }, [])
+    const dir = join(home, 'unreadable-first', 'claude-config')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, '.claude.json'), '{"half":')
+    provider.prepareRuntime?.(runtimeIn('ada', dir))
+    expect(readFileSync(join(dir, '.claude.json'), 'utf8')).toBe('{"half":')
+    // Claude Code wrote it whole since: the next space that opens on the folder seeds it.
+    writeFileSync(join(dir, '.claude.json'), '{}')
+    provider.prepareRuntime?.(runtimeIn('juno', dir))
+    expect(JSON.parse(readFileSync(join(dir, '.claude.json'), 'utf8')).hasCompletedOnboarding).toBe(true)
+  })
+
   it('seeds .claude.json only when something is missing, and replaces it in one step', async () => {
     const { writeIsolationFiles } = await import('../src/infrastructure/providers/claude/isolation.js')
     const dir = join(home, 'seed-once', 'claude-config')
