@@ -16,7 +16,8 @@ import type { SkillStore } from './skill-store.js'
  *   <backups>/<stamp>/snapshot/files.json   the files kept there
  *   <backups>/<stamp>/journal.jsonl  the plan, each step done, and { mark: 'done' } at the end
  *
- * In order: the snapshot; each skill copied into the library (a link stays a link to the same target), by way of a
+ * In order: the snapshot; each skill copied into the library (a link stays a link to the same target; a link within a
+ * skill's folder that leads out of it is made absolute, so it leads to the same place from the library), by way of a
  * hidden folder renamed into place, so a crash leaves no half copy under its name, and then its record (a record there
  * is already stays); each real folder in a subscription folder that the library now has a copy of set aside in
  * .before-link/ for its link; then RESTORE_STEP in skills.json. Each skill is read and copied on its own: one that
@@ -77,7 +78,11 @@ const lstatOf = (file: string): fs.Stats | null => { try { return fs.lstatSync(f
 const statOf = (file: string): fs.Stats | null => { try { return fs.statSync(file) } catch { return null } }
 const linkTarget = (file: string) => path.resolve(path.dirname(file), plainLinkTarget(fs.readlinkSync(file)))
 
-/** A digest of a folder's files and links (their paths, bytes and targets), to tell two copies apart. */
+/**
+ * A digest of a folder's files and links (their paths, bytes and where they lead), to tell two copies apart. A link is
+ * taken by where it leads: within the folder by its path there, else by its absolute path, so a copy whose links lead
+ * to the same places is the same however each link is written.
+ */
 function digestOf(dir: string): string {
   const hash = createHash('sha256')
   const walk = (at: string, rel: string) => {
@@ -85,8 +90,10 @@ function digestOf(dir: string): string {
       const full = path.join(at, name)
       const key = rel ? `${rel}/${name}` : name
       const stat = fs.lstatSync(full)
-      if (stat.isSymbolicLink()) hash.update(`L ${key} ${fs.readlinkSync(full)}\n`)
-      else if (stat.isDirectory()) { hash.update(`D ${key}\n`); walk(full, key) }
+      if (stat.isSymbolicLink()) {
+        const target = linkTarget(full)
+        hash.update(`L ${key} ${within(dir, target) ? `in ${path.relative(dir, target)}` : `out ${target}`}\n`)
+      } else if (stat.isDirectory()) { hash.update(`D ${key}\n`); walk(full, key) }
       else if (stat.isFile()) hash.update(`F ${key} ${createHash('sha256').update(fs.readFileSync(full)).digest('hex')}\n`)
     }
   }
@@ -182,6 +189,28 @@ function newRun(input: RestoreInput): string {
 const defaultCopy = (from: string, to: string) => fs.cpSync(from, to, { recursive: true, verbatimSymlinks: true })
 
 /**
+ * The links in a skill's copy (`copy`, of `source`) written relative to a place outside the skill, rewritten to that
+ * place's absolute path, so they lead where they did; a link within the skill stays as it is.
+ */
+function absoluteOuterLinks(source: string, copy: string, symlink: NonNullable<RestoreInput['symlink']>): void {
+  const walk = (rel: string) => {
+    for (const entry of fs.readdirSync(path.join(copy, rel), { withFileTypes: true })) {
+      const inner = path.join(rel, entry.name)
+      const file = path.join(copy, inner)
+      if (entry.isDirectory()) { walk(inner); continue }
+      if (!entry.isSymbolicLink()) continue
+      const raw = plainLinkTarget(fs.readlinkSync(file))
+      if (path.isAbsolute(raw)) continue
+      const target = path.resolve(path.dirname(path.join(source, inner)), raw)
+      if (within(source, target)) continue
+      fs.rmSync(file, { force: true })
+      symlink(target, file, platform.os === 'win32' ? (statOf(target)?.isDirectory() ? 'junction' : 'file') : null)
+    }
+  }
+  walk('')
+}
+
+/**
  * Copies a skill into the library under a hidden name, then renames it into place; an entry of its name there is the
  * open run's copy and stays. A copy that fails leaves no hidden folder behind.
  */
@@ -194,7 +223,10 @@ function adopt(input: RestoreInput, candidate: RestoreCandidate): string {
   fs.rmSync(temp, { recursive: true, force: true })
   try {
     if (lstatOf(candidate.path)?.isSymbolicLink()) symlink(linkTarget(candidate.path), temp, platform.os === 'win32' ? 'junction' : 'dir')
-    else (input.copy ?? defaultCopy)(candidate.path, temp)
+    else {
+      (input.copy ?? defaultCopy)(candidate.path, temp)
+      absoluteOuterLinks(candidate.path, temp, symlink)
+    }
     fs.renameSync(temp, into)
   } catch (err) {
     fs.rmSync(temp, { recursive: true, force: true })

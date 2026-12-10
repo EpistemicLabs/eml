@@ -167,6 +167,36 @@ describe('the restore', () => {
     expect((await store.read()).skills['lib:deploy']).toEqual({ on: ['main'], newSpaces: false })
   })
 
+  it.runIf(posix)('makes a link inside a skill that leads out of it absolute in the library; one that stays inside stays relative', async () => {
+    skill(agentSkills('atlas'), 'deploy')
+    fs.mkdirSync(join(home, 'agents', 'atlas', 'claude-config', 'shared'), { recursive: true })
+    fs.writeFileSync(join(home, 'agents', 'atlas', 'claude-config', 'shared', 'notes.md'), 'shared notes')
+    fs.symlinkSync('../../shared/notes.md', join(agentSkills('atlas'), 'deploy', 'notes.md'))
+    fs.mkdirSync(join(agentSkills('atlas'), 'deploy', 'docs'))
+    fs.symlinkSync('../SKILL.md', join(agentSkills('atlas'), 'deploy', 'docs', 'skill.md'))
+    await restoreSkills(input())
+    expect(fs.readlinkSync(join(library, 'deploy', 'notes.md'))).toBe(join(home, 'agents', 'atlas', 'claude-config', 'shared', 'notes.md'))
+    expect(fs.readFileSync(join(library, 'deploy', 'notes.md'), 'utf8')).toBe('shared notes')
+    expect(fs.readlinkSync(join(library, 'deploy', 'docs', 'skill.md'))).toBe('../SKILL.md')
+    expect(fs.readlinkSync(join(agentSkills('atlas'), 'deploy', 'notes.md'))).toBe('../../shared/notes.md')
+  })
+
+  it.runIf(posix)('tells a library copy whose links lead where the skill\'s do from one whose links lead elsewhere', async () => {
+    const withLink = (dir: string, target: string) => {
+      skill(dir, 'deploy')
+      fs.symlinkSync(target, join(dir, 'deploy', 'notes.md'))
+    }
+    const shared = join(home, 'agents', 'atlas', 'claude-config', 'shared', 'notes.md')
+    withLink(agentSkills('atlas'), '../../shared/notes.md')
+    withLink(library, shared)
+    expect((await restoreSkills(input()))?.clashes).toEqual([])
+
+    fs.rmSync(library, { recursive: true, force: true })
+    await store.update((state) => ({ ...state, done: [] }))
+    withLink(library, '../../shared/notes.md')
+    expect((await restoreSkills(input()))?.clashes).toEqual([{ name: 'deploy', kept: 'the library', left: join(agentSkills('atlas'), 'deploy') }])
+  })
+
   it('reports a clash and keeps the first', async () => {
     skill(agentSkills('atlas'), 'invoice', 'Atlas\'s\n')
     skill(agentSkills('sachi'), 'invoice', 'Sachi\'s\n')
