@@ -64,7 +64,7 @@ describe('what a session has seen of its task\'s journal', () => {
     expect(stored.get('s')).toEqual({ taskId: 'u', ids: ['u1', 'u2'] })
   })
 
-  it('at 200 ids the oldest make way, the floor moves, and they stay seen', () => {
+  it('at 200 ids the oldest make way at the next read, the floor moves, and they stay seen', () => {
     const { news, stored } = world()
     const journal = Array.from({ length: 205 }, (_, i) => note(`e${i}`, i))
     expect(news.unseen('s', 't', journal)).toBeNull()
@@ -73,9 +73,25 @@ describe('what a session has seen of its task\'s journal', () => {
     const more = [...journal, note('new', 300)]
     expect(news.unseen('s', 't', more)?.ids).toEqual(['new'])
     news.seen('s', 't', ['new'])
+    expect(news.unseen('s', 't', more)).toBeNull()
     expect(stored.get('s')?.ids).toHaveLength(200)
     expect(stored.get('s')?.floor).toBe(at(5))
-    expect(news.unseen('s', 't', more)).toBeNull()
+  })
+
+  it('holds nothing beyond the ledger\'s data: each call of a fresh instance does what the same one would', () => {
+    const one = world()
+    const fresh = world()
+    const journal = Array.from({ length: 205 }, (_, i) => note(`e${i}`, i))
+    const more = [...journal, note('new', 300)]
+    one.news.unseen('s', 't', journal)
+    one.news.unseen('s', 't', more)
+    one.news.seen('s', 't', ['new'])
+    one.news.unseen('s', 't', more)
+    fresh.make().unseen('s', 't', journal)
+    fresh.make().unseen('s', 't', more)
+    fresh.make().seen('s', 't', ['new'])
+    fresh.make().unseen('s', 't', more)
+    expect(fresh.stored.get('s')).toEqual(one.stored.get('s'))
   })
 
   it('after a restart, what was seen is neither sent again nor lost', () => {
