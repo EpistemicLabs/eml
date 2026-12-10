@@ -284,7 +284,6 @@ async function withUnknownKeys(config: CockpitConfig): Promise<Record<string, un
 }
 
 async function writeConfigFile(config: CockpitConfig): Promise<void> {
-  refuseNoConfig(config as unknown as Record<string, unknown> | null)
   await writeRawConfigFile(await withUnknownKeys(config))
 }
 
