@@ -152,77 +152,33 @@ describe('an agent\'s switches', () => {
   let f: ReturnType<typeof fakes>
   beforeEach(() => { f = fakes() })
 
-  it('switches chrome and the skills in the record and reopens its spaces\' runtime', async () => {
-    await f.uses.setAgentSwitches('juno', { chrome: false, skills: ['mine'] })
-    expect(f.records.get('juno')).toMatchObject({ chrome: false, skills: ['mine'] })
+  it('keeps its skill list in the record and reopens its spaces\' runtime', async () => {
+    await f.uses.setAgentSwitches('juno', { skills: ['mine'] })
+    expect(f.records.get('juno')).toMatchObject({ skills: ['mine'] })
     await f.uses.setAgentSwitches('juno', { skills: 'all' })
-    expect(f.records.get('juno')).toMatchObject({ chrome: false, skills: 'all' })
+    expect(f.records.get('juno')).toMatchObject({ skills: 'all' })
     expect(f.live.reopened).toEqual(['juno', 'juno'])
   })
 
-  it('refuses switches it cannot take, an unknown agent and one without a v2 record', async () => {
-    expect(await code(f.uses.setAgentSwitches('juno', { chrome: 'yes' }))).toBe('INVALID_INPUT')
+  it('refuses what it cannot take, Chrome (set per space now), an unknown agent and one without a v2 record', async () => {
     expect(await code(f.uses.setAgentSwitches('juno', { skills: [''] }))).toBe('INVALID_INPUT')
     expect(await code(f.uses.setAgentSwitches('juno', {}))).toBe('INVALID_INPUT')
-    expect(await code(f.uses.setAgentSwitches('ghost', { chrome: true }))).toBe('NO_SUCH_AGENT')
-    expect(await code(f.uses.setAgentSwitches('old', { chrome: true }))).toBe('NO_OWN_RUNTIME')
+    await expect(f.uses.setAgentSwitches('juno', { chrome: true })).rejects.toThrow(new AgentError('INVALID_INPUT', 'Set what sessions start with and may do per space, in Settings › Spaces.'))
+    expect(await code(f.uses.setAgentSwitches('ghost', { skills: 'all' }))).toBe('NO_SUCH_AGENT')
+    expect(await code(f.uses.setAgentSwitches('old', { skills: 'all' }))).toBe('NO_OWN_RUNTIME')
     const v1: AgentRecordV1 = { version: 1, agentId: 'old', login: null, mcpServers: [], skills: [], chrome: false, tempDir: '/t', harnesses: {}, use: { claude: 'own', codex: 'own', qwen: null }, start: 'claude', ask: true, codex: { ...DEFAULT_CODEX } }
     f.records.set('old', v1)
     f.brains.list()[1].ownRuntime = true
-    expect(await code(f.uses.setAgentSwitches('old', { chrome: true }))).toBe('RECORD_V1')
+    expect(await code(f.uses.setAgentSwitches('old', { skills: 'all' }))).toBe('RECORD_V1')
     expect(f.live.reopened).toEqual([])
   })
 
-  it('says what the UI shows of an agent: the CLI it starts with, its switches; never the subscriptions its record of 0.27 names', async () => {
-    expect(await f.uses.details('juno')).toEqual({
-      ownRuntime: true, chrome: true, skills: 'all', start: 'claude', ask: true,
-      codex: { sandboxNetwork: false, reasoningEffort: 'default' },
-      problem: null,
-    })
-    // An agent without a runtime of its own has no choices: its spaces start nothing.
-    expect(await f.uses.details('old')).toEqual({ ownRuntime: false, chrome: null, skills: null, start: null, ask: null, codex: null, problem: null })
+  it('says what the UI shows of an agent: its skills; never what its record keeps that is the space\'s now', async () => {
+    expect(await f.uses.details('juno')).toEqual({ ownRuntime: true, skills: 'all', problem: null })
+    // An agent without a runtime of its own: its spaces start nothing.
+    expect(await f.uses.details('old')).toEqual({ ownRuntime: false, skills: null, problem: null })
     f.records.delete('juno')
-    expect(await f.uses.details('juno')).toMatchObject({ ownRuntime: true, start: null, problem: '/home/agents/juno/agent.json is missing' })
-  })
-
-})
-
-describe('what an agent runs on', () => {
-  let f: ReturnType<typeof fakes>
-  beforeEach(() => { f = fakes() })
-
-  it('sets the CLI it starts with, whether it asks and its Codex settings, and reopens its spaces\' runtime; what it runs on stays', async () => {
-    await f.uses.setAgentChoices('juno', { start: 'codex', ask: false })
-    expect(f.records.get('juno')).toMatchObject({ use: { claude: 'own', codex: 'own', qwen: 'sub-qwen01' }, start: 'codex', ask: false })
-    await f.uses.setAgentChoices('juno', { codex: { sandboxNetwork: true } })
-    await f.uses.setAgentChoices('juno', { codex: { reasoningEffort: 'high' } })
-    expect(f.records.get('juno')).toMatchObject({ codex: { sandboxNetwork: true, reasoningEffort: 'high' } })
-    expect(f.live.reopened).toEqual(['juno', 'juno', 'juno'])
-  })
-
-  it('refuses a subscription for an agent: those are picked per space', async () => {
-    for (const use of [{ claude: 'sub-claude' }, { qwen: null }, {}]) {
-      await expect(f.uses.setAgentChoices('juno', { use, start: 'codex' })).rejects.toThrow(new AgentError('INVALID_INPUT', 'Subscriptions are picked per space, in Settings › Subscriptions & APIs.'))
-    }
-    expect(f.records.get('juno')).toMatchObject({ use: { claude: 'own', codex: 'own', qwen: 'sub-qwen01' }, start: 'claude' })
-    expect(f.log).toEqual([])
-    expect(f.live.reopened).toEqual([])
-  })
-
-  it('refuses what it can\'t take: an unknown CLI to start with, a switch that is no switch, an agent without a runtime of its own', async () => {
-    expect(await code(f.uses.setAgentChoices('juno', { start: 'gemini' }))).toBe('INVALID_INPUT')
-    expect(await code(f.uses.setAgentChoices('juno', { ask: 'yes' }))).toBe('INVALID_INPUT')
-    expect(await code(f.uses.setAgentChoices('juno', {}))).toBe('INVALID_INPUT')
-    expect(await code(f.uses.setAgentChoices('juno', { codex: { sandboxNetwork: 'yes' } }))).toBe('INVALID_INPUT')
-    expect(await code(f.uses.setAgentChoices('juno', { codex: { reasoningEffort: 'Very High' } }))).toBe('INVALID_INPUT')
-    expect(await code(f.uses.setAgentChoices('juno', { codex: { other: 1 } }))).toBe('INVALID_INPUT')
-    expect(await code(f.uses.setAgentChoices('juno', { codex: 'on' }))).toBe('INVALID_INPUT')
-    // No cockpit-wide choices to fall back to: an agent without a runtime of its own has none.
-    expect(await code(f.uses.setAgentChoices('old', { start: 'codex', ask: false }))).toBe('NO_OWN_RUNTIME')
-    expect(await code(f.uses.setAgentChoices('old', { codex: { sandboxNetwork: true } }))).toBe('NO_OWN_RUNTIME')
-    expect(await code(f.uses.setAgentChoices('ghost', { start: 'codex' }))).toBe('NO_SUCH_AGENT')
-    expect(f.log).toEqual([])
-    expect(f.live.reopened).toEqual([])
+    expect(await f.uses.details('juno')).toEqual({ ownRuntime: true, skills: null, problem: '/home/agents/juno/agent.json is missing' })
   })
 
 })

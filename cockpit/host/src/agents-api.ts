@@ -1,6 +1,6 @@
 import type * as http from 'node:http'
 import type { AgentBrain, AgentBrains } from './agents.js'
-import { AgentError, type Agents } from './application/agents.js'
+import { AgentError, SET_PER_SPACE, type Agents } from './application/agents.js'
 import type { BrainSpaces } from './brain-space.js'
 import { readBrainInfo, revealBrainFile, type BrainInfo } from './brain-info.js'
 import { HANDLE, readCockpitConfig, updateCockpitConfig } from './config.js'
@@ -11,13 +11,13 @@ import { AGENT_BRAIN_ROUTES, isPageRoute, NOT_PASSED } from './page-brain-routes
  * The agents of this home for the UI (Settings › Agents, Settings › Spaces):
  *
  *   GET  /api/agents                     → { handle, agents: [{ id, name, brainId, spaces: [{ id, name }], ownRuntime,
- *                                          chrome, skills, start, ask, codex, problem }]
+ *                                          skills, problem }]
  *                                          (application/agents.ts AgentDetails; null where the agent has no runtime
  *                                          of its own, or no readable record)
  *   POST /api/agents { name }            → 201 { agent }: a new agent with its own runtime on the usual
  *                                          subscriptions, opened live; a body naming a login is refused
- *   PATCH /api/agents/:id { start?, ask?, codex?, chrome?, skills? } → { agent }: the CLI it starts with, whether it
- *                                          asks before risky actions, its switches; `use` or `login` is refused
+ *   PATCH /api/agents/:id { skills }     → { agent }: its skill list; `use`, `login`, and what is set per space now
+ *                                          (start, ask, codex, chrome: PATCH /api/spaces/<id> { run }) are refused
  *   GET  /api/agents/:id/brain/<path>    → a read of that agent's brain, as /api/brain reads a space's
  *                                          (GET only: an agent writes its own identity in a session;
  *                                          the brain token stays in the host)
@@ -34,7 +34,7 @@ export interface AgentsApiDeps {
   agents: AgentBrains
   spaces: BrainSpaces
   /** The agents' use cases (application/agents.ts). */
-  admin: Pick<Agents, 'details' | 'createAgent' | 'setAgentSwitches' | 'setAgentChoices'>
+  admin: Pick<Agents, 'details' | 'createAgent' | 'setAgentSwitches'>
   /** Who is in a brain, by its token (brain-info.ts); tests pass a stand-in. */
   info?: (token: string) => Pick<BrainInfo, 'agents' | 'users'>
   reveal?: (file: string) => Promise<void>
@@ -117,17 +117,16 @@ export async function handleAgentsApi(
       json(res, 400, { error: { code: 'INVALID_INPUT', message: 'Choose subscriptions in Settings › Subscriptions & APIs.' } })
       return true
     }
-    if (chrome === undefined && skills === undefined && start === undefined && ask === undefined && codex === undefined) {
-      json(res, 400, { error: { code: 'INVALID_INPUT', message: 'Give start, ask, codex, chrome or skills.' } })
+    if (start !== undefined || ask !== undefined || codex !== undefined || chrome !== undefined) {
+      json(res, 400, { error: { code: 'INVALID_INPUT', message: SET_PER_SPACE } })
+      return true
+    }
+    if (skills === undefined) {
+      json(res, 400, { error: { code: 'INVALID_INPUT', message: 'Give skills.' } })
       return true
     }
     try {
-      if (start !== undefined || ask !== undefined || codex !== undefined) {
-        await deps.admin.setAgentChoices(agent.id, { ...(start !== undefined ? { start } : {}), ...(ask !== undefined ? { ask } : {}), ...(codex !== undefined ? { codex } : {}) })
-      }
-      if (chrome !== undefined || skills !== undefined) {
-        await deps.admin.setAgentSwitches(agent.id, { ...(chrome !== undefined ? { chrome } : {}), ...(skills !== undefined ? { skills } : {}) })
-      }
+      await deps.admin.setAgentSwitches(agent.id, { skills })
       json(res, 200, { agent: await view(agent) })
     } catch (err) {
       agentFailure(res, json, err, { agent: true }, 'AGENT_UPDATE_FAILED')

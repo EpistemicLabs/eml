@@ -36,3 +36,21 @@ describe('a space\'s session settings', () => {
     expect(runOfRecord(null)).toEqual(DEFAULT_RUN)
   })
 })
+
+describe('the one-time carry of the agents\' settings to their spaces', () => {
+  it('gives each space without its own its agent\'s values, once; a space with its own keeps it', async () => {
+    const { carriedRuns } = await import('../src/domain/space-run.js')
+    const ada = { ...newAgentRecord({ agentId: 'ada', folder: '/a/ada', skills: 'all', start: 'codex', ask: false }), chrome: false }
+    const recordOf = (id: string) => (id === 'ada' ? ada : null)
+    const own = { start: 'qwen' as const, ask: true, chrome: true, codex: { sandboxNetwork: true, reasoningEffort: 'low' } }
+    const config = { token: 't', agent: 'ada', spaces: [{ token: 'u', agent: 'ada' }, { token: 'v', agent: 'ghost' }, { token: 'w', agent: 'ada', run: own }, { token: 'x' }] }
+    const next = carriedRuns(config, recordOf)
+    expect(next).toEqual({
+      ...config,
+      mainRun: runOfRecord(ada),
+      spaces: [{ token: 'u', agent: 'ada', run: runOfRecord(ada) }, { token: 'v', agent: 'ghost', run: DEFAULT_RUN }, { token: 'w', agent: 'ada', run: own }, { token: 'x', run: DEFAULT_RUN }],
+    })
+    // Done: nothing more to carry.
+    expect(carriedRuns(next!, recordOf)).toBeNull()
+  })
+})

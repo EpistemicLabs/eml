@@ -42,7 +42,7 @@ beforeAll(async () => {
   const { AgentError } = await import('../src/application/agents.js')
   // The agents' use cases (application/agents.ts) as stand-ins: what each route asks them, and their refusals.
   admin = {
-    details: async () => ({ ownRuntime: true, chrome: true, skills: 'all', problem: null }),
+    details: async () => ({ ownRuntime: true, skills: 'all', problem: null }),
     createAgent: async (input: { name: unknown }) => {
       calls.push(['create', input])
       if (input.name === '') throw new AgentError('INVALID_NAME', 'An agent\'s name has 1–60 characters.')
@@ -50,13 +50,9 @@ beforeAll(async () => {
       agents.add({ id: 'kira', brainId: 'brain-kira', url: brainUrl, token: 'brain-token-kira', runtime: true })
       return { id: 'kira', name: 'Kira' }
     },
-    setAgentChoices: async (id: string, choices: Record<string, unknown>) => {
-      calls.push(['choices', id, choices])
-      if (choices.start === 'gemini') throw new AgentError('INVALID_INPUT', 'start must be one of claude, codex, qwen.')
-    },
     setAgentSwitches: async (id: string, switches: Record<string, unknown>) => {
       calls.push(['switches', id, switches])
-      if (switches.chrome === 'yes') throw new AgentError('INVALID_INPUT', 'chrome must be true or false.')
+      if (switches.skills === 'some') throw new AgentError('INVALID_INPUT', 'skills must be "all" or a list of names.')
     },
   }
   const main = { id: 'brain-main', name: 'Main', main: true, agent: 'juno', upgrade: null }
@@ -91,7 +87,7 @@ describe('agents API', () => {
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({ handle: null, name: null, agents: [{
       id: 'juno', name: 'Juno', brainId: 'brain-juno', spaces: [{ id: 'brain-main', name: 'Main' }],
-      ownRuntime: true, chrome: true, skills: 'all', problem: null,
+      ownRuntime: true, skills: 'all', problem: null,
     }] })
   })
 
@@ -105,13 +101,18 @@ describe('agents API', () => {
     expect(await errorOf(await send('PATCH', '/api/agents/juno', { use: { claude: 'sub-abcdef' } }))).toEqual([400, 'INVALID_INPUT'])
   })
 
-  it('updates the session defaults and switches that belong to an agent', async () => {
-    const changed = await send('PATCH', '/api/agents/juno', { start: 'codex', ask: false, chrome: false, skills: ['mine'] })
+  it('keeps the skill list of an agent, and refuses what is set per space now', async () => {
+    const changed = await send('PATCH', '/api/agents/juno', { skills: ['mine'] })
     expect(changed.status).toBe(200)
-    expect(calls.slice(-2)).toEqual([['choices', 'juno', { start: 'codex', ask: false }], ['switches', 'juno', { chrome: false, skills: ['mine'] }]])
-    expect(await errorOf(await send('PATCH', '/api/agents/ghost', { chrome: true }))).toEqual([404, 'NO_SUCH_AGENT'])
+    expect(calls.at(-1)).toEqual(['switches', 'juno', { skills: ['mine'] }])
+    for (const body of [{ start: 'codex' }, { ask: false }, { chrome: false }, { codex: { sandboxNetwork: true } }]) {
+      const refused = await send('PATCH', '/api/agents/juno', body)
+      expect(refused.status).toBe(400)
+      expect(await refused.json()).toEqual({ error: { code: 'INVALID_INPUT', message: 'Set what sessions start with and may do per space, in Settings › Spaces.' } })
+    }
+    expect(await errorOf(await send('PATCH', '/api/agents/ghost', { skills: 'all' }))).toEqual([404, 'NO_SUCH_AGENT'])
     expect(await errorOf(await send('PATCH', '/api/agents/juno', {}))).toEqual([400, 'INVALID_INPUT'])
-    expect(await errorOf(await send('PATCH', '/api/agents/juno', { start: 'gemini' }))).toEqual([400, 'INVALID_INPUT'])
+    expect(await errorOf(await send('PATCH', '/api/agents/juno', { skills: 'some' }))).toEqual([400, 'INVALID_INPUT'])
   })
 
   it('creates an agent with a name only: the page names no login', async () => {

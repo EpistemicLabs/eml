@@ -3,6 +3,7 @@ import { PROVIDER_IDS } from './domain/agent-provider.js'
 import type { AgentCredential, ProviderId, SessionAgentRuntime, SignInTarget } from './domain/agent-provider.js'
 import type { FolderSet } from './domain/folder-set.js'
 import type { SpaceUse } from './domain/space-use.js'
+import { DEFAULT_RUN, type SpaceRun } from './domain/space-run.js'
 import { KINDS, OWN, SUBSCRIPTION_ID, useProblem, type AgentUse, type Subscription, type SubscriptionSecret } from './domain/subscription.js'
 import { isPresent } from './infrastructure/agent-folders.js'
 import { subscriptionFolders } from './infrastructure/subscription-folders.js'
@@ -108,13 +109,15 @@ const stop = (agentId: string, why: string) => `Agent "${agentId}": ${why}. The 
  * `generated` names the file the cockpit writes into a CLI's folder with the MCP servers its sessions get
  * (Claude Code: the space's mcp.json; Codex: config.toml; Qwen Code: settings.json).
  * `spaceUse` names the subscription per CLI: every CLI runs in its subscription's folder; one it names none for runs
- * nowhere, never in the agent's own folder (an old folder).
+ * nowhere, never in the agent's own folder (an old folder). `spaceRun` is what the space's sessions start with and may
+ * do (domain/space-run.ts); the record's own values are not read (a space without its own gets the defaults).
  */
 export function openSpaceRuntime(
   agentId: string,
   generated: (provider: ProviderId, configDir: string) => string,
   store: SubscriptionStore = subscriptionStore,
   spaceUse?: SpaceUse,
+  spaceRun: SpaceRun = DEFAULT_RUN,
 ): OwnSpaceRuntime {
   let record: AgentRecord | null = null
   let bootProblem: string | null = null
@@ -150,8 +153,10 @@ export function openSpaceRuntime(
       }))
     },
     tempDir: record?.tempDir ?? '',
-    chrome: record?.chrome ?? false,
-    ...(record?.version === 2 ? { ask: record.ask, start: record.start, codex: record.codex } : {}),
+    chrome: spaceRun.chrome,
+    ask: spaceRun.ask,
+    start: spaceRun.start,
+    codex: { ...spaceRun.codex },
     credential: (provider) => (spaceUse && configDirFor(provider) ? credentialOf(spaceUse, provider, store) : null),
     setProblem(why) { bootProblem = why },
     problem(provider) {

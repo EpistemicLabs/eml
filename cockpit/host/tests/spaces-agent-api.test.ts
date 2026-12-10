@@ -175,6 +175,27 @@ describe('a space and its agent over HTTP', () => {
     expect(calls.at(-1)).toEqual(['use', 'life', { claude: null, codex: null, qwen: null }])
   })
 
+  it('changes what a space\'s sessions start with and may do, a part at a time, and refuses what is not a setting', async () => {
+    const config = await import('../src/config.js')
+    const changed = await call('PATCH', '/api/spaces/life', { run: { ask: false, codex: { reasoningEffort: 'high' } } })
+    expect(changed.status).toBe(200)
+    const run = { start: 'claude', ask: false, chrome: true, codex: { sandboxNetwork: false, reasoningEffort: 'high' } }
+    expect(changed.body?.space).toMatchObject({ id: 'life', run })
+    expect((await config.readCockpitConfig())?.spaces?.find((s) => s.token === 'token-life')?.run).toEqual(run)
+    const main = await call('PATCH', '/api/spaces/main', { run: { start: 'codex', chrome: false } })
+    expect(main.body?.space).toMatchObject({ run: { start: 'codex', ask: true, chrome: false } })
+    expect((await config.readCockpitConfig())?.mainRun).toMatchObject({ start: 'codex', chrome: false })
+    const refused = await call('PATCH', '/api/spaces/life', { run: { start: 'gpt' } })
+    expect([refused.status, refused.body?.error]).toEqual([400, { code: 'INVALID_INPUT', message: 'start must be one of claude, codex, qwen' }])
+  })
+
+  it('gives a new space the session settings of its agent\'s other space, else the defaults', async () => {
+    const made = await call('POST', '/api/spaces', { name: 'Like life', agent: 'juno' })
+    expect(made.body?.space.run).toMatchObject({ start: 'codex', chrome: false })
+    const fresh = await call('POST', '/api/spaces', { name: 'Fresh agent', newAgent: { name: 'Nova' } })
+    expect(fresh.body?.space.run).toEqual({ start: 'claude', ask: true, chrome: true, codex: { sandboxNetwork: false, reasoningEffort: 'default' } })
+  })
+
   it('moves a space to another agent, and says why it cannot', async () => {
     const moved = await call('PATCH', '/api/spaces/life', { agent: 'kira' })
     expect(moved.status).toBe(200)

@@ -1,7 +1,6 @@
-import { AGENT_ID, newAgentRecord, parseCodexChoices, type AgentRecord, type AgentRecordV2, type CodexChoices } from '../domain/agent-runtime.js'
+import { AGENT_ID, newAgentRecord, type AgentRecord, type AgentRecordV2 } from '../domain/agent-runtime.js'
 import type { ProviderId } from '../domain/agent-provider.js'
 import { usualChoices } from '../domain/subscription.js'
-import { PROVIDER_IDS } from '../domain/agent-provider.js'
 import type { SubscriptionStore } from './subscriptions.js'
 
 /**
@@ -128,37 +127,23 @@ export interface AgentsDeps {
 /** What Settings › Agents shows of an agent's runtime. */
 export interface AgentDetails {
   ownRuntime: boolean
-  chrome: boolean | null
+  /** 'all' or a list of skills: stored, not enforced (skills are shared per subscription). */
   skills: 'all' | string[] | null
-  /** The agent CLI its new sessions start with; null without a v2 record. */
-  start: ProviderId | null
-  /** Ask before risky actions; null without a v2 record. */
-  ask: boolean | null
-  /** Its Codex network in the sandbox and reasoning effort; null without a v2 record. */
-  codex: CodexChoices | null
   /** Why its sessions can't start now; null when they can. */
   problem: string | null
-}
-
-/** What Settings › Agents changes of an agent: the CLI it starts with, whether it asks, its Codex settings. */
-export interface AgentChoices {
-  /** Refused: subscriptions are picked per space (Settings › Spaces). */
-  use?: unknown
-  start?: unknown
-  ask?: unknown
-  /** A part or all of its Codex settings. */
-  codex?: unknown
 }
 
 export interface Agents {
   details(agentId: string): Promise<AgentDetails>
   createAgent(input: { name: unknown; skills?: 'all' | string[] }): Promise<{ id: string; name: string }>
-  setAgentChoices(agentId: string, choices: AgentChoices): Promise<void>
   setAgentSwitches(agentId: string, switches: { chrome?: unknown; skills?: unknown }): Promise<void>
   moveSpaceToAgent(spaceId: string, agentId: string): Promise<void>
 }
 
 const AGENT_NAME_MAX = 60
+
+/** What a change of a setting that is the space's now is told. */
+export const SET_PER_SPACE = 'Set what sessions start with and may do per space, in Settings › Spaces.'
 
 const isSkills = (value: unknown): value is 'all' | string[] =>
   value === 'all' || (Array.isArray(value) && value.every((v) => typeof v === 'string' && v.length > 0))
@@ -196,25 +181,15 @@ export function createAgents(deps: AgentsDeps): Agents {
     async details(agentId) {
       const agent = agentOf(agentId)
       if (!agent) throw new AgentError('NO_SUCH_AGENT', 'No such agent')
-      // What it runs on is each space's choice (Settings › Spaces); the `use` its record of 0.27 names counts for nothing.
-      const none = { start: null, ask: null, codex: null }
-      if (!agent.ownRuntime) return { ownRuntime: false, chrome: null, skills: null, ...none, problem: null }
+      // What it runs on and what its sessions start with and may do are each space's; its record keeps them unread.
+      if (!agent.ownRuntime) return { ownRuntime: false, skills: null, problem: null }
       let record: AgentRecord
       try {
         record = deps.records.read(agentId)
       } catch (err) {
-        return { ownRuntime: true, chrome: null, skills: null, ...none, problem: (err as Error).message }
+        return { ownRuntime: true, skills: null, problem: (err as Error).message }
       }
-      const v2 = record.version === 2 ? record : null
-      return {
-        ownRuntime: true,
-        chrome: record.chrome,
-        skills: record.skills,
-        start: v2?.start ?? null,
-        ask: v2?.ask ?? null,
-        codex: v2?.codex ?? null,
-        problem: null,
-      }
+      return { ownRuntime: true, skills: record.skills, problem: null }
     },
 
     async createAgent(input) {
@@ -249,26 +224,14 @@ export function createAgents(deps: AgentsDeps): Agents {
       return { id, name }
     },
 
-    async setAgentChoices(agentId, choices) {
-      const { use, start, ask, codex } = choices
-      if (use !== undefined) throw new AgentError('INVALID_INPUT', 'Subscriptions are picked per space, in Settings › Subscriptions & APIs.')
-      if (start === undefined && ask === undefined && codex === undefined) throw new AgentError('INVALID_INPUT', 'Give start, ask, codex or more.')
-      if (start !== undefined && !(PROVIDER_IDS as readonly unknown[]).includes(start)) throw new AgentError('INVALID_INPUT', `start must be one of ${PROVIDER_IDS.join(', ')}.`)
-      if (ask !== undefined && typeof ask !== 'boolean') throw new AgentError('INVALID_INPUT', 'ask must be true or false.')
-      const record = v2Record(deps, agentId)
-      const nextCodex = codex === undefined ? { codex: record.codex } : parseCodexChoices(codex, record.codex)
-      if ('problem' in nextCodex) throw new AgentError('INVALID_INPUT', `${nextCodex.problem}.`)
-      deps.records.write({ ...record, codex: nextCodex.codex, ...(start !== undefined ? { start: start as ProviderId } : {}), ...(ask !== undefined ? { ask: ask as boolean } : {}) })
-      await deps.live.reopen(agentId)
-    },
-
     async setAgentSwitches(agentId, switches) {
       const { chrome, skills } = switches
-      if (chrome === undefined && skills === undefined) throw new AgentError('INVALID_INPUT', 'Give chrome, skills or both.')
-      if (chrome !== undefined && typeof chrome !== 'boolean') throw new AgentError('INVALID_INPUT', 'chrome must be true or false.')
-      if (skills !== undefined && !isSkills(skills)) throw new AgentError('INVALID_INPUT', 'skills must be "all" or a list of names.')
+      // Chrome, like the CLI sessions start with, Ask and Codex's settings, is the space's (domain/space-run.ts).
+      if (chrome !== undefined) throw new AgentError('INVALID_INPUT', SET_PER_SPACE)
+      if (skills === undefined) throw new AgentError('INVALID_INPUT', 'Give skills.')
+      if (!isSkills(skills)) throw new AgentError('INVALID_INPUT', 'skills must be "all" or a list of names.')
       const record = v2Record(deps, agentId)
-      deps.records.write({ ...record, ...(chrome !== undefined ? { chrome } : {}), ...(skills !== undefined ? { skills } : {}) })
+      deps.records.write({ ...record, skills })
       await deps.live.reopen(agentId)
     },
 

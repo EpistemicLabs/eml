@@ -269,7 +269,7 @@ describe('a space\'s runtime', () => {
     mkdirSync(join(folder, 'spaces', 'space-1'), { recursive: true })
     writeFileSync(generated('claude', folder), '{}')
     const runtime = openSpaceRuntime(AGENT, generated, store, only('claude', sub.id))
-    expect(runtime).toMatchObject({ kind: 'own', id: AGENT, record: validRead(true), configDirs: { claude: folder }, tempDir: join(dir, 'tmp'), chrome: true })
+    expect(runtime).toMatchObject({ kind: 'own', id: AGENT, record: validRead(true), configDirs: { claude: folder }, tempDir: join(dir, 'tmp') })
     expect(runtime.problem('claude')).toBeNull()
     expect(existsSync(join(dir, 'tmp'))).toBe(false)
     store.remove(sub.id)
@@ -291,7 +291,7 @@ describe('a space\'s runtime', () => {
 
   it('without a readable record: no folders, and the record\'s problem for every CLI', () => {
     const runtime = openSpaceRuntime(AGENT, generated)
-    expect(runtime).toMatchObject({ kind: 'own', record: null, configDirs: {}, tempDir: '', chrome: false })
+    expect(runtime).toMatchObject({ kind: 'own', record: null, configDirs: {}, tempDir: '' })
     expect(runtime.problem('claude')).toBe(stop(`${recordFile} is missing`))
     expect(runtime.problem('qwen')).toBe(stop(`${recordFile} is missing`))
   })
@@ -324,21 +324,19 @@ describe('a space\'s runtime', () => {
     expect(runtime.credential?.('claude')).toBeNull()
   })
 
-  it('hands a v2 record\'s start, ask and Codex settings to its sessions, and the API its space names', () => {
-    writeRecord({ ...v2(), start: 'qwen', ask: false, codex: { sandboxNetwork: true, reasoningEffort: 'high' } })
+  it('hands its sessions the space\'s start, ask, Chrome and Codex settings, never the record\'s, and the API its space names', () => {
+    writeRecord({ ...v2(), start: 'qwen', ask: false, chrome: true, codex: { sandboxNetwork: true, reasoningEffort: 'high' } })
     const { store, sub, folder } = subscribed('qwen', 'api')
-    const runtime = openSpaceRuntime(AGENT, generated, store, only('qwen', sub.id))
-    expect(runtime).toMatchObject({ start: 'qwen', ask: false, codex: { sandboxNetwork: true, reasoningEffort: 'high' } })
+    const run = { start: 'codex' as const, ask: true, chrome: false, codex: { sandboxNetwork: false, reasoningEffort: 'low' } }
+    const runtime = openSpaceRuntime(AGENT, generated, store, only('qwen', sub.id), run)
+    expect(runtime).toMatchObject({ start: 'codex', ask: true, chrome: false, codex: { sandboxNetwork: false, reasoningEffort: 'low' } })
     expect(runtime.credential?.('qwen')).toEqual({ kind: 'api', baseUrl: 'https://h/v1', model: 'm', apiKey: 'k' })
     mkdirSync(folder, { recursive: true })
     expect(runtime.problem('qwen')).toBe(stop(`its generated MCP file ${generated('qwen', folder)} is missing; restart the cockpit to write it`))
     writeFileSync(generated('qwen', folder), '')
     expect(runtime.problem('qwen')).toBeNull()
-    // A v1 record: the cockpit-wide start and mode.
-    writeRecord(valid())
-    const v1 = openSpaceRuntime(AGENT, generated, store, only('qwen', sub.id))
-    expect(v1.ask).toBeUndefined()
-    expect(v1.codex).toBeUndefined()
+    // A space without its own yet (before the boot carried them): the defaults, whatever the record says.
+    expect(openSpaceRuntime(AGENT, generated, store, only('qwen', sub.id))).toMatchObject({ start: 'claude', ask: true, chrome: true, codex: { sandboxNetwork: false, reasoningEffort: 'default' } })
     store.remove(sub.id)
   })
 })

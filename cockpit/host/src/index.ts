@@ -94,6 +94,7 @@ import { followRebinds, hostAgentPorts, hostAgents, prepareSpaceRuntime, type Ho
 import { upgradeAtStart } from './agent-upgrade.js'
 import { runUpgradeAgentsCommand } from './agent-upgrade-cli.js'
 import { hostRuntimeMigration } from './runtime-migration-host.js'
+import { carrySpaceRuns } from './space-run-host.js'
 import { unboundReasonOf } from './application/runtime-migration.js'
 import { runMigrateRuntimesCommand } from './runtime-migration-cli.js'
 import { WAITING_STARTS_FILE, BACKUPS_DIR, CHANNEL_BRIDGE_ACCOUNTS_FILE, CHAT_MODELS_FILE, CONFIG_DIR, DATA_DIR, JOBS_MIGRATION_REPORT_FILE, PLUGINS_HOME } from './paths.js'
@@ -353,6 +354,9 @@ async function main() {
   }
   // A base run that failed leaves the agents without a runtime of their own: their spaces open unbound and say why.
   const unboundReason = migrated ? unboundReasonOf(migrated) : undefined
+  // What each space's sessions start with and may do was its agent's until 0.28.0-alpha.3: a space without its own
+  // takes its agent's values, once, before the spaces open (space-run-host.ts).
+  await carrySpaceRuns(log).catch((err: Error) => { log(`spaces: session settings not carried — ${err.message}`) })
   // The config as (1) and (2) left it.
   const config = (await readCockpitConfig()) ?? upgradedConfig
 
@@ -453,6 +457,7 @@ async function main() {
   }
   const main = openBrainSpace({
     use: config?.mainUse,
+    run: config?.mainRun,
     id: row?.id ?? 'main',
     name: config?.mainName ?? 'Main',
     agent: config?.agent ?? null,
@@ -476,6 +481,7 @@ async function main() {
     if (!extraRow) { log('space: a configured token matches no brain — skipped'); continue }
     spaces.add(openBrainSpace({
       use: extra.use,
+      run: extra.run,
       id: extraRow.id, name: extra.name ?? extraRow.name, agent: extra.agent ?? null, upgrade: upgradeStateOf(extraRow.id, extra.agent), ...(unboundReason && extra.agent ? { unboundReason } : {}), main: false, color: extra.color,
       url: server.baseUrl, token: extra.token, turnHookConfig: CLAUDE_TURN_HOOK_CONFIG, mcpUrl, hooksUrl, ownRuntime: agents.expectsRuntime(extra.agent),
       plugins: pluginFiles(extraRow.id),

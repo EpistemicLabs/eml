@@ -364,6 +364,21 @@ describe('a space whose agent has no record of its own (not migrated) starts no 
     expect(space.spaceView({ ...s, runtime: { ...own!, chrome: true, credential: () => ({ kind: 'token', token: 'sk-ant-oat-x' }) } }).chrome.claude).toBe(false)
     expect(space.spaceView({ ...s, runtime: { ...own!, chrome: true, credential: () => ({ kind: 'own' }) } }).chrome.claude).toBe(true)
   })
+
+  it('opens on its own session settings and says them, and what it runs on only from its own choice', () => {
+    const agentRoot = join(home, 'agents', AGENT)
+    mkdirSync(join(agentRoot, 'claude-config'), { recursive: true })
+    writeFileSync(join(agentRoot, 'agent.json'), JSON.stringify({ version: 2, agentId: AGENT, login: 'home', use: { claude: 'sub-recordonly1', codex: 'own', qwen: null }, start: 'qwen', ask: false, codex: { sandboxNetwork: true, reasoningEffort: 'high' }, skills: 'all', chrome: true, tempDir: join(agentRoot, 'tmp'), harnesses: { claude: { configDir: join(agentRoot, 'claude-config') } } }))
+    const run = { start: 'codex' as const, ask: true, chrome: false, codex: { sandboxNetwork: false, reasoningEffort: 'low' } }
+    const s = space.openBrainSpace({
+      id: SPACE, name: 'Test', agent: AGENT, upgrade: null, main: false, url: 'http://127.0.0.1:60000', token: TOKEN, turnHookConfig,
+      mcpUrl: 'http://127.0.0.1:60001/mcp', hooksUrl: 'http://127.0.0.1:60001/hooks', ownRuntime: true, run,
+    })
+    expect(space.ownRuntimeOf(s)).toMatchObject({ start: 'codex', ask: true, chrome: false, codex: run.codex })
+    expect(space.spaceView(s)).toMatchObject({ run })
+    // No choice of its own: none, whatever its agent's record of 0.27 names.
+    expect(space.spaceView(s).use).toBeUndefined()
+  })
 })
 
 describe('a space moved to another agent', () => {

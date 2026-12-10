@@ -7,6 +7,7 @@ import { NotesWatcher } from './notes-api.js'
 import { ProjectRegistry, MAIN_REGISTRY_FILE } from './project-registry.js'
 import { removeSpaceFiles, writeRuntimeFiles, writeSpaceFiles, type SpaceFiles } from './infrastructure/providers/claude/isolation.js'
 import type { SpaceUse } from './domain/space-use.js'
+import type { SpaceRun } from './domain/space-run.js'
 import { SWITCHING_PROBLEM } from './application/space-use.js'
 import { openSpaceRuntime, signInHere, unboundSpaceRuntime, type OwnSpaceRuntime, type SpaceRuntime, type SubscriptionNames } from './agent-runtime.js'
 import { agentTempDir } from './infrastructure/agent-folders.js'
@@ -53,8 +54,10 @@ export interface BrainSpace {
   shared: boolean | null
   /** What tells it apart in this cockpit. */
   color: SpaceColor
-  /** The subscription it runs on per agent CLI (Settings › Spaces); absent: what its agent's record names. */
+  /** The subscription it runs on per agent CLI (Settings › Subscriptions & APIs); absent: none chosen. */
   use?: SpaceUse
+  /** What its sessions start with and may do (domain/space-run.ts); absent: the defaults until the boot carries them. */
+  run?: SpaceRun
   /** It switches its subscriptions now (application/space-use.ts): nothing starts in it until that is done. */
   switching?: boolean
   /** The runtime its sessions run in (agent-runtime.ts): the bound agent's own ('own'), else none ('unbound'). */
@@ -250,6 +253,8 @@ export interface SpaceView {
   agentName: string | null
   color: SpaceColor
   use?: SpaceUse
+  /** What its sessions start with and may do; null before the boot carried its agent's. */
+  run: SpaceRun | null
   /** Why it starts no session at all (no agent with a runtime of its own), shown in place of its pickers; null when it can. */
   problem: string | null
   /**
@@ -274,7 +279,7 @@ export function sessionAgentName(space: BrainSpace): string | null {
   return space.agent ? space.agent.charAt(0).toUpperCase() + space.agent.slice(1) : null
 }
 
-export const spaceView = (space: BrainSpace): SpaceView => ({ id: space.id, name: space.name, main: space.main, agent: space.agent, agentName: sessionAgentName(space), upgrade: space.upgrade, shared: space.shared, color: space.color, use: space.use ?? (space.runtime.kind === 'own' && space.runtime.record?.version === 2 ? space.runtime.record.use : undefined), problem: space.runtime.kind === 'own' ? null : space.runtime.problem('claude'), chrome: chromeOf(space) })
+export const spaceView = (space: BrainSpace): SpaceView => ({ id: space.id, name: space.name, main: space.main, agent: space.agent, agentName: sessionAgentName(space), upgrade: space.upgrade, shared: space.shared, color: space.color, use: space.use, run: space.run ?? null, problem: space.runtime.kind === 'own' ? null : space.runtime.problem('claude'), chrome: chromeOf(space) })
 
 export interface OpenSpaceOptions {
   id: string
@@ -297,6 +302,7 @@ export interface OpenSpaceOptions {
   /** The bound agent runs in a runtime of its own (agents.ts expectsRuntime); absent = the home's. */
   ownRuntime?: boolean
   use?: SpaceUse
+  run?: SpaceRun
   /** What its session files get from the plugins on in it (application/space-plugins.ts); absent = none of them. */
   plugins?: SpacePluginFiles
   /** Why it starts nothing when it opens unbound, after the agent upgrade's reason (a failed migration, unboundReasonOf). */
@@ -311,8 +317,9 @@ export function openBrainSpace(opts: OpenSpaceOptions): BrainSpace {
   const mcpToken = randomBytes(32).toString('hex')
   const host = { mcpUrl: opts.mcpUrl, hooksUrl: opts.hooksUrl, mcpToken }
   let use = opts.use
+  let run = opts.run
   const openOwn = (agent: string | null, ownRuntime: boolean | undefined) => (agent && ownRuntime
-    ? openSpaceRuntime(agent, generatedFile(opts.id), undefined, use)
+    ? openSpaceRuntime(agent, generatedFile(opts.id), undefined, use, run)
     : null)
   // Bound anew when the space moves to another agent (rebind).
   let own = openOwn(opts.agent, opts.ownRuntime)
@@ -329,6 +336,8 @@ export function openBrainSpace(opts: OpenSpaceOptions): BrainSpace {
     id: opts.id,
     get use() { return use },
     set use(next) { use = next },
+    get run() { return run },
+    set run(next) { run = next },
     name: opts.name,
     agent: opts.agent,
     upgrade: opts.upgrade ?? null,
@@ -475,6 +484,21 @@ export class BrainSpaces {
         : { ...config, spaces: (config.spaces ?? []).map((s) => (s.token === space.token ? { ...s, color } : s)) }
     })
     space.color = color
+  }
+
+  /**
+   * Keep what a space's sessions start with and may do in the cockpit config, and open it on them (`plugins`: what its
+   * plugins give its session files now). A running session keeps what it started with.
+   */
+  async setRun(space: BrainSpace, run: SpaceRun, plugins?: SpacePluginFiles): Promise<void> {
+    await updateCockpitConfig((config) => {
+      if (!config) throw new Error('no cockpit config')
+      return space.main
+        ? { ...config, mainRun: run }
+        : { ...config, spaces: (config.spaces ?? []).map((s) => (s.token === space.token ? { ...s, run } : s)) }
+    })
+    space.run = run
+    if (space.agent) this.rebindSpace(space, space.agent, space.runtime.kind === 'own', plugins)
   }
 
   /** Keep the subscriptions a space runs on in the cockpit config (application/space-use.ts moves its chats first). */

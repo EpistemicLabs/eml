@@ -68,3 +68,26 @@ export function runOfRecord(record: AgentRecord | null): SpaceRun {
   if (record.version !== 2) return { ...DEFAULT_RUN, chrome: record.chrome, codex: { ...DEFAULT_RUN.codex } }
   return { start: record.start, ask: record.ask, chrome: record.chrome, codex: { ...record.codex } }
 }
+
+/** The part of the cockpit config the carry reads and writes: the main space's agent and run, and the other spaces. */
+interface RunsOfSpaces {
+  agent?: string
+  mainRun?: SpaceRun
+  spaces?: Array<{ agent?: string; run?: SpaceRun }>
+}
+
+/**
+ * The one-time carry of 0.28.0-alpha.3: every space without its own run takes its agent's values as they are now (the
+ * defaults without a readable record); a space with its own keeps it. The config with them, or null when every space
+ * has its own already (nothing to write).
+ */
+export function carriedRuns<C extends RunsOfSpaces>(config: C, recordOf: (agentId: string) => AgentRecord | null): C | null {
+  const of = (agent: string | undefined) => runOfRecord(agent ? recordOf(agent) : null)
+  const spaces = config.spaces ?? []
+  if (config.mainRun && spaces.every((space) => space.run)) return null
+  return {
+    ...config,
+    mainRun: config.mainRun ?? of(config.agent),
+    ...(config.spaces ? { spaces: spaces.map((space) => (space.run ? space : { ...space, run: of(space.agent) })) } : {}),
+  }
+}

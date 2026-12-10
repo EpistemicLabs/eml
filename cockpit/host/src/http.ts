@@ -1,5 +1,6 @@
 import { accountName, usualChoices } from './domain/subscription.js'
 import { parseSpaceUse } from './domain/space-use.js'
+import { DEFAULT_RUN, changeSpaceRun } from './domain/space-run.js'
 import { subscriptionStore } from './infrastructure/subscription-store.js'
 import { registerWorkspace, registerWorkspaces } from './workspace-registration.js'
 import * as http from 'node:http'
@@ -168,7 +169,7 @@ export interface HostDeps {
   /** Settings › Subscriptions & APIs (subscriptions-api.ts). */
   subscriptions: SubscriptionsApiDeps['subscriptions']
   setupToken: SubscriptionsApiDeps['setupToken']
-  agentAdmin: Pick<Agents, 'details' | 'createAgent' | 'setAgentSwitches' | 'setAgentChoices' | 'moveSpaceToAgent'>
+  agentAdmin: Pick<Agents, 'details' | 'createAgent' | 'setAgentSwitches' | 'moveSpaceToAgent'>
   /** The agent runtime migration (runtime-migration-api.ts). */
   runtimeMigration?: RuntimeMigrationApiDeps['migration']
   /** A sign-in from the page took the user's code and ended signed in (index.ts: the connector carry waiting for a signed-in folder tries again). */
@@ -819,11 +820,14 @@ async function openNewSpace(deps: HostDeps, opts: { id: string; name: string; ag
   for (const sub of subscriptions) {
     if (use[sub.cli] === sub.id) subscriptionFolders(COCKPIT_HOME).ensureSubscriptionFolder(sub.id, sub.cli)
   }
+  // What its sessions start with and may do: as in its agent's other space, else the defaults.
+  const run = structuredClone(deps.spaces.list().find((other) => other.agent === opts.agent && other.run)?.run ?? DEFAULT_RUN)
   await updateCockpitConfig((config) => config && ({
-    ...config, spaces: config.spaces?.map((item) => item.token === opts.token ? { ...item, use } : item),
+    ...config, spaces: config.spaces?.map((item) => item.token === opts.token ? { ...item, use, run } : item),
   }))
   const space = openBrainSpace({
     use,
+    run,
     id: opts.id, name: opts.name, agent: opts.agent, main: false, shared: opts.shared, url: deps.spaces.main.url, token: opts.token, ownRuntime: deps.agents.expectsRuntime(opts.agent),
     turnHookConfig: deps.turnHookConfig, mcpUrl: deps.mcpUrl, hooksUrl: deps.hooksUrl,
   })
@@ -1101,6 +1105,19 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
       } catch (err) {
         const code = err instanceof SpaceUseError ? err.code : 'RUNTIME_PROBLEM'
         json(res, SPACE_USE_STATUS[code], { error: { code, message: (err as Error).message } })
+      }
+      return true
+    }
+    // What its sessions start with and may do (domain/space-run.ts): a part of it at a time.
+    if (body.run !== undefined) {
+      const changed = changeSpaceRun(target.run ?? DEFAULT_RUN, body.run)
+      if ('problem' in changed) { json(res, 400, { error: { code: 'INVALID_INPUT', message: changed.problem } }); return true }
+      try {
+        const plugins = (await spacePlugins.snapshot().catch(() => null))?.filesFor(target.id)
+        await deps.spaces.setRun(target, changed.run, plugins)
+        json(res, 200, { space: spaceView(target) })
+      } catch (err) {
+        json(res, 500, { error: { code: 'SPACE_RUN_FAILED', message: (err as Error).message } })
       }
       return true
     }
