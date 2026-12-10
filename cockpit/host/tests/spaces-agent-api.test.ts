@@ -196,6 +196,11 @@ describe('a space and its agent over HTTP', () => {
     expect(fresh.body?.space.run).toEqual({ start: 'claude', ask: true, chrome: true, codex: { sandboxNetwork: false, reasoningEffort: 'default' } })
   })
 
+  it('refuses a body that changes more than one thing at a time', async () => {
+    const refused = await call('PATCH', '/api/spaces/life', { name: 'Elsewhere', run: { ask: false } })
+    expect([refused.status, refused.body?.error]).toEqual([400, { code: 'INVALID_INPUT', message: 'Change one of agent, use, run, color or name at a time.' }])
+  })
+
   it('moves a space to another agent, and says why it cannot', async () => {
     const moved = await call('PATCH', '/api/spaces/life', { agent: 'kira' })
     expect(moved.status).toBe(200)

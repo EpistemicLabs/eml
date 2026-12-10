@@ -1,6 +1,6 @@
 import { accountName, usualChoices } from './domain/subscription.js'
 import { parseSpaceUse } from './domain/space-use.js'
-import { DEFAULT_RUN, changeSpaceRun } from './domain/space-run.js'
+import { DEFAULT_RUN } from './domain/space-run.js'
 import { subscriptionStore } from './infrastructure/subscription-store.js'
 import { registerWorkspace, registerWorkspaces } from './workspace-registration.js'
 import * as http from 'node:http'
@@ -1080,6 +1080,11 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
     const target = deps.spaces.get(id)
     if (!target) { json(res, 404, { error: { code: 'NO_SUCH_SPACE', message: 'No such brain space' } }); return true }
     const body = await readJson(req)
+    // One change per request: a body naming more would see only the first applied.
+    if (['agent', 'use', 'run', 'color', 'name'].filter((key) => body[key] !== undefined).length > 1) {
+      json(res, 400, { error: { code: 'INVALID_INPUT', message: 'Change one of agent, use, run, color or name at a time.' } })
+      return true
+    }
     // The agent it binds: its chats move along (application/agents.ts moveSpaceToAgent), refused while sessions run.
     if (body.agent !== undefined) {
       if (typeof body.agent !== 'string') { json(res, 400, { error: { code: 'INVALID_INPUT', message: 'agent must be an agent\'s id.' } }); return true }
@@ -1110,11 +1115,10 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
     }
     // What its sessions start with and may do (domain/space-run.ts): a part of it at a time.
     if (body.run !== undefined) {
-      const changed = changeSpaceRun(target.run ?? DEFAULT_RUN, body.run)
-      if ('problem' in changed) { json(res, 400, { error: { code: 'INVALID_INPUT', message: changed.problem } }); return true }
       try {
-        const plugins = (await spacePlugins.snapshot().catch(() => null))?.filesFor(target.id)
-        await deps.spaces.setRun(target, changed.run, plugins)
+        // Its session files are written again with its plugins: when they can't be read, nothing changes.
+        const changed = await deps.spaces.changeRun(target, body.run, async () => (await spacePlugins.snapshot()).filesFor(target.id))
+        if ('problem' in changed) { json(res, 400, { error: { code: 'INVALID_INPUT', message: changed.problem } }); return true }
         json(res, 200, { space: spaceView(target) })
       } catch (err) {
         json(res, 500, { error: { code: 'SPACE_RUN_FAILED', message: (err as Error).message } })

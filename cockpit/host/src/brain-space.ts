@@ -7,7 +7,7 @@ import { NotesWatcher } from './notes-api.js'
 import { ProjectRegistry, MAIN_REGISTRY_FILE } from './project-registry.js'
 import { removeSpaceFiles, writeRuntimeFiles, writeSpaceFiles, type SpaceFiles } from './infrastructure/providers/claude/isolation.js'
 import type { SpaceUse } from './domain/space-use.js'
-import type { SpaceRun } from './domain/space-run.js'
+import { changeSpaceRun, runOfRecord, type SpaceRun } from './domain/space-run.js'
 import { SWITCHING_PROBLEM } from './application/space-use.js'
 import { openSpaceRuntime, signInHere, unboundSpaceRuntime, type OwnSpaceRuntime, type SpaceRuntime, type SubscriptionNames } from './agent-runtime.js'
 import { agentTempDir } from './infrastructure/agent-folders.js'
@@ -486,11 +486,31 @@ export class BrainSpaces {
     space.color = color
   }
 
+  /** The changes of each space's session settings, one after the other (changeRun). */
+  private readonly runChanges = new Map<string, Promise<unknown>>()
+
+  /**
+   * Change what a space's sessions start with and may do, a part of it (domain/space-run.ts changeSpaceRun) on its
+   * settings as they are when the change before it is done: changes of one space run one at a time. `plugins` reads
+   * what its plugins give its session files now; when it can't, nothing changes.
+   */
+  changeRun(space: BrainSpace, change: unknown, plugins: () => Promise<SpacePluginFiles | undefined>): Promise<{ run: SpaceRun } | { problem: string }> {
+    const before = this.runChanges.get(space.id) ?? Promise.resolve()
+    const next = before.catch(() => undefined).then(async () => {
+      const changed = changeSpaceRun(space.run ?? runOfRecord(ownRuntimeOf(space)?.record ?? null), change)
+      if ('problem' in changed) return changed
+      await this.setRun(space, changed.run, await plugins())
+      return changed
+    })
+    this.runChanges.set(space.id, next)
+    return next
+  }
+
   /**
    * Keep what a space's sessions start with and may do in the cockpit config, and open it on them (`plugins`: what its
    * plugins give its session files now). A running session keeps what it started with.
    */
-  async setRun(space: BrainSpace, run: SpaceRun, plugins?: SpacePluginFiles): Promise<void> {
+  private async setRun(space: BrainSpace, run: SpaceRun, plugins?: SpacePluginFiles): Promise<void> {
     await updateCockpitConfig((config) => {
       if (!config) throw new Error('no cockpit config')
       return space.main
