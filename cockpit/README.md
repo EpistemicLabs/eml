@@ -145,7 +145,7 @@ For the real cockpit (built host, `node dist/index.js`):
 | Host (`cockpit/host/src`) | `pnpm -F eml-cockpit build` | yes |
 | Brain server / core (`packages/server`, `packages/core`) | build those packages, then `pnpm -F eml-cockpit build` (the server is bundled into `dist/server.cjs`) | yes |
 | mcp-server tools + hooks (`packages/mcp-server/src`) | `pnpm -F @engramprotocol/mcp-server build` | no — every new session starts its own MCP server and hooks; running sessions keep the old code until they restart |
-| mcp-server skills (`packages/mcp-server/templates/skills`) | — | yes — the host copies them into its config on boot |
+| mcp-server skills (`packages/mcp-server/templates/skills`) | — | yes — on boot the host copies them into its skill library (`~/.eml-cockpit/library/skills`) and links each into every agent CLI's config folder |
 | Brain content (engrams) | — | no |
 
 `pnpm run cockpit:build` builds everything at once; restart afterwards and everything is current.
