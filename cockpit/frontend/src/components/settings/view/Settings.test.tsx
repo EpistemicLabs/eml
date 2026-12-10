@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { SETTINGS_MAIN_TABS } from '../constants/constants';
 import { useState } from 'react';
 
 import type { ConnectionView } from '@/lib/plugins-admin';
@@ -19,13 +18,10 @@ vi.mock('../hooks/useSettingsController', () => ({
 let teams: Record<string, Team> = {};
 let connections: Partial<ConnectionView>[] = [];
 vi.mock('@/stores/useTeamStore', () => ({ useTeams: () => teams }));
-vi.mock('@/lib/plugins-admin', async (importOriginal) => ({ ...(await importOriginal<object>()), useConnections: () => ({ data: connections }) }));
-// …and the agents.
+vi.mock('@/lib/plugins-admin', () => ({ useConnections: () => ({ data: connections }) }));
+// …and the agents, for one whose sessions can't start.
 let agents: Array<Record<string, unknown>> = [];
 vi.mock('../hooks/useAgents', async (importOriginal) => ({ ...(await importOriginal<object>()), useAgents: () => ({ agents, loaded: true }) }));
-// …and the spaces on a browser sign-in whose agent is not signed in there.
-let needs: Array<{ subscription: { id: string; name: string }; agent: string; spaces: Array<{ id: string; name: string }> }> = [];
-vi.mock('@/lib/sign-in-needs', () => ({ useSignInNeeds: () => needs }));
 
 /** Data, with a page inside it that the test opens and leaves. */
 function DataWithPage() {
@@ -42,7 +38,6 @@ afterEach(() => {
   teams = {};
   connections = [];
   agents = [];
-  needs = [];
 });
 
 const team = (role: 'owner' | 'member', pending: number): Team => ({
@@ -76,20 +71,13 @@ describe('Settings', () => {
     expect(screen.getByRole('dialog', { name: 'Settings' }).className).toContain('bg-card!');
   });
 
-  it('says what Spaces, Subscriptions & APIs and Agents are for, in one line each', () => {
-    const blurb = (id: string) => SETTINGS_MAIN_TABS.find((tab) => tab.id === id)?.blurb;
-    expect(blurb('spaces')).toBe('Where your work lives. Each space has its own brain, one agent, what it runs on and what its sessions may do.');
-    expect(blurb('subscriptions')).toBe('What your spaces run on: one Claude Code, one Codex and one Qwen Code subscription each. Sign in once per subscription; a space that switches keeps its chats.');
-    expect(blurb('agents')).toBe('Who works in your spaces: each agent\'s persona, rules and what it knows about people, from its own brain. To change them, ask the agent in a session.');
-  });
-
   it('heads the open section with its title and one-line blurb, and marks its row in the nav', () => {
     render(<Settings isOpen onClose={() => {}} />);
     expect(screen.getByRole('heading', { name: 'Data' })).toBeTruthy();
     expect(screen.getByText('Where this cockpit keeps its files.')).toBeTruthy();
     const nav = screen.getByRole('navigation', { name: 'Settings sections' });
     expect(within(nav).getByRole('button', { name: 'Data' }).getAttribute('aria-current')).toBe('page');
-    expect(within(nav).getAllByRole('button').map((row) => row.textContent)).toEqual(['Account', 'Spaces', 'Subscriptions & APIs', 'Agents', 'EML Plugins', 'Preferences', 'Data', 'Advanced', 'About', 'Help']);
+    expect(within(nav).getAllByRole('button').map((row) => row.textContent)).toEqual(['Account', 'Agents', 'Subscriptions & APIs', 'Spaces', 'EML Plugins', 'Preferences', 'Data', 'Advanced', 'About', 'Help']);
   });
 
   it('on a phone opens on the list of sections and goes into one and back, like a navigation stack', () => {
@@ -126,25 +114,18 @@ describe('Settings', () => {
     expect(screen.getByRole('img', { name: 'A plugin sign-in needs renewing' }).textContent).toBe('!');
   });
 
-  it('marks no agent for what its record of 0.27 names: what a space runs on is the space\'s choice', () => {
-    agents = [{ id: 'nova', name: 'Nova', ownRuntime: true, start: 'claude' }];
+  it('marks Agents when an agent can\'t start sessions: the CLI it starts with has nothing to run on', () => {
+    agents = [
+      { id: 'juno', name: 'Juno', ownRuntime: true, start: 'claude', ready: { claude: true } },
+      { id: 'nova', name: 'Nova', ownRuntime: true, start: 'claude', ready: { claude: false } },
+    ];
     render(<Settings isOpen onClose={() => {}} />);
     const nav = screen.getByRole('navigation', { name: 'Settings sections' });
-    expect(within(within(nav).getByRole('button', { name: /^Agents/ })).queryByRole('img')).toBeNull();
-  });
-
-  it('warns on Subscriptions & APIs while a space can\'t start for a missing sign-in, and not once it is signed in', () => {
-    needs = [{ subscription: { id: 'sub-rp', name: 'Lasse rpvibat' }, agent: 'atlas', spaces: [{ id: 'k', name: 'Kevin' }] }];
-    const { rerender } = render(<Settings isOpen onClose={() => {}} />);
-    const nav = screen.getByRole('navigation', { name: 'Settings sections' });
-    expect(within(nav).getByRole('button', { name: /Subscriptions & APIs/ }).querySelector('[aria-label="A space can\'t start until you sign in"]')).toBeTruthy();
-    needs = [];
-    rerender(<Settings isOpen onClose={() => {}} />);
-    expect(within(nav).getByRole('button', { name: /Subscriptions & APIs/ }).querySelector('[aria-label="A space can\'t start until you sign in"]')).toBeNull();
+    expect(within(within(nav).getByRole('button', { name: /^Agents/ })).getByRole('img', { name: 'An agent can\'t start sessions' })).toBeTruthy();
   });
 
   it('shows no marker when nothing needs the user', () => {
-    agents = [{ id: 'juno', name: 'Juno', ownRuntime: true, start: 'claude' }];
+    agents = [{ id: 'juno', name: 'Juno', ownRuntime: true, start: 'claude', ready: { claude: true } }];
     teams = { a: team('owner', 0) };
     connections = [{ id: 'c', plugin: 'gmail', label: 'Work', signInNeeded: false }];
     render(<Settings isOpen onClose={() => {}} />);

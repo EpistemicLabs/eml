@@ -60,15 +60,6 @@ describe('the subscription store', () => {
     expect(store.rename('sub-nothere0', 'x')).toBe(false)
   })
 
-  it('describes one by its name, plan and who, keeping its secret', () => {
-    const store = fileSubscriptionStore(file)
-    const made = store.add({ cli: 'claude', kind: 'signin', name: 'Claude Code subscription', label: null, who: null }, {})
-    expect(store.describe(made.id, { name: 'Claude Max · a@example.com', label: 'Claude Max', who: 'a@example.com' })).toBe(true)
-    expect(store.get(made.id)).toMatchObject({ kind: 'signin', name: 'Claude Max · a@example.com', label: 'Claude Max', who: 'a@example.com' })
-    expect(store.secretOf(made.id)).toEqual({})
-    expect(store.describe('sub-nothere0', { name: 'x', label: null, who: null })).toBe(false)
-  })
-
   it('names one kept before names by its plan and who, else by its CLI, never "Signed in"', () => {
     writeFileSync(file, JSON.stringify({ subscriptions: [
       { id: 'sub-aaaaaa', cli: 'claude', kind: 'token', label: 'Claude Max', who: 'a@example.com', secret: { token: 't' } },

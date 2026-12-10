@@ -47,12 +47,15 @@ export function isPresent(file: string): boolean {
   return fs.existsSync(file)
 }
 
-/** Make a new agent's folder and its temp folder, owner-only. The CLI folders its record names are old folders: never made. */
-export function makeAgentFolders(record: { agentId: string; tempDir: string }): void {
+/** Make the folders a new agent's record names (its config folder per agent CLI and its temp folder), owner-only. */
+export function makeAgentFolders(record: { agentId: string; tempDir: string; harnesses: Partial<Record<string, { configDir: string }>> }): void {
   makeAgentDir(record.agentId)
   fs.chmodSync(agentDir(record.agentId), 0o700)
-  fs.mkdirSync(record.tempDir, { recursive: true, mode: 0o700 })
-  fs.chmodSync(record.tempDir, 0o700)
+  const folders = [...Object.values(record.harnesses).flatMap((h) => (h ? [h.configDir] : [])), record.tempDir]
+  for (const folder of folders) {
+    fs.mkdirSync(folder, { recursive: true, mode: 0o700 })
+    fs.chmodSync(folder, 0o700)
+  }
 }
 
 /** Remove an agent's own folder with everything in it (a new agent taken back). */

@@ -28,7 +28,7 @@ const text = (value: unknown): string | null => (typeof value === 'string' && va
 function parseEntry(raw: unknown): StoredSubscription | null {
   if (!raw || typeof raw !== 'object') return null
   const e = raw as Record<string, unknown>
-  if (typeof e.id !== 'string' || !SUBSCRIPTION_ID.test(e.id) || !isCli(e.cli) || (e.kind !== 'token' && e.kind !== 'api' && e.kind !== 'signin')) return null
+  if (typeof e.id !== 'string' || !SUBSCRIPTION_ID.test(e.id) || !isCli(e.cli) || (e.kind !== 'token' && e.kind !== 'api')) return null
   const secret = (e.secret && typeof e.secret === 'object' ? e.secret : {}) as Record<string, unknown>
   const endpoint = e.endpoint as Record<string, unknown> | undefined
   const label = text(e.label)
@@ -52,7 +52,7 @@ function parseEntry(raw: unknown): StoredSubscription | null {
 
 const withoutSecret = ({ secret: _secret, ...entry }: StoredSubscription): Subscription => entry
 
-export function fileSubscriptionStore(file: string = SUBSCRIPTIONS_FILE): SubscriptionStore & { put(entry: Subscription): void } {
+export function fileSubscriptionStore(file: string = SUBSCRIPTIONS_FILE): SubscriptionStore {
   // Only a missing file is empty; one that can't be read stops every read and write, so a write never drops what it holds.
   const readFile = (): { subscriptions: StoredSubscription[]; carried: string[] } => {
     let raw: string
@@ -91,11 +91,6 @@ export function fileSubscriptionStore(file: string = SUBSCRIPTIONS_FILE): Subscr
     secretOf(id) {
       return read().find((e) => e.id === id)?.secret ?? null
     },
-    put(entry) {
-      const entries = read()
-      if (entries.some((item) => item.id === entry.id)) return
-      write([...entries, { ...entry, secret: {} }])
-    },
     add(entry, secret) {
       const entries = read()
       let id: string
@@ -116,13 +111,6 @@ export function fileSubscriptionStore(file: string = SUBSCRIPTIONS_FILE): Subscr
       write(entries.map((e) => (e === found ? { ...e, name } : e)))
       return true
     },
-    describe(id, described) {
-      const entries = read()
-      const found = entries.find((e) => e.id === id)
-      if (!found) return false
-      write(entries.map((e) => (e === found ? { ...e, name: described.name, label: described.label, who: described.who } : e)))
-      return true
-    },
     remove(id) {
       const entries = read()
       if (!entries.some((e) => e.id === id)) return false
@@ -133,4 +121,4 @@ export function fileSubscriptionStore(file: string = SUBSCRIPTIONS_FILE): Subscr
 }
 
 /** The store of this home. */
-export const subscriptionStore = fileSubscriptionStore()
+export const subscriptionStore: SubscriptionStore = fileSubscriptionStore()

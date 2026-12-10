@@ -22,18 +22,32 @@ describe('prepareRuntime', () => {
   beforeAll(async () => {
     const { newAgentRecord } = await import('../src/domain/agent-runtime.js')
     const { diskAgentRecords } = await import('../src/infrastructure/agent-records.js')
-    record = newAgentRecord({ agentId: 'kira', folder: join(home, 'agents', 'kira'), skills: 'all' })
+    record = newAgentRecord({ agentId: 'kira', login: 'home', folder: join(home, 'agents', 'kira'), skills: 'all' })
     diskAgentRecords.create(record)
   })
 
-  it('runs when a space is opened on an agent\'s own runtime, in its subscription\'s folder only', async () => {
+  it("runs on a new agent's live open, in its own folders", async () => {
+    const { hostAgentPorts } = await import('../src/host-agents.js')
+    const { AgentBrains } = await import('../src/agents.js')
+    const ports = hostAgentPorts({
+      agents: new AgentBrains(),
+      spaces: () => { throw new Error('no spaces') },
+      providers: () => [provider],
+      ledger: { list: () => [], setLoginId: () => {} },
+      isRunning: () => false,
+      plugins: async () => undefined,
+      brainUrl: 'http://127.0.0.1:1',
+    })
+    prepared.length = 0
+    ports.live.open('kira', { brainId: 'b-kira', token: 't-kira' }, record)
+    expect(prepared).toEqual([{ id: 'kira', codex: join(home, 'agents', 'kira', 'codex-config') }])
+  })
+
+  it('runs when a space is opened on an agent\'s own runtime', async () => {
     const { BrainSpaces, openBrainSpace } = await import('../src/brain-space.js')
     const { prepareSpaceRuntime } = await import('../src/host-agents.js')
-    const { subscriptionStore } = await import('../src/infrastructure/subscription-store.js')
-    const sub = subscriptionStore.add({ cli: 'codex', kind: 'signin', name: 'ChatGPT', label: null, who: null }, {})
     const open = (id: string, main: boolean) => openBrainSpace({
       id, name: id, agent: 'old', main, url: 'http://127.0.0.1:1', token: `t-${id}`, turnHookConfig: join(home, 'turn-hook.json'), mcpUrl: 'http://127.0.0.1:1/mcp', hooksUrl: 'http://127.0.0.1:1/hooks',
-      use: { claude: null, codex: sub.id, qwen: null },
     })
     const spaces = new BrainSpaces(open('main', true))
     const space = open('life', false)
@@ -41,57 +55,36 @@ describe('prepareRuntime', () => {
     spaces.onRebind((s) => prepareSpaceRuntime(s, [provider], () => {}))
     prepared.length = 0
     spaces.rebindSpace(space, 'kira', true)
-    expect(prepared).toEqual([{ id: 'kira', codex: join(home, 'subscriptions', sub.id, 'codex-config') }])
-    // A space whose agent has no runtime of its own is unbound: it has no folders to prepare.
+    expect(prepared).toEqual([{ id: 'kira', codex: join(home, 'agents', 'kira', 'codex-config') }])
+    // a space opened on a login's runtime has no own folders to prepare
     prepared.length = 0
     spaces.rebindSpace(space, 'old', false)
     expect(prepared).toEqual([])
-    subscriptionStore.remove(sub.id)
   })
-})
 
-// An agent's own folders are old folders: the layout run reads their chats once; nothing links or writes them.
-describe("an agent's own folders", () => {
-  it('are left alone when a space opens on the agent', async () => {
-    const fs = await import('node:fs')
-    const { BrainSpaces, openBrainSpace } = await import('../src/brain-space.js')
-    const { prepareSpaceRuntime } = await import('../src/host-agents.js')
+  it('reads the Qwen Code endpoint of the login an agent\'s record names, for Settings › Agents', async () => {
+    const { hostAgentPorts } = await import('../src/host-agents.js')
+    const { AgentBrains } = await import('../src/agents.js')
     const { newAgentRecord } = await import('../src/domain/agent-runtime.js')
-    const { diskAgentRecords } = await import('../src/infrastructure/agent-records.js')
-    const record = newAgentRecord({ agentId: 'oren', folder: join(home, 'agents', 'oren'), skills: 'all' })
-    diskAgentRecords.create(record)
-    const claude = record.harnesses.claude!.configDir
-    fs.mkdirSync(join(claude, 'projects', 'p'), { recursive: true })
-    fs.writeFileSync(join(claude, 'projects', 'p', 'o1.jsonl'), 'o1')
-    const open = (id: string, main: boolean) => openBrainSpace({
-      id, name: id, agent: 'old', main, url: 'http://127.0.0.1:1', token: `t-${id}`, turnHookConfig: join(home, 'turn-hook.json'), mcpUrl: 'http://127.0.0.1:1/mcp', hooksUrl: 'http://127.0.0.1:1/hooks',
+    const { qwenSettings } = await import('../src/infrastructure/providers/qwen/settings.js')
+    const { loginById } = await import('../src/paths.js')
+    const ports = hostAgentPorts({
+      agents: new AgentBrains(),
+      spaces: () => { throw new Error('no spaces') },
+      providers: () => [provider],
+      ledger: { list: () => [], setLoginId: () => {} },
+      isRunning: () => false,
+      plugins: async () => undefined,
+      brainUrl: 'http://127.0.0.1:1',
     })
-    const spaces = new BrainSpaces(open('main-o', true))
-    const space = open('oren-space', false)
-    spaces.add(space)
-    spaces.onRebind((s) => prepareSpaceRuntime(s, [], () => {}))
-    spaces.rebindSpace(space, 'oren', true)
-    expect(fs.lstatSync(join(claude, 'projects')).isDirectory()).toBe(true)
-    expect(fs.readdirSync(claude).sort()).toEqual(['projects'])
-  })
-
-
-})
-
-// A space opened on another runtime (a switch of its subscriptions, another agent) has its plugin servers written into
-// the Codex and Qwen Code homes it runs in now, at once (index.ts writes them with followRebinds).
-describe('the plugin servers after a rebind', () => {
-  it('are written again for every rebind, a failure logged', async () => {
-    const { followRebinds } = await import('../src/host-agents.js')
-    const listeners: Array<(space: unknown) => void> = []
-    const spaces = { onRebind: (listener: (space: never) => void) => { listeners.push(listener as (space: unknown) => void); return () => {} } }
-    let writes = 0
-    const logged: string[] = []
-    followRebinds(spaces, async () => { writes += 1; if (writes === 2) throw new Error('disk full') }, (line) => logged.push(line))
-    listeners[0]({})
-    listeners[0]({})
-    await new Promise((resolve) => setImmediate(resolve))
-    expect(writes).toBe(2)
-    expect(logged).toEqual(['plugins: Codex and Qwen config — disk full'])
+    const onWork = newAgentRecord({ agentId: 'vela', login: 'work', folder: join(home, 'agents', 'vela'), skills: 'all' })
+    expect(ports.live.qwenEndpoint(onWork)).toBeNull()
+    expect(qwenSettings.write({ baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen3.8:9b' }, loginById('work'))).toBeNull()
+    expect(ports.live.qwenEndpoint(onWork)).toEqual({ baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen3.8:9b' })
+    // The home login has none: an agent there has none either.
+    expect(ports.live.qwenEndpoint({ ...onWork, login: 'home' })).toBeNull()
+    // An agent without a Qwen Code folder has no endpoint to show.
+    const { qwen: _qwen, ...others } = onWork.harnesses
+    expect(ports.live.qwenEndpoint({ ...onWork, harnesses: others })).toBeNull()
   })
 })

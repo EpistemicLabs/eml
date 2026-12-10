@@ -36,19 +36,16 @@ export function outsideAllowlist(outsideOn: OutsideOn[]): Allowlist {
   return { entries, problems }
 }
 
-/** The list of a space: the brain, the servers of its mcp.json, the outside servers and the project servers on in it; each entry once. */
+/** The list of a space: the brain, the servers of its mcp.json, the outside servers on in it; each entry once. */
 export function allowlistFor(input: {
   /** The host's brain MCP endpoint (brain-mcp.ts) the space's mcp.json points at. */
   brainUrl: string
   /** The servers of the space's mcp.json beside the brain, by name. */
   pluginServers: Record<string, unknown>
   outsideOn: OutsideOn[]
-  /** The servers of the projects' own .mcp.json switched on in the space: by URL when they have one, else (stdio) by name. */
-  projectOn?: Array<{ name: string; url?: string }>
 }): Allowlist {
   const outside = outsideAllowlist(input.outsideOn)
-  const project = (input.projectOn ?? []).map((server): McpAllowEntry => (server.url ? { serverUrl: server.url } : { serverName: server.name }))
-  const all = [{ serverUrl: input.brainUrl }, ...Object.entries(input.pluginServers).map(([name, config]) => entryOf(name, config)), ...outside.entries, ...project]
+  const all = [{ serverUrl: input.brainUrl }, ...Object.entries(input.pluginServers).map(([name, config]) => entryOf(name, config)), ...outside.entries]
   return { entries: uniqueEntries(all), problems: outside.problems }
 }
 

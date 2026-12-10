@@ -3,7 +3,6 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { AgentProvider, ProviderId, TurnSignal } from '../src/domain/agent-provider.js'
-import { fakeOwnRuntime } from './helpers/space-runtime.js'
 
 // paths.ts reads the home at import time — set it before loading the modules.
 const home = mkdtempSync(join(tmpdir(), 'cockpit-session-identity-test-'))
@@ -55,10 +54,8 @@ describe('session identity', () => {
     const ledger = new SessionLedger()
     expect(ledger.get('legacy')).toMatchObject({ provider: 'claude', providerSessionId: null, projectId: 'p1' })
     expect(ledger.get('odd')?.provider).toBe('claude')
-    // Without its space's runtime it names no folder; with one, that runtime's.
-    expect(ledger.ref('legacy', '/some/path')).toEqual({ sessionId: 'legacy', providerSessionId: null, projectPath: '/some/path', greeted: null, runtime: null })
-    const runtime = fakeOwnRuntime()
-    expect(ledger.ref('legacy', '/some/path', runtime).runtime).toBe(runtime)
+    // From before logins: on the home login.
+    expect(ledger.ref('legacy', '/some/path')).toEqual({ sessionId: 'legacy', providerSessionId: null, projectPath: '/some/path', greeted: null, login: expect.objectContaining({ id: 'home' }) })
   })
 
   it('records the greeting on the first spawn only, and keeps the agent\'s title apart from the user\'s', () => {

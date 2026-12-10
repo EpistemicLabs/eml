@@ -1,9 +1,10 @@
 // The move of the agents into environments of their own (host: GET /api/runtime-migration): its state, what it did
-// per agent, the spaces it held for a choice (split or merge), the subscription folders it made, the memory notes it
-// imported and its problems. The migration banner reports it.
-import { useQuery } from '@tanstack/react-query';
+// per agent, the spaces it held for a choice (split or merge), the memory notes it imported and its problems. The
+// migration banner reports it and asks for the held choices; Settings › Agents undoes it.
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { errorText } from '@/lib/team';
+import { loadSpaces } from '@/stores/useSpaceStore';
 
 export type MigrationState = 'none' | 'planned' | 'applied' | 'held' | 'failed' | 'undone';
 
@@ -25,40 +26,11 @@ export interface HeldSpace {
   logins: string[];
 }
 
-/** A browser sign-in the step to subscriptions per space moved into an account folder of its agent. */
-export interface MovedAccount {
-  agent: string;
-  agentName: string;
-  cli: string;
-  subscription: string;
-  name: string;
-  /** Its folder was renamed there; false: the account folder was there already, or another agent has the folder. */
-  moved: boolean;
-  from: string;
-  to: string;
-  /** Predicted: Claude Code on macOS signs in once more after a move. */
-  signInNeeded: boolean;
-}
-
-/** A subscription's folder the move to one folder per subscription made. */
-export interface SubscriptionFolder {
-  subscription: string;
-  name: string;
-  cli: string;
-  dir: string;
-  /** The agent its sign-in runs for (the agent of its first space); never shown. Null: no space runs on it. */
-  agent: string | null;
-  /** A browser sign-in: signed in once after the move, nothing is carried into its folder. */
-  signInNeeded: boolean;
-}
-
 export interface RuntimeMigration {
   state: MigrationState;
   at?: string;
   agents: MigratedAgent[];
   held: HeldSpace[];
-  accounts: MovedAccount[];
-  subscriptions: SubscriptionFolder[];
   memoryNotes: number;
   unmatched: string[];
   problems: string[];
@@ -73,6 +45,12 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return body as T;
 }
 
+const post = (body?: unknown): RequestInit => ({
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+});
+
 /** The migration as the host reports it; a host without it reads as nothing moved. */
 export function useRuntimeMigration() {
   return useQuery({
@@ -84,8 +62,6 @@ export function useRuntimeMigration() {
         ...(typeof body?.at === 'string' ? { at: body.at } : {}),
         agents: Array.isArray(body?.agents) ? body.agents : [],
         held: Array.isArray(body?.held) ? body.held : [],
-        accounts: Array.isArray(body?.accounts) ? body.accounts : [],
-        subscriptions: Array.isArray(body?.subscriptions) ? body.subscriptions : [],
         memoryNotes: typeof body?.memoryNotes === 'number' ? body.memoryNotes : 0,
         unmatched: Array.isArray(body?.unmatched) ? body.unmatched : [],
         problems: Array.isArray(body?.problems) ? body.problems : [],
@@ -94,6 +70,27 @@ export function useRuntimeMigration() {
     staleTime: 60_000,
   });
 }
+
+/**
+ * After a choice or an undo the migration and the spaces say something new (a split adds an agent to a space); also
+ * after a refusal or a failure, which the host may have taken back half-way.
+ */
+function useMigrationMutation<V, T>(run: (vars: V) => Promise<T>) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: run,
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: migrationKey });
+      void loadSpaces();
+    },
+  });
+}
+
+export const useMigrationDecision = () =>
+  useMigrationMutation(({ space, choice }: { space: string; choice: 'split' | 'merge' }) =>
+    request('/api/runtime-migration/decision', post({ space, choice })));
+
+export const useUndoMigration = () => useMigrationMutation(() => request<RuntimeMigration>('/api/runtime-migration/undo', post()));
 
 /** The agent CLIs by the names people know them by. */
 export const CLI_LABEL: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', qwen: 'Qwen Code' };

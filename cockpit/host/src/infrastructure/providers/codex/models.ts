@@ -1,4 +1,5 @@
 import type { ModelOption } from '../../../domain/session-runtime.js'
+import { CODEX_CONFIG_DIR } from '../../../paths.js'
 import { openAccountServer, spawnAccountServer, type SpawnAccountServer } from './account.js'
 import { modelOption } from './chat-runtime.js'
 import type { Model, ModelListResponse } from './protocol.js'
@@ -21,7 +22,7 @@ const READ_TIMEOUT_MS = 15_000
 const MAX_PAGES = 5
 
 /** What `model/list` offers for a chat: the models it does not hide, in its order. */
-export async function listCodexModels(spawnServer: SpawnAccountServer, timeoutMs = READ_TIMEOUT_MS): Promise<ModelOption[]> {
+export async function listCodexModels(spawnServer: SpawnAccountServer = () => spawnAccountServer(CODEX_CONFIG_DIR), timeoutMs = READ_TIMEOUT_MS): Promise<ModelOption[]> {
   let timer: NodeJS.Timeout | undefined
   const timeout = new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error('Codex did not list its models.')), timeoutMs) })
   // A process that never answers its handshake counts against the same time, and is closed once it does.
@@ -51,8 +52,8 @@ export async function listCodexModels(spawnServer: SpawnAccountServer, timeoutMs
 }
 
 export interface CodexModelsDeps {
-  /** Reads the list (in the Codex home of the space it is for); rejects when Codex cannot say. */
-  list: () => Promise<ModelOption[]>
+  /** Reads the list; rejects when Codex cannot say. */
+  list?: () => Promise<ModelOption[]>
   /** The Codex version that would answer; the list is read again once it changes, and not at all without one. */
   version: () => string | null
   now?: () => number
@@ -73,7 +74,7 @@ export class CodexModels {
     const cached = this.cached
     if (cached && cached.version === version && now - cached.at < cached.ttl) return cached.models
     const entry = { version, at: now, ttl: this.deps.ttlMs ?? LIST_TTL_MS, models: Promise.resolve<ModelOption[]>([]) }
-    entry.models = this.deps.list().then(
+    entry.models = (this.deps.list ?? (() => listCodexModels()))().then(
       (models) => {
         if (models.length === 0) entry.ttl = this.deps.failedTtlMs ?? FAILED_TTL_MS
         return models

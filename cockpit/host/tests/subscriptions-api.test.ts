@@ -5,7 +5,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { handleSubscriptionsApi } from '../src/subscriptions-api.js'
-import { createSubscriptions } from '../src/application/subscriptions.js'
+import { createSubscriptions, type SubscriptionAgentView } from '../src/application/subscriptions.js'
 import { fileSubscriptionStore } from '../src/infrastructure/subscription-store.js'
 import type { SetupTokenAttempt } from '../src/infrastructure/providers/claude/setup-token.js'
 
@@ -15,13 +15,14 @@ import type { SetupTokenAttempt } from '../src/infrastructure/providers/claude/s
 const TOKEN = `sk-ant-oat01-${'e'.repeat(40)}`
 let host: http.Server
 let base: string
+const agents: SubscriptionAgentView[] = [{ id: 'atlas', name: 'atlas', use: { claude: null, codex: 'own', qwen: null }, start: 'claude' }]
 const attempt: SetupTokenAttempt = { id: 'a1', state: 'waiting', url: 'https://claude.ai/oauth/authorize?x', userCode: null, takesCode: true, error: null, suggestedName: null }
 const codes: string[] = []
 let held: string | null = null
 
 beforeAll(async () => {
   const store = fileSubscriptionStore(join(mkdtempSync(join(tmpdir(), 'cockpit-subs-api-')), 'subscriptions.json'))
-  const subscriptions = createSubscriptions({ store, profile: async () => null })
+  const subscriptions = createSubscriptions({ store, agents: { list: async () => agents, accounts: async () => ({}) }, profile: async () => null })
   const setupToken = {
     start: async () => ({ ...attempt }),
     read: (id: string) => (id === 'a1' ? { ...attempt } : null),
@@ -77,8 +78,11 @@ describe('the subscriptions API', () => {
     await send('DELETE', `/api/subscriptions/${made.subscription.id}`)
   })
 
-  it('removes one no space runs on: an agent\'s record of 0.27 naming it holds nothing', async () => {
+  it('removes one only when no agent runs on it', async () => {
     const made = (await (await send('POST', '/api/subscriptions', { cli: 'claude', token: TOKEN, name: 'Max' })).json()) as { subscription: { id: string } }
+    agents[0].use = { claude: made.subscription.id, codex: 'own', qwen: null }
+    expect((await send('DELETE', `/api/subscriptions/${made.subscription.id}`)).status).toBe(409)
+    agents[0].use = { claude: null, codex: 'own', qwen: null }
     expect((await send('DELETE', `/api/subscriptions/${made.subscription.id}`)).status).toBe(204)
     expect((await send('DELETE', `/api/subscriptions/${made.subscription.id}`)).status).toBe(404)
   })

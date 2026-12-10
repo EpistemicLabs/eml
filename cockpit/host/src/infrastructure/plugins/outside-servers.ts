@@ -2,10 +2,10 @@ import { execFile } from 'node:child_process'
 import * as fsSync from 'node:fs'
 import { promises as fs } from 'node:fs'
 import * as path from 'node:path'
-import { folderFor, type FolderSet } from '../../domain/folder-set.js'
+import type { SessionSpace } from '../../domain/agent-provider.js'
+import { folderFor } from '../../domain/folder-set.js'
 import type { OutsideOn } from '../../domain/space-plugins.js'
 import { COCKPIT_MCP_SERVER } from '../providers/shared.js'
-import { asObject } from './json-object.js'
 
 /** A server that loads in a Claude config folder without being a cockpit plugin. */
 export interface OutsideServer {
@@ -24,8 +24,7 @@ export interface OutsideServer {
  */
 const LINE = /^(plugin:[^:\s]+:[^:\s]+|[^:]+): (.+?)(?: \((?:HTTP|SSE)\))? - [✓✔✘✗!⚠]/u
 
-/** The kind of a server by its name: a plugin's has `plugin:`, a claude.ai connector `claude.ai `, any other is one `claude mcp add` made. */
-export const kindOf = (name: string): OutsideServer['kind'] => (name.startsWith('plugin:') ? 'claude-plugin' : name.startsWith('claude.ai ') ? 'connector' : 'claude-server')
+const kindOf = (name: string): OutsideServer['kind'] => (name.startsWith('plugin:') ? 'claude-plugin' : name.startsWith('claude.ai ') ? 'connector' : 'claude-server')
 
 /** The servers `claude mcp list` names, each with its address or command: connectors, plugins' servers, `claude mcp add` ones. */
 export function parseMcpList(output: string): OutsideServer[] {
@@ -60,6 +59,8 @@ export function readLocalServers(configDir: string): Record<string, OutsideServe
     return servers.length > 0 ? [[projectPath, servers]] : []
   }))
 }
+
+const asObject = (value: unknown): Record<string, unknown> | null => (value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null)
 
 /** The cockpit's own servers' names: each space's mcp.json has them already. */
 const COCKPIT_OWN_NAMES = ['eml_brain', COCKPIT_MCP_SERVER]
@@ -119,28 +120,6 @@ async function readJsonFile(file: string): Promise<unknown> {
   }
 }
 
-/**
- * The Claude Code plugins a Claude folder installed, by plugin name: the version and the day they were installed, from
- * `plugins/installed_plugins.json` (version 2: `plugins["<name>@<marketplace>"]` lists the installs, each with
- * `version` and `installedAt`). Another shape or a file that cannot be read gives none; a path or a commit never leaves here.
- */
-export function readInstalledPlugins(configDir: string): Record<string, { version: string | null; installedAt: string | null }> {
-  let file: unknown
-  try { file = JSON.parse(fsSync.readFileSync(path.join(configDir, 'plugins', 'installed_plugins.json'), 'utf8')) } catch { return {} }
-  const root = asObject(file)
-  const plugins = root?.version === 2 ? asObject(root.plugins) : null
-  if (!plugins) return {}
-  const text = (value: unknown) => (typeof value === 'string' && value ? value : null)
-  return Object.fromEntries(Object.entries(plugins).flatMap(([key, installs]) => {
-    const first = Array.isArray(installs) ? asObject(installs[0]) : null
-    const name = key.split('@')[0]
-    return first && name ? [[name, { version: text(first.version), installedAt: text(first.installedAt) }]] : []
-  }))
-}
-
-/** What the catalogue asks of one Claude folder's reader. */
-export type OutsideFolder = Pick<OutsideServers, 'peek' | 'known' | 'forget' | 'checkedAt' | 'checking' | 'signIns' | 'installed'>
-
 const TTL_MS = 10 * 60_000
 /** How long `claude mcp list` may take before its answer counts as unknown. */
 const TIMEOUT_MS = 20_000
@@ -163,11 +142,6 @@ export class OutsideServers {
     return readOutsideSignIns(this.options.configDir)
   }
 
-  /** The Claude Code plugins its folder installed (readInstalledPlugins), read fresh each time. */
-  installed(): ReturnType<typeof readInstalledPlugins> {
-    return readInstalledPlugins(this.options.configDir)
-  }
-
   /** The servers its .claude.json keeps per project (readLocalServers), read fresh each time. */
   local(): Record<string, OutsideServer[]> {
     return readLocalServers(this.options.configDir)
@@ -175,26 +149,6 @@ export class OutsideServers {
 
   list(): Promise<OutsideServer[]> {
     return this.known().then((servers) => servers ?? [])
-  }
-
-  /** The kept list, or null when none is kept (never read, forgotten, or older than its keeping time). Starts no process. */
-  peek(): OutsideServer[] | null {
-    return this.cached && (this.options.now?.() ?? Date.now()) - this.cached.at < TTL_MS ? this.cached.servers : null
-  }
-
-  /** When the kept list was read (ms); null when none is kept. */
-  get checkedAt(): number | null {
-    return this.cached?.at ?? null
-  }
-
-  /** Whether `claude mcp list` runs now. */
-  get checking(): boolean {
-    return this.pending !== null
-  }
-
-  /** Drops the kept list, so the next `known` asks Claude Code again ("Check again"). */
-  forget(): void {
-    this.cached = null
   }
 
   /** The list, or null when Claude Code could not be asked (missing, timed out): unknown, not empty. */
@@ -219,16 +173,16 @@ export class OutsideServers {
 
 /**
  * The outside servers of a space: one reader per Claude config folder, so a space reads those of the folder its
- * sessions run in (domain/folder-set.ts folderFor: its agent's own runtime). A space without one, or whose agent has
- * no Claude Code folder, runs no Claude session and reads none: null.
+ * sessions run in (domain/folder-set.ts folderFor: its agent's own runtime, else its login). An agent's own runtime
+ * without a Claude Code folder runs no Claude session; it reads `withoutClaudeFolder` (the home login's folder).
  */
 export function outsideServersPerSpace(
+  withoutClaudeFolder: string,
   open: (configDir: string) => OutsideServers,
-): (space: { runtime: FolderSet | null }) => OutsideServers | null {
+): (space: Pick<SessionSpace, 'login' | 'runtime'>) => OutsideServers {
   const readers = new Map<string, OutsideServers>()
   return (space) => {
-    const configDir = folderFor(space, 'claude')
-    if (!configDir) return null
+    const configDir = folderFor(space, 'claude') ?? withoutClaudeFolder
     let servers = readers.get(configDir)
     if (!servers) readers.set(configDir, servers = open(configDir))
     return servers

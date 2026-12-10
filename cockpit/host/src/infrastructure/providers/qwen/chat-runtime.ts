@@ -895,7 +895,7 @@ export function createQwenChatRuntimes(spawnProcess: SpawnQwen = spawnQwen, host
     reportsTurns: true,
     forgetsUnseen: true,
     start: (request) => new QwenChatRuntime(request, spawnProcess, host),
-    // A session's chat is in the shared projects folder, read through the Qwen home its space runs in now.
+    // A session keeps its conversation in the Qwen home of the login it started on (index.ts launch).
     async history(session: SessionRef) {
       const home = folderFor(session, 'qwen')
       const file = home ? findChat(session.providerSessionId ?? session.sessionId, home) : null
