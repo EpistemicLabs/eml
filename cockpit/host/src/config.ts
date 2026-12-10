@@ -3,6 +3,7 @@ import * as path from 'node:path'
 import { COCKPIT_HOME, CONFIG_FILE } from './paths.js'
 import { isSpaceColor, type SpaceColor } from './domain/space-color.js'
 import { parseSpaceUse, type SpaceUse } from './domain/space-use.js'
+import { parseSpaceRun, type SpaceRun } from './domain/space-run.js'
 
 /**
  * Cockpit-local config: the loopback brain tokens (on-disk, chmod 600, never
@@ -32,6 +33,8 @@ export interface CockpitConfig {
   mainColor?: SpaceColor
   /** The subscriptions selected for the main space. */
   mainUse?: SpaceUse
+  /** What the main space's sessions start with and may do (domain/space-run.ts). */
+  mainRun?: SpaceRun
   /**
    * The home's human: the handle every brain token is issued under, so
    * ingested_by names them in every brain. Set by the first-run setup or the
@@ -53,7 +56,7 @@ export interface CockpitConfig {
    * each; which brain a token belongs to comes from control.db at boot.
    * Absent = main only.
    */
-  spaces?: Array<{ token: string; name?: string; agent?: string; color?: SpaceColor; use?: SpaceUse }>
+  spaces?: Array<{ token: string; name?: string; agent?: string; color?: SpaceColor; use?: SpaceUse; run?: SpaceRun }>
   /**
    * The order the user gave the spaces in the header (brain-space.ts
    * ordered): space ids, main included. A space it does not name follows in
@@ -98,6 +101,11 @@ function readSpaceUse<K extends string>(key: K, raw: unknown): Partial<Record<K,
   return use === undefined ? {} : { [key]: use } as Record<K, SpaceUse>
 }
 
+function readSpaceRun<K extends string>(key: K, raw: unknown): Partial<Record<K, SpaceRun>> {
+  const run = parseSpaceRun(raw)
+  return run === undefined ? {} : { [key]: run } as Record<K, SpaceRun>
+}
+
 export async function readCockpitConfig(): Promise<CockpitConfig | null> {
   try {
     const raw = await fs.readFile(CONFIG_FILE, 'utf8')
@@ -105,13 +113,14 @@ export async function readCockpitConfig(): Promise<CockpitConfig | null> {
     if (!parsed.token) return null
     const spaces = Array.isArray(parsed.spaces)
       ? parsed.spaces
-          .filter((s): s is { token: string; name?: string; agent?: string; color?: SpaceColor; use?: SpaceUse } => !!s && typeof s.token === 'string' && !!s.token)
+          .filter((s): s is { token: string; name?: string; agent?: string; color?: SpaceColor; use?: SpaceUse; run?: SpaceRun } => !!s && typeof s.token === 'string' && !!s.token)
           .map((s) => ({
             token: s.token,
             ...(typeof s.name === 'string' && s.name.trim() ? { name: s.name.trim() } : {}),
             ...agentOf(s.agent),
             ...(isSpaceColor(s.color) ? { color: s.color } : {}),
             ...readSpaceUse('use', s.use),
+            ...readSpaceRun('run', s.run),
           }))
       : []
     const spaceOrder = Array.isArray(parsed.spaceOrder) ? parsed.spaceOrder.filter((id): id is string => typeof id === 'string' && !!id) : []
@@ -129,6 +138,7 @@ export async function readCockpitConfig(): Promise<CockpitConfig | null> {
       ...agentOf(parsed.agent),
       ...(isSpaceColor(parsed.mainColor) ? { mainColor: parsed.mainColor } : {}),
       ...readSpaceUse('mainUse', parsed.mainUse),
+      ...readSpaceRun('mainRun', parsed.mainRun),
       ...(spaces.length ? { spaces } : {}),
       ...(spaceOrder.length ? { spaceOrder } : {}),
       ...(agents.length ? { agents } : {}),
@@ -230,10 +240,10 @@ type SpaceEntry = NonNullable<CockpitConfig['spaces']>[number]
 
 /** Every key the config's type knows, top level and per space entry: a write that leaves one out removes it. */
 const CONFIG_KEYS: Record<keyof CockpitConfig, true> = {
-  token: true, onboarding: true, mainName: true, mainColor: true, mainUse: true, handle: true, name: true, agent: true, spaces: true,
+  token: true, onboarding: true, mainName: true, mainColor: true, mainUse: true, mainRun: true, handle: true, name: true, agent: true, spaces: true,
   spaceOrder: true, agents: true, hygiene: true, plugins: true,
 }
-const SPACE_KEYS: Record<keyof SpaceEntry, true> = { token: true, name: true, agent: true, color: true, use: true }
+const SPACE_KEYS: Record<keyof SpaceEntry, true> = { token: true, name: true, agent: true, color: true, use: true, run: true }
 /** Keys of earlier versions that are gone for good: a write drops them (the task system switch). */
 const RETIRED_KEYS = new Set(['mainTaskSystem'])
 const RETIRED_SPACE_KEYS = new Set(['taskSystem'])

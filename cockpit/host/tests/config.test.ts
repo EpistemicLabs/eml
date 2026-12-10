@@ -93,6 +93,20 @@ describe('cockpit config writes', () => {
     })
   })
 
+  it('keeps each space\'s session settings next to its subscriptions, and drops them when a write leaves them out', async () => {
+    const mainRun = { start: 'codex' as const, ask: false, chrome: false, codex: { sandboxNetwork: true, reasoningEffort: 'high' } }
+    const run = { start: 'claude' as const, ask: true, chrome: true, codex: { sandboxNetwork: false, reasoningEffort: 'default' } }
+    await config.writeCockpitConfig({ token: 't', mainRun, spaces: [{ token: 'u', run }] })
+    await config.updateCockpitConfig((c) => c && { ...c, mainName: 'Work' })
+    expect(await config.readCockpitConfig()).toEqual({ token: 't', mainName: 'Work', mainRun, spaces: [{ token: 'u', run }] })
+    await config.updateCockpitConfig((c) => {
+      if (!c) return null
+      const { mainRun: _main, ...rest } = c
+      return { ...rest, spaces: (c.spaces ?? []).map(({ run: _run, ...s }) => s) }
+    })
+    expect(await config.readCockpitConfig()).toEqual({ token: 't', mainName: 'Work', spaces: [{ token: 'u' }] })
+  })
+
   it('leaves the file as it is when the change returns null', async () => {
     const before = readFileSync(join(home, 'config'), 'utf8')
     expect(await config.updateCockpitConfig(() => null)).toBeNull()
