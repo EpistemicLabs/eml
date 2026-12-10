@@ -8,7 +8,7 @@ import { noSkillsOff, type SkillOffLists } from '../src/domain/space-skills.js'
 // What a space's skill switches write for its sessions (isolation.ts writeSpaceFiles): Claude Code's settings.json
 // carries skillOverrides and enabledPlugins only when there is something off, and Qwen Code gets a settings file of
 // the space's own (hooks/spaces/<id>/qwen-settings.json) with its off list, the machine's Qwen Code settings merged
-// into it. The shared Qwen settings.json holds no off list any more. paths.ts reads the home at import time.
+// into it. The shared Qwen settings.json holds no off list. paths.ts reads the home at import time.
 const home = mkdtempSync(join(tmpdir(), 'cockpit-space-skills-files-'))
 process.env.EML_COCKPIT_HOME = home
 afterAll(() => rmSync(home, { recursive: true, force: true }))
