@@ -137,6 +137,8 @@
   --container-done-panel: 26rem;
   /* The Missions table: no wider than its six columns need. The mission's journal column beside its tasks. */
   --container-missions: 90rem;
+  /* From this table width the Missions table has room for its KPI column (every fixed column plus 12rem of update). */
+  --container-missions-kpi: 76rem;
   --container-mission-journal: 20rem;
   /* Running, pinned under the Inbox list: no taller than this, then it scrolls on its own. */
   --size-inbox-running: 16rem;
@@ -257,11 +259,14 @@ html.dark {
   --grid-tasks-row: minmax(0, 2fr) minmax(0, 2.6fr) 7.5rem 7rem 5rem;
   /* A Routines row: next run, routine, repeats, last run, mission, who. */
   --grid-routines-row: 6rem minmax(0, 1.6fr) 8rem minmax(0, 1.4fr) 7rem 6rem;
-  /* A Missions row: mission, KPI, latest update, tasks, owner, updated. The mission column is fixed: a goal of
-     at most 100 characters fits its two lines. */
-  --grid-missions-row: 20rem 13rem minmax(0, 1.5fr) 11rem 7rem 4.5rem;
+  /* A Missions row: mission, KPI, latest update, tasks, owner, updated. The mission column is at most 20rem: a goal
+     of at most 100 characters fits its two lines. The latest update keeps at least 12rem. */
+  --grid-missions-row: minmax(12rem, 20rem) 13rem minmax(12rem, 1.5fr) 11rem 7rem 4.5rem;
   /* The same without the owner column: only a shared space has owners to tell apart. */
-  --grid-missions-row-solo: 20rem 13rem minmax(0, 1.5fr) 11rem 4.5rem;
+  --grid-missions-row-solo: minmax(12rem, 20rem) 13rem minmax(12rem, 1.5fr) 11rem 4.5rem;
+  /* A table narrower than --container-missions-kpi has no KPI column, so the latest update keeps its room. */
+  --grid-missions-row-narrow: minmax(12rem, 20rem) minmax(12rem, 1.5fr) 11rem 7rem 4.5rem;
+  --grid-missions-row-solo-narrow: minmax(12rem, 20rem) minmax(12rem, 1.5fr) 11rem 4.5rem;
   /* A mission's head: name, goal and people, then its KPI. A journal line: its time, then what happened. */
   --grid-mission-head: minmax(0, 1fr) 17rem;
   --grid-mission-journal: 5.5rem minmax(0, 1fr);

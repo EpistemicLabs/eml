@@ -15,7 +15,12 @@ import { KpiCell, TasksCell, UpdateBy } from './MissionParts';
 
 export interface MissionRowData { node: MissionNode; counts: MissionCounts; activity: number }
 
-const grid = (owner: boolean) => (owner ? 'grid-cols-(--grid-missions-row)' : 'grid-cols-(--grid-missions-row-solo)');
+// The KPI column shows only where the table is wide enough for every column (--container-missions-kpi); narrower, it goes and the
+// latest update keeps its room.
+const grid = (owner: boolean) => (owner
+  ? 'grid-cols-(--grid-missions-row-narrow) @missions-kpi/missions:grid-cols-(--grid-missions-row)'
+  : 'grid-cols-(--grid-missions-row-solo-narrow) @missions-kpi/missions:grid-cols-(--grid-missions-row-solo)');
+const KPI_COLUMN = 'hidden @missions-kpi/missions:block';
 
 const HEAD = 'text-caption font-semibold uppercase tracking-wide text-muted-foreground';
 
@@ -27,9 +32,9 @@ export function MissionsTable({ rows, now, onOpen, showSpace, showOwner }: {
   const collapsed = useMissionsCollapsed();
   const { shown, hidden } = useMemo(() => visibleTree(rows, collapsed), [rows, collapsed]);
   return (
-    <div role="table" aria-label="Missions" className="w-full max-w-(--container-missions)">
+    <div role="table" aria-label="Missions" className="@container/missions w-full max-w-(--container-missions)">
       <div role="row" className={cn('grid gap-5 border-b border-border bg-(--color-v2-band) px-5 py-2 max-md:hidden', grid(showOwner))}>
-        {['Mission', 'KPI', 'Latest update', 'Tasks', ...(showOwner ? ['Owner'] : []), 'Updated'].map((h) => <span key={h} role="columnheader" className={HEAD}>{h}</span>)}
+        {['Mission', 'KPI', 'Latest update', 'Tasks', ...(showOwner ? ['Owner'] : []), 'Updated'].map((h) => <span key={h} role="columnheader" className={cn(HEAD, h === 'KPI' && KPI_COLUMN)}>{h}</span>)}
       </div>
       {shown.map((row) => (
         <MissionRow key={row.node.key} row={row} now={now} onOpen={onOpen}
@@ -90,7 +95,7 @@ function MissionRow({ row, now, onOpen, folded, hidden, showSpace, showOwner }: 
           {folded && hidden > 0 && <span className="pt-0.5 text-caption text-muted-foreground">{hidden} sub-mission{hidden === 1 ? '' : 's'} hidden</span>}
         </span>
       </span>
-      <span role="cell" className="min-w-0"><KpiCell kpi={kpi} /></span>
+      <span role="cell" className={cn('min-w-0', KPI_COLUMN, 'max-md:block')}><KpiCell kpi={kpi} /></span>
       <span role="cell" className="min-w-0"><UpdateCell row={row} now={now} /></span>
       <span role="cell" className="min-w-0"><TasksCell counts={counts} /></span>
       {showOwner && (
