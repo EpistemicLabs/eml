@@ -173,6 +173,7 @@ export function hostFirstRunSignIn(deps: HostFirstRunDeps): FirstRunSignIn {
         const record = ownRuntimeOf(main)?.record
         return main.use ?? parseSpaceUse(record?.version === 2 ? record.use : null) ?? { claude: null, codex: null, qwen: null }
       },
+      chosen: () => deps.main().use !== undefined,
       setUse: deps.setMainUse,
     },
     log: deps.log,

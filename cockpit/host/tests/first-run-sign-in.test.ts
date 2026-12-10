@@ -12,7 +12,7 @@ import type { SpaceUse } from '../src/domain/space-use.js'
 
 type Account = { email: string | null; plan: string | null }
 
-function setup(opts: { mainSignedIn?: boolean; agent?: string | null; recordUse?: SpaceUse } = {}) {
+function setup(opts: { mainSignedIn?: boolean; agent?: string | null; recordUse?: SpaceUse; chosen?: SpaceUse } = {}) {
   const store = fileSubscriptionStore(join(mkdtempSync(join(tmpdir(), 'cockpit-first-run-')), 'subscriptions.json'))
   const subscriptions = createSubscriptions({ store, agents: { list: async () => [], accounts: async () => ({}) }, profile: async () => null })
   const folders = new Map<string, string>()
@@ -25,7 +25,7 @@ function setup(opts: { mainSignedIn?: boolean; agent?: string | null; recordUse?
       return folders.has(id) && signedIn.has(id) ? { account: signedIn.get(id) ?? null } : null
     },
   }
-  let use: SpaceUse | null = null
+  let use: SpaceUse | null = opts.chosen ?? null
   const uses: SpaceUse[] = []
   const logs: string[] = []
   const firstRun = createFirstRunSignIn({
@@ -36,6 +36,7 @@ function setup(opts: { mainSignedIn?: boolean; agent?: string | null; recordUse?
       agent: () => (opts.agent === undefined ? 'juno' : opts.agent),
       signedIn: async () => opts.mainSignedIn === true || (use?.claude != null && signedIn.has(use.claude)),
       use: () => use ?? opts.recordUse ?? { claude: null, codex: null, qwen: null },
+      chosen: () => use !== null,
       async setUse(next) { use = next; uses.push(next) },
     },
     log: (line) => logs.push(line),
@@ -80,6 +81,15 @@ describe('the first run\'s sign-in', () => {
     expect(await firstRun.settle()).toBe(true)
     expect(uses).toHaveLength(1)
     expect(await firstRun.target()).toEqual({ signedIn: true })
+  })
+
+  it('keeps Codex off where the main space chose none for it', async () => {
+    const { store, firstRun, uses, signIn } = setup({ chosen: { claude: null, codex: null, qwen: null } })
+    const { subscription } = (await firstRun.target()) as { subscription: string }
+    signIn(subscription, { email: 'you@example.com', plan: 'max' })
+    expect(await firstRun.settle()).toBe(true)
+    expect(uses).toEqual([{ claude: subscription, codex: null, qwen: null }])
+    expect(store.list().some((sub) => sub.cli === 'codex')).toBe(false)
   })
 
   it('names it "Claude Code subscription" when Claude Code reports no account', async () => {

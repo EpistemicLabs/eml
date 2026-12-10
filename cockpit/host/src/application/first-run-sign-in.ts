@@ -40,6 +40,8 @@ export interface FirstRunMain {
   signedIn(): Promise<boolean>
   /** What it runs on per CLI now: its selection, else what its agent's record names that a space can select. */
   use(): SpaceUse
+  /** Whether it has a selection of its own (a CLI it names none for is off by choice). */
+  chosen(): boolean
   /** Select per CLI what it runs on (application/space-use.ts: its chats move, the config's mainUse, its runtime opened on it). */
   setUse(use: SpaceUse): Promise<void>
 }
@@ -76,10 +78,12 @@ export function createFirstRunSignIn(deps: FirstRunSignInDeps): FirstRunSignIn {
       if (!signedIn) continue
       await deps.subscriptions.nameFromAccount(sub.id, signedIn.account)
       // Codex has a sign-in of its own too: it runs on a subscription, one to sign in to when the home has none.
+      // A main space that chose none for Codex keeps none.
       const use = deps.main.use()
       const codexName = accountName('codex', null).name
-      const codex = use.codex ?? deps.store.list().find((item) => item.cli === 'codex' && item.kind === 'signin' && item.who === null && item.name === codexName)?.id
-        ?? (await deps.subscriptions.addBrowserSignIn('codex', codexName)).id
+      const codex = use.codex !== null || deps.main.chosen() ? use.codex
+        : deps.store.list().find((item) => item.cli === 'codex' && item.kind === 'signin' && item.who === null && item.name === codexName)?.id
+          ?? (await deps.subscriptions.addBrowserSignIn('codex', codexName)).id
       await deps.main.setUse({ ...use, claude: sub.id, codex })
       deps.log(`first run: agent ${agent} signed in for subscription ${sub.id}; the main space runs Claude Code on it`)
       return deps.main.signedIn()
