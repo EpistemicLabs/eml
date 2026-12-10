@@ -140,18 +140,28 @@ describe('agent create', () => {
     expect(text).not.toContain('  brain:')
   })
 
-  it('status of a v2 record: no login model, its tools from the plugins, skills "all"', async () => {
+  it('status of a v2 record: the subscriptions its spaces run on and each one\'s sign-in, never its own old folder\'s login', async () => {
     const { newAgentRecord } = await import('../src/domain/agent-runtime.js')
     const { writeAgentRuntime } = await import('../src/infrastructure/agent-records.js')
+    const { subscriptionStore } = await import('../src/infrastructure/subscription-store.js')
+    const { writeCockpitConfig } = await import('../src/config.js')
+    const work = subscriptionStore.add({ cli: 'claude', kind: 'signin', name: 'Work', label: null, who: null }, {})
+    const gpt = subscriptionStore.add({ cli: 'codex', kind: 'signin', name: 'ChatGPT', label: null, who: null }, {})
+    const workDir = join(home, 'subscriptions', work.id, 'claude-config')
+    mkdirSync(workDir, { recursive: true })
+    writeFileSync(join(workDir, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'SECRET-A', refreshToken: 'SECRET-R', expiresAt: 1_800_000_000_000 } }))
     // A record from 0.26/0.27 still names a login in its file; the status does not read it.
     writeAgentRuntime({ ...newAgentRecord({ agentId: 'nova', folder: join(home, 'agents', 'nova'), skills: 'all' }), login: 'work' })
+    const config = await read()
+    await writeCockpitConfig({ ...config!, spaces: [...(config?.spaces ?? []), { token: 'token-nova', name: 'Nova space', agent: 'nova', use: { claude: work.id, codex: gpt.id, qwen: null } }] })
     const text = await said(() => run(['agent', 'status', 'nova']))()
-    expect(text).not.toContain('login: work')
-    // What it does say about Claude Code is the sign-in its own folder holds.
-    expect(text).toContain('  login: none, run /login in a session of this space\n')
+    expect(text).toContain('  space Nova space:\n    Claude Code: Work, signed in (stored')
+    expect(text).toContain('    Codex: ChatGPT, not signed in: sign in in Settings › Subscriptions & APIs\n')
+    expect(text).toContain('    Qwen Code: none\n')
     expect(text).toContain('  MCP: the plugins on in each of its spaces\n')
-    expect(text).toContain('  skill list: all\n')
-    expect(text).not.toContain('MCP file')
+    expect(text).toContain('  skill list (stored, not enforced): all\n')
+    expect(text).not.toMatch(/login: work|config folder|SECRET/)
+    await writeCockpitConfig(config!)
   })
 
   it('sync-skills says skills are shared per subscription and copies nothing', async () => {

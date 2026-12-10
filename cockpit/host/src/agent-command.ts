@@ -10,7 +10,10 @@ import { agentMcpFile, agentRuntimeFile, diskAgentRecords, readAgentRuntime } fr
 import { subscriptionStore } from './infrastructure/subscription-store.js'
 import { importAgentMcpServers } from './infrastructure/plugins/mcp-import.js'
 import { agentLoginStatus } from './infrastructure/providers/claude/isolation.js'
-import { AGENTS_DIR, CORE_INDEX, DATA_DIR } from './paths.js'
+import { AGENTS_DIR, COCKPIT_HOME, CORE_INDEX, DATA_DIR } from './paths.js'
+import { PROVIDER_IDS, type ProviderId } from './domain/agent-provider.js'
+import { parseSpaceUse, type SpaceUse } from './domain/space-use.js'
+import { subscriptionFolderOf } from './domain/subscription-folders.js'
 
 /**
  * `eml-cockpit agent create|status|sync-skills` and `eml-cockpit rotate-brain-token`:
@@ -233,36 +236,45 @@ async function createAgentCommand(argv: string[], core: Core & ProvisionCore & {
   else await createHere(opts, definitions, core)
 }
 
-/** The spaces that bind an agent, by name. */
-function boundSpaces(config: CockpitConfig | null, agentId: string): string[] {
+/** The spaces that bind an agent: their names and the subscription each names per CLI. */
+function boundSpaces(config: CockpitConfig | null, agentId: string): Array<{ name: string; use: SpaceUse | undefined }> {
   return [
-    ...(config?.agent === agentId ? [config.mainName ?? 'Main'] : []),
-    ...(config?.spaces ?? []).filter((s) => s.agent === agentId).map((s) => s.name ?? '?'),
+    ...(config?.agent === agentId ? [{ name: config.mainName ?? 'Main', use: parseSpaceUse(config.mainUse) }] : []),
+    ...(config?.spaces ?? []).filter((s) => s.agent === agentId).map((s) => ({ name: s.name ?? '?', use: parseSpaceUse(s.use) })),
   ]
 }
 
-function statusLines(record: AgentRecord, spaces: string[]): string[] {
-  const configDir = record.harnesses.claude?.configDir
+const CLI_NAMES: Record<ProviderId, string> = { claude: 'Claude Code', codex: 'Codex', qwen: 'Qwen Code' }
+
+/** What a space runs a CLI on: the subscription's name and its sign-in, read from its folder's files only. */
+function subscriptionLine(cli: ProviderId, id: string | null | undefined): string {
+  if (!id) return 'none'
+  const sub = subscriptionStore.get(id)
+  if (!sub) return 'gone: pick another one in Settings › Subscriptions & APIs'
+  if (sub.kind !== 'signin') return `${sub.name} (${sub.kind === 'token' ? 'setup-token' : 'API'})`
+  const folder = subscriptionFolderOf(COCKPIT_HOME, sub.id, cli)
+  const notSignedIn = `${sub.name}, not signed in: sign in in Settings › Subscriptions & APIs`
+  if (cli === 'claude') {
+    const login = agentLoginStatus(folder)
+    if (login.state !== 'stored') return login.state.startsWith('none') ? notSignedIn : `${sub.name}, sign-in ${login.state}`
+    return `${sub.name}, signed in (stored${login.changedAt ? ` ${login.changedAt}` : ''}${login.expiresAt ? `, access token expires ${login.expiresAt}` : ''})`
+  }
+  return fs.existsSync(path.join(folder, 'auth.json')) ? `${sub.name}, signed in (stored)` : notSignedIn
+}
+
+function statusLines(record: AgentRecord, spaces: Array<{ name: string; use: SpaceUse | undefined }>): string[] {
   const lines = [
     `agent ${record.agentId}`,
-    `  spaces: ${spaces.join(', ') || '(none)'}`,
+    ...(spaces.length === 0 ? ['  spaces: (none)'] : [`  spaces: ${spaces.map((space) => space.name).join(', ')}`]),
+    ...spaces.flatMap((space) => [`  space ${space.name}:`, ...PROVIDER_IDS.map((cli) => `    ${CLI_NAMES[cli]}: ${subscriptionLine(cli, space.use?.[cli])}`)]),
     ...(record.version === 1
       ? [
           `  MCP allowlist: ${record.mcpServers.join(', ') || '(only the brain)'}`,
           `  MCP file: ${fs.existsSync(agentMcpFile(record.agentId)) ? 'present' : 'MISSING'}`,
         ]
       : ['  MCP: the plugins on in each of its spaces']),
-    `  skill list: ${record.skills === 'all' ? 'all' : record.skills.join(', ') || '(only the managed ones)'}`,
+    `  skill list (stored, not enforced): ${record.skills === 'all' ? 'all' : record.skills.join(', ') || '(only the managed ones)'}`,
   ]
-  if (!configDir) return [...lines, '  config folder: none for Claude Code']
-  lines.push(`  config folder: ${configDir}${fs.existsSync(configDir) ? '' : ' (MISSING)'}`)
-  try {
-    lines.push(`  skills in the folder: ${fs.readdirSync(path.join(configDir, 'skills')).length}`)
-  } catch {
-    lines.push('  skills in the folder: none yet')
-  }
-  const login = agentLoginStatus(configDir)
-  lines.push(`  login: ${login.state}${login.expiresAt ? `, access token expires ${login.expiresAt}` : ''}${login.changedAt ? `, stored ${login.changedAt}` : ''}`)
   return lines
 }
 
