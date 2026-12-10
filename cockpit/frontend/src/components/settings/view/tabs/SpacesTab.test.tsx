@@ -264,8 +264,8 @@ describe('Settings › Spaces › what a space runs on and may do', () => {
       const body = url.startsWith('/api/spaces') ? { spaces: RUNS }
         : url === '/api/agents' ? { handle: 'alex', name: 'Alex', agents: AGENTS }
         : url === '/api/subscriptions' ? { subscriptions: [WORK, WAIT, TOKEN, QWEN] }
-        : url.startsWith('/api/providers/claude/sign-in?agent=juno&subscription=sub-work') ? { signedIn: true }
-        : url.startsWith('/api/providers/claude/sign-in?agent=juno&subscription=sub-wait') ? { signedIn: false }
+        : url.startsWith('/api/providers/claude/sign-in?subscription=sub-work') ? { signedIn: true }
+        : url.startsWith('/api/providers/claude/sign-in?subscription=sub-wait') ? { signedIn: false }
         : url.startsWith('/api/brain-info') ? brainInfo(space)
         : url.startsWith('/api/brain-backups') ? { backups: [], backup: {} }
         : {};

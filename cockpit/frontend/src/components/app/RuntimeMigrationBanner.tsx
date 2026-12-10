@@ -110,8 +110,9 @@ function AccountsMoved({ migration }: { migration: RuntimeMigration }) {
       below={(
         <div className="pl-6.5">
           <ul className="space-y-1">
-            {migration.accounts.filter((account) => account.cli !== 'qwen').map((account) => (
-              <AccountSignIn key={`${account.agent}:${account.cli}:${account.subscription}`} account={account} />
+            {/* One sign-in per subscription: its one folder serves every agent that moved one of it. */}
+            {migration.accounts.filter((account, index, all) => account.cli !== 'qwen' && all.findIndex((other) => other.subscription === account.subscription) === index).map((account) => (
+              <AccountSignIn key={`${account.cli}:${account.subscription}`} account={account} />
             ))}
           </ul>
           <Problems problems={migration.problems} />
@@ -168,11 +169,11 @@ function SubscriptionFolders({ migration }: { migration: RuntimeMigration }) {
   );
 }
 
-/** One subscription folder, read live: nothing once signed in; else its sign-in, for the agent of its first space. */
+/** One subscription folder with a space on it, read live: nothing once signed in; else its sign-in. */
 function SubscriptionSignIn({ sub }: { sub: SubscriptionFolder }) {
   const cli = sub.cli === 'codex' ? 'codex' : 'claude';
-  const status = useBrowserSubscriptionSignIn(cli, sub.agent, sub.subscription);
-  if (!sub.agent || !status.isSuccess || status.data.signedIn) return null;
+  const status = useBrowserSubscriptionSignIn(cli, sub.subscription);
+  if (!status.isSuccess || status.data.signedIn) return null;
   return (
     <li className="flex flex-wrap items-center gap-x-3 gap-y-1 text-ui">
       <span className="min-w-0">
@@ -181,7 +182,6 @@ function SubscriptionSignIn({ sub }: { sub: SubscriptionFolder }) {
       </span>
       <AgentSignIn
         provider={cli}
-        agent={sub.agent}
         subscription={sub.subscription}
         quiet
         ariaLabel={`Sign in to ${sub.name}`}
@@ -191,23 +191,22 @@ function SubscriptionSignIn({ sub }: { sub: SubscriptionFolder }) {
   );
 }
 
-/** One moved account, read live: nothing once signed in; else who signs in to what, with the sign-in. */
+/** One moved account's subscription, read live: nothing once signed in; else its one sign-in, for every agent on it. */
 function AccountSignIn({ account }: { account: MovedAccount }) {
   const cli = account.cli === 'codex' ? 'codex' : 'claude';
-  const status = useBrowserSubscriptionSignIn(cli, account.agent, account.subscription);
+  const status = useBrowserSubscriptionSignIn(cli, account.subscription);
   if (!status.isSuccess || status.data.signedIn) return null;
   return (
     <li className="flex flex-wrap items-center gap-x-3 gap-y-1 text-ui">
       <span className="min-w-0">
         <KeyRound aria-hidden className={cn('mr-1.5 inline size-3.5 align-text-bottom', HUE.warn.ink)} />
-        {account.agentName} needs to sign in once more to {account.name}
+        Sign in once more to {account.name}
       </span>
       <AgentSignIn
         provider={cli}
-        agent={account.agent}
         subscription={account.subscription}
         quiet
-        ariaLabel={`Sign in to ${account.name} for ${account.agentName}`}
+        ariaLabel={`Sign in to ${account.name}`}
         onDone={() => void status.refetch()}
       />
     </li>

@@ -215,7 +215,7 @@ export interface SubscriptionFolderNeed {
   name: string
   cli: ProviderId
   dir: string
-  /** The agent of the first space on it: the one its sign-in runs for (the page's sign-in names an agent); null: no space. */
+  /** The agent of the first space on it; null: no space runs on it. Its sign-in is the subscription's, for no agent. */
   agent: string | null
   /** Whether it is to be signed in once: every browser sign-in is, nothing is carried into its folder. */
   signInNeeded: boolean
@@ -394,7 +394,8 @@ const NO_USE: SpaceUse = { claude: null, codex: null, qwen: null }
  *
  * A space without a choice gets a subscription for every CLI its agent runs: one its record names, else, on its own
  * sign-in, the browser sign-in the CLI names in the folder the space ran in (`probe`; one there by email is reused),
- * else one named at its sign-in (nobody signed in there, or the CLI can't say). A space of an agent a base run gave
+ * else the one placeholder of that CLI, named at its sign-in (nobody signed in there, or the CLI can't say): one
+ * account, one sign-in, whatever the folders of before. A subscription the plan makes is always one a space runs on. A space of an agent a base run gave
  * empty folders beside a login's ran in that login's folders (fromLogin). The fresh main folder of an alpha.1 agent is
  * never probed. Qwen Code runs on an API only: a space whose agent names none gets none for it.
  *
@@ -423,16 +424,35 @@ export function planSubscriptionFolders(
   const agentOn = new Map<string, string>()
   const chosenBy = (sub: string, agent: string) => { if (!agentOn.has(sub)) agentOn.set(sub, agent) }
   const loginFolder = (cli: ProviderId, dir: string) => home.logins.some((login) => login.configDirs[cli] === dir)
-  const subscriptionFor = (cli: BrowserProvider, folder: string, account: MigrationAccount | undefined): Subscription => {
+  /** The browser sign-ins this plan makes; registered once a space runs on them (none is left without a space). */
+  const made = new Map<string, Subscription>()
+  const idOf = (key: string) => 'sub-' + createHash('sha256').update(key).digest('hex').slice(0, 12)
+  /**
+   * The id of the placeholder of a CLI: the first one of its ids that is free or still names no account. One signed in
+   * since (it names its account now) is never reused for an account nobody can name: a space would run on it unasked.
+   */
+  const placeholderId = (cli: BrowserProvider): string => {
+    for (let n = 1; ; n++) {
+      const id = idOf(n === 1 ? `${cli}:unknown` : `${cli}:unknown:${n}`)
+      const there = known.get(id)
+      if (!there || (there.cli === cli && there.kind === 'signin' && there.who === null)) return id
+    }
+  }
+  /**
+   * The browser sign-in of an account: one per email, and one placeholder per CLI for every account nobody can name
+   * (nobody signed in, the CLI can't say, or an alpha.1 agent's folder that is never probed): its one folder serves
+   * every space on it, so it takes one sign-in.
+   */
+  const subscriptionFor = (cli: BrowserProvider, account: MigrationAccount | undefined): Subscription => {
     const email = account?.email?.toLowerCase() ?? null
-    const id = 'sub-' + createHash('sha256').update(`${cli}:${email ?? folder}`).digest('hex').slice(0, 12)
+    const id = email === null ? placeholderId(cli) : idOf(`${cli}:${email}`)
     const previous = [...known.values()].find((sub) => sub.cli === cli && sub.kind === 'signin' && (sub.id === id || (email !== null && sub.who?.toLowerCase() === email)))
     if (previous) return previous
     const named = accountName(cli, account ?? null)
     const subscription: Subscription = { id, cli, kind: 'signin', label: named.label, who: named.who, name: named.name, since }
     known.set(id, subscription)
+    made.set(id, subscription)
     order.push(id)
-    push({ op: 'subscription', subscription })
     return subscription
   }
 
@@ -477,7 +497,7 @@ export function planSubscriptionFolders(
         if (selected !== OWN || !BROWSER_CLIS.includes(cli as BrowserProvider)) continue
         const at = folder ?? path.join(home.agentsDir, id, `${cli}-config`)
         const account = stepped.has(id) ? undefined : probe(cli as BrowserProvider, at)
-        use[cli] = subscriptionFor(cli as BrowserProvider, at, account ?? undefined).id
+        use[cli] = subscriptionFor(cli as BrowserProvider, account ?? undefined).id
       }
       const before: Partial<Record<ProviderId, string>> = {}
       const after: Partial<Record<ProviderId, string>> = {}
@@ -490,6 +510,8 @@ export function planSubscriptionFolders(
       push({ op: 'space-use', space: space.id, use, before, after })
     }
   }
+
+  for (const [id, subscription] of made) if (agentOn.has(id)) push({ op: 'subscription', subscription })
 
   // The folder of every subscription a space runs on; nothing is carried into it: a browser sign-in signs in once.
   const needs: SubscriptionFolderNeed[] = []

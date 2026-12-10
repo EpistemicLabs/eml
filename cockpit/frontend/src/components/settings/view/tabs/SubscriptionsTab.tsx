@@ -1,6 +1,6 @@
 // Settings › Subscriptions & APIs: the credentials the spaces' sessions run on (host /api/subscriptions), one group per
 // CLI, each with how it signs in and a chip per space on it. Claude Code: browser sign-ins (the default; one folder
-// per agent and subscription, with the claude.ai connectors and Claude in Chrome), subscriptions signed in once (a
+// per subscription on this computer, signed in once, with the claude.ai connectors and Claude in Chrome), subscriptions signed in once (a
 // setup-token) and APIs billed per token (the Anthropic API, or Microsoft Foundry on Azure), both without the
 // connectors and Chrome. Codex: ChatGPT browser sign-ins (the default) and APIs (Azure OpenAI, OpenAI API). Qwen Code:
 // APIs. Each group has "Add" at the right of its heading, its form opening under it. A browser sign-in is added as one
@@ -76,8 +76,7 @@ function SpaceChip({ sub, space, unsigned, busy, onTakeOff }: { sub: Subscriptio
 
 /**
  * Who can't start for a missing sign-in: one line per subscription (its one folder serves all its spaces), with its
- * sign-in, which runs for the agent of its first space; the page never names an agent. Codex names itself; Claude Code
- * is the plain form.
+ * one sign-in; the page never names an agent. Codex names itself; Claude Code is the plain form.
  */
 function SignInNeeded({ need }: { need: SignInNeed }) {
   const qc = useQueryClient();
@@ -97,7 +96,6 @@ function SignInNeeded({ need }: { need: SignInNeed }) {
           <div className={cn(open && 'basis-full')}>
             <AgentSignIn
               provider={sub.cli as 'claude' | 'codex'}
-              agent={need.agent}
               subscription={sub.id}
               ariaLabel={`Sign in to ${sub.name}`}
               onOpenChange={setOpen}
@@ -397,7 +395,7 @@ function AddCodex({ onClose, onPending }: { onClose: () => void; onPending: Pend
 }
 
 /**
- * Adding a Claude Code subscription: a browser sign-in (the default; named, then signed in per agent on its row), a
+ * Adding a Claude Code subscription: a browser sign-in (the default; named, then signed in once on its row), a
  * setup-token (signed in once in the browser, its name pre-filled with the plan and email Claude Code reports, or
  * pasted from `claude setup-token`), or an API key (Microsoft Foundry or the Anthropic API). A setup-token and an API
  * run without the claude.ai connectors and Claude in Chrome.
