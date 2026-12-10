@@ -6,7 +6,7 @@ import { join } from 'node:path'
 
 import { ProjectRegistry } from '../src/project-registry.js'
 import {
-  type BrainWorkspace, isCockpitFolder, registerWorkspace, registerWorkspaces, repoKey, withoutCredentials, workspaceIdFor,
+  BrainWriteError, type BrainWorkspace, isCockpitFolder, registerWhenLive, registerWorkspace, registerWorkspaces, repoKey, withoutCredentials, workspaceIdFor,
 } from '../src/workspace-registration.js'
 import { COCKPIT_HOME } from '../src/paths.js'
 
@@ -54,11 +54,11 @@ describe('workspace registration', () => {
     const entry = registry.ensureBrain('eml-code', 'EML Code')
     registry.update(entry.projectId, { path: repo('eml', 'https://me:token@github.com/example/eml.git') })
     const brain = fakeBrain()
-    expect(await registerWorkspaces({ id: 'main', registry, workspaces: brain as never })).toBe(1)
+    expect(await registerWorkspaces({ id: 'main', registry, workspaces: brain as never })).toEqual({ registered: 1, notLive: false })
     expect(brain.all).toEqual([{ id: 'eml', name: 'eml', kind: 'repo', repo_url: 'https://github.com/example/eml.git', status: 'active', missions: ['eml-code'] }])
     expect(registry.get('bp-eml-code')?.workspaceId).toBe('eml')
     // the next start has nothing to do
-    expect(await registerWorkspaces({ id: 'main', registry, workspaces: brain as never })).toBe(0)
+    expect(await registerWorkspaces({ id: 'main', registry, workspaces: brain as never })).toEqual({ registered: 0, notLive: false })
     expect(brain.calls.filter((c) => c.startsWith('create'))).toEqual(['create eml'])
   })
 
@@ -91,8 +91,27 @@ describe('workspace registration', () => {
     registry.update(registry.ensureBrain('here', 'Here').projectId, { path: repo('here') })
     const brain = fakeBrain()
     const projects = { list: async () => [{ id: 'here', name: 'Here', status: 'active' as const, goal: null }] }
-    expect(await registerWorkspaces({ id: 'main', registry, workspaces: brain as never, projects })).toBe(1)
+    expect(await registerWorkspaces({ id: 'main', registry, workspaces: brain as never, projects })).toEqual({ registered: 1, notLive: false })
     expect(brain.all.map((w) => w.missions)).toEqual([['here']])
+  })
+
+  it('a shared brain not live yet: nothing registered, and it is tried again until the brain takes it', async () => {
+    const registry = new ProjectRegistry(join(home, 'projects.json'))
+    registry.update(registry.ensureBrain('eml-code', 'EML Code').projectId, { path: repo('eml', 'https://github.com/example/eml') })
+    const brain = fakeBrain()
+    let live = false
+    const shared = { ...brain, async create(f: Parameters<typeof brain.create>[0]) {
+      if (!live) throw new BrainWriteError(503, 'brain POST /object/workspace → 503: This shared brain is read-only right now')
+      return brain.create(f)
+    } }
+    expect(await registerWorkspaces({ id: 'team', registry, workspaces: shared as never })).toEqual({ registered: 0, notLive: true })
+    const lines: string[] = []
+    registerWhenLive({ id: 'team', name: 'Team', registry, workspaces: shared as never }, (l) => lines.push(l), { everyMs: 10, tries: 5 })
+    await new Promise((r) => setTimeout(r, 25))
+    live = true
+    await new Promise((r) => setTimeout(r, 60))
+    expect(brain.all.map((w) => w.id)).toEqual(['eml'])
+    expect(lines).toEqual(['space Team: 1 folder registered as workspace'])
   })
 
   it('another folder for the mission forgets the workspace of the old one', () => {
