@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CellState, SkillCatalogue, SkillEntry } from '@/lib/skill-catalogue';
 import { loadSpaces } from '@/stores/useSpaceStore';
 import { SETTINGS_MAIN_TABS } from '../../constants/constants';
+import { SettingsNavProvider } from '../SettingsNav';
 import { SettingsSubPageProvider, type SettingsSubPage } from '../SettingsSubPage';
 import SkillsTab from './SkillsTab';
 
@@ -356,6 +357,20 @@ describe('Settings › Skills', () => {
     goBack();
     expect((await screen.findByRole('tab', { name: 'Spaces' })).getAttribute('aria-selected')).toBe('true');
     expect(screen.getByRole('table')).toBeTruthy();
+  });
+
+  it('opens at a skill\'s page when a link elsewhere in Settings opened it there, and goes back to the list', async () => {
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <SettingsNavProvider value={{ open: () => {}, item: 'ccplugin:tools@market' }}>
+          <SettingsSubPageProvider value={(page) => { subPage = page; }}><SkillsTab /></SettingsSubPageProvider>
+        </SettingsNavProvider>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByRole('switch', { name: 'tools@market in new spaces' })).toBeTruthy();
+    expect(subPage?.title).toBe('tools@market');
+    goBack();
+    expect(await screen.findByRole('searchbox', { name: 'Search the skills' })).toBeTruthy();
   });
 
   it('opens a skill\'s page from its row', async () => {

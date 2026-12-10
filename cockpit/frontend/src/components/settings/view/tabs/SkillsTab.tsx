@@ -10,6 +10,7 @@ import { Empty } from '@/shared/view/ui';
 import { useSpaces, type SpaceInfo } from '@/stores/useSpaceStore';
 
 import { useBrainInfo } from '../../hooks/useBrainInfo';
+import { useSettingsNavItem } from '../SettingsNav';
 import SettingsTabs from '../SettingsTabs';
 import SkillDetail from './SkillDetail';
 import SkillsList from './SkillsList';
@@ -22,7 +23,8 @@ const TABS: Array<{ id: View; label: string }> = [{ id: 'skills', label: 'Skills
 export default function SkillsTab() {
   const [view, setView] = useState<View>('skills');
   const [picked, setPicked] = useState<string | null>(null);
-  const [open, setOpen] = useState<string | null>(null);
+  // A link elsewhere in Settings may open the tab at a skill's page ("Switch it in Skills" for a plugin's server).
+  const [open, setOpen] = useState<string | null>(useSettingsNavItem());
   // The list's search and its EML fold live here, so a skill's page and back finds them as they were.
   const [query, setQuery] = useState('');
   const [emlOpen, setEmlOpen] = useState(false);

@@ -109,7 +109,7 @@ const renderTab = async () => {
   await act(async () => {
     render(
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-        <SettingsNavProvider value={(tab) => opened.push(tab)}><AgentTab /></SettingsNavProvider>
+        <SettingsNavProvider value={{ open: (tab) => { opened.push(tab); }, item: null }}><AgentTab /></SettingsNavProvider>
       </QueryClientProvider>,
     );
   });
