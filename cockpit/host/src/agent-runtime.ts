@@ -187,36 +187,30 @@ export function openSpaceRuntime(
 }
 
 /**
- * An agent's runtime as the target of a sign-in outside any of its spaces: the folder of a subscription (made when
- * `create` asks for it, with its chat links; no record is written). The agent's own folders are no target: no
- * session runs there. Unlike a space's runtime it needs no generated MCP file, only the agent's record and the folder.
+ * A browser subscription's folder as the target of its sign-in: <home>/subscriptions/<sub>/<cli>-config, made when
+ * `create` asks for it (with its chat links). It is one folder per subscription on this computer, used by every agent
+ * and space on it, so one sign-in serves them all: no agent is part of the target, and nothing per agent is kept.
  */
-export function agentSignInTarget(agentId: string, account: { provider: ProviderId; id: string; create: boolean }): SignInTarget {
-  let record: AgentRecord | null = null
-  let problem: string | null = null
-  try {
-    record = readAgentRuntime(agentId)
-  } catch (err) {
-    problem = (err as Error).message
-  }
+export function subscriptionSignInTarget(account: { provider: ProviderId; id: string; create: boolean }): SignInTarget {
   if (!SUBSCRIPTION_ID.test(account.id)) throw new Error('Invalid browser subscription id.')
   if (account.create) subscriptionFolders(COCKPIT_HOME).ensureSubscriptionFolder(account.id, account.provider)
   const folder = subscriptionFolderOf(COCKPIT_HOME, account.id, account.provider)
   const accountFolder = isPresent(folder) ? folder : undefined
   const configDirs: SessionAgentRuntime['configDirs'] = accountFolder ? { [account.provider]: accountFolder } : {}
+  let problem: string | null = null
   const runtime: SessionAgentRuntime = {
-    id: agentId,
+    id: account.id,
     configDirs,
-    tempDir: record?.tempDir ?? '',
+    tempDir: '',
     // A sign-in runs no session: nothing of what a session may do applies.
     chrome: false,
     credential: (provider) => (provider === account.provider && accountFolder ? { kind: 'own' } : null),
     setProblem(why) { problem = why },
     problem(provider) {
-      if (problem) return stop(agentId, problem)
-      const configDir = configDirs[provider]
-      if (!configDir) return stop(agentId, `it has no config folder for ${provider}`)
-      if (!isPresent(configDir)) return stop(agentId, `its config folder ${configDir} is missing`)
+      if (problem) return problem
+      if (provider !== account.provider) return `This subscription is for ${CLI_LABEL[account.provider]}, not ${CLI_LABEL[provider]}.`
+      if (!accountFolder) return `The folder of this subscription is not made yet: ${folder}.`
+      if (!isPresent(accountFolder)) return `The folder of this subscription is missing: ${accountFolder}.`
       return null
     },
   }

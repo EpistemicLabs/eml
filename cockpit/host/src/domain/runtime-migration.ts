@@ -215,7 +215,7 @@ export interface SubscriptionFolderNeed {
   name: string
   cli: ProviderId
   dir: string
-  /** The agent of the first space on it: the one its sign-in runs for (the page's sign-in names an agent); null: no space. */
+  /** The agent of the first space on it; null: no space runs on it. Its sign-in is the subscription's, for no agent. */
   agent: string | null
   /** Whether it is to be signed in once: every browser sign-in is, nothing is carried into its folder. */
   signInNeeded: boolean

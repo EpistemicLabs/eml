@@ -3,7 +3,7 @@ import type { ProjectRegistry } from './project-registry.js'
 import type { SpawnQueue } from './spawn-queue.js'
 import type { EmlApi } from '@engramprotocol/mcp-server'
 import { openTasks } from './application/task-read.js'
-import { agentSignInTarget } from './agent-runtime.js'
+import { subscriptionSignInTarget } from './agent-runtime.js'
 import { signedInFor, type BrainSpace } from './brain-space.js'
 import { createFirstRunSignIn, type FirstRunSignIn } from './application/first-run-sign-in.js'
 import type { SubscriptionStore, Subscriptions } from './application/subscriptions.js'
@@ -141,11 +141,11 @@ export interface HostFirstRunDeps {
 
 /**
  * The first run's sign-in (application/first-run-sign-in.ts) on this home: a browser subscription's folder is the one
- * Settings signs in for (agentSignInTarget, on the main space's agent), and the main space's sign-in is read as for any
- * session (signedInFor).
+ * Settings signs in for (subscriptionSignInTarget), and the main space's sign-in is read as for any session
+ * (signedInFor).
  */
 export function hostFirstRunSignIn(deps: HostFirstRunDeps): FirstRunSignIn {
-  const account = (id: string, create: boolean) => agentSignInTarget(deps.main().agent ?? '', { provider: 'claude', id, create })
+  const account = (id: string, create: boolean) => subscriptionSignInTarget({ provider: 'claude', id, create })
   return createFirstRunSignIn({
     store: deps.store,
     subscriptions: deps.subscriptions,
