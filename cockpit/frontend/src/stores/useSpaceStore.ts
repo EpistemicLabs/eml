@@ -9,6 +9,37 @@ import * as paneStore from './usePaneStore';
 import type { SpaceUse } from '@/lib/subscriptions';
 import { errorText, removeSpace as removeOnHost } from '@/lib/team';
 
+/** What a space's sessions start with and may do (host domain/space-run.ts). */
+export interface SpaceRun {
+  start: 'claude' | 'codex' | 'qwen';
+  ask: boolean;
+  chrome: boolean;
+  codex: { sandboxNetwork: boolean; reasoningEffort: string };
+}
+
+/** A change of a part of it (PATCH /api/spaces/<id> { run }). */
+export type SpaceRunChange = Partial<Omit<SpaceRun, 'codex'>> & { codex?: Partial<SpaceRun['codex']> };
+
+/** What a space without its own has (the host's defaults). */
+export const DEFAULT_SPACE_RUN: SpaceRun = { start: 'claude', ask: true, chrome: true, codex: { sandboxNetwork: false, reasoningEffort: 'default' } };
+
+const CLIS = ['claude', 'codex', 'qwen'] as const;
+
+/** The host's run of a space as read, a part missing or wrong taking its default. */
+function spaceRunOf(value: unknown): SpaceRun {
+  const run = (value && typeof value === 'object' ? value : {}) as Partial<Record<keyof SpaceRun, unknown>>;
+  const codex = (run.codex && typeof run.codex === 'object' ? run.codex : {}) as Partial<Record<'sandboxNetwork' | 'reasoningEffort', unknown>>;
+  return {
+    start: CLIS.find((cli) => cli === run.start) ?? DEFAULT_SPACE_RUN.start,
+    ask: typeof run.ask === 'boolean' ? run.ask : DEFAULT_SPACE_RUN.ask,
+    chrome: typeof run.chrome === 'boolean' ? run.chrome : DEFAULT_SPACE_RUN.chrome,
+    codex: {
+      sandboxNetwork: typeof codex.sandboxNetwork === 'boolean' ? codex.sandboxNetwork : DEFAULT_SPACE_RUN.codex.sandboxNetwork,
+      reasoningEffort: typeof codex.reasoningEffort === 'string' ? codex.reasoningEffort : DEFAULT_SPACE_RUN.codex.reasoningEffort,
+    },
+  };
+}
+
 export interface SpaceInfo {
   id: string;
   name: string;
@@ -31,6 +62,8 @@ export interface SpaceInfo {
    * chromeWorksOn): not on a setup-token or an API. Missing from an older host.
    */
   chrome?: Record<'claude' | 'codex' | 'qwen', boolean>;
+  /** What its sessions start with and may do; the defaults where the host says none. */
+  run?: SpaceRun;
 }
 
 /** Whether a space's sessions can start at all: its agent has a runtime of its own (no problem). */
@@ -77,6 +110,7 @@ export async function loadSpaces(): Promise<SpaceInfo[]> {
         ...(typeof s.color === 'string' ? { color: s.color } : {}),
         ...(typeof s.problem === 'string' ? { problem: s.problem } : {}),
         ...(spaceChrome(s.chrome) ? { chrome: spaceChrome(s.chrome) } : {}),
+        run: spaceRunOf(s.run),
       }));
     // A persisted active space the host no longer knows → back to main.
     const active = paneStore.getActiveSpaceId();
@@ -162,6 +196,19 @@ export async function removeSpace(space: SpaceInfo, confirm?: string): Promise<{
 }
 
 /** Rename a space (display name; the brain keeps its name). */
+/** Change what a space's sessions start with and may do, a part at a time; a running session keeps its own. */
+export async function setSpaceRun(space: SpaceInfo, run: SpaceRunChange): Promise<{ ok: true } | { error: string }> {
+  const res = await fetch(`/api/spaces/${encodeURIComponent(space.id)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ run }),
+  });
+  const body = (await res.json().catch(() => ({}))) as { space?: SpaceInfo };
+  if (!res.ok || !body.space) return { error: errorText(body, `Could not change the space (${res.status}).`) };
+  await loadSpaces();
+  return { ok: true };
+}
+
 export async function renameSpace(space: SpaceInfo, name: string): Promise<{ space: SpaceInfo } | { error: string }> {
   const res = await fetch(`/api/spaces/${encodeURIComponent(space.id)}`, {
     method: 'PATCH',

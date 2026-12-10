@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { SETTINGS_MAIN_TABS } from '../../constants/constants';
-import { showAddInSettings } from '../../hooks/useAgents';
+import { showAddInSettings, showSubscriptionsAt } from '../../hooks/useAgents';
 import SubscriptionsTab from './SubscriptionsTab';
 
 // Settings › Subscriptions & APIs: what the spaces' sessions run on, per CLI, with the spaces on each as chips; adding a
@@ -24,11 +24,11 @@ const SUBS = [
 ];
 
 const NONE = { claude: null, codex: null, qwen: null };
-// Main and test 2 share the agent Juno (it starts with Claude Code); Kevin's agent Atlas starts with Codex.
+// Main and test 2 share the agent Juno; Kevin's sessions start with Codex, every other space's with Claude Code.
 const SPACES = [
   { id: 'main-id', name: 'Main', main: true, shared: false, agent: 'juno', agentName: 'Juno', use: { ...NONE, claude: 'sub-lasse', codex: 'sub-gpt' } },
   { id: 'test2-id', name: 'test 2', main: false, shared: false, agent: 'juno', agentName: 'Juno', use: { ...NONE, claude: 'sub-lasse', qwen: 'sub-qwen' } },
-  { id: 'kevin-id', name: 'Kevin', main: false, shared: false, agent: 'atlas', agentName: 'Atlas', use: { ...NONE, claude: 'sub-rp', codex: 'sub-azure' } },
+  { id: 'kevin-id', name: 'Kevin', main: false, shared: false, agent: 'atlas', agentName: 'Atlas', use: { ...NONE, claude: 'sub-rp', codex: 'sub-azure' }, run: { start: 'codex' } },
   { id: 'tokens-id', name: 'Tokens', main: false, shared: false, agent: 'juno', agentName: 'Juno', use: { ...NONE, claude: 'sub-max' } },
   { id: 'research-id', name: 'Research', main: false, shared: false, agent: 'vera', agentName: 'Vera', use: NONE },
   // Still on its agent's old sign-in for Claude Code.
@@ -140,35 +140,59 @@ const openToken = (claude: HTMLElement) => {
   fireEvent.click(within(claude).getByRole('button', { name: 'Use a setup-token instead' }));
 };
 
+describe('Settings › Subscriptions & APIs, opened from a space', () => {
+  it('opens at the subscription\'s row, or at a CLI\'s group', async () => {
+    showSubscriptionsAt({ cli: 'codex', subscription: 'sub-gpt' });
+    await renderTab();
+    const row = (await screen.findByRole('list', { name: 'Spaces on ChatGPT Plus' })).closest('[data-subscription]') as HTMLElement;
+    await waitFor(() => expect(document.activeElement).toBe(row));
+    cleanup();
+    showSubscriptionsAt({ cli: 'qwen' });
+    await renderTab();
+    const qwen = await screen.findByRole('region', { name: 'Qwen Code' });
+    await waitFor(() => expect(document.activeElement).toBe(qwen));
+  });
+});
+
 describe('Settings › Subscriptions & APIs', () => {
   it('heads the page with what the spaces run on, one subscription of each tool per space', () => {
     expect(SETTINGS_MAIN_TABS.find((tab) => tab.id === 'subscriptions')?.blurb).toBe('What your spaces run on: one Claude Code, one Codex and one Qwen Code subscription each. Sign in once per subscription; a space that switches keeps its chats.');
   });
 
-  it('lists each subscription by name, with how it signs in and "Used in" its spaces as chips', async () => {
+  it('lists each subscription by name, with how it signs in and its spaces as chips', async () => {
     await renderTab();
-    const claude = await screen.findByRole('region', { name: 'Claude Code subscriptions' });
+    const claude = await screen.findByRole('region', { name: 'Claude Code' });
     expect(within(claude).getByText('Work Max')).toBeTruthy();
     expect(within(claude).getAllByText('Setup-token · without claude.ai connectors and Claude in Chrome')).toHaveLength(2);
     expect(within(claude).getByText('Microsoft Foundry · without claude.ai connectors and Claude in Chrome')).toBeTruthy();
     expect(within(claude).getAllByText('Browser sign-in')).toHaveLength(2);
-    expect(within(section('Codex subscriptions')).getByText('API · billed per token by Azure')).toBeTruthy();
-    expect(within(section('Qwen Code APIs')).getByText('API')).toBeTruthy();
-    expect(within(claude).getAllByText('Used in').length).toBeGreaterThan(0);
+    expect(within(section('Codex')).getByText('API · billed per token by Azure')).toBeTruthy();
+    expect(within(section('Qwen Code')).getByText('API')).toBeTruthy();
+    expect(within(claude).queryByText('Used in')).toBeNull();
     expect((await chips('Lasse Max')).map((c) => c.textContent)).toEqual(['Main', 'test 2']);
-    expect((await chips('Work Max')).map((c) => c.textContent)).toEqual(['Tokens· starts with Claude Code']);
+    expect((await chips('Work Max')).map((c) => c.textContent)).toEqual(['Tokens']);
     expect(document.body.textContent).not.toMatch(/agent uses|\bCLI\b/);
-    const qwen = section('Qwen Code APIs');
+    const qwen = section('Qwen Code');
     expect(within(qwen).getByText('Qwen at MaaS')).toBeTruthy();
     expect((await chips('Qwen at MaaS')).map((c) => c.textContent)).toEqual(['test 2']);
   });
 
-  it('says "Used in no space yet" for an unused subscription, and offers to use it in another space', async () => {
+  it('says "No space yet" for an unused subscription, and offers to add spaces with a link', async () => {
     await renderTab();
-    const claude = await screen.findByRole('region', { name: 'Claude Code subscriptions' });
-    expect(within(claude).getAllByText('no space yet')).toHaveLength(2);
+    const claude = await screen.findByRole('region', { name: 'Claude Code' });
+    expect(within(claude).getAllByText('No space yet')).toHaveLength(2);
     expect(within(claude).queryByRole('list', { name: 'Spaces on Private Pro' })).toBeNull();
-    expect(within(claude).getByRole('button', { name: 'Use Private Pro in another space' }).textContent).toBe('Use in another space');
+    const add = within(claude).getByRole('button', { name: 'Add spaces to Private Pro' });
+    expect(add.textContent).toBe('Add spaces');
+    expect(add.className).toContain('underline');
+  });
+
+  it('names per CLI the spaces without a subscription, and says why a chip has no ×', async () => {
+    await renderTab();
+    const codex = await screen.findByRole('region', { name: 'Codex' });
+    expect(within(codex).getByText("test 2, Tokens, Research and Oldie have no Codex subscription and can't run Codex sessions.")).toBeTruthy();
+    expect(within(section('Qwen Code')).getByText("Main, Kevin, Tokens, Research and Oldie have no Qwen Code API and can't run Qwen Code sessions.")).toBeTruthy();
+    expect(within(section('Claude Code')).getByText('A space without × starts its sessions with Claude Code. It leaves by being added to another subscription.')).toBeTruthy();
   });
 
   it('says on a chip that its space is not signed in, with no button in it but ×, never naming the agent', async () => {
@@ -198,11 +222,11 @@ describe('Settings › Subscriptions & APIs', () => {
     expect(calls.some((c) => c.url.includes('subscription=sub-azure') || c.url.includes('subscription=sub-max'))).toBe(false);
   });
 
-  it('offers × only where the space\'s agent does not start with that tool, and says which one it starts with otherwise', async () => {
+  it('offers × only where the space does not start its sessions with that tool', async () => {
     await renderTab();
-    // Kevin's agent starts with Codex: its Codex API has no ×, its Claude Code sign-in has one.
+    // Kevin starts with Codex: its Codex API has no ×, its Claude Code sign-in has one.
     const azure = await chip('Azure OpenAI · gpt-5-codex', 'Kevin');
-    expect(azure.textContent).toBe('Kevin· starts with Codex');
+    expect(azure.textContent).toBe('Kevin');
     expect(within(azure).queryByRole('button')).toBeNull();
     expect(within(await chip('Lasse rpvibat', 'Kevin')).getByRole('button', { name: 'Take Kevin off Lasse rpvibat' })).toBeTruthy();
     // Main starts with Claude Code: no × there, one on Codex.
@@ -245,7 +269,7 @@ describe('Settings › Subscriptions & APIs', () => {
 
   it('renames a subscription in place, and leaves it as it was on Cancel', async () => {
     await renderTab();
-    const claude = await screen.findByRole('region', { name: 'Claude Code subscriptions' });
+    const claude = await screen.findByRole('region', { name: 'Claude Code' });
     expect(within(claude).getAllByRole('button', { name: /^Rename/ })).toHaveLength(5);
     fireEvent.click(within(claude).getByRole('button', { name: 'Rename Private Pro' }));
     const field = within(claude).getByRole('textbox', { name: 'Name of Private Pro' }) as HTMLInputElement;
@@ -262,10 +286,9 @@ describe('Settings › Subscriptions & APIs', () => {
 
   it('says a setup-token or an API key runs without the claude.ai connectors and Claude in Chrome', async () => {
     await renderTab();
-    const claude = await screen.findByRole('region', { name: 'Claude Code subscriptions' });
-    expect(claude.textContent).toContain('A browser sign-in includes your claude.ai connectors and Claude in Chrome.');
-    expect(section('Codex subscriptions').querySelector('h3 + p')).toBeNull();
-    expect(section('Qwen Code APIs').querySelector('h3 + p')).toBeNull();
+    const claude = await screen.findByRole('region', { name: 'Claude Code' });
+    expect(claude.textContent).toContain('A browser sign-in includes your claude.ai connectors and Claude in Chrome; a setup-token or API runs without them.');
+    expect(section('Qwen Code').textContent).toContain('Qwen Code runs on APIs only.');
     expect(document.body.textContent).not.toContain('Settings › Spaces');
     fireEvent.click(within(claude).getByRole('button', { name: 'Add a Claude Code subscription' }));
     fireEvent.click(within(claude).getByRole('button', { name: 'Use a setup-token instead' }));
@@ -276,13 +299,13 @@ describe('Settings › Subscriptions & APIs', () => {
 
   it('never says login or account', async () => {
     await renderTab();
-    await screen.findByRole('region', { name: 'Claude Code subscriptions' });
+    await screen.findByRole('region', { name: 'Claude Code' });
     expect(document.body.textContent).not.toMatch(/\blogins?\b|\baccounts?\b/i);
   });
 
   it('says which spaces still run on a subscription when Remove is clicked, and removes an unused one after a confirm', async () => {
     await renderTab();
-    const claude = await screen.findByRole('region', { name: 'Claude Code subscriptions' });
+    const claude = await screen.findByRole('region', { name: 'Claude Code' });
     expect(within(claude).queryByText(/Switch (it|them) to another subscription first/)).toBeNull();
     const used = within(claude).getByRole('button', { name: 'Remove Work Max' }) as HTMLButtonElement;
     expect(used.disabled).toBe(false);
@@ -300,8 +323,8 @@ describe('Settings › Subscriptions & APIs', () => {
 
   it('offers one Add for Codex, a ChatGPT browser sign-in by default', async () => {
     await renderTab();
-    const codex = await screen.findByRole('region', { name: 'Codex subscriptions' });
-    expect(within(codex).getAllByRole('button', { name: /^Add a/ }).map((b) => b.textContent)).toEqual(['Add a Codex subscription']);
+    const codex = await screen.findByRole('region', { name: 'Codex' });
+    expect(within(codex).getAllByRole('button', { name: /^Add a/ }).map((b) => b.textContent)).toEqual(['Add']);
     fireEvent.click(within(codex).getByRole('button', { name: 'Add a Codex subscription' }));
     fireEvent.change(within(codex).getByRole('textbox', { name: 'Name' }), { target: { value: 'ChatGPT Plus' } });
     fireEvent.click(within(codex).getByRole('button', { name: 'Next' }));
@@ -311,7 +334,7 @@ describe('Settings › Subscriptions & APIs', () => {
 
   it('takes the deployment of an Azure Target URI pasted as the endpoint', async () => {
     await renderTab();
-    const codex = await screen.findByRole('region', { name: 'Codex subscriptions' });
+    const codex = await screen.findByRole('region', { name: 'Codex' });
     fireEvent.click(within(codex).getByRole('button', { name: 'Add a Codex subscription' }));
     fireEvent.click(within(codex).getByRole('button', { name: 'Use an API key instead' }));
     fireEvent.change(within(codex).getByLabelText('Resource name or endpoint'), { target: { value: 'https://ai-x.cognitiveservices.azure.com/openai/deployments/gpt-6.2-astra/chat/completions?api-version=2025-01-01-preview' } });
@@ -323,7 +346,7 @@ describe('Settings › Subscriptions & APIs', () => {
 
   it('adds a Codex API on Azure OpenAI by its resource, key and deployment, all three needed', async () => {
     await renderTab();
-    const codex = await screen.findByRole('region', { name: 'Codex subscriptions' });
+    const codex = await screen.findByRole('region', { name: 'Codex' });
     fireEvent.click(within(codex).getByRole('button', { name: 'Add a Codex subscription' }));
     fireEvent.click(within(codex).getByRole('button', { name: 'Use an API key instead' }));
     fireEvent.change(within(codex).getByLabelText('Resource name or endpoint'), { target: { value: 'my-res' } });
@@ -342,13 +365,13 @@ describe('Settings › Subscriptions & APIs', () => {
   it('says so when no agent is signed in to Codex', async () => {
     subs = SUBS.filter((s) => s.cli !== 'codex');
     await renderTab();
-    const codex = await screen.findByRole('region', { name: 'Codex subscriptions' });
+    const codex = await screen.findByRole('region', { name: 'Codex' });
     expect(within(codex).getByText('No Codex subscription yet.')).toBeTruthy();
   });
 
   it('adds a Claude Code browser sign-in by default, under the name given, without spaces if asked', async () => {
     await renderTab();
-    const claude = await screen.findByRole('region', { name: 'Claude Code subscriptions' });
+    const claude = await screen.findByRole('region', { name: 'Claude Code' });
     fireEvent.click(within(claude).getByRole('button', { name: 'Add a Claude Code subscription' }));
     expect(within(claude).getByText('Add a Claude Code subscription', { selector: 'div' })).toBeTruthy();
     expect((within(claude).getByRole('button', { name: 'Next' }) as HTMLButtonElement).disabled).toBe(true);
@@ -362,7 +385,7 @@ describe('Settings › Subscriptions & APIs', () => {
 
   it('adds a setup-token subscription by signing in once', async () => {
     await renderTab();
-    const claude = await screen.findByRole('region', { name: 'Claude Code subscriptions' });
+    const claude = await screen.findByRole('region', { name: 'Claude Code' });
     openToken(claude);
     expect(within(claude).getByText('Spaces that select this setup-token subscription share its sign-in.')).toBeTruthy();
     await act(async () => { fireEvent.click(within(claude).getByRole('button', { name: 'Sign in' })); });
@@ -374,7 +397,7 @@ describe('Settings › Subscriptions & APIs', () => {
 
   it('asks for a name once signed in, required when Claude Code names no plan or email', async () => {
     await renderTab();
-    const claude = await screen.findByRole('region', { name: 'Claude Code subscriptions' });
+    const claude = await screen.findByRole('region', { name: 'Claude Code' });
     openToken(claude);
     await act(async () => { fireEvent.click(within(claude).getByRole('button', { name: 'Sign in' })); });
     fireEvent.change(await within(claude).findByLabelText('Code from the sign-in page'), { target: { value: 'code#1' } });
@@ -390,7 +413,7 @@ describe('Settings › Subscriptions & APIs', () => {
   it('pre-fills the name with the plan and email Claude Code reports, and ends the sign-in on Cancel', async () => {
     suggestedName = 'Claude Max · ada@example.com';
     await renderTab();
-    const claude = await screen.findByRole('region', { name: 'Claude Code subscriptions' });
+    const claude = await screen.findByRole('region', { name: 'Claude Code' });
     openToken(claude);
     await act(async () => { fireEvent.click(within(claude).getByRole('button', { name: 'Sign in' })); });
     fireEvent.change(await within(claude).findByLabelText('Code from the sign-in page'), { target: { value: 'code#1' } });
@@ -403,7 +426,7 @@ describe('Settings › Subscriptions & APIs', () => {
 
   it('adds a Claude Code subscription from a pasted token', async () => {
     await renderTab();
-    const claude = await screen.findByRole('region', { name: 'Claude Code subscriptions' });
+    const claude = await screen.findByRole('region', { name: 'Claude Code' });
     openToken(claude);
     fireEvent.click(within(claude).getByRole('button', { name: 'Paste a token instead' }));
     fireEvent.change(within(claude).getByLabelText('Token from claude setup-token'), { target: { value: 'sk-ant-oat01-abc' } });
@@ -412,7 +435,7 @@ describe('Settings › Subscriptions & APIs', () => {
     await act(async () => { fireEvent.click(within(claude).getByRole('button', { name: 'Add' })); });
     expect(calls.find((c) => c.method === 'POST' && c.url === '/api/subscriptions')?.body).toEqual({ cli: 'claude', token: 'sk-ant-oat01-abc', name: 'Pasted Max' });
     // Then, optionally, the spaces that run on it: no sign-in step.
-    const spaces = await within(claude).findByRole('group', { name: 'Use Private Pro in another space' });
+    const spaces = await within(claude).findByRole('group', { name: 'Add spaces to Private Pro' });
     expect(within(spaces).getByText('Which spaces should run on Private Pro?')).toBeTruthy();
     expect(within(claude).queryByText('3 Sign in')).toBeNull();
     fireEvent.click(within(spaces).getByRole('checkbox', { name: /^Research/ }));
@@ -422,7 +445,7 @@ describe('Settings › Subscriptions & APIs', () => {
 
   it('adds a Claude Code API on Microsoft Foundry by its resource, key and deployment', async () => {
     await renderTab();
-    const claude = await screen.findByRole('region', { name: 'Claude Code subscriptions' });
+    const claude = await screen.findByRole('region', { name: 'Claude Code' });
     fireEvent.click(within(claude).getByRole('button', { name: 'Add a Claude Code subscription' }));
     fireEvent.click(within(claude).getByRole('button', { name: 'Use an API key instead' }));
     expect(within(claude).getByText('Add a Claude Code API')).toBeTruthy();
@@ -443,7 +466,7 @@ describe('Settings › Subscriptions & APIs', () => {
 
   it('adds a Claude Code API on the Anthropic API by its key alone', async () => {
     await renderTab();
-    const claude = await screen.findByRole('region', { name: 'Claude Code subscriptions' });
+    const claude = await screen.findByRole('region', { name: 'Claude Code' });
     fireEvent.click(within(claude).getByRole('button', { name: 'Add a Claude Code subscription' }));
     fireEvent.click(within(claude).getByRole('button', { name: 'Use an API key instead' }));
     fireEvent.click(within(claude).getByRole('radio', { name: 'Anthropic API' }));
@@ -456,14 +479,24 @@ describe('Settings › Subscriptions & APIs', () => {
 
   it('does not offer to share an agent’s legacy sign-in', async () => {
     await renderTab();
-    const claude = await screen.findByRole('region', { name: 'Claude Code subscriptions' });
+    const claude = await screen.findByRole('region', { name: 'Claude Code' });
     expect(within(claude).queryByRole('button', { name: 'Use for more agents' })).toBeNull();
     expect(within(claude).getByRole('button', { name: 'Add a Claude Code subscription' })).toBeTruthy();
   });
 
+  it('hints while a name is typed that differs from another subscription\'s only in case', async () => {
+    await renderTab();
+    const qwen = await screen.findByRole('region', { name: 'Qwen Code' });
+    fireEvent.click(within(qwen).getByRole('button', { name: 'Add a Qwen Code API' }));
+    fireEvent.change(within(qwen).getByRole('textbox', { name: 'Name' }), { target: { value: 'qwen at maas' } });
+    expect(within(qwen).getByText('“Qwen at MaaS” differs from this name only in case.')).toBeTruthy();
+    fireEvent.change(within(qwen).getByRole('textbox', { name: 'Name' }), { target: { value: 'Qwen elsewhere' } });
+    expect(within(qwen).queryByText(/only in case/)).toBeNull();
+  });
+
   it('adds a Qwen Code API with its endpoint, model and key', async () => {
     await renderTab();
-    const qwen = await screen.findByRole('region', { name: 'Qwen Code APIs' });
+    const qwen = await screen.findByRole('region', { name: 'Qwen Code' });
     fireEvent.click(within(qwen).getByRole('button', { name: 'Add a Qwen Code API' }));
     fireEvent.change(within(qwen).getByLabelText('Base URL'), { target: { value: 'https://api.example.com/v1' } });
     fireEvent.change(within(qwen).getByLabelText('Model'), { target: { value: 'qwen-max' } });
@@ -476,7 +509,7 @@ describe('Settings › Subscriptions & APIs', () => {
 
   it('keeps the name the user typed for an API', async () => {
     await renderTab();
-    const qwen = await screen.findByRole('region', { name: 'Qwen Code APIs' });
+    const qwen = await screen.findByRole('region', { name: 'Qwen Code' });
     fireEvent.click(within(qwen).getByRole('button', { name: 'Add a Qwen Code API' }));
     fireEvent.change(within(qwen).getByRole('textbox', { name: 'Name' }), { target: { value: 'Local' } });
     fireEvent.change(within(qwen).getByLabelText('Base URL'), { target: { value: 'http://127.0.0.1:11434/v1' } });
@@ -487,7 +520,7 @@ describe('Settings › Subscriptions & APIs', () => {
   it('opens with the Add form of the CLI Settings › Agents asked for', async () => {
     showAddInSettings('qwen');
     await renderTab();
-    const qwen = await screen.findByRole('region', { name: 'Qwen Code APIs' });
+    const qwen = await screen.findByRole('region', { name: 'Qwen Code' });
     expect(within(qwen).getByLabelText('Base URL')).toBeTruthy();
   });
 
@@ -499,7 +532,7 @@ describe('Settings › Subscriptions & APIs', () => {
       return Response.json({ subscriptions: SUBS });
     });
     await renderTab();
-    const qwen = await screen.findByRole('region', { name: 'Qwen Code APIs' });
+    const qwen = await screen.findByRole('region', { name: 'Qwen Code' });
     fireEvent.click(within(qwen).getByRole('button', { name: 'Add a Qwen Code API' }));
     fireEvent.change(within(qwen).getByLabelText('Base URL'), { target: { value: 'ftp://x' } });
     fireEvent.change(within(qwen).getByLabelText('Model'), { target: { value: 'm' } });
@@ -509,11 +542,11 @@ describe('Settings › Subscriptions & APIs', () => {
   });
 });
 
-describe('Settings › Subscriptions & APIs › Use in another space', () => {
+describe('Settings › Subscriptions & APIs › Add spaces', () => {
   /** Opens the list of spaces for a subscription. */
   const openAdd = async (sub: string) => {
-    fireEvent.click(await screen.findByRole('button', { name: `Use ${sub} in another space` }));
-    return screen.getByRole('group', { name: `Use ${sub} in another space` });
+    fireEvent.click(await screen.findByRole('button', { name: `Add spaces to ${sub}` }));
+    return screen.getByRole('group', { name: `Add spaces to ${sub}` });
   };
   const box = (list: HTMLElement, space: string) => within(list).getByRole('checkbox', { name: new RegExp(`^${space}`) }) as HTMLInputElement;
   const effect = (list: HTMLElement) => [...list.querySelectorAll('[data-effect] p')].map((p) => p.textContent);
@@ -548,7 +581,7 @@ describe('Settings › Subscriptions & APIs › Use in another space', () => {
     expect(effect(list)).toEqual(['Main switches from Lasse Max to Work Max.', 'Research starts running on Work Max.']);
     expect(await within(list).findByRole('button', { name: 'Switch 2 spaces' })).toBeTruthy();
     fireEvent.click(within(list).getByRole('button', { name: 'Cancel' }));
-    expect(screen.queryByRole('group', { name: 'Use Work Max in another space' })).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Add spaces to Work Max' })).toBeNull();
     expect(patches()).toEqual([]);
   });
 
@@ -574,7 +607,7 @@ describe('Settings › Subscriptions & APIs › Use in another space', () => {
       expect(calls.filter((c) => c.url === '/api/subscriptions' && c.method === 'GET').length).toBeGreaterThan(before.subs);
       expect(calls.filter((c) => c.url === '/api/spaces').length).toBeGreaterThan(before.spaces);
     });
-    await waitFor(() => expect(screen.queryByRole('group', { name: 'Use Lasse rpvibat in another space' })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('group', { name: 'Add spaces to Lasse rpvibat' })).toBeNull());
   });
 
   it('puts a space on the old sign-in\'s own tool in place of the old sign-in', async () => {
@@ -595,7 +628,7 @@ describe('Settings › Subscriptions & APIs › Use in another space', () => {
     fireEvent.click(box(list, 'Research'));
     await act(async () => { fireEvent.click(within(list).getByRole('button', { name: 'Use in 2 spaces' })); });
     await waitFor(() => expect(patches()).toEqual([{ url: '/api/spaces/research-id', method: 'PATCH', body: { use: { claude: 'sub-max', codex: null, qwen: null } } }]));
-    const open = screen.getByRole('group', { name: 'Use Work Max in another space' });
+    const open = screen.getByRole('group', { name: 'Add spaces to Work Max' });
     expect(within(open).getByRole('alert').textContent).toBe('Oldie still has an old sign-in for Codex. Pick a Codex subscription for it first.');
   });
 
@@ -611,7 +644,7 @@ describe('Settings › Subscriptions & APIs › Use in another space', () => {
     fireEvent.click(box(list, 'Tokens'));
     await act(async () => { fireEvent.click(await within(list).findByRole('button', { name: 'Switch 3 spaces' })); });
     await waitFor(() => expect(patches()).toHaveLength(3));
-    const open = screen.getByRole('group', { name: 'Use Lasse rpvibat in another space' });
+    const open = screen.getByRole('group', { name: 'Add spaces to Lasse rpvibat' });
     expect(within(open).getAllByRole('alert').map((a) => a.textContent)).toEqual([
       'Sessions are running in test 2. Stop them first, then try again.',
       'Tokens is switching subscriptions. Try again in a moment.',
@@ -668,7 +701,7 @@ describe('Settings › Subscriptions & APIs › a sign-in missing', () => {
     await renderTab();
     await waitFor(async () => expect(await lines('Lasse rpvibat')).toHaveLength(1));
     const [line] = await lines('Lasse rpvibat');
-    expect(line.textContent).toBe("Kevin can't start until you sign in to Lasse rpvibat.Sign in");
+    expect(line.textContent).toBe("The space Kevin can't start until you sign in.Sign in");
     expect(line.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
     expect(line.querySelector('svg')?.getAttribute('class')).toContain('text-warn-ink');
     await act(async () => { fireEvent.click(within(line).getByRole('button', { name: 'Sign in to Lasse rpvibat' })); });
@@ -678,24 +711,24 @@ describe('Settings › Subscriptions & APIs › a sign-in missing', () => {
 
   it('names the tool for Codex', async () => {
     await renderTab();
-    await waitFor(async () => expect((await lines('ChatGPT Plus')).map((l) => l.firstElementChild?.nextElementSibling?.textContent)).toEqual(["Main can't start Codex sessions until you sign in to ChatGPT Plus."]));
+    await waitFor(async () => expect((await lines('ChatGPT Plus')).map((l) => l.firstElementChild?.nextElementSibling?.textContent)).toEqual(["The space Main can't start Codex sessions until you sign in."]));
   });
 
   it('names two and three spaces of one agent in one line, as the Remove sentence does', async () => {
     spacesNow = [on('a', 'Kevin', 'atlas', { claude: 'sub-rp' }), on('b', 'Ebisu', 'atlas', { claude: 'sub-rp' })];
     await renderTab();
-    await waitFor(async () => expect((await lines('Lasse rpvibat')).map((l) => l.textContent)).toEqual(["Kevin and Ebisu can't start until you sign in to Lasse rpvibat.Sign in"]));
+    await waitFor(async () => expect((await lines('Lasse rpvibat')).map((l) => l.textContent)).toEqual(["The spaces Kevin and Ebisu can't start until you sign in.Sign in"]));
     cleanup();
     spacesNow = [on('a', 'Kevin', 'atlas', { claude: 'sub-rp' }), on('b', 'Ebisu', 'atlas', { claude: 'sub-rp' }), on('c', 'Main', 'atlas', { claude: 'sub-rp' })];
     await renderTab();
-    await waitFor(async () => expect((await lines('Lasse rpvibat')).map((l) => l.textContent)).toEqual(["Kevin, Ebisu and Main can't start until you sign in to Lasse rpvibat.Sign in"]));
+    await waitFor(async () => expect((await lines('Lasse rpvibat')).map((l) => l.textContent)).toEqual(["The spaces Kevin, Ebisu and Main can't start until you sign in.Sign in"]));
   });
 
   it('gives the spaces of every agent on a subscription one line and one Sign in: the subscription is signed in once', async () => {
     spacesNow = [on('a', 'Kevin', 'atlas', { claude: 'sub-rp' }), on('b', 'Research', 'vera', { claude: 'sub-rp' }), on('c', 'Ebisu', 'atlas', { claude: 'sub-rp' })];
     await renderTab();
     await waitFor(async () => expect((await lines('Lasse rpvibat')).map((l) => l.textContent)).toEqual([
-      "Kevin, Research and Ebisu can't start until you sign in to Lasse rpvibat.Sign in",
+      "The spaces Kevin, Research and Ebisu can't start until you sign in.Sign in",
     ]));
     const [line] = await lines('Lasse rpvibat');
     await act(async () => { fireEvent.click(within(line).getByRole('button', { name: 'Sign in to Lasse rpvibat' })); });
@@ -705,7 +738,7 @@ describe('Settings › Subscriptions & APIs › a sign-in missing', () => {
 });
 
 describe('Settings › Subscriptions & APIs › adding a browser sign-in', () => {
-  const claudeSection = () => screen.findByRole('region', { name: 'Claude Code subscriptions' });
+  const claudeSection = () => screen.findByRole('region', { name: 'Claude Code' });
   /** Opens Add, names it Lasse Pro and goes on to the spaces. */
   const toSpaces = async () => {
     const claude = await claudeSection();
@@ -811,7 +844,7 @@ describe('Settings › Subscriptions & APIs › Codex not installed', () => {
   it('says so at the top of Codex with a Set up Codex that runs the same setup as Settings › About', async () => {
     providersNow = [CODEX];
     await renderTab();
-    const codex = await screen.findByRole('region', { name: 'Codex subscriptions' });
+    const codex = await screen.findByRole('region', { name: 'Codex' });
     const line = await within(codex).findByText("Codex isn't installed in this cockpit yet. Spaces can't start Codex sessions until it is.");
     expect(line.closest('[role="status"]')?.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
     await act(async () => { fireEvent.click(within(codex).getByRole('button', { name: 'Set up Codex' })); });
@@ -822,11 +855,11 @@ describe('Settings › Subscriptions & APIs › Codex not installed', () => {
   it('offers no Codex sign-in while it is missing: the line stands in for it', async () => {
     providersNow = [CODEX];
     await renderTab();
-    const codex = await screen.findByRole('region', { name: 'Codex subscriptions' });
+    const codex = await screen.findByRole('region', { name: 'Codex' });
     await within(codex).findAllByText(/Codex isn't installed/);
     await waitFor(() => expect(within(codex).getAllByRole('status').some((el) => /can't start Codex sessions until you sign in/.test(el.textContent ?? ''))).toBe(true));
     expect(within(codex).queryByRole('button', { name: /^Sign in/ })).toBeNull();
-    fireEvent.click(within(codex).getByRole('button', { name: 'Use ChatGPT Plus in another space' }));
+    fireEvent.click(within(codex).getByRole('button', { name: 'Add spaces to ChatGPT Plus' }));
     fireEvent.click(within(codex).getByRole('checkbox', { name: /^Research/ }));
     await waitFor(() => expect(within(codex).getAllByText(/Codex isn't installed/).length).toBeGreaterThan(1));
     expect(within(codex).queryByRole('button', { name: /^Sign in/ })).toBeNull();

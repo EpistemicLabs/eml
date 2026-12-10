@@ -3,11 +3,13 @@
 // per agent and subscription, with the claude.ai connectors and Claude in Chrome), subscriptions signed in once (a
 // setup-token) and APIs billed per token (the Anthropic API, or Microsoft Foundry on Azure), both without the
 // connectors and Chrome. Codex: ChatGPT browser sign-ins (the default) and APIs (Azure OpenAI, OpenAI API). Qwen Code:
-// APIs. A browser sign-in is added as one flow (name, spaces, sign-in); the spaces on a subscription, their sign-ins
-// and the Codex setup line are in SubscriptionSpaces.tsx. A space is taken off on its chip, except from the tool its
-// agent starts with; a sign-in lost later is said under the chips. The page never names an agent. One a space runs on
-// can't be removed.
-import { useEffect, useState } from 'react';
+// APIs. Each group has "Add" at the right of its heading, its form opening under it. A browser sign-in is added as one
+// flow (name, spaces, sign-in); the spaces on a subscription, their sign-ins and the Codex setup line are in
+// SubscriptionSpaces.tsx. A space is taken off on its chip, except from the tool it starts its sessions with (one line
+// under the group says so); a sign-in lost later is said under the chips, its Sign in the one filled button; one faint
+// line per group names the spaces without one. A space's page opens this one at a subscription's row or a CLI's group
+// (takeSubscriptionsTarget). The page never names an agent. One a space runs on can't be removed.
+import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Plus, TriangleAlert, X } from 'lucide-react';
 
@@ -19,16 +21,16 @@ import {
   useRemoveSubscription, useRenameSubscription, useSubscriptions,
   type ApiService, type NewSubscription, type Subscription, type SubscriptionCli,
 } from '@/lib/subscriptions';
-import { loadSpaces, useSpaces, type SpaceInfo } from '@/stores/useSpaceStore';
+import { DEFAULT_SPACE_RUN, loadSpaces, spaceRuns, useSpaces, type SpaceInfo } from '@/stores/useSpaceStore';
 import { Button, CHIP, Input, LINK } from '@/shared/view/ui';
-import { takeAddForSettings, useAgents, type AgentInfo } from '../../hooks/useAgents';
+import { takeAddForSettings, takeSubscriptionsTarget } from '../../hooks/useAgents';
 import SettingsCard, { SettingsLoading } from '../SettingsCard';
 import SettingsRow from '../SettingsRow';
 import SettingsSection from '../SettingsSection';
 import SettingsSegmented from '../SettingsSegmented';
 import QwenEndpointFields, { type QwenEndpointDraft } from './QwenEndpointFields';
 import {
-  AddSpaces, BrowserSignInFlow, CodexMissing, NameField, Problem, changeProblem, namesInWords, oldSignInProblem, useCodexMissing, useRefresh, withUse,
+  AddSpaces, BrowserSignInFlow, CodexMissing, NameField, Problem, caseTwinHint, changeProblem, namesInWords, oldSignInProblem, useCodexMissing, useRefresh, withUse,
 } from './SubscriptionSpaces';
 
 const QUIET = 'py-2.5 text-ui leading-4.5 text-(--color-v2-faint)';
@@ -50,20 +52,19 @@ function howItSignsIn(sub: Subscription): string {
   return 'API';
 }
 
+/** Whether a space starts its sessions with this CLI: then it can't be taken off it, only moved to another one. */
+const startsWith = (space: SpaceInfo, cli: SubscriptionCli): boolean => (space.run ?? DEFAULT_SPACE_RUN).start === cli;
+
 /**
  * A space on a subscription: its name, "· not signed in" where it can't start for the missing sign-in (the line under
- * the chips signs it in), and × to take it off, except on the tool its agent starts with (a setup-token or API says so
- * in place of ×).
+ * the chips signs it in), and × to take it off, except on the tool the space starts its sessions with.
  */
-function SpaceChip({ sub, space, agent, unsigned, busy, onTakeOff }: { sub: Subscription; space: SpaceInfo; agent: AgentInfo | undefined; unsigned: boolean; busy: boolean; onTakeOff: () => void }) {
-  const start = agent?.start ?? null;
-  // Unknown while the agents load: no × until it is known.
-  const startsHere = !start || start === sub.cli;
+function SpaceChip({ sub, space, unsigned, busy, onTakeOff }: { sub: Subscription; space: SpaceInfo; unsigned: boolean; busy: boolean; onTakeOff: () => void }) {
+  const startsHere = startsWith(space, sub.cli);
   return (
     <li className={cn(CHIP, 'hover:bg-card', !startsHere && 'pr-1')}>
       <span className="min-w-0 truncate">{space.name}</span>
       {unsigned && <span className="text-warn-ink">· not signed in</span>}
-      {sub.kind !== 'signin' && start && startsHere && <span className="text-muted-foreground">{`· starts with ${CLI_NAMES[start]}`}</span>}
       {!startsHere && (
         <Button variant="ghost" size="icon-sm" aria-label={`Take ${space.name} off ${sub.name}`} disabled={busy} onClick={onTakeOff}>
           <X aria-hidden />
@@ -85,11 +86,12 @@ function SignInNeeded({ need }: { need: SignInNeed }) {
   const [problem, setProblem] = useState<string | null>(null);
   const sub = need.subscription;
   const what = sub.cli === 'claude' ? "can't start" : `can't start ${CLI_NAMES[sub.cli]} sessions`;
+  const names = need.spaces.map((space) => space.name);
   return (
     <div>
       <div role="status" className="flex flex-wrap items-center gap-2 text-ui text-foreground">
         <TriangleAlert aria-hidden className="size-3.5 flex-shrink-0 text-warn-ink" />
-        <span className="min-w-0">{`${namesInWords(need.spaces.map((space) => space.name))} ${what} until you sign in to ${sub.name}.`}</span>
+        <span className="min-w-0">{`The ${names.length === 1 ? 'space' : 'spaces'} ${namesInWords(names)} ${what} until you sign in.`}</span>
         {/* While Codex is missing, the line at the top of Codex says what to do first. */}
         {!(sub.cli === 'codex' && codexMissing) && (
           <div className={cn(open && 'basis-full')}>
@@ -97,7 +99,6 @@ function SignInNeeded({ need }: { need: SignInNeed }) {
               provider={sub.cli as 'claude' | 'codex'}
               agent={need.agent}
               subscription={sub.id}
-              quiet
               ariaLabel={`Sign in to ${sub.name}`}
               onOpenChange={setOpen}
               onProblem={setProblem}
@@ -112,9 +113,10 @@ function SignInNeeded({ need }: { need: SignInNeed }) {
 }
 
 /** A kept subscription's name, renamed in place: Save or Cancel. */
-function RenameForm({ sub, onClose }: { sub: Subscription; onClose: () => void }) {
+function RenameForm({ sub, subs, onClose }: { sub: Subscription; subs: Subscription[]; onClose: () => void }) {
   const rename = useRenameSubscription();
   const [draft, setDraft] = useState(sub.name);
+  const twin = caseTwinHint(draft, subs.filter((item) => item.id !== sub.id));
   return (
     <form
       className="space-y-2 pb-2.5"
@@ -134,6 +136,7 @@ function RenameForm({ sub, onClose }: { sub: Subscription; onClose: () => void }
         <Button type="submit" size="sm" disabled={rename.isPending || !draft.trim()}>Save</Button>
         <Button variant="ghost" size="sm" disabled={rename.isPending} onClick={onClose}>Cancel</Button>
       </div>
+      {twin && <p className="text-ui leading-4.5 text-(--color-v2-faint)">{twin}</p>}
       {rename.isError && <Problem>{rename.error.message}</Problem>}
     </form>
   );
@@ -143,7 +146,7 @@ function RenameForm({ sub, onClose }: { sub: Subscription; onClose: () => void }
 const keptNote = (names: string[]): string =>
   `Some chat files of ${namesInWords(names)} stayed in the folder of ${names.length === 1 ? 'its' : 'their'} previous subscription, because the new one already had them.`;
 
-function SubscriptionRow({ sub, subs, spaces, agents, needs }: { sub: Subscription; subs: Subscription[]; spaces: SpaceInfo[]; agents: AgentInfo[]; needs: SignInNeed[] }) {
+function SubscriptionRow({ sub, subs, spaces, needs, rowRef }: { sub: Subscription; subs: Subscription[]; spaces: SpaceInfo[]; needs: SignInNeed[]; rowRef?: (el: HTMLDivElement | null) => void }) {
   const remove = useRemoveSubscription();
   const refresh = useRefresh();
   const [asking, setAsking] = useState(false);
@@ -175,7 +178,7 @@ function SubscriptionRow({ sub, subs, spaces, agents, needs }: { sub: Subscripti
   };
 
   return (
-    <div data-subscription className="pb-2.5">
+    <div data-subscription ref={rowRef} tabIndex={rowRef ? -1 : undefined} className="pb-2.5 outline-none">
       <SettingsRow label={sub.name} description={howItSignsIn(sub)} inline>
         {!renaming && !asking && (
           <button type="button" className={LINK} aria-label={`Rename ${sub.name}`} onClick={() => setRenaming(true)}>Rename</button>
@@ -195,7 +198,7 @@ function SubscriptionRow({ sub, subs, spaces, agents, needs }: { sub: Subscripti
           <Button variant="ghost" size="sm" onClick={() => setInUse(false)}>OK</Button>
         </div>
       )}
-      {renaming && <RenameForm sub={sub} onClose={() => setRenaming(false)} />}
+      {renaming && <RenameForm sub={sub} subs={subs} onClose={() => setRenaming(false)} />}
       {asking && (
         <div className="space-y-3 pb-2.5">
           <p className="text-ui leading-4.5 text-muted-foreground">Remove {sub.name}? To use it again, it has to be added again.</p>
@@ -207,8 +210,8 @@ function SubscriptionRow({ sub, subs, spaces, agents, needs }: { sub: Subscripti
         </div>
       )}
       <div className="space-y-2">
+        {needs.map((need) => <SignInNeeded key={need.subscription.id} need={need} />)}
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-ui text-muted-foreground">Used in</span>
           {on.length > 0 ? (
             <ul role="list" aria-label={`Spaces on ${sub.name}`} className="contents">
               {on.map((space) => (
@@ -216,21 +219,17 @@ function SubscriptionRow({ sub, subs, spaces, agents, needs }: { sub: Subscripti
                   key={space.id}
                   sub={sub}
                   space={space}
-                  agent={agents.find((agent) => agent.id === space.agent)}
                   unsigned={needs.some((need) => need.spaces.some((item) => item.id === space.id))}
                   busy={takingOff !== null}
                   onTakeOff={() => void takeOff(space)}
                 />
               ))}
             </ul>
-          ) : <span className="text-ui text-(--color-v2-faint)">no space yet</span>}
+          ) : <span className="text-ui text-(--color-v2-faint)">No space yet</span>}
           {!adding && (
-            <Button variant="outline" size="sm" aria-label={`Use ${sub.name} in another space`} onClick={() => { setKept([]); setAdding(true); }}>
-              <Plus aria-hidden />Use in another space
-            </Button>
+            <button type="button" className={LINK} aria-label={`Add spaces to ${sub.name}`} onClick={() => { setKept([]); setAdding(true); }}>Add spaces</button>
           )}
         </div>
-        {needs.map((need) => <SignInNeeded key={need.subscription.id} need={need} />)}
         {takeOffProblem && <Problem>{takeOffProblem}</Problem>}
         {kept.length > 0 && <p role="status" className="text-ui leading-4.5 text-muted-foreground">{keptNote(kept)}</p>}
         {adding && <AddSpaces sub={sub} onClose={() => setAdding(false)} onKept={setKept} />}
@@ -540,16 +539,29 @@ function AddQwen({ onClose }: { onClose: () => void }) {
 
 type Adding = 'claude' | 'codex' | 'qwen' | null;
 
+/** What a CLI without one is called. */
+const noneOf = (cli: SubscriptionCli) => (cli === 'qwen' ? 'Qwen Code API' : `${CLI_NAMES[cli]} subscription`);
+
 export default function SubscriptionsTab() {
   const { data: subs, isError } = useSubscriptions();
   const spaces = useSpaces();
-  const { agents } = useAgents();
   const needs = useSignInNeeds();
   const codexMissing = useCodexMissing();
   const [adding, setAdding] = useState<Adding>(takeAddForSettings);
   // A browser sign-in being added: made for its sign-ins, shown once its flow is done.
   const [pending, setPending] = useState<string | null>(null);
+  // Where a space's page opened this one: a subscription's row, or a CLI's group.
+  const [target] = useState(takeSubscriptionsTarget);
+  const rows = useRef(new Map<string, HTMLElement>());
+  const groups = useRef(new Map<SubscriptionCli, HTMLElement>());
   useEffect(() => { void loadSpaces(); }, []);
+  const loaded = !!subs;
+  useEffect(() => {
+    if (!loaded || !target) return;
+    const el = (target.subscription ? rows.current.get(target.subscription) : undefined) ?? groups.current.get(target.cli);
+    el?.scrollIntoView?.({ block: 'start' });
+    el?.focus({ preventScroll: true });
+  }, [loaded, target]);
 
   if (!subs) {
     return isError
@@ -559,13 +571,32 @@ export default function SubscriptionsTab() {
   const of = (cli: SubscriptionCli) => subs.filter((s) => s.cli === cli && s.id !== pending);
   const close = () => setAdding(null);
   const addButton = (cli: 'claude' | 'codex' | 'qwen', label: string) => (
-    <div className="py-2.5">
-      <Button variant="outline" size="sm" onClick={() => setAdding(cli)}><Plus aria-hidden />{label}</Button>
-    </div>
+    adding === cli ? null : <Button variant="outline" size="sm" aria-label={label} onClick={() => setAdding(cli)}><Plus aria-hidden />Add</Button>
   );
+  const running = spaces.filter(spaceRuns);
   const row = (sub: Subscription) => (
-    <SubscriptionRow key={sub.id} sub={sub} subs={subs} spaces={spaces} agents={agents} needs={needs.filter((need) => need.subscription.id === sub.id)} />
+    <SubscriptionRow
+      key={sub.id}
+      sub={sub}
+      subs={subs}
+      spaces={spaces}
+      needs={needs.filter((need) => need.subscription.id === sub.id)}
+      rowRef={(el) => { if (el) rows.current.set(sub.id, el); else rows.current.delete(sub.id); }}
+    />
   );
+  /** The spaces that run nothing on a CLI, in one faint line. */
+  const lacking = (cli: SubscriptionCli) => {
+    const names = running.filter((space) => !space.use?.[cli]).map((space) => space.name);
+    if (names.length === 0) return null;
+    return <div className={QUIET}>{`${namesInWords(names)} ${names.length === 1 ? 'has' : 'have'} no ${noneOf(cli)} and can't run ${CLI_NAMES[cli]} sessions.`}</div>;
+  };
+  /** Why a chip has no ×: its space starts its sessions with this CLI. */
+  const lock = (cli: SubscriptionCli) => (
+    running.some((space) => space.use?.[cli] && startsWith(space, cli))
+      ? <p className="mt-1.5 text-ui leading-4.5 text-(--color-v2-faint)">{`A space without × starts its sessions with ${CLI_NAMES[cli]}. It leaves by being added to another ${cli === 'qwen' ? 'API' : 'subscription'}.`}</p>
+      : null
+  );
+  const groupRef = (cli: SubscriptionCli) => (el: HTMLElement | null) => { if (el) groups.current.set(cli, el); else groups.current.delete(cli); };
 
   const claude = of('claude');
   const codex = of('codex');
@@ -574,31 +605,39 @@ export default function SubscriptionsTab() {
   return (
     <>
       <SettingsSection
-        title="Claude Code subscriptions"
-        description="A browser sign-in includes your claude.ai connectors and Claude in Chrome."
+        title="Claude Code"
+        description="A browser sign-in includes your claude.ai connectors and Claude in Chrome; a setup-token or API runs without them."
+        action={addButton('claude', 'Add a Claude Code subscription')}
+        sectionRef={groupRef('claude')}
       >
         <SettingsCard divided>
+          {adding === 'claude' && <AddClaude onClose={close} onPending={setPending} />}
           {claude.length === 0 && <div className={QUIET}>No Claude Code subscription yet.</div>}
           {claude.map(row)}
-          {adding === 'claude' ? <AddClaude onClose={close} onPending={setPending} /> : addButton('claude', 'Add a Claude Code subscription')}
+          {lacking('claude')}
         </SettingsCard>
+        {lock('claude')}
       </SettingsSection>
 
-      <SettingsSection title="Codex subscriptions">
+      <SettingsSection title="Codex" action={addButton('codex', 'Add a Codex subscription')} sectionRef={groupRef('codex')}>
         <SettingsCard divided>
           {codexMissing && <CodexMissing />}
+          {adding === 'codex' && <AddCodex onClose={close} onPending={setPending} />}
           {codex.length === 0 && <div className={QUIET}>No Codex subscription yet.</div>}
           {codex.map(row)}
-          {adding === 'codex' ? <AddCodex onClose={close} onPending={setPending} /> : addButton('codex', 'Add a Codex subscription')}
+          {lacking('codex')}
         </SettingsCard>
+        {lock('codex')}
       </SettingsSection>
 
-      <SettingsSection title="Qwen Code APIs">
+      <SettingsSection title="Qwen Code" description="Qwen Code runs on APIs only." action={addButton('qwen', 'Add a Qwen Code API')} sectionRef={groupRef('qwen')}>
         <SettingsCard divided>
+          {adding === 'qwen' && <AddQwen onClose={close} />}
           {qwen.length === 0 && <div className={QUIET}>No Qwen Code API yet.</div>}
           {qwen.map(row)}
-          {adding === 'qwen' ? <AddQwen onClose={close} /> : addButton('qwen', 'Add a Qwen Code API')}
+          {lacking('qwen')}
         </SettingsCard>
+        {lock('qwen')}
       </SettingsSection>
     </>
   );

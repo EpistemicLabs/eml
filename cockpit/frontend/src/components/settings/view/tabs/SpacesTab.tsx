@@ -1,22 +1,22 @@
-// Cockpit addition: Settings › Spaces. Local | Shared, the spaces of that kind as a list, then the rows that add one.
-// A space opens on its own page inside Settings (without opening it in the cockpit): its details (name, colour,
-// agent), what it runs on (changed in Settings › Subscriptions & APIs), its brain (local) or members and invites
-// (shared), WAL-safe backups, the technical details of a shared space, and deleting it — all from the host (GET
-// /api/brain-info, /api/brain-backups). Read-only except rename, colour, agent, "Back up now", invites and delete. A
-// new local space picks its agent, or a new one; switching the source to a remote brain and restoring a backup are
-// later steps.
-import { useCallback, useEffect, useState } from 'react';
-import { ChevronRight, FolderSearch, HardDriveDownload, Loader2, Pencil, Plus, Trash2 } from 'lucide-react';
+// Cockpit addition: Settings › Spaces. Local | Shared with "New space" at their right (its form opens under them), then
+// the spaces of that kind as a list, each line saying who works in it and what stops it: a missing sign-in (orange) or
+// a CLI it runs nothing on (grey). A space opens on its own page inside Settings (without opening it in the cockpit):
+// its details (name, colour, agent), what it runs on and starts with, what its sessions may do and its tools
+// (SpaceSession.tsx), its brain (local) or members and invites (shared), WAL-safe backups, the technical details of a
+// shared space, and deleting it — all from the host (GET /api/brain-info, /api/brain-backups). A new local space picks
+// its agent, or a new one; switching the source to a remote brain and restoring a backup are later steps.
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { ChevronRight, FolderSearch, HardDriveDownload, Loader2, Pencil, Plus, Trash2, TriangleAlert } from 'lucide-react';
 
-import { CLI_NAMES, useBrowserSubscriptionSignIn, useSubscriptions, type Subscription, type SubscriptionCli } from '@/lib/subscriptions';
+import { useSignInNeeds, type SignInNeed } from '@/lib/sign-in-needs';
+import { CLI_NAMES, type SubscriptionCli } from '@/lib/subscriptions';
 import { spaceTone } from '@/lib/space-color';
 import { SPACE_HEADER } from '@/lib/space-header';
 import { stateTitle, type Team } from '@/lib/team';
 import { cn } from '@/lib/utils';
 import { createSharedSpace, createSpace, joinSharedSpace, loadSpaces, moveSpaceToAgent, removeSpace, renameSpace, spaceRuns, switchSpace, useActiveSpace, useSpaces, type SpaceInfo } from '@/stores/useSpaceStore';
-import { Button, FOCUS, LINK, Select } from '@/shared/view/ui';
+import { Button, FOCUS, Select } from '@/shared/view/ui';
 import SettingsCard from '../SettingsCard';
-import { useSettingsNav } from '../SettingsNav';
 import { SpaceColorPicker } from '../SpaceColorPicker';
 import SettingsRow from '../SettingsRow';
 import SettingsSection from '../SettingsSection';
@@ -26,9 +26,10 @@ import SettingsTabs from '../SettingsTabs';
 import { SETTINGS_INPUT_CLASS } from '../../constants/constants';
 import { useAccount } from '../../hooks/useAccount';
 import { useBrainInfo } from '../../hooks/useBrainInfo';
-import { agentName, useAgents, type AgentInfo } from '../../hooks/useAgents';
+import { agentName, takeSpaceForSettings, useAgents, type AgentInfo } from '../../hooks/useAgents';
 import { joinsLabel, pendingJoins } from '../../hooks/useSettingsMarkers';
 import { refreshTeams, useTeams } from '@/stores/useTeamStore';
+import { SpacePermissions, SpaceRunsOn, SpaceTools } from './SpaceSession';
 import TeamSections, { TeamDetailRows, teamStatus } from './TeamSections';
 import { when } from '@/lib/task-board';
 
@@ -60,8 +61,10 @@ function isMainSpace(space: SpaceInfo, spaces: SpaceInfo[]): boolean {
   return space.main || (space.agent !== null && spaces.find((s) => s.agent === space.agent)?.id === space.id);
 }
 
-function mainSpaceNote(space: SpaceInfo): string {
-  return space.agentName ? `This is ${space.agentName}'s main space. It cannot be deleted.` : 'This is the main space. It cannot be deleted.';
+/** Why it can't be deleted: "Main space" is the cockpit's only; an agent's first space is that agent's one. */
+function undeletableNote(space: SpaceInfo): string {
+  if (space.main || !space.agentName) return 'This is the main space. It cannot be deleted.';
+  return `This is ${space.agentName}'s first space: the agent needs one. Give ${space.agentName} another space first to delete it.`;
 }
 
 const NO_AGENT = 'No agent bound — see the banner above';
@@ -69,15 +72,35 @@ const NO_AGENT = 'No agent bound — see the banner above';
 /** The agent working in a space, by name. */
 const agentOf = (space: SpaceInfo, agents: AgentInfo[]): string | null => space.agentName ?? agentName(agents, space.agent);
 
-/** A space's line under its name in the list: where it stands and who works in it. */
-function spaceLine(space: SpaceInfo, spaces: SpaceInfo[], agents: AgentInfo[], team: Team | undefined): string {
+const CLIS: SubscriptionCli[] = ['claude', 'codex', 'qwen'];
+
+/** "A", "A or B", "A, B or C". */
+const orWords = (names: string[]): string => (names.length > 1 ? `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}` : names.join(''));
+
+/**
+ * A space's line under its name in the list: who works in it, "Main space" for the cockpit's, then what stops it: a
+ * missing sign-in, which keeps it from starting (orange), else the CLIs it runs nothing on (grey).
+ */
+function spaceLine(space: SpaceInfo, agents: AgentInfo[], team: Team | undefined, needs: SignInNeed[]): ReactNode {
   if (space.shared) {
     if (!team?.shared) return 'Shared';
     const members = team.members.length;
     return `${stateTitle(team) ?? 'Live'} · ${members} ${members === 1 ? 'member' : 'members'}`;
   }
-  const agent = agentOf(space, agents) ?? NO_AGENT;
-  return space.main || isMainSpace(space, spaces) ? `Main space · ${agent}` : agent;
+  const lead = [agentOf(space, agents) ?? NO_AGENT, ...(space.main ? ['Main space'] : [])].join(' · ');
+  if (!spaceRuns(space)) return lead;
+  const unsigned = needs.find((need) => need.spaces.some((item) => item.id === space.id));
+  if (unsigned) {
+    return (
+      <>
+        {`${lead} · `}
+        <TriangleAlert aria-hidden className="mr-1 inline size-3.5 align-text-bottom text-warn-ink" />
+        <span className="text-warn-ink">{`${CLI_NAMES[unsigned.subscription.cli]} needs a sign-in`}</span>
+      </>
+    );
+  }
+  const missing = CLIS.filter((cli) => !space.use?.[cli]);
+  return missing.length ? `${lead} · no ${orWords(missing.map((cli) => CLI_NAMES[cli]))}` : lead;
 }
 
 /** The colour dot that tells a space apart. */
@@ -91,11 +114,13 @@ export default function SpacesTab() {
   const [kind, setKind] = useState<Kind | null>(null);
   const tab: Kind = kind ?? (activeSpace?.shared ? 'shared' : 'local');
   const listed = spaces.filter((space) => (tab === 'shared' ? space.shared : !space.shared));
-  // The space whose page is open: picked here, without opening it in the cockpit.
-  const [openId, setOpenId] = useState<string | null>(null);
+  // The space whose page is open: picked here (or on an agent's "Works in"), without opening it in the cockpit.
+  const [openId, setOpenId] = useState<string | null>(takeSpaceForSettings);
   const opened = spaces.find((space) => space.id === openId);
   const { agents } = useAgents();
   const teams = useTeams();
+  const needs = useSignInNeeds();
+  const [adding, setAdding] = useState(false);
   useEffect(() => { void loadSpaces(); }, []);
 
   if (opened) {
@@ -104,18 +129,36 @@ export default function SpacesTab() {
 
   return (
     <>
-      <SettingsTabs
-        items={[{ id: 'local', label: 'Local' }, { id: 'shared', label: 'Shared' }]}
-        value={tab}
-        onChange={setKind}
-        ariaLabel="Local or shared spaces"
-      />
+      <div className="flex flex-wrap items-end gap-2 border-b border-border max-md:items-center">
+        <SettingsTabs
+          items={[{ id: 'local', label: 'Local' }, { id: 'shared', label: 'Shared' }]}
+          value={tab}
+          onChange={(next) => { setKind(next); setAdding(false); }}
+          ariaLabel="Local or shared spaces"
+          className="min-w-0 flex-1 border-b-0"
+        />
+        {!adding && (
+          <Button variant="outline" size="sm" className="mb-1" onClick={() => setAdding(true)}><Plus aria-hidden />New space</Button>
+        )}
+      </div>
+
+      {adding && (
+        <SettingsCard divided>
+          {tab === 'local' ? <NewLocalSpace agents={agents} spaces={spaces} onCancel={() => setAdding(false)} /> : (
+            <>
+              <NewSharedSpace />
+              <JoinSharedSpace />
+              <div className="py-2"><Button size="sm" variant="ghost" onClick={() => setAdding(false)}>Cancel</Button></div>
+            </>
+          )}
+        </SettingsCard>
+      )}
 
       <SettingsSection>
         <SettingsCard divided>
           {listed.length === 0 && (
             <div className="py-2.5 text-ui leading-4.5 text-(--color-v2-faint)">
-              {tab === 'shared' ? 'No shared space yet. Create one or join one with an invite link below.' : 'No local space yet. Create one below.'}
+              {tab === 'shared' ? 'No shared space yet. Create one or join one with an invite link under New space.' : 'No local space yet. Create one under New space.'}
             </div>
           )}
           {listed.map((space) => {
@@ -130,7 +173,7 @@ export default function SpacesTab() {
                   <SpaceDot space={space} />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-body font-medium text-foreground">{space.name}</span>
-                    <span className="block truncate text-ui leading-4.5 text-(--color-v2-faint)">{spaceLine(space, spaces, agents, teams[space.id])}</span>
+                    <span className="block truncate text-ui leading-4.5 text-(--color-v2-faint)">{spaceLine(space, agents, teams[space.id], needs)}</span>
                   </span>
                   {joins > 0 && <SettingsSign tone="you" label={joinsLabel(joins)}>{joins}</SettingsSign>}
                   <ChevronRight aria-hidden className="size-4 flex-shrink-0 text-(--color-v2-faint) group-hover:text-foreground" />
@@ -141,16 +184,6 @@ export default function SpacesTab() {
         </SettingsCard>
       </SettingsSection>
 
-      <SettingsSection title="Add">
-        <SettingsCard divided>
-          {tab === 'local' ? <NewLocalSpace agents={agents} spaces={spaces} /> : (
-            <>
-              <NewSharedSpace />
-              <JoinSharedSpace />
-            </>
-          )}
-        </SettingsCard>
-      </SettingsSection>
     </>
   );
 }
@@ -159,7 +192,7 @@ export default function SpacesTab() {
 const NEW_AGENT = 'new';
 
 /** A new local brain and who works in it: an agent the home has (the main space's first), or a new one. */
-function NewLocalSpace({ agents, spaces }: { agents: AgentInfo[]; spaces: SpaceInfo[] }) {
+function NewLocalSpace({ agents, spaces, onCancel }: { agents: AgentInfo[]; spaces: SpaceInfo[]; onCancel: () => void }) {
   const mainAgent = spaces.find((s) => s.main)?.agent ?? null;
   const [name, setName] = useState('');
   const [pickedAgent, setPickedAgent] = useState<string | null>(null);
@@ -220,58 +253,13 @@ function NewLocalSpace({ agents, spaces }: { agents: AgentInfo[]; spaces: SpaceI
           disabled={busy}
           className={cn(SETTINGS_INPUT_CLASS, 'w-40 max-md:w-auto max-md:flex-1')}
         />
-        <Button size="sm" variant="outline" type="submit" disabled={busy || !name.trim() || (making && !agentDraft.trim())}>
+        <Button size="sm" type="submit" disabled={busy || !name.trim() || (making && !agentDraft.trim())}>
           {busy ? <Loader2 aria-hidden className="animate-spin" /> : <Plus aria-hidden />}
           Create
         </Button>
+        <Button size="sm" variant="ghost" disabled={busy} onClick={onCancel}>Cancel</Button>
       </form>
     </div>
-  );
-}
-
-/** A browser sign-in's value: its name, and whether the space's agent is signed in to it. */
-function SignInValue({ cli, agent, sub }: { cli: 'claude' | 'codex'; agent: string; sub: Subscription }) {
-  const status = useBrowserSubscriptionSignIn(cli, agent, sub.id);
-  const state = status.isPending ? 'Checking sign-in…' : status.isError ? 'Could not check sign-in' : status.data.signedIn ? 'Signed in' : 'Not signed in';
-  return <>{`${sub.name} · ${state}`}</>;
-}
-
-/**
- * What a space runs on per CLI, read-only, and where to change it: Settings › Subscriptions & APIs, which adds spaces
- * to a subscription and signs them in.
- */
-function SpaceRunsOn({ space }: { space: SpaceInfo }) {
-  const subscriptions = useSubscriptions();
-  const nav = useSettingsNav();
-  const use = space.use ?? { claude: null, codex: null, qwen: null };
-  const where = nav
-    ? <button type="button" className={LINK} onClick={() => nav('subscriptions')}>Subscriptions &amp; APIs</button>
-    : 'Subscriptions & APIs';
-  const value = (cli: SubscriptionCli) => {
-    const id = use[cli];
-    if (!id) return 'None';
-    if (id === 'own') return 'Agent’s sign-in';
-    const sub = subscriptions.data?.find((item) => item.id === id);
-    if (!sub) return subscriptions.isPending ? '…' : 'Subscription unavailable';
-    return sub.kind === 'signin' && cli !== 'qwen' && space.agent ? <SignInValue cli={cli} agent={space.agent} sub={sub} /> : sub.name;
-  };
-
-  return (
-    <SettingsSection title="Runs on" description={<>Pick what this space runs on in {where}.</>}>
-      <SettingsCard divided>
-        {(Object.keys(CLI_NAMES) as SubscriptionCli[]).map((cli) => (
-          <SettingsRow
-            key={cli}
-            label={CLI_NAMES[cli]}
-            description={cli === 'claude' && use.claude && space.chrome?.claude === false ? 'Runs without Chrome and without your claude.ai connectors.' : undefined}
-            inline
-          >
-            <span className="text-ui text-muted-foreground">{value(cli)}</span>
-          </SettingsRow>
-        ))}
-        {subscriptions.isError && <div className="py-2.5"><Problem>Subscriptions could not be loaded.</Problem></div>}
-      </SettingsCard>
-    </SettingsSection>
   );
 }
 
@@ -333,7 +321,7 @@ function SpacePage({ space, spaces, agents, team, onBack }: { space: SpaceInfo; 
   const agent = agentOf(space, agents);
   const blurb = space.shared
     ? ['Shared', shownTeam ? teamStatus(shownTeam) : null, shownTeam?.member ? `you are ${shownTeam.member.role === 'owner' ? 'an owner' : 'a member'}` : null].filter(Boolean).join(' · ')
-    : `${isMainSpace(space, spaces) ? 'Main space' : 'Local'} · ${agent ? `${agent} works here` : NO_AGENT}`;
+    : `${space.main ? 'Main space' : 'Local'} · ${agent ? `${agent} works here` : NO_AGENT}`;
   useSettingsSubPage({ key: `${space.id}/${space.color ?? ''}`, title: space.name, lead: <SpaceDot space={space} className="size-3" />, blurb, back: 'Spaces', onBack });
 
   const { info, failed: infoFailed } = useBrainInfo(space.id);
@@ -454,7 +442,13 @@ function SpacePage({ space, spaces, agents, team, onBack }: { space: SpaceInfo; 
         </SettingsCard>
       </SettingsSection>
 
-      {spaceRuns(space) ? <SpaceRunsOn space={space} /> : space.problem && (
+      {spaceRuns(space) ? (
+        <>
+          <SpaceRunsOn space={space} />
+          <SpacePermissions space={space} />
+          <SpaceTools space={space} />
+        </>
+      ) : space.problem && (
         <SettingsSection title="Runs on">
           <SettingsCard>
             <p role="status" className="py-2.5 text-ui leading-4.5 text-muted-foreground">{space.problem}</p>
@@ -517,7 +511,7 @@ function SpacePage({ space, spaces, agents, team, onBack }: { space: SpaceInfo; 
         isMainSpace(space, spaces)
           ? (
             <SettingsSection title={`Delete ${space.name}`}>
-              <SettingsCard><div className="py-2.5 text-ui leading-4.5 text-(--color-v2-faint)">{mainSpaceNote(space)}</div></SettingsCard>
+              <SettingsCard><div className="py-2.5 text-ui leading-4.5 text-(--color-v2-faint)">{undeletableNote(space)}</div></SettingsCard>
             </SettingsSection>
           )
           : <DeleteSpace space={space} onDeleted={onBack} />

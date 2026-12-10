@@ -4,11 +4,12 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { loadSpaces } from '@/stores/useSpaceStore';
-import { showAgentInSettings } from '../../hooks/useAgents';
+import { showAgentInSettings, takeSpaceForSettings } from '../../hooks/useAgents';
+import { SettingsNavProvider } from '../SettingsNav';
 import AgentTab from './AgentTab';
 
-// Settings › Agents: per agent what it runs on (a Claude Code subscription, its own Codex sign-in, a Qwen Code API),
-// the CLI it starts with, whether it asks before risky actions, Chrome and skills; a new agent.
+// Settings › Agents: who the agent is (where it works, its persona, rules and people) and its stored skill list; a new
+// agent from the right of the tabs. What its sessions run on, start with and may do is each space's.
 
 const JUNO = {
   id: 'juno', name: 'Juno', brainId: 'b-juno', spaces: [{ id: 'main-id', name: 'Main' }],
@@ -106,87 +107,42 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+let opened: string[] = [];
+
 const renderTab = async () => {
+  opened = [];
   await act(async () => {
-    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><AgentTab /></QueryClientProvider>);
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <SettingsNavProvider value={(tab) => opened.push(tab)}><AgentTab /></SettingsNavProvider>
+      </QueryClientProvider>,
+    );
   });
 };
 
-const optionLabels = (select: HTMLSelectElement) => Array.from(select.options).map((option) => option.textContent);
 const patches = () => calls.filter((c) => c.method === 'PATCH');
 
-describe('Settings › Agents › Runs on', () => {
-  it('shows the subscription of the agent’s space and directs changes to Settings › Spaces', async () => {
+describe('Settings › Agents › Details', () => {
+  it('names the spaces it works in as links to their pages, and nothing of what they run on or may do', async () => {
     await renderTab();
-    expect(await screen.findByText('Claude Code · Work Max')).toBeTruthy();
-    expect(screen.getByText('Manage subscriptions in Settings › Subscriptions & APIs.')).toBeTruthy();
-    expect(screen.queryByRole('combobox', { name: 'Claude Code subscription for Juno' })).toBeNull();
+    const details = await screen.findByRole('region', { name: 'Details' });
+    fireEvent.click(within(details).getByRole('button', { name: 'Open Main' }));
+    expect(opened).toEqual(['spaces']);
+    expect(takeSpaceForSettings()).toBe('main-id');
+    expect(screen.queryByRole('region', { name: 'Runs on' })).toBeNull();
+    expect(screen.queryByText('Starts with')).toBeNull();
+    expect(screen.queryByRole('switch', { name: /Ask before risky actions/ })).toBeNull();
+    expect(screen.queryByRole('switch', { name: /Chrome/ })).toBeNull();
   });
 });
 
-describe('Settings › Agents › How it works', () => {
-  it('sets the CLI new sessions start with', async () => {
+describe('Settings › Agents › Skills', () => {
+  it('keeps the skill list of an agent', async () => {
     await renderTab();
-    const group = await screen.findByRole('radiogroup', { name: 'Starts with' });
-    expect(within(group).getByRole('radio', { name: 'Claude Code' }).getAttribute('aria-checked')).toBe('true');
-    expect(within(group).getByRole('radio', { name: 'Qwen Code' })).toBeTruthy();
-    fireEvent.click(within(group).getByRole('radio', { name: 'Codex' }));
-    await waitFor(() => expect(patches()).toEqual([{ url: '/api/agents/juno', method: 'PATCH', body: { start: 'codex' } }]));
-  });
-
-  it('switches asking before risky actions per agent', async () => {
-    await renderTab();
-    const ask = await screen.findByRole('switch', { name: 'Ask before risky actions for Juno' });
-    expect(ask.getAttribute('aria-checked')).toBe('true');
-    expect(screen.getByText(/On \(recommended\): its sessions do what is judged safe and ask before risky actions\./)).toBeTruthy();
-    fireEvent.click(ask);
-    await waitFor(() => expect(patches()).toEqual([{ url: '/api/agents/juno', method: 'PATCH', body: { ask: false } }]));
-  });
-
-  it('says what off means', async () => {
-    showAgentInSettings('nova');
-    await renderTab();
-    expect(await screen.findByText(/Off: its sessions act without asking\. Only for an agent you trust with everything it can reach\./)).toBeTruthy();
-  });
-});
-
-describe('Settings › Agents › How it works › Codex', () => {
-  it('switches the network in the Codex sandbox per agent', async () => {
-    await renderTab();
-    const network = await screen.findByRole('switch', { name: 'Network in the Codex sandbox for Juno' });
-    expect(network.getAttribute('aria-checked')).toBe('false');
-    expect(screen.getByText(/Off: commands in Codex's sandbox have no network; one that needs it asks first\./)).toBeTruthy();
-    fireEvent.click(network);
-    await waitFor(() => expect(patches()).toEqual([{ url: '/api/agents/juno', method: 'PATCH', body: { codex: { sandboxNetwork: true } } }]));
-  });
-
-  it('sets the reasoning effort a Codex chat starts with, per agent', async () => {
-    await renderTab();
-    const effort = await screen.findByRole('combobox', { name: 'Codex reasoning effort for Juno' }) as HTMLSelectElement;
-    expect(effort.value).toBe('default');
-    expect(optionLabels(effort)).toEqual(['Default', 'Low', 'Medium', 'High', 'Extra high']);
-    fireEvent.change(effort, { target: { value: 'high' } });
-    await waitFor(() => expect(patches()).toEqual([{ url: '/api/agents/juno', method: 'PATCH', body: { codex: { reasoningEffort: 'high' } } }]));
-  });
-
-  it('shows each agent\'s own', async () => {
-    showAgentInSettings('nova');
-    await renderTab();
-    expect((await screen.findByRole('switch', { name: 'Network in the Codex sandbox for Nova' })).getAttribute('aria-checked')).toBe('true');
-    expect((screen.getByRole('combobox', { name: 'Codex reasoning effort for Nova' }) as HTMLSelectElement).value).toBe('high');
-  });
-});
-
-describe('Settings › Agents › Tools', () => {
-  it('switches Chrome and the skills', async () => {
-    await renderTab();
-    expect(await screen.findByText(/Only in spaces that run on a browser sign-in\./)).toBeTruthy();
-    fireEvent.click(await screen.findByRole('switch', { name: 'Chrome for Juno' }));
-    await waitFor(() => expect(patches()[0]).toEqual({ url: '/api/agents/juno', method: 'PATCH', body: { chrome: false } }));
-    fireEvent.click(screen.getByRole('radio', { name: 'Chosen' }));
+    fireEvent.click(await screen.findByRole('radio', { name: 'Chosen' }));
     fireEvent.change(screen.getByRole('textbox', { name: 'Skills of Juno' }), { target: { value: 'review, deploy ,' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save skills' }));
-    await waitFor(() => expect(patches()[1]).toEqual({ url: '/api/agents/juno', method: 'PATCH', body: { skills: ['review', 'deploy'] } }));
+    await waitFor(() => expect(patches()[0]).toEqual({ url: '/api/agents/juno', method: 'PATCH', body: { skills: ['review', 'deploy'] } }));
   });
 
   it('shows the chosen skills of an agent that has a list, and goes back to all', async () => {
@@ -199,8 +155,9 @@ describe('Settings › Agents › Tools', () => {
 
   it('says why a change was refused, in the host\'s words', async () => {
     patchAnswer = { status: 409, body: { error: { code: 'RECORD_V1', message: "This agent's record is from before version 2; the migration brings it up first." } } };
+    showAgentInSettings('nova');
     await renderTab();
-    fireEvent.click(await screen.findByRole('switch', { name: 'Chrome for Juno' }));
+    fireEvent.click(await screen.findByRole('radio', { name: 'All' }));
     expect(await screen.findByText("This agent's record is from before version 2; the migration brings it up first.")).toBeTruthy();
   });
 
@@ -215,23 +172,31 @@ describe('Settings › Agents › Tools', () => {
     await renderTab();
     expect(await screen.findByText('This agent needs its own runtime before it can start sessions.')).toBeTruthy();
   });
+});
 
-  it('creates an agent by its name alone and shows it', async () => {
+describe('Settings › Agents › New agent', () => {
+  it('opens its form under the tabs from the right of them, creates the agent by its name alone and shows it', async () => {
     await renderTab();
-    expect(await screen.findByText(/Choose subscriptions in the spaces where it works\./)).toBeTruthy();
+    expect(screen.queryByRole('textbox', { name: 'Name of the new agent' })).toBeNull();
+    fireEvent.click(await screen.findByRole('button', { name: 'New agent' }));
+    expect(screen.getByText(/its sessions run on that space's subscriptions\./)).toBeTruthy();
     fireEvent.change(screen.getByRole('textbox', { name: 'Name of the new agent' }), { target: { value: 'Vera' } });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Create' })); });
     expect(calls.find((c) => c.url === '/api/agents' && c.method === 'POST')?.body).toEqual({ name: 'Vera' });
     await waitFor(() => expect(screen.getByRole('tab', { name: /Vera/ }).getAttribute('aria-selected')).toBe('true'));
+    expect(screen.queryByRole('textbox', { name: 'Name of the new agent' })).toBeNull();
   });
-});
 
-describe('Settings › Agents › No undo of the move', () => {
-  it('offers no undo button, also after the move: the undo belongs to the app rollback and the CLI', async () => {
-    migration = { ...migration, state: 'applied', at: '2026-12-06T10:00:00.000Z' };
+  it('says under the field when the name is taken, and Cancel closes the form', async () => {
     await renderTab();
-    await screen.findByText('Manage subscriptions in Settings › Subscriptions & APIs.');
-    expect(screen.queryByRole('button', { name: 'Undo subscriptions per space' })).toBeNull();
-    expect(screen.queryByText(/Undo subscriptions per space/)).toBeNull();
+    fireEvent.click(await screen.findByRole('button', { name: 'New agent' }));
+    calls.length = 0;
+    const answer = { error: { code: 'AGENT_EXISTS', message: 'There is already an agent or a person named "juno".' } };
+    vi.mocked(fetch).mockImplementationOnce(async () => Response.json(answer, { status: 409 }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Name of the new agent' }), { target: { value: 'Juno' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Create' })); });
+    expect(await screen.findByText('There is already an agent or a person named "juno".')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('textbox', { name: 'Name of the new agent' })).toBeNull();
   });
 });

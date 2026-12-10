@@ -1,5 +1,5 @@
 // Settings › Subscriptions & APIs: which spaces run on a subscription, and the sign-ins that takes. The list of spaces
-// ("Use in another space", and step 2 of adding one), the sign-in a space's agent needs first (one per agent: the
+// ("Add spaces", and step 2 of adding one), the sign-in a space's agent needs first (one per agent: the
 // spaces of one agent share it, and the agent is never named), the flow that adds a browser sign-in (Name → Spaces →
 // Sign in, saved only once every sign-in is done), and the line that stands in for a Codex sign-in while Codex is not
 // installed. A space changes with one PATCH /api/spaces/:id (setSpaceSubscriptions).
@@ -86,13 +86,22 @@ async function putOn(spaces: SpaceInfo[], cli: SubscriptionCli, id: string): Pro
 }
 
 /** The name field of the add forms: required, with what it is for. */
+/** A hint while a name is typed that differs from another subscription's only in case; null otherwise. */
+export function caseTwinHint(name: string, others: ReadonlyArray<Pick<Subscription, 'name'>>): string | null {
+  const typed = name.trim();
+  const twin = typed ? others.find((sub) => sub.name !== typed && sub.name.toLowerCase() === typed.toLowerCase()) : undefined;
+  return twin ? `“${twin.name}” differs from this name only in case.` : null;
+}
+
 export function NameField({ value, onChange, disabled, placeholder }: { value: string; onChange: (value: string) => void; disabled?: boolean; placeholder: string }) {
   const id = useId();
+  const { data: subs } = useSubscriptions();
+  const twin = caseTwinHint(value, subs ?? []);
   return (
     <div className={FIELD}>
       <label htmlFor={id}>Name</label>
       <Input id={id} aria-describedby={`${id}-hint`} value={value} onChange={(e) => onChange(e.target.value)} maxLength={80} autoComplete="off" disabled={disabled} placeholder={placeholder} />
-      <span id={`${id}-hint`} className="text-(--color-v2-faint)">{NAME_HINT}</span>
+      <span id={`${id}-hint`} className="text-(--color-v2-faint)">{twin ?? NAME_HINT}</span>
     </div>
   );
 }
@@ -275,7 +284,7 @@ export function AddSpaces({ sub, onClose, onKept }: { sub: Pick<Subscription, 'i
   };
 
   return (
-    <div role="group" aria-label={`Use ${sub.name} in another space`} className={cn(BOX, 'px-3 py-2.5 md:max-w-md')}>
+    <div role="group" aria-label={`Add spaces to ${sub.name}`} className={cn(BOX, 'px-3 py-2.5 md:max-w-md')}>
       <p className="pb-1 text-ui text-muted-foreground">{`Which spaces should run on ${sub.name}?`}</p>
       <SpaceChoice
         cli={cli} name={sub.name} candidates={candidates} subs={subs} checked={checked} toggle={toggle} busy={busy} refused={refused}
