@@ -95,6 +95,12 @@ describe('the migration on disk', () => {
     expect(diskMigrationFiles({ folders: subscriptionFolders(root), freeBytes: () => 50 }).preflight(share)).toEqual([])
     expect(fs.readdirSync(root).sort()).toEqual(before)
     expect(fs.statSync(path.join(old, 'projects', 'p', 's1.jsonl')).nlink).toBe(1)
+    // The probe links into a temp folder of its own, outside the home and its shared chats.
+    const probes: string[] = []
+    diskMigrationFiles({ folders: subscriptionFolders(root), freeBytes: () => 50, link: (_from, to) => { probes.push(to) } }).preflight(share)
+    expect(probes).toHaveLength(1)
+    expect(path.relative(root, probes[0]).startsWith('..')).toBe(true)
+    expect(fs.existsSync(path.dirname(probes[0]))).toBe(false)
   })
 
   it("the preflight takes an agent's folder that holds only its temp folder, and refuses one that holds more", async () => {

@@ -1,12 +1,13 @@
 import { parseSpaceUse } from '../domain/space-use.js'
 import * as fs from 'node:fs'
+import * as os from 'node:os'
 import * as path from 'node:path'
 import type { JournalLine, MigrationEffects, MigrationRun, MigrationRuns, MigrationSnapshot, MigrationSummary, RunFile } from '../application/runtime-migration.js'
 import type { ProviderId } from '../domain/agent-provider.js'
 import { agentRecordFile } from '../domain/agent-runtime.js'
 import type { MemoryProject, MigrationOp, SpaceFolder } from '../domain/runtime-migration.js'
 import { agentDirTaken } from './agent-folders.js'
-import { agentRuntimeFile, readAgentRuntime } from './agent-records.js'
+import { agentRuntimeFile } from './agent-records.js'
 import { diskTranscripts } from './session-transcripts.js'
 import { CREDENTIALS, NO_LINK, USER_CONFIG, filesUnder, userPart, type SubscriptionFolders } from './subscription-folders.js'
 import { SHARED_CHAT_DIRS } from '../domain/subscription-folders.js'
@@ -124,24 +125,28 @@ export function diskMigrationFiles(options: DiskEffectsOptions = {}): Pick<Migra
         }
       }
       // What the layout run copies rather than links: chats on another disk than the shared ones, or on one where a hard
-      // link fails (exFAT and the like): one probe per disk, a link of one chat file beside the shared ones, removed.
+      // link fails (exFAT and the like): one probe per disk, a link of one chat file into a temp folder of its own on
+      // that disk (the system's temp folder, else the one holding the home), removed at once; the home and its chats are
+      // not touched. Where neither is on that disk, linking is taken to work.
       if (folders) {
         let copied = 0
         const links = new Map<number, boolean>()
-        const linksFrom = (provider: ProviderId, from: string, chats: string): boolean => {
+        const linksFrom = (provider: ProviderId, from: string): boolean => {
           const device = deviceOf(from)
           const known = links.get(device)
           if (known !== undefined) return known
           const name = SHARED_CHAT_DIRS[provider].map((dir) => path.join(from, dir)).flatMap((dir) => filesUnder(dir).map((rel) => path.join(dir, rel)))[0]
-          if (!name) return true
-          const probe = path.join(chats, `.link-probe-${process.pid}`)
+          const home = path.dirname(path.dirname(folders.chatsDir(provider)))
+          const place = [os.tmpdir(), path.dirname(home)].find((dir) => { try { return deviceOf(dir) === device } catch { return false } })
+          if (!name || !place) return true
+          const probe = fs.mkdtempSync(path.join(place, 'eml-link-probe-'))
           let works = true
           try {
-            link(name, probe)
+            link(name, path.join(probe, 'probe'))
           } catch (err) {
             works = !NO_LINK.has((err as NodeJS.ErrnoException).code ?? '')
           } finally {
-            fs.rmSync(probe, { force: true })
+            fs.rmSync(probe, { recursive: true, force: true })
           }
           links.set(device, works)
           return works
@@ -149,7 +154,7 @@ export function diskMigrationFiles(options: DiskEffectsOptions = {}): Pick<Migra
         for (const op of ops) {
           if (op.op === 'share-chats') {
             const chats = existingAncestor(folders.chatsDir(op.provider))
-            if (fs.existsSync(op.from) && (deviceOf(op.from) !== deviceOf(chats) || !linksFrom(op.provider, op.from, chats))) copied += SHARED_CHAT_DIRS[op.provider].reduce((sum, name) => sum + sizeOf(path.join(op.from, name)), 0)
+            if (fs.existsSync(op.from) && (deviceOf(op.from) !== deviceOf(chats) || !linksFrom(op.provider, op.from))) copied += SHARED_CHAT_DIRS[op.provider].reduce((sum, name) => sum + sizeOf(path.join(op.from, name)), 0)
           }
         }
         const at = existingAncestor(folders.chatsDir('claude'))
