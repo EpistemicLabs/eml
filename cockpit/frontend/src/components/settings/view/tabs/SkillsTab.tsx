@@ -76,7 +76,7 @@ export default function SkillsTab() {
           onEmlOpen={setEmlOpen}
         />
       )}
-      {data && view === 'spaces' && <SkillsSpaces entries={entries} spaces={spaces} onOpen={setOpen} onSwitch={onSwitch} busy={busy} />}
+      {data && space && view === 'spaces' && <SkillsSpaces entries={entries} spaces={spaces} onOpen={setOpen} onSwitch={onSwitch} busy={busy} />}
     </>
   );
 }

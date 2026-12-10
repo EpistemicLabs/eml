@@ -250,10 +250,13 @@ describe('Settings › Skills', () => {
     expect(await screen.findByText(/No skills in the library yet/)).toBeTruthy();
   });
 
-  it('says when no space is open', async () => {
+  it('says when no space is open, in either view, without an empty table', async () => {
     catalogue.spaces = [];
     renderTab();
     expect(await screen.findByText(/No space is open/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('tab', { name: 'Spaces' }));
+    expect(screen.getByText(/No space is open/)).toBeTruthy();
+    expect(screen.queryByRole('table')).toBeNull();
   });
 
   it('lists a long library whole, and the search narrows it', async () => {
