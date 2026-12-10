@@ -222,12 +222,18 @@ export async function restoreSkills(input: RestoreInput): Promise<RestoreReport 
   return report
 }
 
-/** A restore's report as log lines. */
+/** Paths grouped by the folder they are in: folder → their names, in order. */
+function byFolder(paths: string[]): Map<string, string[]> {
+  const groups = new Map<string, string[]>()
+  for (const file of paths) groups.set(path.dirname(file), [...(groups.get(path.dirname(file)) ?? []), path.basename(file)])
+  return groups
+}
+
+/** A restore's report as log lines, one per folder it took from or linked in. */
 export function restoreLines(report: RestoreReport): string[] {
   return [
-    ...(report.adopted.length > 0 ? [`skills: ${report.adopted.length} restored into the library: ${report.adopted.map((one) => one.name).join(', ')}`] : []),
-    ...report.adopted.map((one) => `skills: ${one.name} from ${one.from}`),
-    ...report.relinked.map((entry) => `skills: ${entry} gave way to its link to the library; the folder is kept in .before-link/ beside it`),
+    ...[...byFolder(report.adopted.map((one) => one.from))].map(([dir, names]) => `skills: restored into the library from ${dir}: ${names.join(', ')}`),
+    ...[...byFolder(report.relinked)].map(([dir, names]) => `skills: in ${dir}, ${names.length} ${names.length === 1 ? 'folder gave' : 'folders gave'} way to the library's links, kept in .before-link/ there: ${names.join(', ')}`),
     ...report.clashes.map((clash) => `skills: ${clash.left} not restored: the library keeps ${clash.name} from ${clash.kept}, which differs`),
     ...report.skipped.map((entry) => `skills: ${entry} not restored: a skill's folder name is a letter or digit and up to 63 of letters, digits, . _ -`),
     ...(report.snapshot ? [`skills: the restore's snapshot and journal are in ${report.snapshot}`] : []),

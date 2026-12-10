@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import * as fs from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { restoreSkills, type RestoreInput } from '../src/infrastructure/plugins/skill-restore.js'
+import { restoreLines, restoreSkills, type RestoreInput } from '../src/infrastructure/plugins/skill-restore.js'
 import { SkillStore } from '../src/infrastructure/plugins/skill-store.js'
 import { MANAGED_SKILL_MARKER } from '../src/infrastructure/plugins/skill-library.js'
 import { RESTORE_STEP } from '../src/domain/skill-restore.js'
@@ -201,5 +201,23 @@ describe('the restore', () => {
     const report = await restoreSkills(input())
     expect(report?.relinked).toEqual([join(subSkills('sub-a'), 'mine')])
     expect(fs.lstatSync(join(subSkills('sub-a'), 'mine')).isSymbolicLink()).toBe(true)
+  })
+})
+
+describe('the restore\'s log', () => {
+  it('says per folder what was restored and linked, each clash, and where the snapshot is', () => {
+    expect(restoreLines({
+      snapshot: '/h/backups/skills/1',
+      adopted: [{ name: 'a', from: '/h/sub/skills/a' }, { name: 'b', from: '/h/sub/skills/b' }, { name: 'c', from: '/h/agents/x/skills/c' }],
+      relinked: ['/h/sub/skills/a', '/h/sub/skills/b'],
+      clashes: [{ name: 'd', kept: '/h/agents/x/skills/d', left: '/h/agents/y/skills/d' }],
+      skipped: [],
+    })).toEqual([
+      'skills: restored into the library from /h/sub/skills: a, b',
+      'skills: restored into the library from /h/agents/x/skills: c',
+      'skills: in /h/sub/skills, 2 folders gave way to the library\'s links, kept in .before-link/ there: a, b',
+      'skills: /h/agents/y/skills/d not restored: the library keeps d from /h/agents/x/skills/d, which differs',
+      'skills: the restore\'s snapshot and journal are in /h/backups/skills/1',
+    ])
   })
 })
