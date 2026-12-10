@@ -24,6 +24,7 @@ import { chatSessionShouldStop, IDLE_MS, sessionToStopForRoom } from './domain/s
 import { ceilingNotice, heapCapEnv, type SessionLimits, type SessionMemory } from './domain/session-memory.js'
 import type { DeliveryOutcome } from './domain/session-delivery.js'
 import type { StepsRead, TaskRead } from './application/task-reads.js'
+import type { JournalNews } from './application/journal-news.js'
 import type { StepsReadStore } from './steps-read-store.js'
 import { attentionAfterTurn, missingReply, shouldAskForStatus, stillRunning, type WorkerStatus } from './domain/session-attention.js'
 import { END_TURN_TOOL, reminder, type EndTurn, type EndTurnAccess, type Missing, type TurnContext, type WakeEdit } from './domain/turn-end.js'
@@ -280,6 +281,8 @@ interface TakenPrompt {
   texts: string[]
   unread: Unread[]
   notes: string | null
+  /** The entries of its task's journal that went with it as news: should it be dropped unread, they are news again. */
+  news?: { taskId: string; ids: string[] }
 }
 
 export interface ChatContext {
@@ -327,6 +330,11 @@ export interface ChatContext {
   addMcp?: (sessionId: string, input: Record<string, unknown>) => Promise<{ text: string; isError: boolean }>
   /** Keeps the line of each read, for a conversation that is read back. */
   stepsRead: Pick<StepsReadStore, 'add' | 'insert'>
+  /**
+   * What a session has seen of its task's journal (application/journal-news.ts): the news that went with a prompt is
+   * seen, given back when the prompt is dropped unread, and a hand-over is checked against it. Absent: nothing is marked.
+   */
+  journalNews?: Pick<JournalNews, 'unseen' | 'seen' | 'takeBack'>
   /** A turn finished with this text: the task router reads its end_turn call, else its handoff (application/task-router.ts). */
   turnDone?: (sessionId: string, text: string, turn: TurnEndFacts) => void
   /** Whether the session works on its own, by its task as the brain has it now (domain/session-attention.ts worksAlone). */
@@ -1357,13 +1365,19 @@ export class ChatBridge {
         if (!(prompt ? prompt.reads : !entry.aboutStop) || !this.ctx.ledger.get(entry.sessionId)?.taskId) return added
         const reading = taken
         entry.reading = reading
-        return this.ctx.stepReads.forPrompt(entry.sessionId, entry.forgetsUnseen === true).then(({ steps: read }) => {
-          // Stopped meanwhile: nothing of it reaches the agent, so the chat shows no read for it.
+        return this.ctx.stepReads.forPrompt(entry.sessionId, entry.forgetsUnseen === true).then(({ steps: read, news }) => {
+          // Stopped meanwhile: nothing of it reaches the agent, so the chat shows no read for it, and its news stays unseen.
           const stopped = entry.reading !== reading
           if (!stopped) entry.reading = null
-          if (!read) return added
-          if (prompt && !stopped) this.showRead(entry, prompt.id, read)
-          return [added, read.text].filter(Boolean).join('\n\n')
+          const taskId = this.ctx.ledger.get(entry.sessionId)?.taskId
+          if (news && !stopped && taskId) {
+            this.ctx.journalNews?.seen(entry.sessionId, taskId, news.ids)
+            reading.news = { taskId, ids: news.ids }
+          }
+          if (read && prompt && !stopped) this.showRead(entry, prompt.id, read)
+          if (!read && !news) return added
+          // The news after where the steps stand: the steps say what the agent works on, the news what changed on it.
+          return [added, read?.text, news?.text].filter(Boolean).join('\n\n')
         }, () => {
           if (entry.reading === reading) entry.reading = null
           return added
@@ -1436,6 +1450,7 @@ export class ChatBridge {
   private dropped(entry: ChatEntry, taken: TakenPrompt): void {
     entry.reading = null
     entry.taken = null
+    if (taken.news) this.ctx.journalNews?.takeBack(entry.sessionId, taken.news.taskId, taken.news.ids)
     entry.unread.unshift(...taken.unread, ...(taken.notes ? [{ text: null, added: taken.notes }] : []), ...taken.texts.map((text) => ({ text })))
   }
 

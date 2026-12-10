@@ -1154,6 +1154,7 @@ async function main() {
     presence: (sessionId, client, seen) => handBacks.presence(sessionId, client, seen),
     handBacks,
     stepReads,
+    journalNews,
     stepsRead,
     handoffBeforeStop: (sessionId) => sessionTask.handoffBeforeStop(sessionId),
     onExit: (sessionId) => { turns.forget(sessionId); line?.poke() },
