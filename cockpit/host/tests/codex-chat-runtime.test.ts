@@ -167,14 +167,41 @@ describe('the Codex chat runtime, a start', () => {
     await waited.runtime.close()
   })
 
+  it('retries a few times when a history read of its thread just ended: the reader may still let go of it', async () => {
+    const { threadReads } = await import('../src/infrastructure/providers/codex/chat-runtime.js')
+    await threadReads.during(ENV.CODEX_HOME, 'thread-7', async () => {})
+    let refusals = 2
+    const waited = start({ resume: true, conversationId: 'thread-7' }, (server) => {
+      server.answer('thread/resume', () => {
+        if (refusals > 0) { refusals -= 1; throw new RefusedRequest(-32600, 'thread thread-7 already has an active writer') }
+        return { thread: { id: 'thread-7' }, model: null, reasoningEffort: null }
+      })
+    })
+    for (let i = 0; i < 40 && waited.events.length === 0; i += 1) await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(waited.server.requestsOf('thread/resume')).toHaveLength(3)
+    expect(waited.events[0]).toEqual({ kind: 'conversation', conversationId: 'thread-7' })
+    await waited.runtime.close()
+  })
+
+  it('stops retrying after a few tries and refuses as before', async () => {
+    const { threadReads } = await import('../src/infrastructure/providers/codex/chat-runtime.js')
+    await threadReads.during(ENV.CODEX_HOME, 'thread-8', async () => {})
+    const busy = start({ resume: true, conversationId: 'thread-8' }, (server) => {
+      server.answer('thread/resume', () => { throw new RefusedRequest(-32600, 'thread thread-8 already has an active writer') })
+    })
+    for (let i = 0; i < 40 && busy.events.length === 0; i += 1) await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(busy.server.requestsOf('thread/resume').length).toBeLessThanOrEqual(4)
+    expect(busy.events[0]).toEqual({ kind: 'error', message: `Codex did not start: ${OPEN_ELSEWHERE}` })
+  })
+
   it('does not fork a conversation another process still writes to, and reports any other refused resume', async () => {
-    const busy = start({ resume: true, conversationId: 'thread-9' }, (server) => {
-      server.answer('thread/resume', () => { throw new RefusedRequest(-32600, 'thread thread-9 already has an active writer') })
+    const busy = start({ resume: true, conversationId: 'thread-10' }, (server) => {
+      server.answer('thread/resume', () => { throw new RefusedRequest(-32600, 'thread thread-10 already has an active writer') })
     })
     await flush()
     expect(methods(busy.server)).toEqual(['initialize', 'initialized', 'model/list', 'thread/resume'])
     expect(busy.events).toEqual([{ kind: 'error', message: `Codex did not start: ${OPEN_ELSEWHERE}` }, { kind: 'runtime_exit', expected: false }])
-    const odd = start({ resume: true, conversationId: 'thread-9' }, (server) => {
+    const odd = start({ resume: true, conversationId: 'thread-10' }, (server) => {
       server.answer('thread/resume', () => { throw new RefusedRequest(-32603, 'internal error') })
     })
     await flush()
