@@ -33,6 +33,9 @@ export type ParsedSkill =
 /** A name from elsewhere (claude.ai, a plugin, a project): no blank, and nothing that splits an id. */
 const OUTSIDE_PART = /^[^\s:@]+$/
 
+/** Whether a name from elsewhere (a plugin's skill, a project's) can stand in a skill id. */
+export const isOutsideName = (name: string): boolean => OUTSIDE_PART.test(name)
+
 /** What an id names, or null for anything that is not a skill id. */
 export function parseSkillId(id: string): ParsedSkill | null {
   const colon = id.indexOf(':')
@@ -136,6 +139,12 @@ export function offListFor(state: SpaceSkills, found: FoundSkill[], spaceId: str
     codex: sorted(libNames),
     qwen: sorted(libNames),
   }
+}
+
+/** Whether a skill is on in a space: it has no record, or its record names the space. */
+export const isOnIn = (state: SpaceSkills, id: string, spaceId: string): boolean => {
+  const record = state.skills[id]
+  return !record || record.on.includes(spaceId)
 }
 
 /** A skill's record, or the one it has without: on in every space there is and in new ones. */

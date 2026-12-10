@@ -1,0 +1,157 @@
+import { isOnIn, parseSkillId, type SpaceSkills } from './space-skills.js'
+
+/**
+ * The skill catalogue: every skill a space's sessions may load is one row, in its group, with a state in each space.
+ * The page reads it as it is; the rules for why a skill is on, off or cannot load there are here.
+ *
+ *   eml       the EML skills the cockpit ships: always on
+ *   library   the skills of the library, linked into every CLI folder: on or off per space, in all three CLIs
+ *   synced    the skills claude.ai syncs into a Claude folder: Claude Code only, and only in a space whose Claude folder
+ *             has them (its account's)
+ *   ccplugin  the Claude Code plugins installed in a Claude folder, each followed by its skills as rows of their own,
+ *             which go with the plugin; switching a plugin waits for a later release (it takes its MCP servers with it,
+ *             which the plugin catalogue switches)
+ *   project   a project's own .claude/skills, in the spaces it is registered in; Claude Code knows a skill by its name,
+ *             so one named like a library skill switches with it there (sameNameAs)
+ *
+ * Domain layer: rules only, no I/O.
+ */
+
+export type SkillGroup = 'eml' | 'library' | 'synced' | 'ccplugin' | 'project'
+
+/**
+ * A skill's state in a space: `on` / `off` its switch; `always-on` an EML skill; `with-plugin` / `plugin-off` a
+ * plugin's skill, by its plugin's switch; `claude-only` a skill only Claude Code loads, in a space without a Claude
+ * folder; `not-in-account` a synced skill the space's Claude folder does not have; `not-installed` a plugin (or its
+ * skill) not installed in the space's Claude folder.
+ */
+export type CellState = 'on' | 'off' | 'always-on' | 'with-plugin' | 'plugin-off' | 'claude-only' | 'not-in-account' | 'not-installed'
+
+/** Why a row cannot be switched: an EML skill, a plugin's skill (its plugin's switch), a plugin (a later release). */
+export type SkillLock = 'always-on' | 'follows-plugin' | 'later'
+
+/** A skill of the library, as infrastructure/plugins/skill-library.ts reads it: `eml:` or `lib:` by the managed marker. */
+export interface LibrarySkill {
+  id: string
+  /** The name its SKILL.md gives, else its folder's. */
+  name: string
+  description: string | null
+}
+
+/** What a Claude folder has: the synced skills by full name, each installed plugin (name@marketplace) with its skills. */
+export interface ClaudeFolderSkills {
+  synced: string[]
+  plugins: Array<{ id: string; skills: string[] }>
+}
+
+/** A skill of a project's .claude/skills. */
+export interface ProjectSkill {
+  projectId: string
+  projectName: string
+  /** Its folder's name: the id's. */
+  name: string
+  /** The name its SKILL.md gives, else its folder's. */
+  skillName: string
+  description: string | null
+}
+
+export interface CatalogueSkillSpace {
+  id: string
+  /** The Claude folder its sessions run in; null: it runs no Claude Code. */
+  claudeFolder: string | null
+  /** The projects registered in it. */
+  projects: string[]
+}
+
+export interface CatalogueInput {
+  state: SpaceSkills
+  library: LibrarySkill[]
+  spaces: CatalogueSkillSpace[]
+  /** Claude folder → what it has. */
+  folders: Record<string, ClaudeFolderSkills>
+  projects: ProjectSkill[]
+}
+
+export interface SkillCatalogueEntry {
+  /** The skill id (domain/space-skills.ts); a plugin's skill: `ccplugin:<plugin>:<skill>`. */
+  id: string
+  name: string
+  description: string | null
+  group: SkillGroup
+  /** A plugin's skill: the plugin's row. */
+  parent: string | null
+  locked: SkillLock | null
+  /** A space made later gets it on. */
+  newSpaces: boolean
+  project: { id: string; name: string } | null
+  /** A project skill named like a library skill: that skill's id. */
+  sameNameAs: string | null
+  /** Per space it is in scope in (a project's: the spaces it is registered in). */
+  spaces: Record<string, CellState>
+}
+
+/** A plugin's skill's row id. */
+export const pluginSkillId = (plugin: string, skill: string): string => `ccplugin:${plugin}:${skill}`
+
+export function skillCatalogue(input: CatalogueInput): SkillCatalogueEntry[] {
+  const { state, spaces } = input
+  const newSpacesOf = (id: string) => state.skills[id]?.newSpaces ?? true
+  const cells = (state: (space: CatalogueSkillSpace) => CellState, among: CatalogueSkillSpace[] = spaces) =>
+    Object.fromEntries(among.map((space) => [space.id, state(space)]))
+  const switched = (id: string) => (space: CatalogueSkillSpace): CellState => (isOnIn(state, id, space.id) ? 'on' : 'off')
+  const row = (entry: Omit<SkillCatalogueEntry, 'parent' | 'locked' | 'newSpaces' | 'project' | 'sameNameAs'> & Partial<SkillCatalogueEntry>): SkillCatalogueEntry =>
+    ({ parent: null, locked: null, newSpaces: newSpacesOf(entry.id), project: null, sameNameAs: null, ...entry })
+  const folderOf = (space: CatalogueSkillSpace) => (space.claudeFolder ? input.folders[space.claudeFolder] ?? { synced: [], plugins: [] } : null)
+
+  const library = input.library.flatMap((skill) => {
+    const kind = parseSkillId(skill.id)?.kind
+    if (kind === 'eml') return [row({ ...skill, group: 'eml', locked: 'always-on', newSpaces: true, spaces: cells(() => 'always-on') })]
+    return kind === 'lib' ? [row({ ...skill, group: 'library', spaces: cells(switched(skill.id)) })] : []
+  })
+  const emlRows = library.filter((entry) => entry.group === 'eml')
+  const libRows = library.filter((entry) => entry.group === 'library')
+
+  const folders = Object.values(input.folders)
+  const synced = [...new Set(folders.flatMap((folder) => folder.synced))].sort().map((name) => {
+    const id = `synced:${name}`
+    return row({ id, name, description: null, group: 'synced', spaces: cells((space) => {
+      const folder = folderOf(space)
+      if (!folder) return 'claude-only'
+      return folder.synced.includes(name) ? switched(id)(space) : 'not-in-account'
+    }) })
+  })
+
+  const pluginSkills = new Map<string, Set<string>>()
+  for (const folder of folders) for (const plugin of folder.plugins) {
+    const skills = pluginSkills.get(plugin.id) ?? new Set<string>()
+    for (const skill of plugin.skills) skills.add(skill)
+    pluginSkills.set(plugin.id, skills)
+  }
+  const installedIn = (space: CatalogueSkillSpace, plugin: string): CellState | null => {
+    const folder = folderOf(space)
+    if (!folder) return 'claude-only'
+    return folder.plugins.some((one) => one.id === plugin) ? null : 'not-installed'
+  }
+  const plugins = [...pluginSkills.keys()].sort().flatMap((plugin) => {
+    const id = `ccplugin:${plugin}`
+    const pluginRow = row({ id, name: plugin, description: null, group: 'ccplugin', locked: 'later', spaces: cells((space) => installedIn(space, plugin) ?? switched(id)(space)) })
+    const children = [...(pluginSkills.get(plugin) ?? [])].sort().map((skill) => row({
+      id: pluginSkillId(plugin, skill), name: skill, description: null, group: 'ccplugin', parent: id, locked: 'follows-plugin', newSpaces: newSpacesOf(id),
+      spaces: cells((space) => installedIn(space, plugin) ?? (isOnIn(state, id, space.id) ? 'with-plugin' : 'plugin-off')),
+    }))
+    return [pluginRow, ...children]
+  })
+
+  const projects = input.projects.map((skill) => {
+    const id = `project:${skill.projectId}:${skill.name}`
+    const names = new Set([skill.name, skill.skillName])
+    const twin = input.library.find((lib) => parseSkillId(lib.id)?.kind === 'lib' && (names.has(lib.name) || names.has(lib.id.slice('lib:'.length))))
+    const inScope = spaces.filter((space) => space.projects.includes(skill.projectId))
+    return row({
+      id, name: skill.skillName, description: skill.description, group: 'project', project: { id: skill.projectId, name: skill.projectName }, sameNameAs: twin?.id ?? null,
+      spaces: cells((space) => (space.claudeFolder ? switched(id)(space) : 'claude-only'), inScope),
+    })
+  })
+
+  return [...emlRows, ...libRows, ...synced, ...plugins, ...projects]
+}
