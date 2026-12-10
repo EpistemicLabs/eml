@@ -35,7 +35,7 @@ import type { SessionTranscripts, SpaceSession } from './agents.js'
  * that what is copied fits; on a refusal nothing changes and the report says why.
  *
  * Each run's journal says where it stands, by marks: applying, applied; failing, failed (an op failed: the run alone
- * is taken back, the op itself included, as it may have run in part, and the old folders are as they were); undoing,
+ * is taken back, the op itself included, as it may have run in part, and the old folders are where they were); undoing,
  * undone (written by older versions only). A run is undone or failed only once it is fully taken back. Each op is
  * journaled once it is done and every op can run again, so a start finishes exactly what was in progress: an apply
  * goes on, a failing run is taken back alone, an undo an older version left goes on run by run.
@@ -162,7 +162,7 @@ export interface MigrationEffects {
   restoreMainFolder?(provider: ProviderId, dir: string, account: string, run: MigrationRun): void
   /** A subscription's folder, owner-only, with its chat links (infrastructure/subscription-folders.ts). */
   ensureSubscriptionFolder?(provider: ProviderId, dir: string): void
-  /** Every chat of an old folder hard-linked into the shared chat folder of its CLI; the old folder is never written. */
+  /** Every chat of an old folder hard-linked into the shared chat folder of its CLI; nothing is moved out of the old folder. */
   shareChats?(provider: ProviderId, from: string): void
   /** A login in the book, with its folders; nothing when it is there. */
   addLogin(id: string, label: string): Promise<void>

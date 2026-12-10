@@ -486,8 +486,9 @@ There is no fallback to the home's folders.
 - **Every home migrates at start**, also one whose base run 0.26/0.27 undid. Then one layout run gives every space a
   subscription per CLI it runs and makes their folders, from whatever layout the home has (the login model, 0.27's main
   folders, alpha.1's account folders): journaled and resumable, the old folders' chats shared, nothing carried (each
-  browser subscription signs in once), old folders untouched. A run that fails is taken back alone, leaving the old
-  folders as they were. Nothing else takes it back: there is no way back below 0.28.0-alpha.2, only the backup made
+  browser subscription signs in once), old folders not rearranged: their chats are shared by hard link where possible,
+  so an old chat continued here also grows in its old folder. A run that fails is taken back alone, leaving the old
+  folders where they were. Nothing else takes it back: there is no way back below 0.28.0-alpha.2, only the backup made
   before the update.
 
 ## Projects and sessions

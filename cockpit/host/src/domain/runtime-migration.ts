@@ -22,7 +22,8 @@ import { SHARED_CHAT_DIRS, subscriptionFolderOf } from './subscription-folders.j
  *
  * The layout run (planSubscriptionFolders) then makes <home>/subscriptions/<sub>/<cli>-config for every subscription a
  * space runs on, shares the chats of every old folder (domain/subscription-folders.ts) and gives each space without a
- * choice one. Old folders are read, never changed; no sign-in and no config is carried.
+ * choice one. Old folders are not rearranged (their chats are hard-linked where possible, so an old chat continued
+ * on a subscription also grows in its old folder); no sign-in and no config is carried.
  *
  * This is the only place that knows logins: the ids in the ledger and the config of 0.26/0.27 (read for it by
  * infrastructure/runtime-migration-legacy.ts). Runs of 0.26/0.27 and of the alpha.1 step to account folders may hold
@@ -168,7 +169,7 @@ export type MigrationOp =
   | { op: 'main-folder'; agent: string; provider: ProviderId; dir: string; account: string }
   /** A subscription's folder (domain/subscription-folders.ts) with its chat links; nothing is carried into it. */
   | { op: 'subscription-folder'; subscription: string; provider: ProviderId; dir: string }
-  /** Every chat of an old folder hard-linked into the shared chat folder of its CLI; the old folder is never written. */
+  /** Every chat of an old folder hard-linked into the shared chat folder of its CLI; nothing is moved out of the old folder. */
   | { op: 'share-chats'; provider: ProviderId; from: string }
 
 export interface PlannedAgent {

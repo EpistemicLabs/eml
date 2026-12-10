@@ -15,8 +15,10 @@ import { platform } from './platform/index.js'
  *   shareChats                every chat file of an old folder hard-linked into the shared one, copied only when linking
  *                             fails; a file met twice goes by chatCollision, a conflict to conflicts/<sha of the source>/
  *
- * Nothing here deletes a file or writes into an old folder: what is in the way is set aside. No sign-in and no config
- * is carried from an old folder: a subscription's folder starts with its chat links only.
+ * Nothing here deletes a file or rearranges an old folder: what is in the way is set aside. A hard-linked chat is one
+ * file in both places, so an old chat continued on a subscription also grows in its old folder (no version runs there
+ * any more). No sign-in and no config is carried from an old folder: a subscription's folder starts with its chat links
+ * only.
  */
 
 const OWNER_ONLY = 0o700
