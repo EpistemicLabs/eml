@@ -114,14 +114,17 @@ function skillsIn(dir: string, source: RestoreSource, libraryDir: string, links:
 
 const folderEntries = (dir: string): string[] => { try { return fs.readdirSync(dir).sort().map((name) => path.join(dir, name)) } catch { return [] } }
 
-/** Every skill the restore may adopt, in its order: subscription folders, the agents' folders, their account folders, the old home's. */
+/**
+ * Every skill the restore may adopt, in its order: the agents' own folders, their account folders, the subscription
+ * folders, the old home's. On a clash of a name the agent's own version wins.
+ */
 export function restoreCandidates(input: Pick<RestoreInput, 'home' | 'libraryDir' | 'subscriptions' | 'agents'>): RestoreCandidate[] {
   const agentsDir = path.join(input.home, 'agents')
   return [
-    ...input.subscriptions.flatMap((sub) => skillsIn(path.join(subscriptionFolderOf(input.home, sub.id, sub.cli), 'skills'), { kind: 'subscription', subscription: sub.id }, input.libraryDir, false)),
     ...input.agents.flatMap((agent) => skillsIn(path.join(agentsDir, agent.id, 'claude-config', 'skills'), { kind: 'agent', agent: agent.id }, input.libraryDir, true)),
     ...input.agents.flatMap((agent) => folderEntries(path.join(agentsDir, agent.id, 'accounts'))
       .flatMap((account) => skillsIn(path.join(account, 'claude-config', 'skills'), { kind: 'agent', agent: agent.id }, input.libraryDir, true))),
+    ...input.subscriptions.flatMap((sub) => skillsIn(path.join(subscriptionFolderOf(input.home, sub.id, sub.cli), 'skills'), { kind: 'subscription', subscription: sub.id }, input.libraryDir, false)),
     ...PROVIDER_IDS.flatMap((cli) => skillsIn(path.join(input.home, `${cli}-config`, 'skills'), { kind: 'home' }, input.libraryDir, true)),
   ]
 }

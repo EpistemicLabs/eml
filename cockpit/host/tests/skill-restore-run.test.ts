@@ -9,7 +9,8 @@ import { RESTORE_STEP } from '../src/domain/skill-restore.js'
 import { libraryDirOf } from '../src/domain/space-skills.js'
 
 // The one-time restore on a home (infrastructure/plugins/skill-restore.ts): a snapshot first, then the skills of the
-// subscription folders, the agents' folders and the old home folders copied into the library in that order, the
+// agents' folders, their account folders, the subscription folders and the old home folders copied into the library in
+// that order, the
 // switches written, and a copy in a subscription folder set aside for its link. Resumes after a crash; the old folders
 // of the agents and the home are never changed.
 
@@ -102,11 +103,11 @@ describe('the restore', () => {
     expect(journal.at(-1)).toEqual({ mark: 'done' })
 
     expect(report?.adopted).toEqual([
-      { name: 'deploy', from: join(subSkills('sub-a'), 'deploy') },
-      { name: 'mine', from: join(subSkills('sub-a'), 'mine') },
+      { name: 'deploy', from: join(agentSkills('atlas'), 'deploy') },
       { name: 'linked', from: join(agentSkills('atlas'), 'linked') },
       { name: 'invoice', from: join(agentSkills('sachi'), 'invoice') },
       { name: 'account-only', from: join(home, 'agents', 'sachi', 'accounts', 'sub-x', 'claude-config', 'skills', 'account-only') },
+      { name: 'mine', from: join(subSkills('sub-a'), 'mine') },
       { name: 'handy', from: join(homeSkills(), 'handy') },
     ])
     expect(report?.clashes).toEqual([])
@@ -155,6 +156,17 @@ describe('the restore', () => {
     expect(fs.existsSync(join(home, 'backups', 'skills'))).toBe(false)
   })
 
+  it('keeps an agent\'s own version over a different copy in a subscription folder, which stays as it is', async () => {
+    skill(subSkills('sub-a'), 'deploy', 'The stopgap\'s\n')
+    skill(agentSkills('atlas'), 'deploy', 'Atlas\'s\n')
+    const report = await restoreSkills(input())
+    expect(report?.adopted).toEqual([{ name: 'deploy', from: join(agentSkills('atlas'), 'deploy') }])
+    expect(report?.clashes).toEqual([{ name: 'deploy', kept: join(agentSkills('atlas'), 'deploy'), left: join(subSkills('sub-a'), 'deploy') }])
+    expect(fs.readFileSync(join(library, 'deploy', 'SKILL.md'), 'utf8')).toContain('Atlas\'s')
+    expect(fs.lstatSync(join(subSkills('sub-a'), 'deploy')).isDirectory()).toBe(true)
+    expect((await store.read()).skills['lib:deploy']).toEqual({ on: ['main'], newSpaces: false })
+  })
+
   it('reports a clash and keeps the first', async () => {
     skill(agentSkills('atlas'), 'invoice', 'Atlas\'s\n')
     skill(agentSkills('sachi'), 'invoice', 'Sachi\'s\n')
@@ -181,7 +193,7 @@ describe('the restore', () => {
     await expect(restoreSkills(crashing)).rejects.toThrow('disk gone')
     expect((await store.read()).done).not.toContain(RESTORE_STEP)
     expect({ atlas: tree(join(home, 'agents', 'atlas')), sachi: tree(join(home, 'agents', 'sachi')), sub: tree(subSkills('sub-a')) }).toEqual(before)
-    expect(fs.readdirSync(library).filter((name) => !name.startsWith('.')).sort()).toEqual(['deploy', 'linked', 'mine'])
+    expect(fs.readdirSync(library).filter((name) => !name.startsWith('.')).sort()).toEqual(['deploy', 'invoice', 'linked'])
 
     const report = await restoreSkills(input({ now: () => new Date('2026-12-10T09:00:00.000Z') }))
     expect(report?.snapshot).toBe(join(home, 'backups', 'skills', '20261210T080000000Z'))

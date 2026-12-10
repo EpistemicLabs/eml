@@ -4,7 +4,7 @@ import { isSkillName, type SkillRecord, type SpaceSkills } from './space-skills.
  * The one-time restore of the skills an older cockpit kept outside the library: the agents' own skills in their old
  * folders (agents/<agent>/claude-config/skills, and of their account folders), copies made in a subscription folder,
  * and the old home folders' (<home>/<cli>-config/skills). Each skill found goes into the library once, the first of
- * its name; the restore writes in which spaces it is on. Run once (RESTORE_STEP in done), by
+ * its name in that order, so an agent's own version wins over a copy; the restore writes in which spaces it is on. Run once (RESTORE_STEP in done), by
  * infrastructure/plugins/skill-restore.ts.
  *
  * Domain layer: rules only, no I/O.
@@ -18,7 +18,7 @@ export type RestoreSource =
   | { kind: 'agent'; agent: string }
   | { kind: 'home' }
 
-/** A skill folder found, in the order the restore adopts them: subscription folders, agents' folders, the old home's. */
+/** A skill folder found, in the order the restore adopts them: agents' folders, subscription folders, the old home's. */
 export interface RestoreCandidate {
   /** Its folder name: the library entry's name. */
   name: string
@@ -66,7 +66,8 @@ function spacesOf(found: RestoreCandidate[], agents: RestoreAgent[], spaces: Res
   const fromAgents = found.flatMap((one) => (one.source.kind === 'agent' ? [one.source.agent] : []))
   const on = new Set<string>()
   if (fromAgents.length > 0) {
-    // An agent had it when its list names it, or is 'all'; a copy in a subscription folder then counts for nothing.
+    // An agent had it when its list names it, or is 'all'. A copy in a subscription folder then gives no spaces: such
+    // copies were made by hand, and the restore brings back each agent's own state.
     for (const agent of agents) {
       if (!fromAgents.includes(agent.id)) continue
       if (agent.skills === 'all' || agent.skills.includes(found[0].name)) for (const space of agent.spaces) on.add(space)

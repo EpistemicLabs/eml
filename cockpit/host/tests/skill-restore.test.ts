@@ -60,11 +60,27 @@ describe('a skill found only in a subscription folder', () => {
     expect(result.state.skills).toEqual({ 'lib:notes': { on: ['other'], newSpaces: false } })
   })
 
-  it('found in an agent\'s folder too, follows the agent: the copy in the subscription folder still gives way', () => {
+  it('found in an agent\'s folder too, follows the agent: the copy gives no spaces of its own and gives way to the link', () => {
+    const own = fromAgent('atlas', 'deploy')
     const copy = fromSub('sub-b', 'deploy')
-    const result = plan([copy, fromAgent('atlas', 'deploy')], [atlas('all')])
-    expect(result.adopt).toEqual([copy])
+    const result = plan([own, copy], [atlas('all')])
+    expect(result.adopt).toEqual([own])
     expect(result.relink).toEqual([copy])
+    expect(result.state.skills).toEqual({ 'lib:deploy': { on: ['main', 'work'], newSpaces: false } })
+  })
+
+  it('found in an agent\'s folder that does not have it on: on nowhere, the copy\'s subscription gives nothing', () => {
+    const result = plan([fromAgent('atlas', 'deploy'), fromSub('sub-b', 'deploy')], [atlas([])])
+    expect(result.state.skills).toEqual({ 'lib:deploy': { on: [], newSpaces: false } })
+  })
+
+  it('different from an agent\'s: the agent\'s version is kept, the copy is a clash and stays', () => {
+    const own = fromAgent('atlas', 'deploy', 'atlas')
+    const copy = fromSub('sub-b', 'deploy', 'stopgap')
+    const result = plan([own, copy], [atlas('all')])
+    expect(result.adopt).toEqual([own])
+    expect(result.relink).toEqual([])
+    expect(result.clashes).toEqual([{ name: 'deploy', kept: own.path, left: copy.path }])
     expect(result.state.skills).toEqual({ 'lib:deploy': { on: ['main', 'work'], newSpaces: false } })
   })
 })
