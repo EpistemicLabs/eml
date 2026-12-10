@@ -67,8 +67,11 @@ export interface CockpitMcpDeps {
    * Absent: every session that runs in a terminal is served, a chat session is not.
    */
   served?: (sessionId: string) => string | null
-  /** What a chat session said, where the chat keeps it (chat-bridge.ts said); absent: no chat session is served. */
-  chatTurns?: { said(sessionId: string, turn: SaidTurn): unknown }
+  /**
+   * What a chat session said, where the chat keeps it (chat-bridge.ts said), and the news of its task's journal its
+   * hand-over has not read (chat-bridge.ts unseenNews); absent: no chat session is served.
+   */
+  chatTurns?: { said(sessionId: string, turn: SaidTurn): unknown; unseenNews?: RecordEndTurnDeps['unseenNews'] }
   /** Whom a call is read against, when it is read and what its check does to the task's wake-up: as a chat session's (chat-bridge.ts). */
   turnOf: RecordEndTurnDeps['turnOf']
   callTime?: RecordEndTurnDeps['callTime']
@@ -124,6 +127,8 @@ export function createCockpitMcpHandler(deps: CockpitMcpDeps) {
       ...(deps.callTime ? { callTime: deps.callTime } : {}),
       keep: (id, said) => { if (inChat(id)) deps.chatTurns?.said(id, said) },
       ...(deps.turnWake ? { turnWake: deps.turnWake } : {}),
+      // A chat session's hand-over is checked against its task's journal, as in its own runtime; a terminal one's is not.
+      unseenNews: (id, turn) => (inChat(id) ? deps.chatTurns?.unseenNews?.(id, turn) ?? null : null),
     }
     server.registerTool(T.endTurn.name, { description: T.endTurn.description(zone), inputSchema: T.endTurn.input },
       async (input) => answered(await endTurn({ endTurn: (call) => recordEndTurn(recording, sessionId, call) }, input)))

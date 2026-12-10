@@ -1300,11 +1300,13 @@ export class ChatBridge {
 
   /**
    * The news of the task's journal a hand-over in this turn has not read (application/record-end-turn.ts): seen once
-   * the call is refused for it, and refused for once a turn.
+   * the call is refused for it, and refused for once a turn. Both ways a call arrives ask it: the runtime's own
+   * process, and the cockpit MCP endpoint (cockpit-mcp.ts). Null also for a session the bridge does not run.
    */
-  private unseenNews(entry: ChatEntry, turn: SessionTurn): string[] | null {
+  unseenNews(sessionId: string, turn: SessionTurn): string[] | null {
+    const entry = this.entries.get(sessionId)
     const journalNews = this.ctx.journalNews
-    if (entry.newsRefused || !journalNews || !turn.task || !turn.journal) return null
+    if (!entry || entry.newsRefused || !journalNews || !turn.task || !turn.journal) return null
     const news = journalNews.unseen(entry.sessionId, turn.task.id, turn.journal)
     if (!news) return null
     journalNews.seen(entry.sessionId, turn.task.id, news.ids)
@@ -1412,7 +1414,7 @@ export class ChatBridge {
         ...(this.ctx.callTime ? { callTime: () => this.ctx.callTime!() } : {}),
         keep: (sessionId, said) => { this.said(sessionId, said) },
         ...(this.ctx.turnWake ? { turnWake: this.ctx.turnWake } : {}),
-        unseenNews: (_sessionId, turn) => this.unseenNews(entry, turn),
+        unseenNews: (sessionId, turn) => this.unseenNews(sessionId, turn),
       }, entry.sessionId, call),
       onTurnEnding: async () => {
         // Read now: its task may have been switched to autonomous or with you during the turn. The turn's end reads it from here.

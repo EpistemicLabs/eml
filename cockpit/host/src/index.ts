@@ -1908,7 +1908,7 @@ async function main() {
   // serves is theirs to say (capability terminalTools): the others are refused with the provider's reason.
   const cockpitMcp = createCockpitMcpHandler({
     spaces, ledger,
-    chatTurns: { said: (sessionId, turn) => chat.said(sessionId, turn) },
+    chatTurns: { said: (sessionId, turn) => chat.said(sessionId, turn), unseenNews: (sessionId, turn) => chat.unseenNews(sessionId, turn) },
     served: (sessionId) => notServed(ledger.get(sessionId), providers.forSession(sessionId)),
     turnOf: (sessionId) => turnContexts.of(sessionId),
     callTime,
