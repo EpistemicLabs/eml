@@ -139,7 +139,7 @@ const AGENT_NAME_MAX = 60
 export const SET_PER_SPACE = 'Set what sessions start with and may do per space, in Settings › Spaces.'
 
 /** What a change of an agent's skills is told: they are switched per space. */
-export const SKILLS_PER_SPACE = 'Switch skills per space, on the space\'s page in Settings › Spaces.'
+export const SKILLS_PER_SPACE = 'Switch skills per space, in Settings › Skills.'
 
 export function createAgents(deps: AgentsDeps): Agents {
   const agentOf = (agentId: string) => deps.brains.list().find((a) => a.id === agentId)

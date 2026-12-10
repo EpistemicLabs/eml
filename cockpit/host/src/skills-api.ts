@@ -3,7 +3,7 @@ import type { SpaceSkillService } from './application/space-skills.js'
 import type { SkillCatalogueEntry, SkillLock } from './domain/skill-catalogue.js'
 
 /**
- * The skills per space (application/space-skills.ts) for Settings › Spaces:
+ * The skills per space (application/space-skills.ts) for Settings › Skills:
  *
  *   GET   /api/v1/skills/catalogue            → { spaces: [{ id, name }], entries }: every skill as one entry with its
  *         group and, per space, its state (domain/skill-catalogue.ts). What the Claude folders and the projects bring

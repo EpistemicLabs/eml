@@ -100,7 +100,7 @@ describe('agents API', () => {
   it('refuses a skill list and what else is set per space now, naming where it is set', async () => {
     const skills = await send('PATCH', '/api/agents/juno', { skills: ['mine'] })
     expect(skills.status).toBe(400)
-    expect(await skills.json()).toEqual({ error: { code: 'INVALID_INPUT', message: 'Switch skills per space, on the space\'s page in Settings › Spaces.' } })
+    expect(await skills.json()).toEqual({ error: { code: 'INVALID_INPUT', message: 'Switch skills per space, in Settings › Skills.' } })
     for (const body of [{ start: 'codex' }, { ask: false }, { chrome: false }, { codex: { sandboxNetwork: true } }]) {
       const refused = await send('PATCH', '/api/agents/juno', body)
       expect(refused.status).toBe(400)

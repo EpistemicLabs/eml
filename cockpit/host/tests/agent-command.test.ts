@@ -233,7 +233,7 @@ describe('agent create', () => {
     expect(main).not.toBe('')
     expect(text).toContain('  space Main:\n')
     expect(text).toContain('    Skills off: deploy\n')
-    expect(text).toContain('  skills: per space, on the space\'s page in Settings › Spaces\n')
+    expect(text).toContain('  skills: per space, in Settings › Skills\n')
   })
 
   it('status names the spaces that bind the agent', async () => {
@@ -276,7 +276,7 @@ describe('agent create', () => {
     mkdirSync(vela.harnesses.claude!.configDir, { recursive: true })
     writeAgentRuntime(vela)
     const text = await said(() => run(['agent', 'sync-skills', 'vela']))()
-    expect(text).toBe('agent vela: skills are switched per space, on the space\'s page in Settings › Spaces; nothing is copied\n')
+    expect(text).toBe('agent vela: skills are switched per space, in Settings › Skills; nothing is copied\n')
     expect(existsSync(join(vela.harnesses.claude!.configDir, 'skills'))).toBe(false)
     await expect(run(['agent', 'sync-skills'])).rejects.toThrow('agent sync-skills <id>')
   })

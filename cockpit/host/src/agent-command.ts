@@ -327,7 +327,7 @@ function statusLines(record: AgentRecord, spaces: Array<{ name: string; use: Spa
           `  MCP file: ${fs.existsSync(agentMcpFile(record.agentId)) ? 'present' : 'MISSING'}`,
         ]
       : ['  MCP: the plugins on in each of its spaces']),
-    '  skills: per space, on the space\'s page in Settings › Spaces',
+    '  skills: per space, in Settings › Skills',
   ]
   return lines
 }
@@ -357,7 +357,7 @@ function syncSkills(argv: string[]): void {
   const agentId = argv[0]
   if (!agentId) throw new Error('agent sync-skills <id>')
   readAgentRuntime(agentId)
-  say(`agent ${agentId}: skills are switched per space, on the space's page in Settings › Spaces; nothing is copied`)
+  say(`agent ${agentId}: skills are switched per space, in Settings › Skills; nothing is copied`)
 }
 
 /** Whether a host answers on this cockpit's port: its running brain clients hold the token in memory. */
