@@ -8,6 +8,7 @@ import { JOB_LIMITS } from '../domain/job.js'
 import { childrenOf, parentOf } from '../domain/task-relations.js'
 import { taskProjectId } from '../project-registry.js'
 import { CHECKPOINT_STOP } from '../domain/turn-end.js'
+import { RUNNER_CONTINUED, RUNNER_STARTED } from '../domain/journal-news.js'
 import type { ResumeOutcome } from './continue-session.js'
 import type { StepsDone } from './steps-done.js'
 import { asksSignIn } from './sign-in-gate.js'
@@ -275,7 +276,7 @@ export function createTaskRunner(deps: TaskRunnerDeps): TaskRunner {
       // Its run is written once the session runs (application/run-records.ts); until then this request counts as started here.
       startedFor.set(step.id, requestOf(step))
       startedAt.set(step.id, Date.now())
-      await brain.post(`/task/${step.id}/track`, { ...(step.status === 'planned' ? { status: 'active' } : {}), text: continued ? 'Continued in its own session by the task runner.' : 'Started by the task runner.' })
+      await brain.post(`/task/${step.id}/track`, { ...(step.status === 'planned' ? { status: 'active' } : {}), text: continued ? RUNNER_CONTINUED : RUNNER_STARTED })
       started.set(group, started.get(group)! + 1)
       deps.log(`[runner] ${continued ? `continued step ${step.id.slice(0, 8)} in session ${own!.slice(0, 8)}` : `started step ${step.id.slice(0, 8)}`} (approval ${approvalOf(step)})`)
     }
