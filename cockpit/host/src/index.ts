@@ -67,7 +67,7 @@ import { TimeTracker } from './time-tracking.js'
 import { brainForLocalToken } from './brain-info.js'
 import { BrainSpaces, openBrainSpace, ownRuntimeOf, preferredStart, refreshSignIns, sessionSpaceOf, signedInFor, watchSignIns, type BrainSpace } from './brain-space.js'
 import { folderFor } from './domain/folder-set.js'
-import { HOOKS_PATH, MCP_PATH, boundAgent, createBrainMcpHandler, sessionClient } from './brain-mcp.js'
+import { HOOKS_PATH, MCP_PATH, boundAgent, createBrainMcpHandler, sessionClient, sessionWriter } from './brain-mcp.js'
 import { COCKPIT_MCP_PATH, COCKPIT_MCP_SERVER, createCockpitMcpHandler, notServed } from './cockpit-mcp.js'
 import type { RecordEndTurnDeps } from './application/record-end-turn.js'
 import { createSessionTask } from './application/session-task.js'
@@ -838,7 +838,9 @@ async function main() {
     putAway: (sessionId) => taskLease.spawn.putAway(sessionId),
   })
   const taskRouter = createTaskRouter({
-    ledger, spaces, brain: taskBrain, owner, log, follow: followReplacement,
+    ledger, spaces, owner, log, follow: followReplacement,
+    // What it writes for a session carries the session's id: its own handoff is no news to it (domain/journal-news.ts).
+    brain: (space, sessionId) => (sessionId ? sessionWriter({ agents, spaces, ledger, providers }, space, sessionId) : taskBrain(space)),
     handles: (space) => turnContexts.handles(space),
     // A worker that closed its step leaves the lists; one the user started or pinned stays where they put it.
     finished: (sessionId) => {

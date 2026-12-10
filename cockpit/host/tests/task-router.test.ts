@@ -11,6 +11,8 @@ process.env.EML_COCKPIT_HOME = home
 type Router = typeof import('../src/application/task-router.js')
 type HandoffMod = typeof import('../src/domain/handoff.js')
 type Ledger = typeof import('../src/session-ledger.js')['SessionLedger']
+type JournalSeen = import('../src/session-ledger.js').JournalSeen
+type JournalEntry = import('../src/domain/journal-news.js').JournalEntry
 
 const HANDOFF = `Done, the page is built.
 
@@ -38,6 +40,8 @@ function fakeBrain(task: Record<string, unknown>) {
   task.rev = 1
   const brain = {
     posts, task,
+    /** The session a write is stamped with, as the server stamps its entries; null: none. */
+    session: null as string | null,
     /** Runs once before the next write lands, as another writer would. */
     before: null as null | (() => void),
     async get() { return structuredClone(task) },
@@ -66,7 +70,8 @@ function fakeBrain(task: Record<string, unknown>) {
     task.properties = props
     // Its journal, as the brain returns it with the task: a text is a note, and a waits write a change after it (core task-track).
     const at = '2026-11-17T09:00:00.000Z'
-    if (typeof body.text === 'string') task.entries = [...((task.entries ?? []) as unknown[]), { kind: 'note', at, text: body.text }]
+    const stamp = brain.session ? { session_id: brain.session } : {}
+    if (typeof body.text === 'string') task.entries = [...((task.entries ?? []) as unknown[]), { id: `n${task.rev as number}`, kind: 'note', at, text: body.text, ...stamp }]
     if ('waits' in body) task.entries = [...((task.entries ?? []) as unknown[]), { kind: 'change', at, text: `waits → ${((body.waits ?? []) as Array<Record<string, string>>).map((w) => `${w.who} · ${w.kind}`).join(', ') || 'none'}` }]
     task.rev = (task.rev as number) + 1
   }
@@ -105,8 +110,10 @@ describe('task router', () => {
   let router: Router
   let parseHandoff: HandoffMod['parseHandoff']
   let SessionLedger: Ledger
+  let createJournalNews: typeof import('../src/application/journal-news.js')['createJournalNews']
   beforeAll(async () => {
     router = await import('../src/application/task-router.js')
+    ;({ createJournalNews } = await import('../src/application/journal-news.js'))
     ;({ parseHandoff } = await import('../src/domain/handoff.js'))
     SessionLedger = (await import('../src/session-ledger.js')).SessionLedger
   })
@@ -124,6 +131,28 @@ describe('task router', () => {
     })
     return { ledger, brain, r, logs }
   }
+
+  it('writes for a session as that session: its own handoff is no news to it on its next prompt', async () => {
+    const { ledger, brain } = setup({ id: 't1', status: 'active', properties: {} })
+    ledger.recordSpawn('s1', null, 'bp-eml', 'claude', false, 't1')
+    const asked: Array<string | undefined> = []
+    const r = router.createTaskRouter({
+      ledger, spaces: { resolve: () => ({ shared: false }) as never }, owner: OWNER, log: () => {},
+      brain: (_space, sessionId) => {
+        asked.push(sessionId)
+        return { get: brain.get, post: async (path: string, body: Record<string, unknown>) => { brain.session = sessionId ?? null; try { return await brain.post(path, body) } finally { brain.session = null } } } as never
+      },
+    })
+    const stored = new Map<string, JournalSeen>()
+    const news = createJournalNews({ seenOf: (id) => stored.get(id), setSeen: (id, seen) => { stored.set(id, seen) }, zoned: (at) => at })
+    news.unseen('s1', 't1', [])
+    await r.turnEnded('s1', '', { result: 'Draft ready', ask: { who: 'user', what: 'read the draft' } }, { ctx: { owner: OWNER, agent: 'atlas', members: [] } })
+    await r.answered('s1', 'Looks good.')
+    expect(asked).toEqual(['s1', 's1'])
+    const entries = brain.task.entries as JournalEntry[]
+    expect(entries.filter((e) => e.kind === 'note').map((e) => e.session_id)).toEqual(['s1'])
+    expect(news.unseen('s1', 't1', entries)).toBeNull()
+  })
 
   it('a session that was cut off and does not go on puts its task on the owner, also when the brain was down at first', async () => {
     const { ledger, brain, r } = setup({ id: 't1', status: 'active', properties: {} })

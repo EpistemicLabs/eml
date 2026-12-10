@@ -98,6 +98,17 @@ export function sessionClient(space: BrainSpace, agent: AgentBrain, provenance?:
   })
 }
 
+/**
+ * The EML API as a session writes to it, for what the host writes on its behalf (the task router's handoff, waits and
+ * answers): stamped with the session and its model, as its own writes on the MCP endpoint are. Null while the space has
+ * no agent bound.
+ */
+export function sessionWriter(deps: Pick<BrainMcpDeps, 'agents' | 'spaces' | 'ledger' | 'providers'>, space: BrainSpace, sessionId: string): EmlApi | null {
+  const agent = boundAgent(deps, space)
+  if ('refused' in agent) return null
+  return sessionClient(space, agent, Provenance.forSession(sessionId, async () => sessionModel(deps, sessionId)))
+}
+
 /** Why sessionCaller refused, as a code a caller can branch on. */
 export type CallerRefusal = Refusal & { code: 'NOT_LOCAL' | 'BAD_TOKEN' | 'UNKNOWN_SESSION' | 'OTHER_SPACE' }
 
