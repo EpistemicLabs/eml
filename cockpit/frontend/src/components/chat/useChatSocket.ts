@@ -4,9 +4,9 @@ import * as paneStore from '@/stores/usePaneStore';
 import { readSettings } from '@/components/settings/utils/settingsStorage';
 import { chatInitFrame, clearChatStart, peekChatStart } from './chat-start';
 
-import { receiveEvent, refuseSentMessage, resetChat, resumePoint, setConnection, setProblem, setSwitching, setLimits, setTerminalBusy, setToolServerSignIn, setToolServers, showSentMessage, type SessionLimits } from './chat-store';
+import { receiveEvent, receiveHistory, refuseSentMessage, resetChat, resumePoint, setConnection, setProblem, setSwitching, setLimits, setTerminalBusy, setToolServerSignIn, setToolServers, showSentMessage, type SessionLimits, type WaitingSend } from './chat-store';
 import type { SentFile } from './attachments';
-import type { ChatEvent, ToolServer } from './chat-state';
+import type { ChatEvent, LoggedEvent, ToolServer } from './chat-state';
 import { heldBack, NOT_SENT, pointsOf, rewindResultOf, type Restored, type RewindPoint, type RewindResult } from './rewind';
 
 // Reasons the host closes with on purpose: the session went elsewhere, so
@@ -137,9 +137,13 @@ export function useChatSocket(paneId: string, projectId: string, sessionId: stri
         setConnection(sessionId, 'open');
         sendInit(whenIdle);
       };
+      // The messages the view shows though they wait for the connection.
+      const unsent = (): WaitingSend[] => waitingRef.current.flatMap((waiting) => (waiting.type === 'send'
+        ? [{ id: waiting.id as string, text: waiting.text as string, files: waitingFiles.current.get(waiting.id as string) }]
+        : []));
       socket.onmessage = (message) => {
         if (disposed || typeof message.data !== 'string') return;
-        const frame = JSON.parse(message.data) as { type: string; state?: 'working' | 'waiting'; seq?: number; event?: ChatEvent; epoch?: number; reason?: string; message?: string; servers?: ToolServer[]; error?: string | null; name?: string; url?: string; takesCode?: boolean; refused?: string; code?: string; opId?: string } & Partial<SessionLimits>;
+        const frame = JSON.parse(message.data) as { type: string; state?: 'working' | 'waiting'; seq?: number; event?: ChatEvent; epoch?: number; reason?: string; message?: string; servers?: ToolServer[]; error?: string | null; name?: string; url?: string; takesCode?: boolean; refused?: string; code?: string; opId?: string; history?: boolean; events?: LoggedEvent[]; last?: boolean } & Partial<SessionLimits>;
         if (frame.type === 'rewind_points' && typeof frame.opId === 'string') {
           const answered = asks.current.get(frame.opId);
           asks.current.delete(frame.opId);
@@ -173,17 +177,16 @@ export function useChatSocket(paneId: string, projectId: string, sessionId: stri
           busyRetry = setTimeout(() => sendInit(true), BUSY_RETRY_MS);
           return;
         }
-        if (frame.type === 'event' || frame.type === 'reset' || frame.type === 'switching') clearBusy();
+        if (frame.type === 'event' || frame.type === 'history' || frame.type === 'reset' || frame.type === 'switching') clearBusy();
         if (frame.type === 'event' && frame.event && typeof frame.seq === 'number') {
           setSwitching(sessionId, null);
           receiveEvent(sessionId, frame.seq, frame.event);
+        } else if (frame.type === 'history' && typeof frame.epoch === 'number' && frame.events) {
+          receiveHistory(sessionId, frame.epoch, frame.events, frame.last === true, unsent());
         } else if (frame.type === 'reset' && typeof frame.epoch === 'number') {
-          resetChat(sessionId, frame.epoch);
-          for (const waiting of waitingRef.current) {
-            if (waiting.type !== 'send') continue;
-            const id = waiting.id as string;
-            showSentMessage(sessionId, id, waiting.text as string, waitingFiles.current.get(id));
-          }
+          resetChat(sessionId, frame.epoch, frame.history === true);
+          // With history to come, they show with it.
+          if (frame.history !== true) for (const { id, text, files } of unsent()) showSentMessage(sessionId, id, text, files);
         }
         else if (frame.type === 'switching') setSwitching(sessionId, frame.reason ?? 'Switching…');
         else if (frame.type === 'tool_servers') setToolServers(sessionId, frame.servers ?? [], frame.error ?? null);

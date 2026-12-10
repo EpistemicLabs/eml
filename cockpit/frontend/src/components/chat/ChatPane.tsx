@@ -1,6 +1,7 @@
 // The chat view of a session: conversation, tool rows, permission and question
 // cards, input. Everything it shows comes from the session's event log.
-import { Fragment, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { Streamdown } from 'streamdown';
 import { StickToBottom, useStickToBottomContext } from 'use-stick-to-bottom';
 import {
@@ -22,8 +23,9 @@ import { useSpaces } from '@/stores/useSpaceStore';
 
 import { AgentCard } from './AgentCard';
 import type { SentFile } from './attachments';
-import { latestUserMessageId, wasAtBottom, editDiff, foldSummary, groupItems, keysToReveal, outputPreview, type DiffLine, latestToolId, statusLine, type AgentTask, type AgentTool, type FoldedItem, type ChatItem, type SortProposal, type SplitOffer, createdTaskName, keepItHereMessage, SORT_LATER_MESSAGE, isPaneCommand, hasFeature, takeBackTarget, type ChatFile, type Question, type RequestOutcome } from './chat-state';
+import { latestUserMessageId, wasAtBottom, editDiff, foldSummary, groupItems, keysToReveal, outputPreview, type DiffLine, latestToolId, statusLine, type AgentTask, type AgentTool, type FoldedItem, type ChatItem, type RenderGroup, type SortProposal, type SplitOffer, createdTaskName, keepItHereMessage, SORT_LATER_MESSAGE, isPaneCommand, hasFeature, takeBackTarget, type ChatFile, type Question, type RequestOutcome } from './chat-state';
 import { restoreToBox, setProblem, useChatSession } from './chat-store';
+import { earlierStart, initialStart, startIncluding, STEP, WINDOW } from './chat-window';
 import { Composer, EffortPicker, ModelPicker } from './Composer';
 import { TARGET, TOOL_ICONS } from './tool-icons';
 import { CARD_BUTTON } from './card-button';
@@ -475,6 +477,86 @@ function PinOnSend({ pinRef, unpinRef }: { pinRef: React.MutableRefObject<(() =>
 }
 
 /**
+ * A chat whose history just landed, and one switched to, stands at its end at once: the glide that follows live
+ * answers would run through the whole history.
+ */
+function LandOnHistory({ sessionId, landed }: { sessionId: string; landed: number }) {
+  const { scrollRef, scrollToBottom, stopScroll } = useStickToBottomContext();
+  useLayoutEffect(() => {
+    const view = scrollRef.current;
+    if (!view) return;
+    // Ends a glide under way, which would pull the view back to where it was heading.
+    stopScroll();
+    view.scrollTop = view.scrollHeight;
+    void scrollToBottom('instant');
+    // Only a landing or another session runs this (the rest keeps its identity); the library follows what streams in.
+  }, [sessionId, landed, scrollRef, scrollToBottom, stopScroll]);
+  return null;
+}
+
+/**
+ * The window over a long chat (chat-window.ts): it starts over at the last groups when history lands or the session
+ * changes, and stays put while live messages are added. `include` and `showAll` bring back what a jump points at.
+ */
+function useChatWindow(groups: RenderGroup[], key: string) {
+  const [shown, setShown] = useState(() => ({ key, start: initialStart(groups, WINDOW) }));
+  // Computed while rendering, so a landed history never paints with the window of the one before. A chat that
+  // became shorter than what is left out starts over too.
+  const stale = shown.key !== key || (shown.start > 0 && shown.start >= groups.length);
+  const start = stale ? initialStart(groups, WINDOW) : shown.start;
+  if (stale) setShown({ key, start });
+  const groupsRef = useRef(groups);
+  groupsRef.current = groups;
+  const showEarlier = useCallback(() => setShown((now) => ({ ...now, start: earlierStart(now.start, STEP) })), []);
+  const include = useCallback((itemId: string) => setShown((now) => {
+    const at = startIncluding(groupsRef.current, itemId, now.start);
+    // A step of context above it, so the jump does not end at the very top, where earlier messages load by themselves.
+    return at < now.start ? { ...now, start: earlierStart(at, STEP) } : now;
+  }), []);
+  const showAll = useCallback(() => setShown((now) => ({ ...now, start: 0 })), []);
+  return { start, showEarlier, include, showAll };
+}
+
+/**
+ * Above the first message shown while earlier ones are left out: they come when it scrolls into view, or on its
+ * button. What was being read stays where it was.
+ */
+function EarlierMessages({ start, onShow }: { start: number; onShow: () => void }) {
+  const { scrollRef, stopScroll } = useStickToBottomContext();
+  const button = useRef<HTMLButtonElement>(null);
+  const heightBefore = useRef<number | null>(null);
+  const show = useCallback(() => {
+    // Reading older messages: the view no longer follows the newest line.
+    stopScroll();
+    heightBefore.current = scrollRef.current?.scrollHeight ?? null;
+    onShow();
+  }, [onShow, scrollRef, stopScroll]);
+  useLayoutEffect(() => {
+    const view = scrollRef.current;
+    if (view && heightBefore.current !== null) view.scrollTop += view.scrollHeight - heightBefore.current;
+    heightBefore.current = null;
+  }, [start, scrollRef]);
+  // Watched anew after each step: a button still in view asks again.
+  useEffect(() => {
+    const element = button.current;
+    if (!element || typeof IntersectionObserver === 'undefined') return undefined;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) show();
+    }, { root: scrollRef.current });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [start, show, scrollRef]);
+  if (start === 0) return null;
+  return (
+    <div className="flex justify-center">
+      <button ref={button} type="button" onClick={show} className={cn(buttonVariants({ variant: 'ghost', size: 'sm' }), 'text-muted-foreground max-md:min-h-(--target-touch)')}>
+        Show earlier messages
+      </button>
+    </div>
+  );
+}
+
+/**
  * Where the agent ended its turn, as one quiet line under its reply: the state in words, so it
  * reads without colour.
  */
@@ -542,11 +624,15 @@ function SentFiles({ files }: { files: ChatFile[] }) {
 }
 
 const Messages = memo(function Messages({
-  sessionId, items, waiting, onJumpBack, owner, agent, agents, agentTools, opened, onToggle: toggle, onAnswer, onStopAgent, onSplit, onRewind, onWithdraw, marks, renderMark, offers, onOffer, onKeep, sorts, onSort, onLater, renderCreated,
+  sessionId, items, groups, start, onShowEarlier, waiting, onJumpBack, owner, agent, agents, agentTools, opened, onToggle: toggle, onAnswer, onStopAgent, onSplit, onRewind, onWithdraw, marks, renderMark, offers, onOffer, onKeep, sorts, onSort, onLater, renderCreated,
 }: {
   /** The session, for the files its replies name (relative paths are read from its folder). */
   sessionId: string;
   items: ChatItem[];
+  /** The items as they are shown, and the first of those groups on the page. */
+  groups: RenderGroup[];
+  start: number;
+  onShowEarlier: () => void;
   /** The agent's message that waits on the user, whose questions are marked; null for none. */
   waiting: Waiting | null;
   /** A quote in a sent reply was picked: show its passage in the messages before that reply. */
@@ -580,7 +666,6 @@ const Messages = memo(function Messages({
   /** A task the agent created, as a bar with Undo. */
   renderCreated: (created: { taskId: string; title: string; displayTitle?: string }) => React.ReactNode;
 }) {
-  const groups = useMemo(() => groupItems(items), [items]);
   // The files the replies name, looked up once for the chat: a chip opens its file, ← → the chat's others.
   const replyTexts = useMemo(() => items.flatMap((i) => (i.type === 'assistant' && !i.streaming ? [i.text] : [])), [items]);
   const chatFiles = useChatFiles(replyTexts, sessionId);
@@ -589,7 +674,8 @@ const Messages = memo(function Messages({
   return (
     // Focusable, so the Esc that leaves the empty message box has somewhere to go.
     <div role="log" aria-live="off" tabIndex={-1} className={cn(COLUMN, 'space-y-4 pt-4 pb-1', FOCUS)}>
-      {groups.map((group) => {
+      <EarlierMessages start={start} onShow={onShowEarlier} />
+      {groups.slice(start).map((group) => {
         const rendered = renderGroup(group);
         if (group.kind === 'system') return <Fragment key={`g-${group.id}`}>{rendered}{group.lines.map((line) => marksAfter(line.id))}</Fragment>;
         const id = group.kind === 'item' ? group.item.id : null;
@@ -599,7 +685,7 @@ const Messages = memo(function Messages({
     </div>
   );
 
-  function renderGroup(group: ReturnType<typeof groupItems>[number]) {
+  function renderGroup(group: RenderGroup) {
         if (group.kind === 'agent') {
           const { tool } = group;
           return (
@@ -704,7 +790,7 @@ export function ChatPane({
   /** What its input says while it is empty and no turn runs. */
   placeholder?: string;
 }) {
-  const { chat, connection, switching, problem, terminalBusy, toolServers, toolServersError, toolServerSignIns, refused, restored } = useChatSession(sessionId);
+  const { chat, connection, switching, problem, terminalBusy, toolServers, toolServersError, toolServerSignIns, refused, restored, landed } = useChatSession(sessionId);
   const { start, send, interrupt, answer, setMode, setModel, setEffort, stopAgent, reconnect, takeOver, restart, askToolServers, changeToolServer, finishToolServerSignIn, presence, rewindPoints, rewindPreview, rewind, withdraw } = useChatSocket(paneId, projectId, sessionId, whenIdle, spaceId);
   const pinRef = useRef<(() => void) | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -713,6 +799,8 @@ export function ChatPane({
   const unpinRef = useRef<(() => void) | null>(null);
   const [opened, setOpened] = useState<Set<string>>(() => new Set());
   const [searching, setSearching] = useState(false);
+  const groups = useMemo(() => groupItems(chat.items), [chat.items]);
+  const { start: firstShown, showEarlier, include, showAll } = useChatWindow(groups, `${sessionId}:${landed}`);
   const toggle = useCallback((id: string) => {
     setOpened((prev) => {
       const next = new Set(prev);
@@ -720,9 +808,10 @@ export function ChatPane({
       return next;
     });
   }, []);
-  const reveal = useCallback((keys: string[]) => {
+  const reveal = useCallback((keys: string[], itemId: string) => {
+    include(itemId);
     setOpened((prev) => (keys.every((key) => prev.has(key)) ? prev : new Set([...prev, ...keys])));
-  }, []);
+  }, [include]);
   const itemsRef = useRef(chat.items);
   itemsRef.current = chat.items;
   const expandLatest = useCallback(() => {
@@ -1026,8 +1115,11 @@ export function ChatPane({
   }, []);
   const jumpToItem = useCallback((item: ReplyItem) => {
     const log = logOf();
-    if (log) showPassage(locatePassage(log, item));
-  }, [logOf, showPassage]);
+    if (!log) return;
+    // On the page before it is looked for.
+    flushSync(() => include(item.messageId));
+    showPassage(locatePassage(log, item));
+  }, [logOf, showPassage, include]);
   // The user's step from the message box to the waiting message's first open question; the cockpit never takes it.
   const focusQuestion = useCallback((): boolean => {
     const log = logOf();
@@ -1042,9 +1134,18 @@ export function ChatPane({
   const jumpBack = useCallback((replyId: string, passage: SentPassage) => {
     const log = logOf();
     if (!log) return;
-    const sent = log.querySelector(`[data-chat-item="${CSS.escape(replyId)}"]`) ?? undefined;
-    showPassage(locatePassage(log, { messageId: '', block: -1, quote: passage.quote }, sent));
-  }, [logOf, showPassage]);
+    const find = () => {
+      const sent = log.querySelector(`[data-chat-item="${CSS.escape(replyId)}"]`) ?? undefined;
+      return locatePassage(log, { messageId: '', block: -1, quote: passage.quote }, sent);
+    };
+    let found = find();
+    if (!found) {
+      // The passage is in a message left out of the page.
+      flushSync(showAll);
+      found = find();
+    }
+    showPassage(found);
+  }, [logOf, showPassage, showAll]);
 
   // Comment on the selected text: anchored to its passage while the selection is still in place. A comment of its
   // own even inside a question, which keeps its answer: only the question's buttons and margin answer it.
@@ -1072,7 +1173,7 @@ export function ChatPane({
     if (!log) return undefined;
     paintComments(log, canCollect ? reply.items : []);
     return () => paintComments(log, []);
-  }, [logOf, reply.items, chat.items, canCollect]);
+  }, [logOf, reply.items, chat.items, canCollect, firstShown]);
   const editCommentAt = (event: React.MouseEvent) => {
     const log = logOf();
     if (!canCollect || !log || (event.target as Element).closest?.('button, a, textarea, input') || !window.getSelection()?.isCollapsed) return;
@@ -1109,10 +1210,11 @@ export function ChatPane({
       style={compact ? ({ '--composer-bottom': 'max(var(--composer-gap), calc(var(--bottom-inset, 0px) - var(--composer-gap)))', '--composer-offset': 'calc(var(--composer-height, var(--composer-height-initial)) + var(--composer-bottom))' } as React.CSSProperties) : undefined}
     >
       <StickToBottom className="relative min-h-0 flex-1 overflow-hidden" resize="smooth" initial="instant">
-        <StickToBottom.Content>
+        {/* Earlier messages keep the reader's place themselves; the browser's own anchoring would move it twice. */}
+        <StickToBottom.Content scrollClassName="[overflow-anchor:none]">
           <div onClick={editCommentAt} style={compact ? { paddingTop: 'calc(var(--spacing) * 3)', paddingBottom: 'calc(var(--composer-offset) + var(--spacing) * 3)' } : undefined}>
           <ReplyContext.Provider value={replyContext}>
-          <Messages sessionId={sessionId} items={chat.items} waiting={waiting} onJumpBack={jumpBack} owner={board?.viewer || null} agent={agent} agents={chat.agents} agentTools={chat.agentTools} opened={opened} onToggle={toggle} onAnswer={answer} onStopAgent={hasFeature(chat, 'stopAgent') ? stopAgent : null} onSplit={openSplit} onRewind={rewinds ? openRewind : null} onWithdraw={rewinds ? withdrawMessage : null} marks={marks} renderMark={renderMark} offers={offers} onOffer={openOffer} onKeep={keepOffer} sorts={sorts} onSort={openSort} onLater={sortLater} renderCreated={renderCreated} />
+          <Messages sessionId={sessionId} items={chat.items} groups={groups} start={firstShown} onShowEarlier={showEarlier} waiting={waiting} onJumpBack={jumpBack} owner={board?.viewer || null} agent={agent} agents={chat.agents} agentTools={chat.agentTools} opened={opened} onToggle={toggle} onAnswer={answer} onStopAgent={hasFeature(chat, 'stopAgent') ? stopAgent : null} onSplit={openSplit} onRewind={rewinds ? openRewind : null} onWithdraw={rewinds ? withdrawMessage : null} marks={marks} renderMark={renderMark} offers={offers} onOffer={openOffer} onKeep={keepOffer} sorts={sorts} onSort={openSort} onLater={sortLater} renderCreated={renderCreated} />
           </ReplyContext.Provider>
           {chat.items.length === 0 && chat.process === 'unknown' && connection !== 'superseded' && !problem && !terminalBusy && (
             <div role="status" className={cn(COLUMN, 'py-6 text-center text-muted-foreground')}>Loading conversation…</div>
@@ -1125,6 +1227,7 @@ export function ChatPane({
           )}
           </div>
         </StickToBottom.Content>
+        <LandOnHistory sessionId={sessionId} landed={landed} />
         <JumpToLatest />
         <PinOnSend pinRef={pinRef} unpinRef={unpinRef} />
         <FollowOnViewResize />
@@ -1147,6 +1250,7 @@ export function ChatPane({
           <ChatSearch
             items={chat.items}
             opened={opened}
+            firstShown={firstShown}
             root={rootRef}
             onReveal={reveal}
             onUnpin={() => unpinRef.current?.()}

@@ -15,7 +15,7 @@ import { TurnTracker } from '../src/turn-state.js'
 import { PASTE_IMAGES_DIR } from '../src/paste-images.js'
 import { ChatFileStore } from '../src/chat-files.js'
 import { deriveTurn, reminder, type EndTurn } from '../src/domain/turn-end.js'
-import type { ImageInput, PermissionAnswer, RunningCommand, RuntimeEvent, SessionRuntime, SessionRuntimeFactory, SessionRuntimeStart, ToolServer, ToolServerSignIn, WorkflowWait } from '../src/domain/session-runtime.js'
+import type { ImageInput, PermissionAnswer, RunningCommand, RuntimeEvent, SessionRuntime, SessionRuntimeFactory, SessionRuntimeStart, ToolServer, ToolServerSignIn, StoredEvent, WorkflowWait } from '../src/domain/session-runtime.js'
 import type { FileRestore, PendingRewind, RewindPoint } from '../src/domain/rewind.js'
 import { claudeStartOptions, type ClaudeStartOptions } from '../src/infrastructure/providers/claude/sdk-runtime.js'
 import { createCodexChatRuntimes } from '../src/infrastructure/providers/codex/chat-runtime.js'
@@ -99,8 +99,12 @@ class FakeSocket extends EventEmitter {
   send(raw: string): void { this.frames.push(JSON.parse(raw) as Record<string, unknown>) }
   close(_code: number, reason: string): void { this.closes.push(reason); this.readyState = WebSocket.CLOSED }
   client(frame: object): void { this.emit('message', Buffer.from(JSON.stringify(frame)), false) }
-  events(): RuntimeEvent[] { return this.frames.filter((f) => f.type === 'event').map((f) => f.event as RuntimeEvent) }
-  seqs(): number[] { return this.frames.filter((f) => f.type === 'event').map((f) => f.seq as number) }
+  /** What it got of the log, live (`event`) or as history (`history`), in order. */
+  stored(): StoredEvent[] {
+    return this.frames.flatMap((f) => (f.type === 'event' ? [{ seq: f.seq as number, event: f.event as RuntimeEvent }] : f.type === 'history' ? f.events as StoredEvent[] : []))
+  }
+  events(): RuntimeEvent[] { return this.stored().map((one) => one.event) }
+  seqs(): number[] { return this.stored().map((one) => one.seq) }
 }
 
 const flush = () => new Promise((resolve) => setImmediate(resolve))
@@ -108,7 +112,7 @@ const REFUSAL_MS = 20
 /** Long enough for a rewind to have started its session again and taken it. */
 const rewound = () => new Promise((resolve) => setTimeout(resolve, REFUSAL_MS * 3))
 
-function setup(opts: { announce?: boolean; rewindPoint?: (messageId: string) => Promise<RewindPoint | null>; provider?: 'claude' | 'codex'; chatRuntime?: SessionRuntimeFactory; reportsTurns?: boolean; endTurnTool?: ChatContext['endTurnTool']; transcript?: boolean; history?: RuntimeEvent[]; runtimeOf?: string; terminalRunning?: boolean; busy?: () => 'working' | 'waiting' | null; handoffBeforeStop?: (id: string) => string | null; turnDone?: ChatContext['turnDone']; worksAlone?: ChatContext['worksAlone']; turnContext?: ChatContext['turnContext']; turnWake?: ChatContext['turnWake']; agent?: string | null; tracker?: TurnTracker; zone?: string; modelsOffered?: ChatContext['modelsOffered']; handBacks?: ChatContext['handBacks']; stepReads?: ChatContext['stepReads']; forgetsUnseen?: boolean; stepsRead?: ChatContext['stepsRead']; presence?: ChatContext['presence']; answered?: ChatContext['answered']; sessionTemp?: ChatContext['sessionTemp']; rediscoverProjectServers?: ChatContext['rediscoverProjectServers']; onSessionEvent?: ChatContext['onSessionEvent']; launchEnv?: Record<string, string>; envOnly?: readonly string[]; sessionEnv?: Record<string, string>; ownRuntime?: false } = {}) {
+function setup(opts: { announce?: boolean; rewindPoint?: (messageId: string) => Promise<RewindPoint | null>; provider?: 'claude' | 'codex'; chatRuntime?: SessionRuntimeFactory; reportsTurns?: boolean; endTurnTool?: ChatContext['endTurnTool']; transcript?: boolean; history?: RuntimeEvent[] | (() => Promise<RuntimeEvent[]>); runtimeOf?: string; terminalRunning?: boolean; busy?: () => 'working' | 'waiting' | null; handoffBeforeStop?: (id: string) => string | null; turnDone?: ChatContext['turnDone']; worksAlone?: ChatContext['worksAlone']; turnContext?: ChatContext['turnContext']; turnWake?: ChatContext['turnWake']; agent?: string | null; tracker?: TurnTracker; zone?: string; modelsOffered?: ChatContext['modelsOffered']; handBacks?: ChatContext['handBacks']; stepReads?: ChatContext['stepReads']; forgetsUnseen?: boolean; stepsRead?: ChatContext['stepsRead']; presence?: ChatContext['presence']; answered?: ChatContext['answered']; sessionTemp?: ChatContext['sessionTemp']; rediscoverProjectServers?: ChatContext['rediscoverProjectServers']; onSessionEvent?: ChatContext['onSessionEvent']; launchEnv?: Record<string, string>; envOnly?: readonly string[]; sessionEnv?: Record<string, string>; ownRuntime?: false } = {}) {
   const runtimes: FakeRuntime[] = []
   const factory: SessionRuntimeFactory = {
     workerMode: 'auto',
@@ -127,7 +131,7 @@ function setup(opts: { announce?: boolean; rewindPoint?: (messageId: string) => 
       }
       return runtime
     },
-    history: async () => opts.history ?? [{ kind: 'history_end' }],
+    history: async () => (typeof opts.history === 'function' ? opts.history() : opts.history ?? [{ kind: 'history_end' }]),
     rewindPoint: async (_session, messageId) => (opts.rewindPoint ? opts.rewindPoint(messageId) : { at: `before-${messageId}` }),
   }
   const ledgerEntries = new Map<string, { runtime: string; chatMode?: string; chatModel?: string; chatEffort?: string; conversation?: string; pendingRewind?: PendingRewind }>()
@@ -3345,5 +3349,171 @@ describe('rewinding a chat', () => {
     expect(framesOf(ws, 'rewind_result')).toMatchObject([{ opId: 'op-1', ok: false, reason: 'unsupported' }])
     expect(framesOf(ws, 'rewind_points')).toEqual([{ type: 'rewind_points', opId: 'op-2', points: [], more: false }])
     await bridge.end('s1')
+  })
+})
+
+describe('history for a view that takes it in batches', () => {
+  const U1 = '11111111-1111-4111-8111-111111111111'
+  const U2 = '22222222-2222-4222-8222-222222222222'
+  const mine = (id: string, text: string): RuntimeEvent => ({ kind: 'user_message', id, text, queued: false })
+  const reply = (blockId: string): RuntimeEvent => ({ kind: 'text', blockId, text: 'Done.' })
+  const history: RuntimeEvent[] = [mine(U1, 'first'), reply('a1'), mine(U2, 'second'), reply('a2'), { kind: 'history_end' }]
+  const types = (ws: FakeSocket) => ws.frames.map((frame) => frame.type).filter((type) => type === 'reset' || type === 'history' || type === 'event')
+  const batches = (ws: FakeSocket) => ws.frames.filter((frame) => frame.type === 'history') as Array<{ epoch: number; events: StoredEvent[]; last: boolean }>
+  const resets = (ws: FakeSocket) => ws.frames.filter((frame) => frame.type === 'reset')
+  const stored = () => setup({ transcript: true, runtimeOf: 'sdk', history })
+
+  it('opening a stored session: a reset that announces it, then the conversation in history frames', async () => {
+    const { bridge } = stored()
+    const ws = connect(bridge, { batch: true })
+    await flush()
+    expect(resets(ws)).toEqual([{ type: 'reset', epoch: expect.any(Number), history: true }])
+    expect(batches(ws)).toHaveLength(1)
+    expect(batches(ws)[0]).toMatchObject({ epoch: resets(ws)[0].epoch, last: true })
+    expect(batches(ws)[0].events.map((one) => one.event)).toEqual(history)
+    expect(batches(ws)[0].events.map((one) => one.seq)).toEqual([1, 2, 3, 4, 5])
+    // What came after the history is live.
+    expect(types(ws).slice(0, 3)).toEqual(['reset', 'history', 'event'])
+    expect(ws.frames.filter((frame) => frame.type === 'event').map((frame) => (frame.event as RuntimeEvent).kind)).toEqual(['process'])
+  })
+
+  it('a view that does not ask for batches gets one frame per event, as before', async () => {
+    const { bridge } = stored()
+    const ws = connect(bridge)
+    await flush()
+    expect(resets(ws)).toEqual([{ type: 'reset', epoch: expect.any(Number) }])
+    expect(batches(ws)).toEqual([])
+    expect(ws.events().slice(0, history.length)).toEqual(history)
+  })
+
+  it('a session with nothing stored gets a plain reset and no history frame', async () => {
+    const { bridge } = setup()
+    const ws = connect(bridge, { batch: true })
+    await flush()
+    expect(resets(ws)).toEqual([{ type: 'reset', epoch: expect.any(Number) }])
+    expect(batches(ws)).toEqual([])
+  })
+
+  it('a rewind: every batching view gets a reset and the cut history; settings and the notice follow live', async () => {
+    const { bridge } = stored()
+    const asker = connect(bridge, { batch: true })
+    await flush()
+    const other = connect(bridge, { batch: true })
+    const old = connect(bridge)
+    await flush()
+    asker.client({ type: 'set_mode', mode: 'plan' })
+    await flush()
+    for (const ws of [asker, other, old]) ws.frames.length = 0
+    asker.client({ type: 'rewind', opId: 'op-1', messageId: U2, conversation: true, code: false })
+    await rewound()
+    for (const ws of [asker, other]) {
+      expect(resets(ws)).toEqual([{ type: 'reset', epoch: expect.any(Number), history: true }])
+      expect(batches(ws).flatMap((frame) => frame.events.map((one) => one.event))).toEqual([mine(U1, 'first'), reply('a1'), { kind: 'history_end' }])
+      const after = ws.frames.slice(ws.frames.findIndex((frame) => frame.type === 'history') + 1)
+      const live = after.filter((frame) => frame.type === 'event').map((frame) => (frame.event as RuntimeEvent).kind)
+      expect(live).toEqual(expect.arrayContaining(['settings', 'notice']))
+    }
+    expect(resets(old)).toEqual([{ type: 'reset', epoch: expect.any(Number) }])
+    expect(batches(old)).toEqual([])
+    expect(old.events()).toEqual(asker.events())
+    expect(old.seqs()).toEqual(asker.seqs())
+  })
+
+  it('a stale epoch gets a reset and the history; a current one only what it missed; nothing missed, nothing', async () => {
+    const { bridge, runtimes } = setup()
+    const first = connect(bridge, { batch: true })
+    await flush()
+    runtimes[0].emit({ kind: 'text', blockId: 'a', text: 'one' })
+    runtimes[0].emit({ kind: 'text', blockId: 'b', text: 'two' })
+    const epoch = resets(first)[0].epoch as number
+    const seqs = first.seqs()
+    first.emit('close')
+
+    const stale = connect(bridge, { batch: true, epoch: epoch + 100, after: 99 })
+    await flush()
+    expect(types(stale)).toEqual(['reset', 'history'])
+    expect(resets(stale)[0]).toEqual({ type: 'reset', epoch, history: true })
+    expect(stale.seqs()).toEqual(seqs)
+
+    const behind = connect(bridge, { batch: true, epoch, after: seqs.at(-2) })
+    await flush()
+    expect(types(behind)).toEqual(['history'])
+    expect(behind.events()).toEqual([{ kind: 'text', blockId: 'b', text: 'two' }])
+
+    const current = connect(bridge, { batch: true, epoch, after: seqs.at(-1) })
+    await flush()
+    expect(types(current)).toEqual([])
+    expect(current.frames.map((frame) => frame.type)).toContain('joined')
+  })
+
+  /** A session whose history, once `hold` is set, is read only when the test lets each read finish. */
+  const slow = () => {
+    const reads: Array<() => void> = []
+    const read = { held: false }
+    const made = setup({ transcript: true, runtimeOf: 'sdk', history: () => (read.held ? new Promise((resolve) => { reads.push(() => resolve(history)) }) : Promise.resolve(history)) })
+    return { ...made, reads, read }
+  }
+
+  it('a view that joins while a rewind reads the history gets no batch before it is read, then one', async () => {
+    const { bridge, reads, read } = slow()
+    const asker = connect(bridge, { batch: true })
+    await flush()
+    read.held = true
+    asker.client({ type: 'rewind', opId: 'op-1', messageId: U2, conversation: true, code: false })
+    await rewound()
+    const joiner = connect(bridge, { batch: true })
+    await flush()
+    expect(types(joiner)).toEqual(['reset'])
+    expect(resets(joiner)[0]).toMatchObject({ history: true })
+    reads.shift()!()
+    await rewound()
+    expect(batches(joiner)).toHaveLength(1)
+    expect(batches(joiner)[0]).toMatchObject({ epoch: resets(joiner)[0].epoch, last: true })
+    expect(batches(joiner)[0].events.map((one) => one.event)).toEqual([mine(U1, 'first'), reply('a1'), { kind: 'history_end' }])
+  })
+
+  it('a join while the history is still read again gets live events as events, also after an overlapping read ended', async () => {
+    const { bridge, runtimes, reads, read } = slow()
+    connect(bridge, { batch: true })
+    await flush()
+    read.held = true
+    runtimes[0].emit({ kind: 'rewind_refused', detail: 'no' })
+    runtimes[0].emit({ kind: 'rewind_refused', detail: 'no' })
+    await flush()
+    expect(reads).toHaveLength(2)
+    reads.shift()!()
+    await flush()
+    runtimes[0].emit({ kind: 'text', blockId: 'live', text: 'meanwhile' })
+    const joiner = connect(bridge, { batch: true })
+    await flush()
+    expect(batches(joiner)).toEqual([])
+    expect(joiner.events()).toContainEqual({ kind: 'text', blockId: 'live', text: 'meanwhile' })
+    reads.shift()!()
+    await flush()
+    expect(batches(joiner)).toHaveLength(1)
+    expect(batches(joiner)[0].events.map((one) => one.event)).toEqual(history)
+    // Once nothing is read any more, a join gets its batch itself.
+    const later = connect(bridge, { batch: true })
+    await flush()
+    expect(types(later)).toEqual(['reset', 'history'])
+  })
+
+  it('a history that cannot be read still closes the batch, so the view does not wait for it', async () => {
+    const failing: SessionRuntimeFactory = { workerMode: 'auto', start: (request) => new FakeRuntime(request), history: async () => { throw new Error('transcript unreadable') }, rewindPoint: async () => null }
+    const { bridge } = setup({ transcript: true, runtimeOf: 'sdk', chatRuntime: failing })
+    const ws = connect(bridge, { batch: true })
+    await flush()
+    expect(types(ws)).toEqual(['reset', 'history'])
+    expect(batches(ws)[0]).toMatchObject({ events: [], last: true })
+    expect(ws.frames).toContainEqual({ type: 'error', message: 'Could not open this session: transcript unreadable' })
+  })
+
+  it('a live event stays one event frame', async () => {
+    const { bridge, runtimes } = stored()
+    const ws = connect(bridge, { batch: true })
+    await flush()
+    ws.frames.length = 0
+    runtimes[0].emit({ kind: 'text_delta', blockId: 'live', delta: 'Hi' })
+    expect(ws.frames).toEqual([{ type: 'event', seq: expect.any(Number), event: { kind: 'text_delta', blockId: 'live', delta: 'Hi' } }])
   })
 })
