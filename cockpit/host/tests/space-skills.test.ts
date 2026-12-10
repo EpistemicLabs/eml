@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
-  carryDisabled, emptySpaceSkills, isSkillName, noSkillsOff, offListFor, parseSkillId, setNewSpaces, setSkill, spaceCreated, spaceSkillsSchema, type SpaceSkills,
+  carryDisabled, chooseLibrarySkills, emptySpaceSkills, isSkillName, noSkillsOff, offListFor, parseSkillId, setNewSpaces, setSkill, spaceCreated, spaceSkillsSchema, type SpaceSkills,
 } from '../src/domain/space-skills.js'
 
 // Which skills each space's sessions load (domain/space-skills.ts): no record is on everywhere; a record names the
@@ -137,5 +137,24 @@ describe('skill ids and names', () => {
     expect(offListFor(stored, [], 'space-a')).toEqual(noSkillsOff())
     expect(spaceSkillsSchema.parse({ version: 1 })).toEqual(emptySpaceSkills())
     expect(() => spaceSkillsSchema.parse({ version: 2 })).toThrow()
+  })
+})
+
+describe('a space given exactly some library skills', () => {
+  it('has those on and the library\'s others off; every other skill as a new space gets it', () => {
+    const before = state({
+      'lib:notes': { on: ['space-b'], newSpaces: true },
+      'synced:anthropic-skills:pdf': { on: [], newSpaces: true },
+      'synced:anthropic-skills:xlsx': { on: ['space-a', 'space-b'], newSpaces: false },
+      'eml:consolidate': { on: [], newSpaces: false },
+    })
+    const after = chooseLibrarySkills(before, 'space-a', ['lib:review'], ['lib:review', 'lib:notes', 'lib:deploy'], SPACES)
+    expect(after.skills).toEqual({
+      'lib:notes': { on: ['space-b'], newSpaces: true },
+      'lib:deploy': { on: ['space-b'], newSpaces: true },
+      'synced:anthropic-skills:pdf': { on: ['space-a'], newSpaces: true },
+      'synced:anthropic-skills:xlsx': { on: ['space-b'], newSpaces: false },
+      'eml:consolidate': { on: [], newSpaces: false },
+    })
   })
 })

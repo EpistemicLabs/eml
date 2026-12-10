@@ -50,10 +50,6 @@ beforeAll(async () => {
       agents.add({ id: 'kira', brainId: 'brain-kira', url: brainUrl, token: 'brain-token-kira', runtime: true })
       return { id: 'kira', name: 'Kira' }
     },
-    setAgentSwitches: async (id: string, switches: Record<string, unknown>) => {
-      calls.push(['switches', id, switches])
-      if (switches.skills === 'some') throw new AgentError('INVALID_INPUT', 'skills must be "all" or a list of names.')
-    },
   }
   const main = { id: 'brain-main', name: 'Main', main: true, agent: 'juno', upgrade: null }
   const life = { id: 'brain-life', name: 'Life', main: false, agent: null, upgrade: { reason: 'the brain needs intervention first (status needs_intervention)', report: '/tmp/reports/x' } }
@@ -101,10 +97,10 @@ describe('agents API', () => {
     expect(await errorOf(await send('PATCH', '/api/agents/juno', { use: { claude: 'sub-abcdef' } }))).toEqual([400, 'INVALID_INPUT'])
   })
 
-  it('keeps the skill list of an agent, and refuses what is set per space now', async () => {
-    const changed = await send('PATCH', '/api/agents/juno', { skills: ['mine'] })
-    expect(changed.status).toBe(200)
-    expect(calls.at(-1)).toEqual(['switches', 'juno', { skills: ['mine'] }])
+  it('refuses a skill list and what else is set per space now, naming where it is set', async () => {
+    const skills = await send('PATCH', '/api/agents/juno', { skills: ['mine'] })
+    expect(skills.status).toBe(400)
+    expect(await skills.json()).toEqual({ error: { code: 'INVALID_INPUT', message: 'Switch skills per space, on the space\'s page in Settings › Spaces.' } })
     for (const body of [{ start: 'codex' }, { ask: false }, { chrome: false }, { codex: { sandboxNetwork: true } }]) {
       const refused = await send('PATCH', '/api/agents/juno', body)
       expect(refused.status).toBe(400)
@@ -112,7 +108,6 @@ describe('agents API', () => {
     }
     expect(await errorOf(await send('PATCH', '/api/agents/ghost', { skills: 'all' }))).toEqual([404, 'NO_SUCH_AGENT'])
     expect(await errorOf(await send('PATCH', '/api/agents/juno', {}))).toEqual([400, 'INVALID_INPUT'])
-    expect(await errorOf(await send('PATCH', '/api/agents/juno', { skills: 'some' }))).toEqual([400, 'INVALID_INPUT'])
   })
 
   it('creates an agent with a name only: the page names no login', async () => {

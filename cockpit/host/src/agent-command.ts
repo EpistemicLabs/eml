@@ -10,10 +10,14 @@ import { agentMcpFile, agentRuntimeFile, diskAgentRecords, readAgentRuntime } fr
 import { subscriptionStore } from './infrastructure/subscription-store.js'
 import { importAgentMcpServers } from './infrastructure/plugins/mcp-import.js'
 import { agentLoginStatus } from './infrastructure/providers/claude/isolation.js'
-import { AGENTS_DIR, COCKPIT_HOME, CORE_INDEX, DATA_DIR } from './paths.js'
+import { AGENTS_DIR, COCKPIT_HOME, CORE_INDEX, DATA_DIR, LIBRARY_DIR, SKILLS_FILE } from './paths.js'
 import { PROVIDER_IDS, type ProviderId } from './domain/agent-provider.js'
 import { parseSpaceUse, type SpaceUse } from './domain/space-use.js'
 import { subscriptionFolderOf } from './domain/subscription-folders.js'
+import { chooseLibrarySkills, offListFor } from './domain/space-skills.js'
+import { brainForLocalToken } from './brain-info.js'
+import { foundInLibrary } from './infrastructure/plugins/skill-library.js'
+import { SkillStore } from './infrastructure/plugins/skill-store.js'
 
 /**
  * `eml-cockpit agent create|status|sync-skills` and `eml-cockpit rotate-brain-token`:
@@ -26,13 +30,18 @@ import { subscriptionFolderOf } from './domain/subscription-folders.js'
  *   folders (one per agent CLI and a temp folder), its v2 record, its brain and
  *   its entry in the cockpit config. A name the home has is refused. --space moves that space to it with
  *   its chats; --mcp makes the listed servers plugins switched on in that space
- *   (never part of the record). With a cockpit running, the cockpit does it and
+ *   (never part of the record); --skills switches exactly those library skills on in
+ *   that space, the library's others off, every other skill as a new space gets it
+ *   (domain/space-skills.ts chooseLibrarySkills). With a cockpit running, the cockpit does it and
  *   opens the agent live; without one, it is done here and the next start opens
  *   it. Then sign the agent in once (Settings › Agents).
  *
  * agent status [<id>]
- *   Reads the agent's files only. Never starts `claude`: a short-lived CLI process
+ *   Reads the agent's files only; per space of the agent the skills off there. Never starts `claude`: a short-lived CLI process
  *   may begin a token refresh and exit before saving it, which blanks the login.
+ *
+ * agent sync-skills <id>
+ *   Points to the spaces: skills are switched per space, nothing is copied.
  *
  * rotate-brain-token <main|name|brain id>
  *   With the cockpit stopped: issues a new token under the old one's name, stores
@@ -80,12 +89,14 @@ function parseCreate(argv: string[]) {
   const mcp = names(flag(argv, 'mcp'))
   const space = flag(argv, 'space')
   if (mcp.length > 0 && !space) throw new Error('agent create: --mcp needs --space: the servers become plugins of that space')
+  const skills = names(flag(argv, 'skills'))
+  if (skills.length > 0 && !space) throw new Error('agent create: --skills needs --space: the skills are switched on in that space')
   return {
     name,
     space,
     mcp,
     mcpFrom: flag(argv, 'mcp-from'),
-    skills: names(flag(argv, 'skills')),
+    skills,
   }
 }
 
@@ -114,11 +125,25 @@ async function importMcp(agentId: string, opts: CreateOptions, definitions: Reco
   for (const skipped of result.skipped) say(`space ${space.name}: ${skipped.serverName} not imported — ${skipped.reason}`)
 }
 
-/**
- * Skills are shared per subscription: every agent on a subscription sees the skills in its folder. --skills is kept in
- * the agent's record and copies nothing.
- */
-const SKILLS_SHARED = 'skills are shared by every agent on a subscription (the skills in its folder); the list is kept in the record and nothing is copied'
+/** What a space was given with --skills. */
+const skillsSaid = (space: string, chosen: string[]) =>
+  `space ${space}: library skills on: ${[...chosen].sort().join(', ')}; the other library skills are off there`
+
+/** The ids of the --skills names among the library's skills (`library`: their ids); a name it has not is refused. */
+function chosenSkills(opts: CreateOptions, library: string[]): string[] {
+  const missing = opts.skills.filter((name) => !library.includes(`lib:${name}`))
+  if (missing.length > 0) throw new Error(`agent create: no library skill named ${missing.join(', ')}`)
+  return opts.skills.map((name) => `lib:${name}`)
+}
+
+/** A row of the running cockpit's skill catalogue (skills-api.ts), as far as --skills reads it. */
+interface CatalogueRow {
+  id: string
+  group: string
+  locked: string | null
+  newSpaces: boolean
+  spaces: Record<string, string>
+}
 
 /** A cockpit answers on this port: the agent is made there, opened live, and its spaces work without a restart. */
 async function createThroughHost(port: number, opts: CreateOptions, definitions: Record<string, unknown>): Promise<void> {
@@ -143,11 +168,21 @@ async function createThroughHost(port: number, opts: CreateOptions, definitions:
     space = listed.find((s) => s.id === opts.space || s.name === opts.space)
     if (!space) throw new Error(`agent create: no space "${opts.space}"`)
   }
+  const rows = opts.skills.length > 0 ? ((await call('GET', '/api/v1/skills/catalogue')).entries ?? []) as CatalogueRow[] : []
+  const chosen = chosenSkills(opts, rows.filter((row) => row.group === 'library').map((row) => row.id))
   const agent = (await call('POST', '/api/agents', { name: opts.name })).agent as { id: string }
   say(`agent ${agent.id}: created in the running cockpit`)
-  if (opts.skills.length > 0) {
-    await call('PATCH', `/api/agents/${encodeURIComponent(agent.id)}`, { skills: opts.skills })
-    say(`agent ${agent.id}: ${SKILLS_SHARED}`)
+  if (space && opts.skills.length > 0) {
+    // The library's skills as chosen, the others as a new space gets them; a cell that is no switch (a synced skill
+    // its account has not) is set anyway, so it holds once the account has it.
+    for (const row of rows) {
+      const cell = row.spaces[space.id]
+      if (row.locked || cell === undefined) continue
+      const on = row.group === 'library' ? chosen.includes(row.id) : row.newSpaces
+      if ((cell === 'on' || cell === 'off') && (cell === 'on') === on) continue
+      await call('PATCH', '/api/v1/skills/catalogue', { space: space.id, skill: row.id, enabled: on })
+    }
+    say(skillsSaid(space.name, opts.skills))
   }
   if (space) {
     await importMcp(agent.id, opts, definitions, space)
@@ -179,6 +214,7 @@ async function createHere(opts: CreateOptions, definitions: Record<string, unkno
   }
   const space = opts.space ? [...spaces.values()].find((s) => s.id === opts.space || s.name === opts.space) : undefined
   if (opts.space && !space) throw new Error(`agent create: no space "${opts.space}"`)
+  const chosen = opts.skills.length > 0 ? chosenSkills(opts, foundInLibrary(LIBRARY_DIR).map((skill) => skill.id)) : []
 
   const agents = createAgents({
     records: diskAgentRecords,
@@ -195,7 +231,7 @@ async function createHere(opts: CreateOptions, definitions: Record<string, unkno
       list: () => known,
     },
     // No cockpit runs: the next start opens the agent and writes its spaces' files.
-    live: { open: () => {}, reopen: async () => {} },
+    live: { open: () => {} },
     spaces: {
       get: (id) => spaces.get(id),
       // No cockpit runs, so no session does.
@@ -211,12 +247,16 @@ async function createHere(opts: CreateOptions, definitions: Record<string, unkno
   })
   let made: { id: string }
   try {
-    made = await agents.createAgent({ name: opts.name, ...(opts.skills.length ? { skills: opts.skills } : {}) })
+    made = await agents.createAgent({ name: opts.name })
   } catch (err) {
     throw new Error(`agent create: ${(err as Error).message}`)
   }
   say(`agent ${made.id}: created`)
-  if (opts.skills.length > 0) say(`agent ${made.id}: ${SKILLS_SHARED}`)
+  if (space && opts.skills.length > 0) {
+    const library = foundInLibrary(LIBRARY_DIR).flatMap((skill) => (skill.id.startsWith('lib:') ? [skill.id] : []))
+    await new SkillStore(SKILLS_FILE).update((state) => chooseLibrarySkills(state, space.id, chosen, library, [...spaces.keys()]))
+    say(skillsSaid(space.name, opts.skills))
+  }
   if (space) {
     await importMcp(made.id, opts, definitions, space)
     const before = space.agent
@@ -235,12 +275,23 @@ async function createAgentCommand(argv: string[], core: Core & ProvisionCore & {
   else await createHere(opts, definitions, core)
 }
 
-/** The spaces that bind an agent: their names and the subscription each names per CLI. */
-function boundSpaces(config: CockpitConfig | null, agentId: string): Array<{ name: string; use: SpaceUse | undefined }> {
+/** The spaces that bind an agent: their names, the subscription each names per CLI, and their brain ids (null: unknown). */
+function boundSpaces(config: CockpitConfig | null, agentId: string): Array<{ name: string; use: SpaceUse | undefined; id: string | null }> {
+  const idOf = (token: string) => brainForLocalToken(token)?.id ?? null
   return [
-    ...(config?.agent === agentId ? [{ name: config.mainName ?? 'Main', use: parseSpaceUse(config.mainUse) }] : []),
-    ...(config?.spaces ?? []).filter((s) => s.agent === agentId).map((s) => ({ name: s.name ?? '?', use: parseSpaceUse(s.use) })),
+    ...(config?.agent === agentId ? [{ name: config.mainName ?? 'Main', use: parseSpaceUse(config.mainUse), id: idOf(config.token) }] : []),
+    ...(config?.spaces ?? []).filter((s) => s.agent === agentId).map((s) => ({ name: s.name ?? '?', use: parseSpaceUse(s.use), id: idOf(s.token) })),
   ]
+}
+
+/** The skills off in a space, by the names Claude Code knows them by; null when skills.json cannot be read. */
+async function skillsOffIn(spaceId: string): Promise<string[] | null> {
+  try {
+    const off = offListFor(await new SkillStore(SKILLS_FILE).read(), foundInLibrary(LIBRARY_DIR), spaceId)
+    return [...Object.keys(off.claude.skillOverrides), ...Object.keys(off.claude.enabledPlugins)]
+  } catch {
+    return null
+  }
 }
 
 const CLI_NAMES: Record<ProviderId, string> = { claude: 'Claude Code', codex: 'Codex', qwen: 'Qwen Code' }
@@ -261,18 +312,22 @@ function subscriptionLine(cli: ProviderId, id: string | null | undefined): strin
   return fs.existsSync(path.join(folder, 'auth.json')) ? `${sub.name}, signed in (stored)` : notSignedIn
 }
 
-function statusLines(record: AgentRecord, spaces: Array<{ name: string; use: SpaceUse | undefined }>): string[] {
+function statusLines(record: AgentRecord, spaces: Array<{ name: string; use: SpaceUse | undefined; skillsOff?: string[] }>): string[] {
   const lines = [
     `agent ${record.agentId}`,
     ...(spaces.length === 0 ? ['  spaces: (none)'] : [`  spaces: ${spaces.map((space) => space.name).join(', ')}`]),
-    ...spaces.flatMap((space) => [`  space ${space.name}:`, ...PROVIDER_IDS.map((cli) => `    ${CLI_NAMES[cli]}: ${subscriptionLine(cli, space.use?.[cli])}`)]),
+    ...spaces.flatMap((space) => [
+      `  space ${space.name}:`,
+      ...PROVIDER_IDS.map((cli) => `    ${CLI_NAMES[cli]}: ${subscriptionLine(cli, space.use?.[cli])}`),
+      ...(space.skillsOff ? [`    Skills off: ${space.skillsOff.join(', ') || 'none'}`] : []),
+    ]),
     ...(record.version === 1
       ? [
           `  MCP allowlist: ${record.mcpServers.join(', ') || '(only the brain)'}`,
           `  MCP file: ${fs.existsSync(agentMcpFile(record.agentId)) ? 'present' : 'MISSING'}`,
         ]
       : ['  MCP: the plugins on in each of its spaces']),
-    `  skill list (stored, not enforced): ${record.skills === 'all' ? 'all' : record.skills.join(', ') || '(only the managed ones)'}`,
+    '  skills: per space, on the space\'s page in Settings › Spaces',
   ]
   return lines
 }
@@ -287,7 +342,11 @@ async function showStatus(wanted: string | undefined): Promise<void> {
   if (ids.length === 0) say('no agents in this home')
   for (const id of ids) {
     try {
-      for (const line of statusLines(readAgentRuntime(id), boundSpaces(config, id))) say(line)
+      const spaces = await Promise.all(boundSpaces(config, id).map(async (space) => {
+        const off = space.id ? await skillsOffIn(space.id) : null
+        return { ...space, ...(off ? { skillsOff: off } : {}) }
+      }))
+      for (const line of statusLines(readAgentRuntime(id), spaces)) say(line)
     } catch (err) {
       say(`agent ${id}: ${(err as Error).message}`)
     }
@@ -298,7 +357,7 @@ function syncSkills(argv: string[]): void {
   const agentId = argv[0]
   if (!agentId) throw new Error('agent sync-skills <id>')
   readAgentRuntime(agentId)
-  say(`agent ${agentId}: ${SKILLS_SHARED}`)
+  say(`agent ${agentId}: skills are switched per space, on the space's page in Settings › Spaces; nothing is copied`)
 }
 
 /** Whether a host answers on this cockpit's port: its running brain clients hold the token in memory. */

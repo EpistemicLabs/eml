@@ -209,3 +209,18 @@ export function carryDisabled(state: SpaceSkills, step: string, names: string[])
   }
   return { ...state, skills, done: [...state.done, step] }
 }
+
+/**
+ * A space given exactly the library skills `chosen` (ids) of those there are (`libraryIds`): those on in it, the
+ * library's others off; every other skill with a record (synced, a plugin, a project's) on in it as a new space gets
+ * it. An EML skill stays on. Pure.
+ */
+export function chooseLibrarySkills(state: SpaceSkills, spaceId: string, chosen: string[], libraryIds: string[], spaceIds: string[]): SpaceSkills {
+  let next = state
+  for (const [id, record] of Object.entries(state.skills)) {
+    const kind = parseSkillId(id)?.kind
+    if (kind && kind !== 'lib' && kind !== 'eml') next = setSkill(next, id, spaceId, record.newSpaces, spaceIds)
+  }
+  for (const id of libraryIds) next = setSkill(next, id, spaceId, chosen.includes(id), spaceIds)
+  return next
+}

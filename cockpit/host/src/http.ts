@@ -173,7 +173,7 @@ export interface HostDeps {
   /** Settings › Subscriptions & APIs (subscriptions-api.ts). */
   subscriptions: SubscriptionsApiDeps['subscriptions']
   setupToken: SubscriptionsApiDeps['setupToken']
-  agentAdmin: Pick<Agents, 'details' | 'createAgent' | 'setAgentSwitches' | 'moveSpaceToAgent'>
+  agentAdmin: Pick<Agents, 'details' | 'createAgent' | 'moveSpaceToAgent'>
   /** The agent runtime migration (runtime-migration-api.ts). */
   runtimeMigration?: RuntimeMigrationApiDeps['migration']
   /** A sign-in from the page took the user's code and ended signed in (index.ts: the connector carry waiting for a signed-in folder tries again). */

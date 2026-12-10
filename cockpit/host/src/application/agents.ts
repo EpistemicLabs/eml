@@ -56,8 +56,6 @@ export interface AgentBrainStore {
 export interface LiveAgents {
   /** The agent's brain joins the cockpit's agents, and each agent CLI writes its files into the agent's folders. */
   open(agentId: string, brain: { brainId: string; token: string }, record: AgentRecordV2): void
-  /** The spaces bound to the agent read its record again and write their session files. */
-  reopen(agentId: string): Promise<void>
 }
 
 /** A space as the agents see it. */
@@ -123,7 +121,7 @@ export interface AgentsDeps {
 /** What Settings › Agents shows of an agent's runtime. */
 export interface AgentDetails {
   ownRuntime: boolean
-  /** 'all' or a list of skills: stored, not enforced (skills are shared per subscription). */
+  /** Its record's 'all' or list of skills, kept as it is: read once, by the restore of the skills into the library. */
   skills: 'all' | string[] | null
   /** Why its sessions can't start now; null when they can. */
   problem: string | null
@@ -131,8 +129,7 @@ export interface AgentDetails {
 
 export interface Agents {
   details(agentId: string): Promise<AgentDetails>
-  createAgent(input: { name: unknown; skills?: 'all' | string[] }): Promise<{ id: string; name: string }>
-  setAgentSwitches(agentId: string, switches: { chrome?: unknown; skills?: unknown }): Promise<void>
+  createAgent(input: { name: unknown }): Promise<{ id: string; name: string }>
   moveSpaceToAgent(spaceId: string, agentId: string): Promise<void>
 }
 
@@ -141,23 +138,8 @@ const AGENT_NAME_MAX = 60
 /** What a change of a setting that is the space's now is told. */
 export const SET_PER_SPACE = 'Set what sessions start with and may do per space, in Settings › Spaces.'
 
-const isSkills = (value: unknown): value is 'all' | string[] =>
-  value === 'all' || (Array.isArray(value) && value.every((v) => typeof v === 'string' && v.length > 0))
-
-/** The v2 record of an agent the home has, or why it has none. */
-function v2Record(deps: Pick<AgentsDeps, 'records' | 'brains'>, agentId: string): AgentRecordV2 {
-  const agent = deps.brains.list().find((a) => a.id === agentId)
-  if (!agent) throw new AgentError('NO_SUCH_AGENT', 'No such agent')
-  if (!agent.ownRuntime) throw new AgentError('NO_OWN_RUNTIME', 'This agent has no runtime of its own yet.')
-  let record: AgentRecord
-  try {
-    record = deps.records.read(agentId)
-  } catch (err) {
-    throw new AgentError('RUNTIME_PROBLEM', (err as Error).message)
-  }
-  if (record.version !== 2) throw new AgentError('RECORD_V1', "This agent's record is from before version 2; the migration brings it up first.")
-  return record
-}
+/** What a change of an agent's skills is told: they are switched per space. */
+export const SKILLS_PER_SPACE = 'Switch skills per space, on the space\'s page in Settings › Spaces.'
 
 export function createAgents(deps: AgentsDeps): Agents {
   const agentOf = (agentId: string) => deps.brains.list().find((a) => a.id === agentId)
@@ -184,7 +166,7 @@ export function createAgents(deps: AgentsDeps): Agents {
       if (!id || !AGENT_ID.test(id)) throw new AgentError('INVALID_NAME', 'An agent\'s name needs at least one Latin letter or digit.')
       if ((await deps.brains.taken()).includes(id) || deps.records.exists(id)) throw new AgentError('AGENT_EXISTS', `There is already an agent or a person named "${id}".`)
       // What its sessions run on, start with and may do is each space's: its record keeps the defaults, unread.
-      const record = newAgentRecord({ agentId: id, folder: deps.records.folderOf(id), skills: input.skills ?? 'all' })
+      const record = newAgentRecord({ agentId: id, folder: deps.records.folderOf(id), skills: 'all' })
       try {
         deps.records.create(record)
       } catch (err) {
@@ -206,17 +188,6 @@ export function createAgents(deps: AgentsDeps): Agents {
         throw err
       }
       return { id, name }
-    },
-
-    async setAgentSwitches(agentId, switches) {
-      const { chrome, skills } = switches
-      // Chrome, like the CLI sessions start with, Ask and Codex's settings, is the space's (domain/space-run.ts).
-      if (chrome !== undefined) throw new AgentError('INVALID_INPUT', SET_PER_SPACE)
-      if (skills === undefined) throw new AgentError('INVALID_INPUT', 'Give skills.')
-      if (!isSkills(skills)) throw new AgentError('INVALID_INPUT', 'skills must be "all" or a list of names.')
-      const record = v2Record(deps, agentId)
-      deps.records.write({ ...record, skills })
-      await deps.live.reopen(agentId)
     },
 
     async moveSpaceToAgent(spaceId, agentId) {

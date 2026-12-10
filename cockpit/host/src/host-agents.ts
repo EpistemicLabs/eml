@@ -68,11 +68,6 @@ export function hostAgentPorts(deps: HostAgentsDeps): HostAgentPorts {
       // Its spaces run on their subscriptions' folders: nothing is written into folders of its own.
       deps.agents.add({ id: agentId, brainId: brain.brainId, url: deps.brainUrl, token: brain.token, runtime: true })
     },
-    async reopen(agentId) {
-      for (const space of deps.spaces().list()) {
-        if (space.agent === agentId) deps.spaces().rebindSpace(space, agentId, deps.agents.expectsRuntime(agentId), await deps.plugins(space.id))
-      }
-    },
   }
   return { brains, live }
 }

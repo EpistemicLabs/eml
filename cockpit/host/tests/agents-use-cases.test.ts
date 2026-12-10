@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import { AgentError, createAgents, type AgentBrainStore, type AgentRecords, type AgentSpace, type LiveAgents } from '../src/application/agents.js'
-import { DEFAULT_CODEX, type AgentRecord, type AgentRecordV1 } from '../src/domain/agent-runtime.js'
+import type { AgentRecord } from '../src/domain/agent-runtime.js'
 
 // The agents of a home as use cases (application/agents.ts): a new agent with its brain, its own folders, its v2
 // record and its config entry, opened live; its switches and choices; a space moved to another agent (no file moves).
@@ -42,14 +42,12 @@ function fakes() {
     list: () => agents,
   }
   let failOpen = false
-  const live: LiveAgents & { opened: string[]; reopened: string[] } = {
+  const live: LiveAgents & { opened: string[] } = {
     opened: [],
-    reopened: [],
     open: (id, brain) => {
       if (failOpen) throw new Error('prepare failed')
       live.opened.push(`${id}:${brain.brainId}`)
     },
-    reopen: async (id) => { live.reopened.push(id) },
   }
   const spaces = new Map<string, AgentSpace>([
     ['life', { id: 'life', name: 'Life', agent: 'juno', ledgerKey: 'life', }],
@@ -143,27 +141,6 @@ describe('creating an agent', () => {
 describe('an agent\'s switches', () => {
   let f: ReturnType<typeof fakes>
   beforeEach(() => { f = fakes() })
-
-  it('keeps its skill list in the record and reopens its spaces\' runtime', async () => {
-    await f.uses.setAgentSwitches('juno', { skills: ['mine'] })
-    expect(f.records.get('juno')).toMatchObject({ skills: ['mine'] })
-    await f.uses.setAgentSwitches('juno', { skills: 'all' })
-    expect(f.records.get('juno')).toMatchObject({ skills: 'all' })
-    expect(f.live.reopened).toEqual(['juno', 'juno'])
-  })
-
-  it('refuses what it cannot take, Chrome (set per space now), an unknown agent and one without a v2 record', async () => {
-    expect(await code(f.uses.setAgentSwitches('juno', { skills: [''] }))).toBe('INVALID_INPUT')
-    expect(await code(f.uses.setAgentSwitches('juno', {}))).toBe('INVALID_INPUT')
-    await expect(f.uses.setAgentSwitches('juno', { chrome: true })).rejects.toThrow(new AgentError('INVALID_INPUT', 'Set what sessions start with and may do per space, in Settings › Spaces.'))
-    expect(await code(f.uses.setAgentSwitches('ghost', { skills: 'all' }))).toBe('NO_SUCH_AGENT')
-    expect(await code(f.uses.setAgentSwitches('old', { skills: 'all' }))).toBe('NO_OWN_RUNTIME')
-    const v1: AgentRecordV1 = { version: 1, agentId: 'old', login: null, mcpServers: [], skills: [], chrome: false, tempDir: '/t', harnesses: {}, use: { claude: 'own', codex: 'own', qwen: null }, start: 'claude', ask: true, codex: { ...DEFAULT_CODEX } }
-    f.records.set('old', v1)
-    f.brains.list()[1].ownRuntime = true
-    expect(await code(f.uses.setAgentSwitches('old', { skills: 'all' }))).toBe('RECORD_V1')
-    expect(f.live.reopened).toEqual([])
-  })
 
   it('says what the UI shows of an agent: its skills; never what its record keeps that is the space\'s now', async () => {
     expect(await f.uses.details('juno')).toEqual({ ownRuntime: true, skills: 'all', problem: null })

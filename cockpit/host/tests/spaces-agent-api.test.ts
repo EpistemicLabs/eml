@@ -64,7 +64,6 @@ describe('a space and its agent over HTTP', () => {
         const space = spaces.get(spaceId)
         if (space) space.agent = agentId
       },
-      setAgentSwitches: async () => {},
     }
     spaces.add(fakeSpace('busy', 'juno') as never)
     openSpaces = spaces
