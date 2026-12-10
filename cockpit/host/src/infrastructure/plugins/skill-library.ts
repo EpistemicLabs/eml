@@ -1,0 +1,170 @@
+import * as fs from 'node:fs'
+import * as path from 'node:path'
+import { isSkillName, type FoundSkill } from '../../domain/space-skills.js'
+import { platform } from '../platform/index.js'
+
+/**
+ * The skill library on disk (<home>/library/skills, paths.ts LIBRARY_DIR): one folder per skill, the EML skills the
+ * cockpit ships among them (providers/shared.ts installManagedSkills), each linked into the skills/ folder of every
+ * CLI folder, so every subscription and agent sees one copy. Which of them a space's sessions load is the space's
+ * off lists (domain/space-skills.ts).
+ *
+ *   syncLinks       each library entry a link in each CLI skills folder (a junction on Windows); a correct link stays,
+ *                   a copy the cockpit made there gives way to the link, the user's own folder stays; a link into the
+ *                   library whose entry is gone goes. Nothing throws: what is in the way or unreadable is reported.
+ *   foundInLibrary  what the library holds, as domain/space-skills.ts takes it
+ *
+ * synced/ (claude.ai's skills) and .trash in the library are never linked, and a link into them never removed.
+ */
+
+/** In the SKILL.md of a skill the cockpit installed: one with it is the cockpit's to replace, one without the user's. */
+export const MANAGED_SKILL_MARKER = 'managed-by: engramprotocol-setup'
+
+/** Library folders that are no skill of their own. */
+const NOT_LINKED = new Set(['synced', '.trash'])
+
+export interface SkillLinkOptions {
+  /** The OS the links are made for (tests pass 'win32' to see a junction). */
+  os?: string
+  symlink?: (target: string, path: string, type?: fs.symlink.Type | null) => void
+}
+
+/** What a sync did, each a path; `problems` as sentences for the log. */
+export interface SkillLinkReport {
+  made: string[]
+  replaced: string[]
+  pruned: string[]
+  /** A folder or file of the user's where a link would go: left as it is. */
+  leftAlone: string[]
+  /** Library entries whose name breaks the rule (domain/space-skills.ts SKILL_NAME_RULE). */
+  skipped: string[]
+  problems: string[]
+}
+
+const lstatOf = (file: string): fs.Stats | null => { try { return fs.lstatSync(file) } catch { return null } }
+const realOf = (file: string): string | null => { try { return fs.realpathSync(file) } catch { return null } }
+const errorText = (err: unknown) => (err as Error).message
+
+/** Whether `child` lies within `parent` (or is it). */
+const within = (parent: string, child: string) => {
+  const rel = path.relative(parent, child)
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))
+}
+
+/** Whether a SKILL.md says the cockpit installed it. */
+function managed(dir: string): boolean {
+  try { return fs.readFileSync(path.join(dir, 'SKILL.md'), 'utf8').includes(MANAGED_SKILL_MARKER) } catch { return false }
+}
+
+/** The library's skills to link: its folders with a name of the rule; the others reported in `skipped`. Null when it cannot be read. */
+function libraryEntries(libraryDir: string, report: SkillLinkReport): string[] | null {
+  let entries: fs.Dirent[]
+  try {
+    entries = fs.readdirSync(libraryDir, { withFileTypes: true })
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return []
+    report.problems.push(`the skill library ${libraryDir} cannot be read — ${errorText(err)}`)
+    return null
+  }
+  const names: string[] = []
+  for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+    if (NOT_LINKED.has(entry.name) || !entry.isDirectory()) continue
+    if (isSkillName(entry.name)) names.push(entry.name)
+    else report.skipped.push(path.join(libraryDir, entry.name))
+  }
+  return names
+}
+
+export function syncLinks(libraryDir: string, cliSkillDirs: string[], options: SkillLinkOptions = {}): SkillLinkReport {
+  const os = options.os ?? platform.os
+  const symlink = options.symlink ?? ((target, file, type) => fs.symlinkSync(target, file, type))
+  const report: SkillLinkReport = { made: [], replaced: [], pruned: [], leftAlone: [], skipped: [], problems: [] }
+  const names = libraryEntries(libraryDir, report)
+  // A library that cannot be read links nothing and removes nothing: its entries may all be there.
+  if (names === null) return report
+  const realLibrary = realOf(libraryDir) ?? path.resolve(libraryDir)
+  const intoLibrary = (points: string) => within(libraryDir, points) || within(realLibrary, points)
+  const intoKept = (points: string) => [libraryDir, realLibrary].some((root) => [...NOT_LINKED].some((name) => within(path.join(root, name), points)))
+  const link = (target: string, entry: string) => symlink(target, entry, os === 'win32' ? 'junction' : 'dir')
+
+  for (const dir of cliSkillDirs) {
+    try {
+      if (names.length > 0) fs.mkdirSync(dir, { recursive: true })
+      for (const name of names) {
+        const target = path.join(libraryDir, name)
+        const entry = path.join(dir, name)
+        const stat = lstatOf(entry)
+        if (!stat) { link(target, entry); report.made.push(entry); continue }
+        if (stat.isSymbolicLink()) {
+          if (realOf(entry) === realOf(target)) continue
+          // A link of the user's to elsewhere stays; one into the library that leads to another entry is the cockpit's.
+          const points = path.resolve(dir, fs.readlinkSync(entry))
+          if (!intoLibrary(points) || intoKept(points)) { report.leftAlone.push(entry); continue }
+          fs.rmSync(entry, { force: true })
+          link(target, entry)
+          report.replaced.push(entry)
+          continue
+        }
+        if (stat.isDirectory() && managed(entry)) {
+          fs.rmSync(entry, { recursive: true, force: true })
+          link(target, entry)
+          report.replaced.push(entry)
+          continue
+        }
+        report.leftAlone.push(entry)
+      }
+      prune(dir, (points) => intoLibrary(points) && !intoKept(points), report)
+    } catch (err) {
+      report.problems.push(`the skills folder ${dir} cannot be linked to the library — ${errorText(err)}`)
+    }
+  }
+  return report
+}
+
+/** Removes the links of a CLI skills folder that point into the library (`ours`) at an entry that is gone. */
+function prune(dir: string, ours: (points: string) => boolean, report: SkillLinkReport): void {
+  let entries: fs.Dirent[]
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true })
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return
+    throw err
+  }
+  for (const entry of entries) {
+    if (!entry.isSymbolicLink() || NOT_LINKED.has(entry.name)) continue
+    const file = path.join(dir, entry.name)
+    if (!ours(path.resolve(dir, fs.readlinkSync(file))) || fs.existsSync(file)) continue
+    fs.rmSync(file, { force: true })
+    report.pruned.push(file)
+  }
+}
+
+/** The `name` a SKILL.md's front matter gives, or null. */
+function skillMdName(dir: string): string | null {
+  let text: string
+  try { text = fs.readFileSync(path.join(dir, 'SKILL.md'), 'utf8') } catch { return null }
+  const front = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)
+  const line = front ? /^name:\s*(.+?)\s*$/m.exec(front[1]) : null
+  return line ? line[1].replace(/^(["'])(.*)\1$/, '$2') || null : null
+}
+
+/**
+ * The skills of the library, each by its folder: the cockpit's own (the managed marker) as EML skills, the others as
+ * library skills, with the name their SKILL.md gives (the folder's when it gives none). An unreadable library holds none.
+ */
+export function foundInLibrary(libraryDir: string): FoundSkill[] {
+  const report: SkillLinkReport = { made: [], replaced: [], pruned: [], leftAlone: [], skipped: [], problems: [] }
+  return (libraryEntries(libraryDir, report) ?? []).map((folder) => {
+    const dir = path.join(libraryDir, folder)
+    return { id: `${managed(dir) ? 'eml' : 'lib'}:${folder}`, name: skillMdName(dir) ?? folder }
+  })
+}
+
+/** A sync's report as log lines; none when there is nothing to say beyond the links made and kept. */
+export function reportLines(report: SkillLinkReport): string[] {
+  return [
+    ...report.leftAlone.map((entry) => `${entry} is not the library's: left as it is, so its library skill does not load there`),
+    ...report.skipped.map((entry) => `${entry} is not linked: a skill's folder name is a letter or digit and up to 63 of letters, digits, . _ -`),
+    ...report.problems,
+  ]
+}
