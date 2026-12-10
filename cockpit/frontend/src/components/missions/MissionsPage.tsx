@@ -6,10 +6,10 @@ import { Plus } from 'lucide-react';
 
 import { openAddProject } from '@/components/projects/useProjectActions';
 
-import { SpaceFilter } from '@/components/task-board/FilterBar';
+import { QUIET, SpaceFilter } from '@/components/task-board/FilterBar';
 import { countsOf, type Mission, missionActivity, missionKey, missionTree, tasksIn, useMissions, withSubMissions } from '@/lib/missions';
 import { resolveFilter, useTaskBoard } from '@/lib/task-board';
-import { Button, Empty, PageHeader } from '@/shared/view/ui';
+import { Empty, PageHeader } from '@/shared/view/ui';
 import { useSpaces } from '@/stores/useSpaceStore';
 import { setTaskFilter, useTaskFilter } from '@/stores/useTaskFilterStore';
 
@@ -67,9 +67,9 @@ export function MissionsPage() {
         <span className="flex-1" />
         {board && <SpaceFilter spaceId={filter.spaceId} spaces={board.spaces} onChange={(spaceId) => setTaskFilter({ spaceId })} />}
         {/* The dialog preselects the space the page shows; with all spaces shown, the active one. It shows the space and lets the user change it. */}
-        <Button variant="ghost" size="sm" onClick={() => openAddProject({ space: filter.spaceId ?? undefined, mission: true })}>
-          <Plus aria-hidden />New mission
-        </Button>
+        <button type="button" className={QUIET} onClick={() => openAddProject({ space: filter.spaceId ?? undefined, mission: true })}>
+          <Plus aria-hidden className="size-3.5" />New mission
+        </button>
       </PageHeader>
       <div className="min-h-0 flex-1 overflow-y-auto">
         {boardFailed && !board && (

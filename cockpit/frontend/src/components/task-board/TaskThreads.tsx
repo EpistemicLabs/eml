@@ -4,7 +4,7 @@ import { type ReactNode, useEffect, useState } from 'react';
 
 import { when } from '@/lib/task-board';
 import { channelName, readTaskThreads, unlinkTaskThread, type TaskThread } from '@/lib/task-threads';
-import { LABEL, LINK, MINI } from '@/shared/view/ui';
+import { LABEL, LINK, BUTTON_SM } from '@/shared/view/ui';
 
 const key = (t: TaskThread) => `${t.accountId}:${t.channelId}:${t.threadTs}`;
 
@@ -57,7 +57,7 @@ export function TaskThreads({ taskId, frame }: {
               {thread.waiting > 0 && <span className="text-caption text-muted-foreground"> · {thread.waiting === 1 ? '1 answer' : `${thread.waiting} answers`} for you in {channelName(thread.channel)}</span>}
               {failed === key(thread) && <span role="alert" className="text-caption text-muted-foreground"> · not unlinked, try again</span>}
             </span>
-            <button type="button" className={MINI} aria-label={`Unlink ${name}`} onClick={() => void unlink(thread)}>Unlink</button>
+            <button type="button" className={BUTTON_SM} aria-label={`Unlink ${name}`} onClick={() => void unlink(thread)}>Unlink</button>
           </li>
         );
       })}

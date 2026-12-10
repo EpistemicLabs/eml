@@ -47,6 +47,8 @@ export const buttonVariants = cva(
 /** The button classes for elements that are not a <Button> (links, a form's own submit). */
 export const BUTTON = buttonVariants({ variant: 'outline' });
 export const PRIMARY = buttonVariants();
+/** A small secondary action beside others in a section (Pause, Run now, Cancel, a removable pick). */
+export const BUTTON_SM = buttonVariants({ variant: 'outline', size: 'sm' });
 
 type ButtonProps = React.ButtonHTMLAttributes<HTMLButtonElement> &
   VariantProps<typeof buttonVariants> & {

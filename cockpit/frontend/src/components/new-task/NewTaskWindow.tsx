@@ -27,7 +27,7 @@ import {
 import { durationMs } from '@/lib/time';
 import { inputStamp, useTimeZone } from '@/lib/time-zone';
 import { cn } from '@/lib/utils';
-import { BUTTON, Dialog, DialogContent, DialogTitle, FOCUS, Input, LABEL, Menu, MINI, PRIMARY, Select, Textarea } from '@/shared/view/ui';
+import { BUTTON, Dialog, DialogContent, DialogTitle, FOCUS, Input, LABEL, Menu, BUTTON_SM, PRIMARY, Select, Textarea } from '@/shared/view/ui';
 import { Toast, type ToastMessage } from '@/shared/view/ui/Toast';
 import {
   activateDesk, addPaneToDesk, addWorkerPane, ensureDeskBySlug, getDesks, isEmptyPane, removePane, useActiveDeskId, useActiveSpaceId, useDesks,
@@ -457,7 +457,7 @@ function NewTaskForm({ prefill, onClose, say }: { prefill: NewTaskPrefill; onClo
         <div role="radiogroup" aria-label="How" className={cn('grid gap-0.5 rounded-xl bg-foreground/8 p-0.5', modes.length === 3 ? 'grid-cols-3' : 'grid-cols-2')}>
           {modes.map(([m, label]) => (
             <button key={m} type="button" role="radio" aria-checked={mode === m} onClick={() => setMode(m)}
-              className={cn('min-h-(--target-min) rounded-lg px-2 text-ui text-muted-foreground aria-checked:bg-card aria-checked:font-semibold aria-checked:text-foreground aria-checked:shadow-raised', FOCUS)}>
+              className={cn('min-h-(--target-min) rounded-lg px-2 text-ui text-muted-foreground aria-checked:bg-card aria-checked:text-foreground aria-checked:shadow-raised', FOCUS)}>
               {label}
             </button>
           ))}
@@ -699,7 +699,7 @@ function NewTaskForm({ prefill, onClose, say }: { prefill: NewTaskPrefill; onClo
                   {dependsOn.length > 0 && (
                     <div className="flex flex-wrap gap-1.5">
                       {dependsOn.map((id) => (
-                        <button key={id} type="button" onClick={() => setDependsOn((d) => d.filter((x) => x !== id))} aria-label={`Remove ${taskName(tasksBy(id) ?? { title: id })}`} className={cn(MINI, 'gap-1.5 text-foreground')}>
+                        <button key={id} type="button" onClick={() => setDependsOn((d) => d.filter((x) => x !== id))} aria-label={`Remove ${taskName(tasksBy(id) ?? { title: id })}`} className={cn(BUTTON_SM, 'gap-1.5 text-foreground')}>
                           {taskName(tasksBy(id) ?? { title: id })} <span aria-hidden className="text-muted-foreground">×</span>
                         </button>
                       ))}
