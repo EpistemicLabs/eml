@@ -173,6 +173,16 @@ describe('Settings › Skills', () => {
     });
   });
 
+  it('names a switch by its source too where another skill has its name', async () => {
+    catalogue.entries = [...catalogue.entries, skill('lib:pdf', 'pdf', 'library', { 'main-id': 'off', 'other-id': 'on' })];
+    renderTab();
+    expect((await screen.findByRole('switch', { name: 'pdf (claude.ai) in Main' })).getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByRole('switch', { name: 'pdf (Library) in Main' }).getAttribute('aria-checked')).toBe('false');
+    expect(screen.getByRole('switch', { name: 'deploy in Main' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('tab', { name: 'Spaces' }));
+    expect(await screen.findByRole('switch', { name: 'pdf (Library) in Other' })).toBeTruthy();
+  });
+
   it('shows a Claude Code plugin with its skills under it, each saying why it has no switch', async () => {
     renderTab();
     await screen.findByRole('heading', { name: 'Claude Code plugins' });

@@ -95,6 +95,7 @@ export default function SkillDetail({ entry, entries, spaces, onBack, onOpen }: 
           >
             <SkillControl
               entry={entry}
+              entries={entries}
               spaceId={space.id}
               spaceName={space.name}
               busy={setSkill.isPending}
@@ -108,7 +109,7 @@ export default function SkillDetail({ entry, entries, spaces, onBack, onOpen }: 
               checked={entry.newSpaces}
               disabled={setNewSpaces.isPending}
               onChange={(enabled) => setNewSpaces.mutate({ skill: entry.id, enabled })}
-              ariaLabel={`${switchName(entry)} in new spaces`}
+              ariaLabel={`${switchName(entry, entries)} in new spaces`}
             />
           </SettingsPanelLine>
         )}

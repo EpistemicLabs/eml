@@ -58,7 +58,7 @@ export default function SkillsList({ entries, space, spaces, home, signedOut, on
           name={entry.name}
           pieces={pieces}
           onOpen={() => onOpen(entry.id)}
-          control={<SkillControl entry={entry} spaceId={space.id} spaceName={space.name} busy={busy(space.id, entry.id)} onSwitch={(enabled) => onSwitch(space.id, entry.id, enabled)} />}
+          control={<SkillControl entry={entry} entries={entries} spaceId={space.id} spaceName={space.name} busy={busy(space.id, entry.id)} onSwitch={(enabled) => onSwitch(space.id, entry.id, enabled)} />}
         />
       </div>
     );

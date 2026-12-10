@@ -26,7 +26,7 @@ export default function SkillsSpaces({ entries, spaces, onOpen, onSwitch, busy }
           <SpacesRowHead name={entry.name} note={sourceWords(entry, entries)} onOpen={() => onOpen(entry.id)} className={cn(entry.parent && 'pl-4')} />
           {spaces.map((space) => (
             <td key={space.id} className={cn(SPACES_CELL, 'text-ui text-(--color-v2-faint)')}>
-              <SkillControl entry={entry} spaceId={space.id} spaceName={space.name} busy={busy(space.id, entry.id)} onSwitch={(enabled) => onSwitch(space.id, entry.id, enabled)} />
+              <SkillControl entry={entry} entries={entries} spaceId={space.id} spaceName={space.name} busy={busy(space.id, entry.id)} onSwitch={(enabled) => onSwitch(space.id, entry.id, enabled)} />
             </td>
           ))}
         </tr>

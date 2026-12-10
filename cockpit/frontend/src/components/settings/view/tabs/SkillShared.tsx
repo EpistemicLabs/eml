@@ -2,7 +2,7 @@
 // switch in a space or why it has none.
 import { BookOpen, Cloud, Download, Folder, type LucideIcon } from 'lucide-react';
 
-import { cellWords, switchable, type SkillEntry, type SkillGroup } from '@/lib/skill-catalogue';
+import { cellWords, GROUP_LABEL, switchable, type SkillEntry, type SkillGroup } from '@/lib/skill-catalogue';
 import { Switch } from '@/shared/view/ui';
 
 import { IconTile } from './PluginShared';
@@ -32,12 +32,25 @@ export function sourceWords(entry: SkillEntry, entries: SkillEntry[]): string {
 export const sourceBeyondGroup = (entry: SkillEntry, entries: SkillEntry[]): string | null =>
   entry.parent || entry.group === 'project' ? sourceWords(entry, entries) : null;
 
-/** A switch's name: a project's skill says its project, as a library skill may have its name. */
-export const switchName = (entry: SkillEntry): string => (entry.project ? `${entry.name} of ${entry.project.name}` : entry.name);
+/** A skill's name as its switch says it: a project's skill says its project, as a library skill may have its name. */
+const baseName = (entry: SkillEntry): string => (entry.project ? `${entry.name} of ${entry.project.name}` : entry.name);
+
+/**
+ * A switch's name: the skill's, with its source in brackets where another skill of the catalogue (`entries`) has the
+ * same name, so "pdf (claude.ai)" and "pdf (Library)" can be told apart without seeing the row.
+ */
+export function switchName(entry: SkillEntry, entries: SkillEntry[]): string {
+  const name = baseName(entry);
+  if (!entries.some((other) => other.id !== entry.id && baseName(other) === name)) return name;
+  const plugin = entry.parent ? entries.find((other) => other.id === entry.parent)?.name : undefined;
+  return `${name} (${plugin ?? GROUP_LABEL[entry.group]})`;
+}
 
 /** A skill's switch in a space, or why it has none there, in words. */
-export function SkillControl({ entry, spaceId, spaceName, busy, onSwitch }: {
+export function SkillControl({ entry, entries, spaceId, spaceName, busy, onSwitch }: {
   entry: SkillEntry;
+  /** Every skill: a switch's name says its source where another has its name. */
+  entries: SkillEntry[];
   spaceId: string;
   spaceName: string;
   busy: boolean;
@@ -46,7 +59,7 @@ export function SkillControl({ entry, spaceId, spaceName, busy, onSwitch }: {
   const state = entry.spaces[spaceId];
   if (state === undefined) return <span className="text-ui text-(--color-v2-faint)">–</span>;
   if (!switchable(entry, state)) return <span className="text-ui text-(--color-v2-faint)">{cellWords(entry, state)}</span>;
-  return <Switch checked={state === 'on'} disabled={busy} onChange={onSwitch} ariaLabel={`${switchName(entry)} in ${spaceName}`} />;
+  return <Switch checked={state === 'on'} disabled={busy} onChange={onSwitch} ariaLabel={`${switchName(entry, entries)} in ${spaceName}`} />;
 }
 
 /** The quiet line every view of the page ends with: when a switch takes effect. */
