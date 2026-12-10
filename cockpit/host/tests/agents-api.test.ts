@@ -93,21 +93,23 @@ describe('agents API', () => {
 
   it('refuses legacy login and subscription assignments', async () => {
     expect(await errorOf(await send('POST', '/api/agents', { name: 'Kira', login: 'work' }))).toEqual([400, 'INVALID_INPUT'])
-    expect(await errorOf(await send('PATCH', '/api/agents/juno', { login: 'work' }))).toEqual([400, 'INVALID_INPUT'])
-    expect(await errorOf(await send('PATCH', '/api/agents/juno', { use: { claude: 'sub-abcdef' } }))).toEqual([400, 'INVALID_INPUT'])
+    for (const body of [{ login: 'work' }, { use: { claude: 'sub-abcdef' } }]) {
+      const refused = await send('PATCH', '/api/agents/juno', body)
+      expect(refused.status).toBe(409)
+      expect(await refused.json()).toEqual({ error: { code: 'SET_IN_SUBSCRIPTIONS', message: 'Choose subscriptions in Settings › Subscriptions & APIs.' } })
+    }
   })
 
-  it('refuses a skill list and what else is set per space now, naming where it is set', async () => {
+  it('refuses a skill list and what else is set per space, each with its own code naming where it is set', async () => {
     const skills = await send('PATCH', '/api/agents/juno', { skills: ['mine'] })
-    expect(skills.status).toBe(400)
-    expect(await skills.json()).toEqual({ error: { code: 'INVALID_INPUT', message: 'Switch skills per space, in Settings › Skills.' } })
-    for (const body of [{ start: 'codex' }, { ask: false }, { chrome: false }, { codex: { sandboxNetwork: true } }]) {
+    expect(skills.status).toBe(409)
+    expect(await skills.json()).toEqual({ error: { code: 'SKILLS_PER_SPACE', message: 'Switch skills per space, in Settings › Skills.' } })
+    for (const body of [{ start: 'codex' }, { ask: false }, { chrome: false }, { codex: { sandboxNetwork: true } }, {}]) {
       const refused = await send('PATCH', '/api/agents/juno', body)
-      expect(refused.status).toBe(400)
-      expect(await refused.json()).toEqual({ error: { code: 'INVALID_INPUT', message: 'Set what sessions start with and may do per space, in Settings › Spaces.' } })
+      expect(refused.status).toBe(409)
+      expect(await refused.json()).toEqual({ error: { code: 'SET_PER_SPACE', message: 'Set what sessions start with and may do per space, in Settings › Spaces.' } })
     }
     expect(await errorOf(await send('PATCH', '/api/agents/ghost', { skills: 'all' }))).toEqual([404, 'NO_SUCH_AGENT'])
-    expect(await errorOf(await send('PATCH', '/api/agents/juno', {}))).toEqual([400, 'INVALID_INPUT'])
   })
 
   it('creates an agent with a name only: the page names no login', async () => {

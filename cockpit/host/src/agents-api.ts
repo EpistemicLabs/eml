@@ -16,9 +16,14 @@ import { AGENT_BRAIN_ROUTES, isPageRoute, NOT_PASSED } from './page-brain-routes
  *                                          of its own, or no readable record)
  *   POST /api/agents { name }            → 201 { agent }: a new agent with its own runtime on the usual
  *                                          subscriptions, opened live; a body naming a login is refused
- *   PATCH /api/agents/:id                → refused: what was an agent's is set per space now — its skills
- *                                          (/api/v1/skills, skills-api.ts), what its sessions run on (`use`,
- *                                          `login`), start with and may do (PATCH /api/spaces/<id> { run })
+ *   PATCH /api/agents/:id                → 409, always: an agent has no settings of its own. The code says where
+ *                                          the setting a body names is made:
+ *                                          SET_IN_SUBSCRIPTIONS  `use` or `login`: what sessions run on, in
+ *                                                                Settings › Subscriptions & APIs
+ *                                          SKILLS_PER_SPACE      `skills`: switched per space (/api/v1/skills,
+ *                                                                skills-api.ts)
+ *                                          SET_PER_SPACE         anything else: what a space's sessions start with
+ *                                                                and may do (PATCH /api/spaces/<id> { run })
  *   GET  /api/agents/:id/brain/<path>    → a read of that agent's brain, as /api/brain reads a space's
  *                                          (GET only: an agent writes its own identity in a session;
  *                                          the brain token stays in the host)
@@ -40,6 +45,9 @@ export interface AgentsApiDeps {
   info?: (token: string) => Pick<BrainInfo, 'agents' | 'users'>
   reveal?: (file: string) => Promise<void>
 }
+
+/** What a body naming the subscriptions an agent runs on is told. */
+const SET_IN_SUBSCRIPTIONS = 'Choose subscriptions in Settings › Subscriptions & APIs.'
 
 const BRAIN_PREFIX = /^\/api\/agents\/([^/]+)\/brain(\/.*)?$/
 const AGENT_PATH = /^\/api\/agents\/([^/]+)$/
@@ -94,7 +102,7 @@ export async function handleAgentsApi(
   if (pathname === '/api/agents' && method === 'POST') {
     const body = await readJson(req)
     if (body.login !== undefined) {
-      json(res, 400, { error: { code: 'INVALID_INPUT', message: 'Choose subscriptions in Settings › Subscriptions & APIs.' } })
+      json(res, 400, { error: { code: 'INVALID_INPUT', message: SET_IN_SUBSCRIPTIONS } })
       return true
     }
     try {
@@ -113,10 +121,10 @@ export async function handleAgentsApi(
     const agent = deps.agents.get(decodeURIComponent(one[1]))
     if (!agent) { json(res, 404, { error: { code: 'NO_SUCH_AGENT', message: 'No such agent' } }); return true }
     const body = await readJson(req)
-    const message = body.use !== undefined || body.login !== undefined ? 'Choose subscriptions in Settings › Subscriptions & APIs.'
-      : body.skills !== undefined ? SKILLS_PER_SPACE
-      : SET_PER_SPACE
-    json(res, 400, { error: { code: 'INVALID_INPUT', message } })
+    const error = body.use !== undefined || body.login !== undefined ? { code: 'SET_IN_SUBSCRIPTIONS', message: SET_IN_SUBSCRIPTIONS }
+      : body.skills !== undefined ? { code: 'SKILLS_PER_SPACE', message: SKILLS_PER_SPACE }
+      : { code: 'SET_PER_SPACE', message: SET_PER_SPACE }
+    json(res, 409, { error })
     return true
   }
 
