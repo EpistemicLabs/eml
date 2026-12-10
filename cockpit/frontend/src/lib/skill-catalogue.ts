@@ -46,23 +46,28 @@ export function useSkillCatalogue() {
   return useQuery({ queryKey: skillsKey, queryFn: () => request<SkillCatalogue>('/api/v1/skills/catalogue') });
 }
 
-/** A skill on or off in a space; the answer is the catalogue again. */
+/**
+ * A skill on or off in a space; the answer is the catalogue again. The catalogue is read once more when it settles, so
+ * an answer that arrives after a later switch's cannot leave a switch as the host does not have it.
+ */
 export function useSetSkill() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ space, skill, enabled }: { space: string; skill: string; enabled: boolean }) =>
       request<SkillCatalogue>('/api/v1/skills/catalogue', send('PATCH', { space, skill, enabled })),
     onSuccess: (answer) => { qc.setQueryData(skillsKey, answer); },
+    onSettled: () => qc.invalidateQueries({ queryKey: skillsKey }),
   });
 }
 
-/** Whether a space made later gets the skill on; the answer is the catalogue again. */
+/** Whether a space made later gets the skill on; the answer is the catalogue again, read once more when it settles. */
 export function useSetNewSpaces() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ skill, enabled }: { skill: string; enabled: boolean }) =>
       request<SkillCatalogue>('/api/v1/skills/new-spaces', send('PATCH', { skill, enabled })),
     onSuccess: (answer) => { qc.setQueryData(skillsKey, answer); },
+    onSettled: () => qc.invalidateQueries({ queryKey: skillsKey }),
   });
 }
 

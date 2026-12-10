@@ -42,6 +42,21 @@ let catalogue: SkillCatalogue;
 let broken: { status: number; body: unknown } | null;
 let refusal: { status: number; body: unknown } | null;
 let signedIn: boolean;
+/** While set, each PATCH's answer waits until the test releases it (in the order it chooses). */
+let held: Array<() => void> | null;
+
+/** What the host does with a switch: the change in its catalogue, answered with the catalogue as it is then. */
+function applySwitch(url: string, body: { space?: string; skill: string; enabled: boolean }): SkillCatalogue {
+  catalogue = {
+    ...catalogue,
+    entries: catalogue.entries.map((entry) => {
+      if (entry.id !== body.skill) return entry;
+      if (url.endsWith('/new-spaces')) return { ...entry, newSpaces: body.enabled };
+      return { ...entry, spaces: { ...entry.spaces, [body.space ?? '']: body.enabled ? 'on' : 'off' } };
+    }),
+  };
+  return structuredClone(catalogue);
+}
 
 beforeEach(async () => {
   calls = [];
@@ -49,6 +64,7 @@ beforeEach(async () => {
   broken = null;
   refusal = null;
   signedIn = true;
+  held = null;
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const method = init?.method ?? 'GET';
@@ -56,7 +72,12 @@ beforeEach(async () => {
     const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
     if (url === '/api/v1/skills/check') return json({ checking: true }, 202);
     if (url === '/api/v1/skills/catalogue' && method === 'GET') return broken ? json(broken.body, broken.status) : json(catalogue);
-    if (url.startsWith('/api/v1/skills/') && method === 'PATCH') return refusal ? json(refusal.body, refusal.status) : json(catalogue);
+    if (url.startsWith('/api/v1/skills/') && method === 'PATCH') {
+      if (refusal) return json(refusal.body, refusal.status);
+      const answer = applySwitch(url, JSON.parse(String(init?.body)) as { space?: string; skill: string; enabled: boolean });
+      if (held) await new Promise<void>((release) => held?.push(release));
+      return json(answer);
+    }
     if (url.startsWith('/api/spaces')) return json({ spaces: SPACES });
     if (url === '/api/subscriptions') return json({ subscriptions: [{ id: 'sub-work', cli: 'claude', kind: 'signin', name: 'Work', label: null, who: null, agents: [], removable: false, removalProblem: null }] });
     if (url.startsWith('/api/providers/claude/sign-in')) return json({ signedIn });
@@ -112,7 +133,29 @@ describe('Settings › Skills', () => {
     renderTab();
     fireEvent.click(await screen.findByRole('switch', { name: 'deploy in Main' }));
     await waitFor(() => expect(patches()[0]?.body).toEqual({ space: 'main-id', skill: 'lib:deploy', enabled: true }));
+    await waitFor(() => expect(screen.getByRole('switch', { name: 'deploy in Main' }).getAttribute('aria-checked')).toBe('true'));
     expect(screen.queryByRole('heading', { name: 'Where it lives' })).toBeNull();
+  });
+
+  it('ends in the host\'s state when two switches are answered out of order', async () => {
+    renderTab();
+    const deploy = await screen.findByRole('switch', { name: 'deploy in Main' });
+    held = [];
+    fireEvent.click(deploy);
+    await waitFor(() => expect(held).toHaveLength(1));
+    fireEvent.click(screen.getByRole('switch', { name: 'review in Main' }));
+    await waitFor(() => expect(held).toHaveLength(2));
+    const [first, second] = held;
+    held = null;
+    // The later switch is answered first; the earlier answer, which does not have it yet, comes last.
+    second();
+    await waitFor(() => expect(screen.getByRole('switch', { name: 'review in Main' }).getAttribute('aria-checked')).toBe('false'));
+    first();
+    await waitFor(() => expect(calls.filter((c) => c.url === '/api/v1/skills/catalogue' && c.method === 'GET').length).toBeGreaterThan(1));
+    await waitFor(() => {
+      expect(screen.getByRole('switch', { name: 'deploy in Main' }).getAttribute('aria-checked')).toBe('true');
+      expect(screen.getByRole('switch', { name: 'review in Main' }).getAttribute('aria-checked')).toBe('false');
+    });
   });
 
   it('shows a Claude Code plugin with its skills under it, each saying why it has no switch', async () => {
