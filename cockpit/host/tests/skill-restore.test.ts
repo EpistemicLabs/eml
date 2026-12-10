@@ -7,7 +7,7 @@ import { emptySpaceSkills, type SpaceSkills } from '../src/domain/space-skills.j
 // subscription folder give way to their link, and in which spaces each adopted skill is on. A skill the library has
 // already, and a record there is already, stay as they are.
 
-const spaces: RestoreSpaces = { all: ['main', 'work', 'life', 'other'], bySubscription: { 'sub-a': ['main', 'work'], 'sub-b': ['other'] } }
+const spaces: RestoreSpaces = { bySubscription: { 'sub-a': ['main', 'work'], 'sub-b': ['other'] } }
 const atlas = (skills: RestoreAgent['skills']): RestoreAgent => ({ id: 'atlas', skills, spaces: ['main', 'work'] })
 const sachi = (skills: RestoreAgent['skills']): RestoreAgent => ({ id: 'sachi', skills, spaces: ['life'] })
 const fromAgent = (agent: string, name: string, content = `c-${name}`): RestoreCandidate =>

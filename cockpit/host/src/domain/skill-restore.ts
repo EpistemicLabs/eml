@@ -37,7 +37,6 @@ export interface RestoreAgent {
 }
 
 export interface RestoreSpaces {
-  all: string[]
   /** Subscription id → the spaces on it, for any CLI. */
   bySubscription: Record<string, string[]>
 }

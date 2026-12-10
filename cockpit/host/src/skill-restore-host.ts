@@ -36,7 +36,7 @@ export function restoreHomeOf(config: CockpitConfig, agentIds: string[], idOf: (
     const list = Array.isArray(skills) ? skills.filter((name): name is string => typeof name === 'string') : null
     return { id, skills: list ?? ('all' as const), spaces: listed.filter((space) => space.agent === id).map((space) => space.id) }
   })
-  return { agents, spaces: { all: listed.map((space) => space.id), bySubscription } }
+  return { agents, spaces: { bySubscription } }
 }
 
 const readJson = (file: string): unknown => { try { return JSON.parse(fs.readFileSync(file, 'utf8')) } catch { return null } }

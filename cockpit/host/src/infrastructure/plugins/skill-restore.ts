@@ -37,7 +37,6 @@ export interface RestoreInput {
   now?: () => Date
   /** Copies a skill's folder into the library, links within kept as links (tests pass one that fails). */
   copy?: (from: string, to: string) => void
-  os?: string
   symlink?: SkillLinkOptions['symlink']
 }
 
@@ -159,13 +158,12 @@ const defaultCopy = (from: string, to: string) => fs.cpSync(from, to, { recursiv
 
 /** Copies a skill into the library under a hidden name, then renames it into place. */
 function adopt(input: RestoreInput, candidate: RestoreCandidate): string {
-  const os = input.os ?? platform.os
   const symlink = input.symlink ?? ((target, file, type) => fs.symlinkSync(target, file, type))
   fs.mkdirSync(input.libraryDir, { recursive: true })
   const into = path.join(input.libraryDir, candidate.name)
   const temp = path.join(input.libraryDir, `${RESTORING}${candidate.name}`)
   fs.rmSync(temp, { recursive: true, force: true })
-  if (lstatOf(candidate.path)?.isSymbolicLink()) symlink(linkTarget(candidate.path), temp, os === 'win32' ? 'junction' : 'dir')
+  if (lstatOf(candidate.path)?.isSymbolicLink()) symlink(linkTarget(candidate.path), temp, platform.os === 'win32' ? 'junction' : 'dir')
   else (input.copy ?? defaultCopy)(candidate.path, temp)
   fs.renameSync(temp, into)
   return into
@@ -201,7 +199,7 @@ export async function restoreSkills(input: RestoreInput): Promise<RestoreReport 
     journal({ records: Object.keys(records) })
     for (const candidate of plan.adopt) journal({ adopted: adopt(input, candidate), from: candidate.path })
     for (const candidate of plan.relink) {
-      const aside = linkInPlace(input.libraryDir, path.dirname(candidate.path), candidate.name, { ...(input.os ? { os: input.os } : {}), ...(input.symlink ? { symlink: input.symlink } : {}) })
+      const aside = linkInPlace(input.libraryDir, path.dirname(candidate.path), candidate.name, input.symlink ? { symlink: input.symlink } : {})
       journal({ linked: candidate.path, aside })
     }
   } catch (err) {

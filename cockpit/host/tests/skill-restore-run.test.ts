@@ -81,7 +81,7 @@ const input = (extra: Partial<RestoreInput> = {}): RestoreInput => ({
   store,
   subscriptions: [{ id: 'sub-a', cli: 'claude' }, { id: 'sub-b', cli: 'codex' }],
   agents: [{ id: 'atlas', skills: 'all', spaces: ['main'] }, { id: 'sachi', skills: ['invoice'], spaces: ['life'] }],
-  spaces: { all: ['main', 'life', 'other'], bySubscription: { 'sub-a': ['main', 'other'] } },
+  spaces: { bySubscription: { 'sub-a': ['main', 'other'] } },
   now: () => new Date('2026-12-10T08:00:00.000Z'),
   ...extra,
 })

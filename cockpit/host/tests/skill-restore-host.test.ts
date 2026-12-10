@@ -25,7 +25,7 @@ describe('the home as the restore reads it', () => {
   it('names the spaces on each subscription and each agent\'s spaces and skills', () => {
     const raw: Record<string, unknown> = { atlas: { skills: 'all' }, sachi: { skills: ['invoice', 7] }, ebisu: { skills: 'some' }, hercules: null }
     const home = restoreHomeOf(config, ['atlas', 'ebisu', 'hercules', 'sachi'], (token) => ids[token] ?? null, (agent) => raw[agent])
-    expect(home.spaces).toEqual({ all: ['main', 'work', 'life'], bySubscription: { 'sub-aaaaaa': ['main', 'work'], 'sub-bbbbbb': ['main'], 'sub-cccccc': ['life'] } })
+    expect(home.spaces).toEqual({ bySubscription: { 'sub-aaaaaa': ['main', 'work'], 'sub-bbbbbb': ['main'], 'sub-cccccc': ['life'] } })
     expect(home.agents).toEqual([
       { id: 'atlas', skills: 'all', spaces: ['main', 'work'] },
       { id: 'ebisu', skills: 'all', spaces: [] },
