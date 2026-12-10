@@ -20,7 +20,8 @@ import { readChatSummary } from './session-summary.js'
 import { qwenEndpointOf, qwenModeOf, qwenSandboxed, qwenSettings } from './settings.js'
 import { envHeaders, qwenPluginEntries, qwenServerArgs } from './plugin-servers.js'
 import { qwenEnv } from './env.js'
-import { QWEN_SYSTEM_SETTINGS_ENV, withoutDisabledSkills } from './system-settings.js'
+import { platform } from '../../platform/index.js'
+import { QWEN_SYSTEM_DEFAULTS_ENV, QWEN_SYSTEM_SETTINGS_ENV, machineDefaultsPath, withoutDisabledSkills } from './system-settings.js'
 import type { McpServerConfig } from '../../../domain/space-plugins.js'
 
 /**
@@ -371,8 +372,11 @@ class QwenProvider implements AgentProvider {
         // host's MCP endpoints (settings.json); the hooks read the space's config.
         [MCP_TOKEN_ENV]: req.space.mcpToken,
         [EML_HOOK_CONFIG_ENV]: req.space.files.emlConfig,
-        // The space's system settings: the skills it switched off (system-settings.ts).
-        ...(req.space.files.qwenSettings ? { [QWEN_SYSTEM_SETTINGS_ENV]: req.space.files.qwenSettings } : {}),
+        // The space's system settings: the skills it switched off (system-settings.ts); the machine's system defaults
+        // named beside it, which Qwen Code would otherwise look for next to the space's file.
+        ...(req.space.files.qwenSettings
+          ? { [QWEN_SYSTEM_SETTINGS_ENV]: req.space.files.qwenSettings, [QWEN_SYSTEM_DEFAULTS_ENV]: machineDefaultsPath(platform.os) }
+          : {}),
         OPENAI_BASE_URL: settings.baseUrl,
         OPENAI_MODEL: settings.model,
         ...(apiKey ? { OPENAI_API_KEY: apiKey } : {}),

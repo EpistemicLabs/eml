@@ -1,7 +1,7 @@
 import { describe, it, expect, afterAll } from 'vitest'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import type { LaunchRequest, SessionSpace } from '../src/domain/agent-provider.js'
 import type { SessionRuntimeStart } from '../src/domain/session-runtime.js'
 import { emptySpaceSkills, noSkillsOff, offListFor, type SkillOffLists } from '../src/domain/space-skills.js'
@@ -22,6 +22,11 @@ const { createCodexChatRuntimes } = await import('../src/infrastructure/provider
 const { createQwenProvider } = await import('../src/infrastructure/providers/qwen/index.js')
 const { QWEN_ENV } = await import('../src/infrastructure/providers/qwen/env.js')
 const { confineEnv } = await import('../src/domain/agent-provider.js')
+const { machineDefaultsPath, machineSettingsPath } = await import('../src/infrastructure/providers/qwen/system-settings.js')
+const { platform } = await import('../src/infrastructure/platform/index.js')
+
+/** The system defaults Qwen Code 0.29 reads without our variables: system-defaults.json beside the machine's system settings. */
+const machineDefaults = join(dirname(machineSettingsPath(platform.os)), 'system-defaults.json')
 const { writeSpaceFiles } = await import('../src/infrastructure/providers/claude/isolation.js')
 
 const flush = async () => { for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setImmediate(resolve)) }
@@ -71,6 +76,20 @@ describe('Qwen Code, a session of a space', () => {
     expect(QWEN_ENV).toContain('QWEN_CODE_SYSTEM_SETTINGS_PATH')
     expect(confineEnv({ ...launch.env, RANDOM_PARENT_VAR: 'x' }, launch).QWEN_CODE_SYSTEM_SETTINGS_PATH).toBe(qwenSettings)
   })
+
+  it('keeps reading the machine\'s system defaults, which Qwen Code would otherwise look for beside the space\'s file', () => {
+    const qwenSettings = join(home, 'hooks', 'spaces', 'space-1', 'qwen-settings.json')
+    const launch = createQwenProvider().launch(request({ files: { ...space.files, qwenSettings } }))
+    expect(launch.env.QWEN_CODE_SYSTEM_DEFAULTS_PATH).toBe(machineDefaults)
+    expect(QWEN_ENV).toContain('QWEN_CODE_SYSTEM_DEFAULTS_PATH')
+    expect(confineEnv({ ...launch.env, RANDOM_PARENT_VAR: 'x' }, launch).QWEN_CODE_SYSTEM_DEFAULTS_PATH).toBe(machineDefaults)
+  })
+
+  it('knows where Qwen Code 0.29 looks for the machine\'s system defaults', () => {
+    expect(machineDefaultsPath('linux')).toBe('/etc/qwen-code/system-defaults.json')
+    expect(machineDefaultsPath('darwin')).toBe('/Library/Application Support/QwenCode/system-defaults.json')
+    expect(machineDefaultsPath('win32')).toBe('C:\\ProgramData\\qwen-code\\system-defaults.json')
+  })
 })
 
 describe('with nothing off, a session starts as before', () => {
@@ -104,7 +123,7 @@ describe('with nothing off, a session starts as before', () => {
     expect(await thread({ skillsOff: nothingOff })).toEqual(await thread({}))
   })
 
-  it('Qwen Code: the same arguments and environment, but for its settings file, whose off list is empty', () => {
+  it('Qwen Code: the same arguments, environment and system defaults, but for its settings file, whose off list is empty', () => {
     const files = writeSpaceFiles('space-neutral-qwen', join(home, 'turn-hook.json'), { mcpUrl: 'http://127.0.0.1:60000/mcp', hooksUrl: 'http://127.0.0.1:60000/hooks', mcpToken: 't' }, undefined, nothingOff)
     expect(JSON.parse(readFileSync(files.qwenSettings, 'utf8'))).toEqual({ skills: { disabled: [] } })
     const provider = createQwenProvider()
@@ -112,8 +131,9 @@ describe('with nothing off, a session starts as before', () => {
     const after = provider.launch(request({ files: { ...space.files, qwenSettings: files.qwenSettings }, skillsOff: nothingOff }))
     expect(after.args).toEqual(before.args)
     expect(after.envOnly).toEqual(before.envOnly)
-    const { QWEN_CODE_SYSTEM_SETTINGS_PATH: added, ...rest } = after.env
+    const { QWEN_CODE_SYSTEM_SETTINGS_PATH: added, QWEN_CODE_SYSTEM_DEFAULTS_PATH: defaults, ...rest } = after.env
     expect(added).toBe(files.qwenSettings)
+    expect(defaults).toBe(machineDefaults)
     expect(rest).toEqual(before.env)
   })
 })

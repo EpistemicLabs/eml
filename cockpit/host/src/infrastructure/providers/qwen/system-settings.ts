@@ -1,4 +1,5 @@
 import * as fs from 'node:fs'
+import * as path from 'node:path'
 import type { PlatformOs } from '../../../domain/platform.js'
 
 /**
@@ -12,12 +13,24 @@ import type { PlatformOs } from '../../../domain/platform.js'
 
 /** The environment variable that names a session's system settings file. */
 export const QWEN_SYSTEM_SETTINGS_ENV = 'QWEN_CODE_SYSTEM_SETTINGS_PATH'
+/**
+ * The environment variable that names a session's system defaults file. Without it Qwen Code 0.29 looks for
+ * system-defaults.json beside the system settings file, so a session naming the space's settings file names the
+ * machine's defaults too (machineDefaultsPath): the operator's sandbox and trust policy stays in force.
+ */
+export const QWEN_SYSTEM_DEFAULTS_ENV = 'QWEN_CODE_SYSTEM_DEFAULTS_PATH'
 
 /** Where Qwen Code 0.29 reads the machine's system settings when the environment names none (its getSystemSettingsPath). */
 export function machineSettingsPath(os: PlatformOs): string {
   if (os === 'darwin') return '/Library/Application Support/QwenCode/settings.json'
   if (os === 'win32') return 'C:\\ProgramData\\qwen-code\\settings.json'
   return '/etc/qwen-code/settings.json'
+}
+
+/** Where Qwen Code 0.29 reads the machine's system defaults when the environment names neither file (its getSystemDefaultsPath). */
+export function machineDefaultsPath(os: PlatformOs): string {
+  const paths = os === 'win32' ? path.win32 : path.posix
+  return paths.join(paths.dirname(machineSettingsPath(os)), 'system-defaults.json')
 }
 
 type Json = Record<string, unknown>
