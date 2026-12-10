@@ -181,6 +181,8 @@ describe('addMcpForSession', () => {
       setPlugin: service.setPlugin.bind(service),
       recordAddedBy: service.recordAddedBy.bind(service),
       forget: service.forget.bind(service),
+      enabled: service.enabled.bind(service),
+      addedBy: service.addedBy.bind(service),
       ...over,
     })
     const addWith = (over: Parameters<typeof withService>[0], input: Record<string, unknown>) => addMcpForSession({ registry, service: withService(over) }, caller, input, () => new Date('2026-12-09T10:00:00Z'))
@@ -245,6 +247,76 @@ describe('addMcpForSession', () => {
       expect(answer.isError).toBe(true)
       expect(answer.text).toMatch(shape)
     }
+  })
+
+  describe('the same call again from the same session', () => {
+    const noWrite = async (): Promise<never> => { throw new Error('a retry wrote') }
+    const readOnly = () => ({
+      registry: { get: registry.get.bind(registry), addCustom: noWrite, signInThroughCockpit: noWrite, removeCustom: noWrite },
+      service: { saveConnection: noWrite, setPlugin: noWrite, recordAddedBy: noWrite, forget: noWrite, enabled: service.enabled.bind(service), addedBy: service.addedBy.bind(service) },
+    })
+    const custom = () => readFileSync(join(dir, 'p', 'custom.json'), 'utf8')
+
+    it('answers success and changes nothing', async () => {
+      const first = { name: 'Lookup', command: 'lookup-mcp', args: ['--fast'] }
+      await add(first)
+      const bytes = custom()
+      const addedBy = (await store.spaces()).addedBy
+      const answer = await addMcpForSession({ registry, service }, caller, { ...first }, () => new Date('2026-12-09T11:00:00Z'))
+      expect(answer.isError).toBe(false)
+      expect(answer.text).toBe('Already added by this session and on in Work: nothing was changed. It loads in sessions started from now on.')
+      expect(custom()).toBe(bytes)
+      expect((await store.spaces()).addedBy).toEqual(addedBy)
+    })
+
+    it('saves no second connection for a secret', async () => {
+      const input = { name: 'Lookup', command: 'lookup-mcp', env: { API_KEY: 'sk-placeholder-123' }, secrets: ['API_KEY'] }
+      await add(input)
+      const answer = await add(input)
+      expect(answer.isError).toBe(false)
+      expect(answer.text).toMatch(/^Already added/)
+      expect(await service.connections()).toHaveLength(1)
+    })
+
+    it('repeats the sign-in sentence for a remote server', async () => {
+      await add({ name: 'Docs', url: 'https://docs.example.com/mcp' })
+      const answer = await add({ name: 'Docs', url: 'https://docs.example.com/mcp' })
+      expect(answer).toEqual({ text: 'Already added by this session and on in Work: nothing was changed. It loads in sessions started from now on. It is a remote server: the user signs in under Settings › EML Plugins.', isError: false })
+    })
+
+    it('does not write anything on the retry', async () => {
+      await add({ name: 'Lookup', command: 'lookup-mcp' })
+      const answer = await addMcpForSession(readOnly(), caller, { name: 'Lookup', command: 'lookup-mcp' })
+      expect(answer.isError).toBe(false)
+      expect(answer.text).toMatch(/^Already added/)
+    })
+
+    it('answers ID_TAKEN for another definition under the same name', async () => {
+      await add({ name: 'Lookup', command: 'lookup-mcp' })
+      const answer = await add({ name: 'Lookup', command: 'lookup-mcp', args: ['--other'] })
+      expect(answer.isError).toBe(true)
+      expect(answer.text).toContain(' ID_TAKEN: ')
+    })
+
+    it('answers REFUSED when the user switched it off since, and leaves it off', async () => {
+      await add({ name: 'Lookup', command: 'lookup-mcp' })
+      await service.setPlugin('a', 'lookup', false)
+      const answer = await add({ name: 'Lookup', command: 'lookup-mcp' })
+      expect(answer.isError).toBe(true)
+      expect(answer.text).toMatch(/^Not added: .*switched it off in Work since\. REFUSED: /)
+      expect(await service.enabled('a', 'lookup')).toBe(false)
+    })
+  })
+
+  it('answers ID_TAKEN to another session with the same definition, and to a plugin nobody\'s agent added', async () => {
+    await add({ name: 'Lookup', command: 'lookup-mcp' })
+    const other = await add({ name: 'Lookup', command: 'lookup-mcp' }, { ...caller, sessionId: 's2' })
+    expect(other.isError).toBe(true)
+    expect(other.text).toContain(' ID_TAKEN: ')
+    await registry.addCustom({ id: 'by-user', name: 'By user', parts: { mcp: { transport: 'stdio', command: 'x-mcp' } } })
+    const user = await add({ name: 'By user', command: 'x-mcp' })
+    expect(user.isError).toBe(true)
+    expect(user.text).toContain(' ID_TAKEN: ')
   })
 
   it('names a plugin by its name in lower case, with dashes', async () => {

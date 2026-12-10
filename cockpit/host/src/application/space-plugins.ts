@@ -306,6 +306,11 @@ export class SpacePluginService {
     await this.store.updateSpaces((state) => setAddedBy(state, pluginId, by))
   }
 
+  /** Who added a plugin (an agent's session), or null when the user did or nobody noted it. */
+  async addedBy(pluginId: string): Promise<AddedBy | null> {
+    return (await this.store.spaces()).addedBy[pluginId] ?? null
+  }
+
   /** A new space starts with the panes of the main space, and no server, outside servers included: those it gets switched on. */
   async adoptSpace(spaceId: string, like: string): Promise<void> {
     const manifests = await this.registry.list()

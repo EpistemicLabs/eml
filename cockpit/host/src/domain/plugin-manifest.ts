@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
 
 /**
@@ -159,4 +160,13 @@ export function secretsOf(part: McpPart): string[] {
     ? [...part.args, ...Object.values(part.env)]
     : [part.url, ...Object.values(part.headers)]
   return [...new Set(values.flatMap((value) => (typeof value === 'string' ? [] : [value.secret])))]
+}
+
+/**
+ * Whether two manifests define the same MCP server: the same name, description and mcp part. The order of keys in env
+ * and headers does not matter; the sign-in, the tier and the default do not count. A secret is named in the part, never
+ * held there, so no secret value is compared.
+ */
+export function sameMcpDefinition(a: PluginManifest, b: PluginManifest): boolean {
+  return a.name === b.name && a.description === b.description && isDeepStrictEqual(a.parts.mcp, b.parts.mcp)
 }

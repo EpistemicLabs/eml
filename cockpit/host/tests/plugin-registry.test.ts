@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { readManifest, secretsOf } from '../src/domain/plugin-manifest.js'
+import { readManifest, sameMcpDefinition, secretsOf } from '../src/domain/plugin-manifest.js'
 import { PluginRegistry } from '../src/infrastructure/plugins/plugin-registry.js'
 import { OFFICIAL_PLUGINS_DIR } from '../src/paths.js'
 
@@ -31,6 +31,41 @@ describe('readManifest', () => {
     const result = readManifest({ id: 'x', name: 'X', tier: 'custom', parts: { mcp } }, 'custom')
     if (!result.ok || !result.manifest.parts.mcp) throw new Error('expected a manifest')
     expect(secretsOf(result.manifest.parts.mcp)).toEqual(['key'])
+  })
+})
+
+describe('sameMcpDefinition', () => {
+  const manifest = (over: Record<string, unknown> = {}, part: Record<string, unknown> = {}) => {
+    const result = readManifest({ id: 'x', name: 'X', description: 'Looks things up', tier: 'custom', parts: { mcp: { transport: 'stdio', command: 'x-mcp', args: ['--a', '--b'], env: { A: '1', B: { secret: 'B' } }, ...part } }, ...over }, 'custom')
+    if (!result.ok) throw new Error(result.reason)
+    return result.manifest
+  }
+
+  it('is the same when only the key order of env or headers differs', () => {
+    expect(sameMcpDefinition(manifest(), manifest({}, { env: { B: { secret: 'B' }, A: '1' } }))).toBe(true)
+    const remote = (headers: Record<string, string>) => manifest({ parts: { mcp: { transport: 'http', url: 'https://x.example.com/mcp', headers } } })
+    expect(sameMcpDefinition(remote({ P: '1', Q: '2' }), remote({ Q: '2', P: '1' }))).toBe(true)
+  })
+
+  it.each([
+    ['the order of args', { parts: { mcp: { transport: 'stdio', command: 'x-mcp', args: ['--b', '--a'], env: { A: '1', B: { secret: 'B' } } } } }],
+    ['the command', { parts: { mcp: { transport: 'stdio', command: 'y-mcp', args: ['--a', '--b'], env: { A: '1', B: { secret: 'B' } } } } }],
+    ['the transport and url', { parts: { mcp: { transport: 'http', url: 'https://x.example.com/mcp', headers: {} } } }],
+    ['the name', { name: 'Y' }],
+    ['the description', { description: 'Other' }],
+  ])('differs in %s', (_what, over) => {
+    expect(sameMcpDefinition(manifest(), manifest(over))).toBe(false)
+  })
+
+  it('differs when the url or the transport of a remote server differs', () => {
+    const remote = (part: Record<string, unknown>) => manifest({ parts: { mcp: { headers: {}, ...part } } })
+    expect(sameMcpDefinition(remote({ transport: 'http', url: 'https://x.example.com/a' }), remote({ transport: 'http', url: 'https://x.example.com/b' }))).toBe(false)
+    expect(sameMcpDefinition(remote({ transport: 'http', url: 'https://x.example.com/a' }), remote({ transport: 'sse', url: 'https://x.example.com/a' }))).toBe(false)
+  })
+
+  it('ignores the sign-in, the tier and the default', () => {
+    const signedIn = { ...manifest(), auth: { kind: 'mcp-oauth' as const, scopes: [] }, defaultEnabled: true, tier: 'dev' as const }
+    expect(sameMcpDefinition(manifest(), signedIn)).toBe(true)
   })
 })
 

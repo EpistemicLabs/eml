@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { readManifest } from '../domain/plugin-manifest.js'
+import { readManifest, sameMcpDefinition } from '../domain/plugin-manifest.js'
 import type { PluginRegistry } from '../infrastructure/plugins/plugin-registry.js'
 import type { SpacePluginService } from './space-plugins.js'
 import type { ToolAnswer } from './session-tools.js'
@@ -23,7 +23,7 @@ export interface AddMcpCaller {
 
 export interface AddMcpPorts {
   registry: Pick<PluginRegistry, 'get' | 'addCustom' | 'signInThroughCockpit' | 'removeCustom'>
-  service: Pick<SpacePluginService, 'saveConnection' | 'setPlugin' | 'recordAddedBy' | 'forget'>
+  service: Pick<SpacePluginService, 'saveConnection' | 'setPlugin' | 'recordAddedBy' | 'forget' | 'enabled' | 'addedBy'>
 }
 
 /** Why an add was refused, with what the agent does next: a code it can branch on and a hint for it. */
@@ -86,7 +86,18 @@ export async function addMcpForSession(ports: AddMcpPorts, caller: AddMcpCaller,
   const manifest = { id, name, ...(description !== undefined ? { description } : {}), parts: { mcp: part } }
   const valid = readManifest({ ...manifest, tier: 'custom' }, 'custom')
   if (!valid.ok) return refused(valid.reason)
-  if ((await ports.registry.get(id)) !== null) return refusedAdd('ID_TAKEN', `the id ${id} is taken; add it under another name`)
+  const stored = await ports.registry.get(id)
+  const where = caller.spaceName ?? caller.spaceId
+  const loads = 'It loads in sessions started from now on.'
+  const signInSentence = 'It is a remote server: the user signs in under Settings › EML Plugins.'
+  if (stored !== null) {
+    // The same session adding the same definition again is a retry of its own call: it converges, and writes nothing.
+    const mine = (await ports.service.addedBy(id))?.sessionId === caller.sessionId && sameMcpDefinition(stored, valid.manifest)
+    if (!mine) return refusedAdd('ID_TAKEN', `the id ${id} is taken; add it under another name`)
+    if (!(await ports.service.enabled(caller.spaceId, id))) return refusedAdd('REFUSED', `${name} was added by this session, and the user switched it off in ${where} since`)
+    const already = `Already added by this session and on in ${where}: nothing was changed. ${loads}`
+    return { text: stored.auth?.kind === 'mcp-oauth' ? `${already} ${signInSentence}` : already, isError: false }
+  }
   let added: Awaited<ReturnType<PluginRegistry['addCustom']>>
   try {
     added = await ports.registry.addCustom(manifest)
@@ -108,8 +119,8 @@ export async function addMcpForSession(ports: AddMcpPorts, caller: AddMcpCaller,
     const on = await ports.service.setPlugin(caller.spaceId, id, true, picked.length > 0 ? picked : undefined)
     if (!on.ok) throw new Refusal('REFUSED', on.reason)
     await ports.service.recordAddedBy(id, { agent: caller.agent, sessionId: caller.sessionId, at: now().toISOString() })
-    const where = `Added and on in ${caller.spaceName ?? caller.spaceId}. It loads in sessions started from now on.`
-    return { text: remoteSignIn ? `${where} It is a remote server: the user signs in under Settings › EML Plugins.` : where, isError: false }
+    const done = `Added and on in ${where}. ${loads}`
+    return { text: remoteSignIn ? `${done} ${signInSentence}` : done, isError: false }
   } catch (error: unknown) {
     await ports.registry.removeCustom(id)
     await ports.service.forget(id)
