@@ -152,7 +152,7 @@ export function taskState(task: TaskLike): NodeState {
   const icon = iconOf(task, hue);
   if (!task.turn) return task.status === 'planned' ? { icon, hue: 'waiting', hollow: true, label: 'Parked' } : { icon, hue, hollow: false, label: 'Active' };
   const hollow = task.turn === 'agent_scheduled' || task.turn === 'waiting_on_others';
-  return { icon, hue, hollow, label: task.group === 'steps' ? 'Waiting on its steps' : stateName({ turn: task.turn, place: task.place, status: task.status, group: task.group }) };
+  return { icon, hue, hollow, label: task.group === 'steps' ? 'Waiting on its sub-tasks' : stateName({ turn: task.turn, place: task.place, status: task.status, group: task.group }) };
 }
 
 /**

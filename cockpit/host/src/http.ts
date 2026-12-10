@@ -2,7 +2,7 @@ import { accountName, usualChoices } from './domain/subscription.js'
 import { parseSpaceUse } from './domain/space-use.js'
 import { DEFAULT_RUN } from './domain/space-run.js'
 import { subscriptionStore } from './infrastructure/subscription-store.js'
-import { registerWorkspace, registerWorkspaces } from './workspace-registration.js'
+import { registerWhenLive } from './workspace-registration.js'
 import * as http from 'node:http'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
@@ -39,7 +39,7 @@ import { agentSignInTarget } from './agent-runtime.js'
 import { SpaceUseError, type SpaceUseCase, type SpaceUseErrorCode } from './application/space-use.js'
 import { isSpaceColor } from './domain/space-color.js'
 import { homeHuman, provisionSpace, type AgentNames, type Human } from './provision.js'
-import { cancelInvite, confirmInvite, createInvite, createTeamSpace, joinTeamSpace, brainOfInviteLink, nameOfInviteLink, removeLocalSpace, removeTeamSpace, spacesBehindRelay, teamSnapshot } from './team-space.js'
+import { cancelInvite, confirmInvite, createInvite, createTeamSpace, joinTeamSpace, brainOfInviteLink, nameOfInviteLink, removeLocalSpace, removeTeamSpace, crossSharedSpaces, spacesBehindRelay, teamSnapshot } from './team-space.js'
 import {
   ProjectPathError,
   isCockpitOwnFolder,
@@ -73,7 +73,7 @@ import { PasteImageError, pastedImageFile, savePastedImage } from './paste-image
 import { ChatFileError, type ChatFileStore } from './chat-files.js'
 import { createRecentFiles, handleFilesApi, type FilesDeps } from './files-api.js'
 import { acknowledgeUpdateStatus, readUpdateStatus } from './update-status.js'
-import { applyUpdate, changesBrainSchema, checkForUpdate, readAppUpdateStatus, releaseNotesBetween, rollbackUpdate, setUpdateChannel } from './app-update.js'
+import { applyUpdate, brainSchemaOf, changesBrainSchema, checkForUpdate, readAppUpdateStatus, releaseNotesBetween, rollbackUpdate, setUpdateChannel } from './app-update.js'
 import { handleAccountApi } from './account.js'
 import type { AccountGate } from './account-gate.js'
 import { accountRequired } from './domain/account-gate.js'
@@ -758,7 +758,7 @@ export async function linkMissionFolder(deps: Pick<HostDeps, 'providers'>, space
   // Linked either way: a CLI that does not take the trust asks for it at its first session there.
   try { if (linked) trustProject(deps, space, linked) } catch (err) { console.log(`[link-folder] trusting the folder failed: ${(err as Error).message}`) }
   // Brain schema 28: the folder is the mission's workspace in the brain (tried again at the next start when it fails)
-  if (linked) await registerWorkspace(space, space.registry.get(entry.projectId) ?? entry).catch((err: Error) => console.log(`[link-folder] workspace not registered: ${err.message}`))
+  if (linked) registerWhenLive(space, (line) => console.log(`[link-folder] ${line}`))
   return null
 }
 
@@ -1216,7 +1216,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
     if (resource === 'setup' && !id && method === 'GET') {
       const pending = (await readCockpitConfig())?.onboarding === 'pending'
       const claude = deps.providers.get('claude')
-      json(res, 200, { needed: false, account: deps.accountGate.required(), signIn: pending && !(claude && await signedInFor(space, claude)) })
+      json(res, 200, { needed: false, signIn: pending && !(claude && await signedInFor(space, claude)) })
       return true
     }
     // The card's sign-in: the agent and the browser subscription of its own it signs in for ({ agent, subscription }),
@@ -1384,7 +1384,13 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
             const behind = await spacesBehindRelay(deps.spaces.list())
             if (behind.length > 0) throw new Error(`This update changes the brain format, and ${behind.length === 1 ? `the shared space "${behind[0]}" is` : `the shared spaces ${behind.map(n => `"${n}"`).join(', ')} are`} not in sync with the relay yet. Update once ${behind.length === 1 ? 'it is' : 'they are'} connected and caught up.`)
           }
-          json(res, 200, id === 'apply' ? await applyUpdate(body?.version) : await rollbackUpdate())
+          // once the release is ready to switch to, every shared brain moves to its schema: the other members' older cockpits stop writing into it
+          const schema = id === 'apply' && changesBrainSchema(body?.version) ? brainSchemaOf(body?.version) : null
+          const cross = schema === null ? undefined : async () => {
+            const failed = await crossSharedSpaces(deps.spaces.list(), schema)
+            if (failed.length > 0) throw new Error(`This update changes the brain format, and the shared ${failed.length === 1 ? 'space' : 'spaces'} ${failed.join(', ')} could not be moved to it. The update was not switched to; try again once ${failed.length === 1 ? 'it is' : 'they are'} live.`)
+          }
+          json(res, 200, id === 'apply' ? await applyUpdate(body?.version, cross) : await rollbackUpdate())
         } catch (err) {
           json(res, 409, { error: { code: 'UPDATE_FAILED', message: (err as Error).message } })
         }
@@ -1594,7 +1600,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
       if (project.path) {
         trustProject(deps, space, project.path)
         // Brain schema 28: the folder is the mission's workspace in the brain (tried again at the next start when it fails)
-        await registerWorkspace(space, project).catch((err: Error) => console.log(`[projects] workspace not registered: ${err.message}`))
+        registerWhenLive(space, (line) => console.log(`[projects] ${line}`))
       }
       json(res, 200, { success: true, project: projectView(deps, space, project, brain) })
       return true
@@ -1616,7 +1622,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
       const answer = await moveProject(space, target, brainProjectOf(id), typeof body.plan_hash === 'string' ? body.plan_hash : '')
       // Brain schema 28: the moved missions' folders become workspaces in the target's brain (tried again at the next start when it fails)
       if (answer.status === 200) {
-        await registerWorkspaces(target).catch((err: Error) => console.log(`[move] workspaces not registered in ${target.name}: ${err.message}`))
+        registerWhenLive(target, (line) => console.log(`[move] ${line}`))
       }
       json(res, answer.status, answer.body)
       return true
@@ -1666,7 +1672,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
       if (typeof requestedPath === 'string' && project.path) {
         trustProject(deps, space, project.path)
         // Brain schema 28: the folder is the mission's workspace in the brain (tried again at the next start when it fails)
-        await registerWorkspace(space, project).catch((err: Error) => console.log(`[projects] workspace not registered: ${err.message}`))
+        registerWhenLive(space, (line) => console.log(`[projects] ${line}`))
       }
       json(res, 200, { success: true, project: projectView(deps, space, project, renamedBrain) })
       return true

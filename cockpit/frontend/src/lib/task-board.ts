@@ -830,7 +830,7 @@ export const TURN_META: Record<Turn, { name: string; rule: string; hue: Hue }> =
   review: { name: 'Review', rule: 'An agent finished. Stays until you looked at it.', hue: 'review' },
   agent_working: { name: 'Agent working', rule: 'An agent session works on it right now.', hue: 'agent' },
   agent_scheduled: { name: 'Agent scheduled', rule: 'Waiting on nothing: its agent picks it up at a set time or when the runner has a free slot, or a task with you whose chat is closed comes back at its wake-up.', hue: 'scheduled' },
-  waiting_on_others: { name: 'Waiting', rule: 'Someone or something else has the next move: a person, its own steps, a step it depends on, or what an agent checks back on. It says on what, and when an agent checks back.', hue: 'waiting' },
+  waiting_on_others: { name: 'Waiting', rule: 'Someone or something else has the next move: a person, its own sub-tasks, a sub-task it depends on, or what an agent checks back on. It says on what, and when an agent checks back.', hue: 'waiting' },
   parked: { name: 'Parked', rule: 'Its wait is snoozed: it comes back by itself at the date, on every device. Nothing runs meanwhile.', hue: 'waiting' },
   done: { name: 'Done · 24 h', rule: 'Reviewed by you, or closed in the last 24 hours.', hue: 'done' },
 };
@@ -842,7 +842,7 @@ const PLACE_META: Record<Place, { name: string; rule: string; hue: Hue }> = {
   idle: { name: 'Idle', rule: 'Nobody is on it. Open its chat, or switch it to autonomous.', hue: 'waiting' },
   not_running: { name: 'Autonomous, not running', rule: 'Its agent works alone but nothing starts it. Start it, or set a time.', hue: 'waiting' },
   not_started: { name: 'Not started', rule: 'Planned. Nobody started it yet.', hue: 'waiting' },
-  nobody: { name: 'Nobody on it', rule: 'Nobody can move it as it stands: it has no owner, its agent has no project to start in, or it waits for a step that will never finish.', hue: 'stopped' },
+  nobody: { name: 'Nobody on it', rule: 'Nobody can move it as it stands: it has no owner, its agent has no project to start in, or it waits for a sub-task that will never finish.', hue: 'stopped' },
 };
 export const COLUMN_META: Record<ColumnKey, { name: string; rule: string; hue: Hue }> = { ...TURN_META, ...PLACE_META };
 /** The column a task is in; null: none (it has no turn). */
@@ -1019,18 +1019,18 @@ const NOBODY: Record<NobodyReason, string> = {
   stopped: 'Agent stopped without a next step: continue or close.',
   no_owner: 'Nobody owns it: claim it or drop it.',
   no_project: 'Autonomous outside a project, so the runner has nowhere to start it: move it into a project.',
-  step_dropped: 'Waits for a step that will never finish: change the plan.',
+  step_dropped: 'Waits for a sub-task that will never finish: change the plan.',
 };
 
-const quoted = (title: string | null) => (title ? `“${readable(title)}”` : 'a step');
+const quoted = (title: string | null) => (title ? `“${readable(title)}”` : 'a sub-task');
 
 /** Where the step a task waits for stands, after "Waits for …". */
 function stepLine(block: Extract<RunnerBlock, { kind: 'depends' }>): string {
   const name = quoted(block.title);
   const step = block.step;
-  if (block.status === 'invalidated') return `${name}, which was dropped. Remove the dependency or drop this step`;
-  if (block.status === 'superseded') return `${name}, which was replaced. Point it at the new step`;
-  if (block.status === null) return `a step the brain no longer has. Remove the dependency`;
+  if (block.status === 'invalidated') return `${name}, which was dropped. Remove the dependency or drop this sub-task`;
+  if (block.status === 'superseded') return `${name}, which was replaced. Point it at the new sub-task`;
+  if (block.status === null) return `a sub-task the brain no longer has. Remove the dependency`;
   if (!step) return `${name} (${block.status})`;
   if (step.turn === 'review') {
     const pr = /\bPR #\d+/.exec(step.waitingOn?.why ?? '')?.[0];
@@ -1043,7 +1043,7 @@ function stepLine(block: Extract<RunnerBlock, { kind: 'depends' }>): string {
   if (step.group === 'at_time') return `${name}, which starts at a set time`;
   if (step.group === 'runner') return `${name}, next in line for the runner`;
   if (step.group === 'blocked') return `${name}, which waits itself`;
-  if (step.group === 'depends') return `${name}, which waits for another step`;
+  if (step.group === 'depends') return `${name}, which waits for another sub-task`;
   if (step.group === 'steps') return `${name}, which waits on its own steps`;
   if (step.group === 'mission') return `${name}, which ${agentName(step.agent)} checks back on`;
   if (step.turn === 'waiting_on_others') return keptOutside(step.waitingOn, [step.owner]) && step.waitingOn?.why
@@ -1057,8 +1057,8 @@ export function runnerLine(task: Pick<BoardTask, 'runner' | 'agent'>): string | 
   const b = task.runner;
   const agent = agentName(task.agent);
   if (!b) return null;
-  if (b.kind === 'depends') return `Waits for ${stepLine(b)}${b.more > 0 ? ` (and ${b.more} more step${b.more === 1 ? '' : 's'})` : ''}.`;
-  if (b.kind === 'cap') return `Waits for a free slot: ${b.running} of ${b.max} ${b.standalone ? 'autonomous tasks' : 'steps of its parent'} run.`;
+  if (b.kind === 'depends') return `Waits for ${stepLine(b)}${b.more > 0 ? ` (and ${b.more} more sub-task${b.more === 1 ? '' : 's'})` : ''}.`;
+  if (b.kind === 'cap') return `Waits for a free slot: ${b.running} of ${b.max} ${b.standalone ? 'autonomous tasks' : 'sub-tasks of its parent'} run.`;
   if (b.kind === 'busy') return 'A session is open on it, so the runner leaves it to that session.';
   if (b.kind === 'held') return `Just switched to autonomous, or you work on it with ${agent}: the runner leaves it for now.`;
   if (b.kind === 'no_project') return NOBODY.no_project;
@@ -1083,11 +1083,11 @@ export function stepCoverText(step: StepCover, now: number): string {
 /** A main task's open steps, in words: "Waiting on step “X” · Atlas working", "Waiting on 2 steps · Atlas working on “X”". */
 export function stepsLine(task: Pick<BoardTask, 'steps'>, now: number): string {
   const first = task.steps?.open[0];
-  if (!first) return 'Waiting on its steps';
+  if (!first) return 'Waiting on its sub-tasks';
   const n = task.steps?.open.length ?? 1;
-  if (n === 1) return `Waiting on step “${first.name}” · ${stepCoverText(first, now)}`;
+  if (n === 1) return `Waiting on sub-task “${first.name}” · ${stepCoverText(first, now)}`;
   // What covers it comes before the name, so a card that cuts the line off still says it.
-  return `Waiting on ${n} steps · ${stepCoverText(first, now)}${first.how === 'working' ? ' on' : ':'} “${first.name}”`;
+  return `Waiting on ${n} sub-tasks · ${stepCoverText(first, now)}${first.how === 'working' ? ' on' : ':'} “${first.name}”`;
 }
 
 /** The task has open steps: it cannot be closed, so the review's main button (Approve / Close task) is not offered. */
@@ -1151,7 +1151,7 @@ function cardText(task: BoardTask, now: number): string {
   if (task.group === 'blocked') return runnerLine(task) ?? `${agent} waits before it starts.`;
   // Waiting (decision task-waiting-column-means-waiting): on what, and when someone checks back.
   const checks = task.nextRunAt ? `; ${runs('checks back')}.` : '.';
-  if (task.group === 'depends') return `${(runnerLine(task) ?? 'Waits for a step it depends on.').replace(/\.$/, '')}${checks}`;
+  if (task.group === 'depends') return `${(runnerLine(task) ?? 'Waits for a sub-task it depends on.').replace(/\.$/, '')}${checks}`;
   if (task.group === 'steps') return `${stepsLine(task, now)}${checks}`;
   if (task.group === 'mission') {
     const why = checkWhy(task.schedule);
@@ -1418,7 +1418,7 @@ export function peopleOf(board: Pick<Board, 'tasks' | 'spaces' | 'viewer'>): Arr
 /** The board's columns (decision 6430c890). */
 export type BoardColumn = 'waiting' | 'running' | 'scheduled' | 'open' | 'parked' | 'done';
 export const BOARD_COLUMNS: ReadonlyArray<{ key: BoardColumn; name: string; tip: string }> = [
-  { key: 'waiting', name: 'Waiting', tip: 'Someone or something has the next move: you (an answer, a review, your OK, your own step, its agent waiting for you in the chat), someone else, its own steps, a step it depends on, or what an agent checks back on. The card says on what, and when an agent checks back.' },
+  { key: 'waiting', name: 'Waiting', tip: 'Someone or something has the next move: you (an answer, a review, your OK, your own move, its agent waiting for you in the chat), someone else, its own sub-tasks, a sub-task it depends on, or what an agent checks back on. The card says on what, and when an agent checks back.' },
   { key: 'running', name: 'Running', tip: 'An agent session works on it right now, or a command it started still runs.' },
   { key: 'scheduled', name: 'Scheduled', tip: 'Waits on nothing: it starts at a time someone set, an agent picks it up when the runner has a free slot, or a task with you whose chat is closed comes back at its wake-up.' },
   { key: 'open', name: 'Open', tip: 'Not started yet, idle (its chats are closed), or autonomous with nothing to start it. A red ! says what is missing.' },
@@ -1567,7 +1567,7 @@ export function cardWaiting(task: BoardTask, viewer: string, now: number = Date.
   if (task.group === 'steps' && (!w || task.heldReview)) return { text: sentence(stepsLine(task, now).replace(/^Waiting on /, '')), you: false };
   if (!w) {
     if (task.turn === 'review') return { text: 'Review', you: isMine(task, viewer) };
-    if (task.group === 'depends') return { text: task.runner?.kind === 'depends' ? `Step ${quoted(task.runner.title)}` : 'A step it depends on', you: false };
+    if (task.group === 'depends') return { text: task.runner?.kind === 'depends' ? `Sub-task ${quoted(task.runner.title)}` : 'A sub-task it depends on', you: false };
     if (task.group === 'mission') return { text: checkWhy(task.schedule) ?? `${agentName(task.schedule?.by ?? task.agent)}'s check`, you: false };
     if (task.turn === 'waiting_on_others' && task.owner && task.owner !== viewer) return { text: `${agentName(task.owner)}'s move`, you: false };
     // Its chat is open and its agent waits for the viewer there (place with_you).
@@ -1834,7 +1834,7 @@ export function panelBar(task: BoardTask, own: { item: InboxItem; parked: boolea
     if (facts.elsewhere && item.kind !== 'review' && item.kind !== 'stalled') return bar(null, 'Its session runs on another cockpit: answer it there.', item.kind === 'stopped' ? { later: true } : asks);
     if (item.kind === 'do') return bar(item.waitId ? 'done' : null, item.sessionId || task.mode === 'autonomous' ? `Tells ${agent} you did it, and ${task.mode === 'autonomous' ? agent : 'the agent'} goes on. The task stays open.` : 'Clears the reminder. No agent is on this task, so it stays with you.', asks);
     if (item.kind === 'review') {
-      if (hasOpenSteps(task)) return bar(null, 'The review waits for its open steps.', asks);
+      if (hasOpenSteps(task)) return bar(null, 'The review waits for its open sub-tasks.', asks);
       const { label, effect } = reviewButton(task, viewer, now, facts.bound ?? 0, facts.others ?? 0);
       return { ...bar(null, effect, asks), main: 'accept_review', label };
     }

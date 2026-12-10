@@ -16,17 +16,15 @@ import { Input, PRIMARY } from "@/shared/view/ui";
 
 type SetupState = "checking" | "needed" | "ready";
 
-/** GET /api/setup: `account` says whether the first run has the account step (an installed cockpit). */
-type SetupStatus = { needed?: boolean; signIn?: boolean; account?: boolean };
+type SetupStatus = { needed?: boolean; signIn?: boolean };
 
 /**
- * The first run's steps: the EML account (only an installed cockpit has it, account-gate.ts), the two names, then
- * connecting Claude. The label each screen shows.
+ * A new user's journey is one count of four steps, from the website to the cockpit (decision
+ * invite-led-start-until-christmas): 1 sign in (email and code) and 2 install happen on eml-cockpit.com and in the
+ * terminal, 3 naming the agent and 4 connecting Claude here. The cockpit's own sign-in screen is a re-login and
+ * counts no step.
  */
-export function stepLabel(step: "account" | "names" | "connect", account: boolean): string {
-  const steps = account ? ["account", "names", "connect"] : ["names", "connect"];
-  return `Step ${steps.indexOf(step) + 1} of ${steps.length}`;
-}
+export const STEP_LABEL = { names: "Step 3 of 4", connect: "Step 4 of 4" } as const;
 
 /** GET /api/setup; a refusal (a host still starting, a locked one) throws, so no answer is taken for "nothing to do". */
 export async function setupStatus(): Promise<SetupStatus> {
@@ -85,7 +83,6 @@ function useSignInTarget(active: boolean): { target: SignInTarget | null; failed
  */
 export function FirstRunSignIn() {
   const [open, setOpen] = useState(false);
-  const [account, setAccount] = useState(false);
   const { runtime, retry, failures } = useClaudeRuntime(open);
   const ready = runtime.version !== null;
   const signIn = useSignInTarget(open && ready);
@@ -102,7 +99,6 @@ export function FirstRunSignIn() {
       setupStatus()
         .then((status) => {
           if (stopped) return;
-          setAccount(status.account === true);
           // The first run goes on in a desk: the getting-started session opens there once Claude is signed in.
           if (status.signIn) { setTopView("desks"); setOpen(true); }
         })
@@ -119,7 +115,7 @@ export function FirstRunSignIn() {
     <div className="animate-fade-in fixed inset-0 z-(--z-modal) flex items-center justify-center bg-(--scrim) p-4">
       <div role="dialog" aria-modal="true" aria-labelledby="first-run-sign-in" className="glass-thick w-full max-w-sm space-y-5 rounded-3xl p-6 shadow-modal">
         <div className="space-y-1.5">
-          <p className="text-caption text-muted-foreground">{stepLabel("connect", account)}</p>
+          <p className="text-caption text-muted-foreground">{STEP_LABEL.connect}</p>
           <h1 id="first-run-sign-in" className="text-heading font-semibold">Connect Claude</h1>
           <p className="text-ui text-muted-foreground">
             Your agent runs on Claude Code with your Claude subscription. Sign in on Claude's page and bring back the
@@ -254,18 +250,17 @@ async function reloadWhenHostIsUp(): Promise<void> {
 
 export function FirstRunGate({ children }: { children: ReactNode }) {
   const [state, setState] = useState<SetupState>("checking");
-  const [account, setAccount] = useState(false);
   useEffect(() => {
     setupStatus()
-      .then((status) => { setAccount(status.account === true); setState(status.needed === true ? "needed" : "ready"); })
+      .then((status) => setState(status.needed === true ? "needed" : "ready"))
       .catch(() => setState("ready"));
   }, []);
   if (state === "checking") return null;
-  if (state === "needed") return <FirstRun account={account} />;
+  if (state === "needed") return <FirstRun />;
   return <>{children}</>;
 }
 
-function FirstRun({ account }: { account: boolean }) {
+function FirstRun() {
   const [userName, setUserName] = useState("");
   const [agentName, setAgentName] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -298,7 +293,7 @@ function FirstRun({ account }: { account: boolean }) {
     <div className="flex min-h-full items-center justify-center bg-background px-4 py-10">
       <form onSubmit={submit} className="glass-thick w-full max-w-sm space-y-5 rounded-3xl p-6 shadow-modal">
         <div className="space-y-1.5">
-          <p className="text-caption text-muted-foreground">{stepLabel("names", account)}</p>
+          <p className="text-caption text-muted-foreground">{STEP_LABEL.names}</p>
           <h1 className="text-heading font-semibold">Welcome to EML</h1>
         </div>
         <label className="block space-y-1.5">

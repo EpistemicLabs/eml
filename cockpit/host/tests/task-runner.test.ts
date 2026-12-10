@@ -430,11 +430,11 @@ describe('task runner', () => {
     for (const c of ['before', 'after']) expect(mod.stepPrompt(step, c)).toContain('runs in the user\'s cockpit')
     expect(mod.stepPrompt(step, 'none')).not.toContain('Never close the task yourself')
     expect(mod.stepPrompt(step, 'none')).toContain('close it')
-    expect(mod.stepPrompt(step, 'none')).toContain('Autonomy level 3: run on its own. Do the step to the end on your own')
+    expect(mod.stepPrompt(step, 'none')).toContain('Autonomy level 3: run on its own. Do the task to the end on your own')
     // Before: the go is a question, and a go the journal shows is not asked again.
     expect(mod.stepPrompt(step, 'before')).toContain('ask the owner for the go as a question (end_turn questions) and stop.')
     expect(mod.stepPrompt(step, 'before')).toContain('If the task\'s journal shows that the owner gave the go, do the work')
-    expect(mod.stepPrompt(step, 'after')).toContain('Autonomy level 2: act, then ask for review. Do the step, then hand the result over for review (an ask for the owner, kind review).')
+    expect(mod.stepPrompt(step, 'after')).toContain('Autonomy level 2: act, then ask for review. Do the task, then hand the result over for review (an ask for the owner, kind review).')
     for (const c of ['before', 'after', 'none']) expect(mod.stepPrompt(step, c)).not.toMatch(/handoff|session_status|\[lara\]|schedule tool/i)
     // A routine's run never closes its task: the line that names what fired says how it ends (ROUTINE_RULE).
     expect(mod.stepPrompt({ ...step, ofJob: true, routine: true }, 'none')).toContain('Do this run to the end on your own')

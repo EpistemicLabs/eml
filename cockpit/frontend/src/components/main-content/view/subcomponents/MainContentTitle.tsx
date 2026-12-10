@@ -266,7 +266,7 @@ export default function MainContentTitle({ paneId, selectedProject, selectedSess
                 canRename && (isNoteView ? 'Click to rename the note' : 'Click to rename'),
                 !pane?.pinned && (isPaneProtected(paneId) ? 'drag onto a pane to swap' : 'drag onto a pane to swap, onto a desk tab to move'),
               ].filter(Boolean).join(' · ') || undefined}
-              className={cn(canRename && 'cursor-text hover:bg-muted', 'truncate rounded px-1 text-body leading-tight font-semibold text-foreground transition-colors', FOCUS)}
+              className={cn(canRename && 'cursor-text hover:bg-(--color-v2-hover)', 'truncate rounded px-1 text-body leading-tight font-semibold text-foreground transition-colors', FOCUS)}
             >
               {title}
             </h2>

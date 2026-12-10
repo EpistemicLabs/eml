@@ -11,12 +11,12 @@ import { useQueryClient } from '@tanstack/react-query';
 import { activeGrants, type BoardTask, checkBackWho, type GrantTool, GRANT_TOOLS, isDue, isLastTime, NEEDS_OK, RECORD_KEY, type RecordChange, recordShows, repeats, REPLY_CHANNELS, runLine, type ScheduleAction, scheduleZone, snoozeLabel, snoozeTimes, timeText, unrunText, useTaskRecord, waitsForSession, when, yourTimes } from '@/lib/task-board';
 import type { RunTone } from '@/lib/job-run-label';
 import { cn } from '@/lib/utils';
-import { Chip, FOCUS, HUE, LABEL, LINK, Menu, type MenuItem, MINI } from '@/shared/view/ui';
+import { Chip, FOCUS, HUE, LABEL, LINK, Menu, type MenuItem, BUTTON_SM } from '@/shared/view/ui';
 
 import { PickTime } from './PickTime';
 
 /** The second step of something that cannot be taken back: red. */
-const CONFIRM = cn(MINI, HUE.stopped.edge, HUE.stopped.ink, 'hover:text-stopped-ink');
+const CONFIRM = cn(BUTTON_SM, HUE.stopped.edge, HUE.stopped.ink, 'hover:text-stopped-ink');
 // Colour only for meaning: a run that waits for you, a run that failed.
 const TONE: Record<RunTone, string> = { ok: 'text-foreground', attention: 'text-you-ink', bad: 'text-stopped-ink', muted: 'text-muted-foreground' };
 const TOOL_NAME: Record<GrantTool, string> = { chrome: 'Chrome', SendMessage: 'Messages' };
@@ -31,7 +31,7 @@ function ConfirmRow({ text, action, busy, onConfirm, onCancel }: { text: string;
     <div role="group" aria-label={action} className="flex flex-wrap items-center gap-2 text-ui">
       <span className="basis-full text-foreground">{text}</span>
       <button type="button" className={CONFIRM} disabled={busy} onClick={onConfirm}>{action}</button>
-      <button type="button" className={MINI} disabled={busy} onClick={onCancel}>Cancel</button>
+      <button type="button" className={BUTTON_SM} disabled={busy} onClick={onCancel}>Cancel</button>
     </div>
   );
 }
@@ -155,11 +155,11 @@ export function ScheduleSection({ task, viewer, now, mine, canSet, onAct, onAddT
       {mine && (runNow || routine) && (
         <div className="flex flex-wrap items-center gap-2">
           {runNow && (
-            <button type="button" className={MINI} disabled={busy || (routine && (task.working || task.needsOk))} title="Starts a run now, whatever its times say." onClick={() => void act({ kind: 'run_now' })}>Run now</button>
+            <button type="button" className={BUTTON_SM} disabled={busy || (routine && (task.working || task.needsOk))} title="Starts a run now, whatever its times say." onClick={() => void act({ kind: 'run_now' })}>Run now</button>
           )}
           {routine && (paused
-            ? <button type="button" className={MINI} disabled={busy} onClick={() => void act({ kind: 'resume' })}>Resume runs</button>
-            : <button type="button" className={MINI} disabled={busy} onClick={() => void act({ kind: 'pause' })}>Pause runs</button>)}
+            ? <button type="button" className={BUTTON_SM} disabled={busy} onClick={() => void act({ kind: 'resume' })}>Resume runs</button>
+            : <button type="button" className={BUTTON_SM} disabled={busy} onClick={() => void act({ kind: 'pause' })}>Pause runs</button>)}
         </div>
       )}
 

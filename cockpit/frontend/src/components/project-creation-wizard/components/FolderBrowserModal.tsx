@@ -23,7 +23,7 @@ type FolderBrowserModalProps = {
 
 const HOME = '~';
 
-const headerIconButtonClass = cn(buttonVariants({ variant: 'ghost', size: 'icon' }), 'aria-pressed:bg-muted aria-pressed:text-foreground');
+const headerIconButtonClass = cn(buttonVariants({ variant: 'ghost', size: 'icon' }), 'aria-pressed:bg-(--color-v2-selected) aria-pressed:text-foreground');
 
 const errorMessageOf = (error: unknown, fallback: string) =>
   error instanceof Error && error.message ? error.message : fallback;

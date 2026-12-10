@@ -146,8 +146,7 @@ function Install-EmlCockpit {
       return
     }
     if (-not [Environment]::UserInteractive) { Fail 'the installer needs a console to ask for your EML account email. Without one, set EML_ACCOUNT_SESSION to an account login (the "session" in <home>\account of a signed-in cockpit).' }
-    Say 'Sign in with your EML account.'
-    Write-Host 'EML is in a closed beta: only invited email addresses get a sign-in code.'
+    Say 'Sign in with your EML account: your email, then the code from the mail.'
     while ($true) {
       $script:email = (Read-Host '  Email').Trim().ToLower()
       if ($script:email -match '^[^@\s]+@[^@\s]+\.[^@\s]+$') { break }
@@ -159,7 +158,7 @@ function Install-EmlCockpit {
       if ((StatusOf $_) -eq 0) { AccountUnreachable }
       Fail "the EML account service has a problem right now (error $(StatusOf $_)). Try again in a few minutes."
     }
-    Write-Host "  If $($script:email) is invited, a 6-digit code is on its way (check the spam folder too)."
+    Write-Host "  A 6-digit code is on its way to $($script:email) (check the spam folder too)."
     for ($tries = 1; ; $tries++) {
       $code = (Read-Host '  Code') -replace '\s', ''
       if ($code -match '^\d{6}$') {

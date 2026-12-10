@@ -139,7 +139,7 @@ function Row({ task, column, shared }: { task: BoardTask; column: BoardColumn; s
   const { wait, status, note, noteHelp, worker, mission, time } = cardFacts(task, column, shared);
   return (
     <button type="button" data-task={task.id} onClick={() => shared.onOpen(task)}
-      className={cn('relative grid h-9 w-full grid-cols-(--grid-tasks-row) items-center gap-4 border-b border-border px-5 text-left hover:bg-muted/60', FOCUS)}>
+      className={cn('relative grid h-9 w-full grid-cols-(--grid-tasks-row) items-center gap-4 border-b border-border px-5 text-left hover:bg-(--color-v2-hover)', FOCUS)}>
       <span className="flex min-w-0 items-center gap-2">
         <StateIcon kind={boardIconOf(task, shared.board.viewer)} label />
         <span className={cn('truncate text-body font-medium', column === 'done' && 'text-muted-foreground')}>{taskName(task)}</span>
@@ -177,7 +177,7 @@ export function TaskWindowList({ board, now, tab, current, onOpen, onBack }: { b
   // the state's glyph sits only on the grey section band (decision 53cf67c8, Dominik 2026-12-03).
   const row = (t: BoardTask, meta: ReactNode) => (
     <button key={`${t.spaceId}/${t.id}`} type="button" data-task={t.id} aria-current={isCurrent(t) || undefined} onClick={() => onOpen(t)}
-      className={cn('relative flex h-7 w-full items-center gap-2 px-3 text-left text-compact hover:bg-muted/60 aria-[current=true]:bg-muted aria-[current=true]:font-medium', FOCUS)}>
+      className={cn('relative flex h-7 w-full items-center gap-2 px-3 text-left text-compact hover:bg-(--color-v2-hover) aria-[current=true]:bg-(--color-v2-selected) aria-[current=true]:font-medium', FOCUS)}>
       {isCurrent(t) && <span aria-hidden className="absolute inset-y-0 left-0 w-0.5 bg-foreground" />}
       <span className="min-w-0 flex-1 truncate">{taskName(t)}</span>
       {meta}
@@ -199,7 +199,7 @@ export function TaskWindowList({ board, now, tab, current, onOpen, onBack }: { b
       <div className="flex h-11 shrink-0 items-center gap-4 border-b border-border px-5">
         <span className="flex items-center gap-1.5">
           <button type="button" aria-label={`Back to ${backTo}`} title={`Back to ${backTo}`} onClick={back}
-            className={cn('-ml-1.5 grid h-5.5 w-4.5 place-items-center rounded-md text-heading text-muted-foreground hover:bg-muted hover:text-foreground', FOCUS)}>‹</button>
+            className={cn('-ml-1.5 grid h-5.5 w-4.5 place-items-center rounded-md text-heading text-muted-foreground hover:bg-(--color-v2-hover) hover:text-foreground', FOCUS)}>‹</button>
           <h1 className="m-0 truncate text-heading font-semibold text-foreground">{origin ? origin.name : 'Tasks'}</h1>
         </span>
         <TasksTabs view={tab} onPick={switchTasksKeepingOpen} />
@@ -245,7 +245,7 @@ export function DonePanel({ board, now, tab, onOpen, open: ownOpen, onClose, fil
         <ColumnHead column="done" count={tasks.length} tip={tipOf('done')} className="flex-1" />
         <span id={DONE_TITLE_ID} className="sr-only">Done in the last 7 days</span>
         <button type="button" aria-label="Close" title="Close (Esc)" onClick={close}
-          className={cn('grid size-7 place-items-center rounded-md text-body text-muted-foreground hover:bg-muted hover:text-foreground', FOCUS)}>×</button>
+          className={cn('grid size-7 place-items-center rounded-md text-body text-muted-foreground hover:bg-(--color-v2-hover) hover:text-foreground', FOCUS)}>×</button>
       </div>
       <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-3">
         {tasks.length === 0 && <Empty>Nothing done in the last 7 days.</Empty>}

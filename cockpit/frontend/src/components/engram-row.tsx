@@ -42,7 +42,7 @@ export function EngramRow({
     <Link
       to={hrefFor(engram.id)}
       onClick={() => setSource(siblings ?? null)}
-      className={cn("flex items-start gap-3 rounded-lg bg-background px-3 py-2 transition-colors duration-(--duration-fast) hover:bg-muted", FOCUS)}
+      className={cn("flex items-start gap-3 rounded-lg bg-background px-3 py-2 transition-colors duration-(--duration-fast) hover:bg-(--color-v2-hover)", FOCUS)}
     >
       {!hideType && (
         <div className="pt-0.5">

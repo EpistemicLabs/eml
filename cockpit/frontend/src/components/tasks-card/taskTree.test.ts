@@ -299,9 +299,9 @@ describe('a task\'s chips: whose move it waits on, and its wake-up', () => {
   it('a main task that waits on its steps says on which, and shows no chip for a review held back', () => {
     const steps = { covered: true, open: [{ id: 'a', name: 'Build the page', how: 'working' as const, who: 'nova' }] };
     const held = { who: 'dev-user', kind: 'review', why: 'Review: done' };
-    const line = 'Waiting on step “Build the page” · Nova working';
+    const line = 'Waiting on sub-task “Build the page” · Nova working';
     expect(chips({ turn: 'agent_scheduled', group: 'steps', steps, waitingOn: held, heldReview: true })).toEqual([['steps', line, null]]);
-    expect(taskState(task('t', { turn: 'agent_scheduled', group: 'steps', steps })).label).toBe('Waiting on its steps');
+    expect(taskState(task('t', { turn: 'agent_scheduled', group: 'steps', steps })).label).toBe('Waiting on its sub-tasks');
     // A step nobody is on: still no review chip, and it does not wait on its steps.
     expect(chips({ turn: 'needs_you', group: 'nobody', steps: { ...steps, covered: false }, waitingOn: held, heldReview: true })).toEqual([]);
     // Another member's review is a wait like any other.

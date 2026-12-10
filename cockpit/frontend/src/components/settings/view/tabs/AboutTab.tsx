@@ -22,12 +22,10 @@ import { SETTINGS_BUTTON_CLASS } from '../../constants/constants';
 import RuntimeRows from './RuntimeRows';
 import { when } from '@/lib/task-board';
 
-export default function AboutTab() {
+/** The versions this cockpit runs, as "name: value" pairs (empty until the host answered): About lists them, Help sends them. */
+export function useVersions() {
   const { info, failed } = useAboutInfo();
-
   const { data: providers } = useProviders();
-  const [copied, setCopied] = useState(false);
-
   const codexVersion = providers?.find((provider) => provider.id === 'codex')?.version ?? null;
   const qwenVersion = providers?.find((provider) => provider.id === 'qwen')?.version ?? null;
   const versions: Array<[string, string]> = info
@@ -40,9 +38,18 @@ export default function AboutTab() {
         ['OS', navigator.platform || '—'],
       ]
     : [];
+  return { info, versions, failed };
+}
+
+export const versionLines = (versions: Array<[string, string]>): string => versions.map(([name, value]) => `${name}: ${value}`).join('\n');
+
+export default function AboutTab() {
+  const { info, versions, failed } = useVersions();
+  const { data: providers } = useProviders();
+  const [copied, setCopied] = useState(false);
 
   const copyVersions = async () => {
-    if (await copyTextToClipboard(versions.map(([name, value]) => `${name}: ${value}`).join('\n'))) {
+    if (await copyTextToClipboard(versionLines(versions))) {
       setCopied(true);
       window.setTimeout(() => setCopied(false), durationMs('--duration-feedback'));
     }

@@ -140,7 +140,7 @@ export function WorktreesPane({ project }: { project: Project | null }) {
           onClick={() => { void git.refetch(); void ports.refetch(); }}
           aria-label="Refresh"
           title="Refresh"
-          className={cn("flex size-(--target-min) items-center justify-center rounded-md text-muted-foreground transition-colors duration-(--duration-fast) hover:bg-muted hover:text-foreground", FOCUS)}
+          className={cn("flex size-(--target-min) items-center justify-center rounded-md text-muted-foreground transition-colors duration-(--duration-fast) hover:bg-(--color-v2-hover) hover:text-foreground", FOCUS)}
         >
           <RefreshCw aria-hidden className={cn('size-3.5', refreshing && 'animate-spin')} />
         </button>
@@ -216,7 +216,7 @@ function WorktreeCard({ worktree, base, projectId, sessions, ports, lastActive, 
           onClick={() => openInPane({ surface: 'repository', projectId, worktree: worktree.path })}
           title="Show its changes and files"
           aria-label="Show its changes and files"
-          className="flex h-5 w-5 flex-shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground"
+          className="flex h-5 w-5 flex-shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-(--color-v2-hover) hover:text-foreground"
         >
           <FileDiff className="h-3 w-3" />
         </button>
@@ -313,7 +313,7 @@ function SessionRow({ session, projectId, now }: { session: ProjectSession; proj
     <button
       type="button"
       onClick={() => openInPane({ surface: 'session', projectId, sessionId: session.id })}
-      className={cn("-mx-1.5 flex min-h-(--target-min) w-(--size-worktree-row) min-w-0 items-center gap-2 rounded-md px-1.5 text-left text-ui transition-colors duration-(--duration-fast) hover:bg-muted", FOCUS)}
+      className={cn("-mx-1.5 flex min-h-(--target-min) w-(--size-worktree-row) min-w-0 items-center gap-2 rounded-md px-1.5 text-left text-ui transition-colors duration-(--duration-fast) hover:bg-(--color-v2-hover)", FOCUS)}
     >
       <span className="flex w-3 flex-shrink-0 justify-center"><Dot state={state} /></span>
       <span className="min-w-0 flex-1 truncate text-foreground">{sessionDisplayName(session)}</span>
@@ -363,7 +363,7 @@ function PortRow({ port, now }: { port: ListeningPort; now: Date }) {
   const reachable = local || port.address === '*' || port.address === '0.0.0.0' || port.address === '::';
   const { session } = port;
   return (
-    <div className="group/port min-w-0 rounded-md px-1.5 py-1 hover:bg-muted">
+    <div className="group/port min-w-0 rounded-md px-1.5 py-1 hover:bg-(--color-v2-hover)">
       <div className="flex min-w-0 items-center gap-2 text-ui">
         <span className="w-14 flex-shrink-0 font-code font-medium tabular-nums text-foreground">:{port.port}</span>
         <span className="min-w-0 truncate font-medium text-foreground">{port.label ?? port.command}</span>
@@ -372,7 +372,7 @@ function PortRow({ port, now }: { port: ListeningPort; now: Date }) {
             type="button"
             onClick={() => openInPane({ surface: 'session', projectId: session.projectId, sessionId: session.id })}
             title="Started by this cockpit session: open it"
-            className={cn("flex min-h-(--target-min) min-w-0 flex-shrink items-center gap-1 rounded-full border border-border-strong px-2 text-caption text-foreground transition-colors duration-(--duration-fast) hover:bg-muted", FOCUS)}
+            className={cn("flex min-h-(--target-min) min-w-0 flex-shrink items-center gap-1 rounded-full border border-border-strong px-2 text-caption text-foreground transition-colors duration-(--duration-fast) hover:bg-(--color-v2-hover)", FOCUS)}
           >
             <Terminal aria-hidden className="size-2.5 flex-shrink-0" />
             <span className="truncate">{session.name ?? 'cockpit session'}</span>
@@ -391,7 +391,7 @@ function PortRow({ port, now }: { port: ListeningPort; now: Date }) {
               rel="noopener noreferrer"
               title={`Open http://localhost:${port.port}`}
               aria-label={`Open http://localhost:${port.port}`}
-              className={cn("flex size-(--target-min) items-center justify-center rounded-md text-muted-foreground transition-colors duration-(--duration-fast) hover:bg-muted hover:text-foreground", FOCUS)}
+              className={cn("flex size-(--target-min) items-center justify-center rounded-md text-muted-foreground transition-colors duration-(--duration-fast) hover:bg-(--color-v2-hover) hover:text-foreground", FOCUS)}
             >
               <ExternalLink aria-hidden className="size-3" />
             </a>

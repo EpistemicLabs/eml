@@ -726,7 +726,7 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
     const steps = (task.relations ?? []).filter((r) => r.relation === 'part_of' && r.target_id === task.id).map((r) => r.source_id)
     for (const id of steps) {
       const step = await taskOf(brain, id)
-      if (step && OPEN.has(step.status)) return { ok: false, refusal: 'open_steps', message: 'This task still has open steps: close or move them first.' }
+      if (step && OPEN.has(step.status)) return { ok: false, refusal: 'open_steps', message: 'This task still has open sub-tasks: close or move them first.' }
     }
     if (keep === undefined && (await boundOn(brain, task.id).catch(() => [])).length > 0) return { ok: false, refusal: 'bound_items', message: 'Decisions or notes are bound to this task: close it in the chat, which asks which of them stay.' }
     return null
@@ -820,7 +820,7 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
         const from = await taskOf(brain, req.partOf.taskId)
         if (!from) return { ok: false, refusal: 'unknown_task' }
         // A step goes under an open task only; a follow-up may follow a closed one.
-        if (req.partOf.relation === 'sub' && !OPEN.has(from.status)) return { ok: false, refusal: 'task_closed', message: 'A step goes under an open task, and this one is closed.' }
+        if (req.partOf.relation === 'sub' && !OPEN.has(from.status)) return { ok: false, refusal: 'task_closed', message: 'A sub-task goes under an open task, and this one is closed.' }
       }
       const handOver = await handOverOf(space, req)
       if (handOver && 'refusal' in handOver) return handOver
@@ -886,7 +886,7 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
       if (!snooze || (snooze.until !== SNOOZED_OPEN && snooze.until !== UNPARK && !Number.isFinite(Date.parse(snooze.until)))) return { ok: false, refusal: 'invalid' }
       // A stalled step has no wait to park: it is put off here, on this cockpit, and only until a date.
       if (isStallKey(snooze.key)) {
-        if (snooze.until === SNOOZED_OPEN) return { ok: false, refusal: 'invalid', message: 'A stalled step is put off until a date.' }
+        if (snooze.until === SNOOZED_OPEN) return { ok: false, refusal: 'invalid', message: 'A stalled sub-task is put off until a date.' }
         const before = deps.store.snoozes(now).find((s) => s.key === snooze.key)
         const others = deps.store.snoozes(now).filter((s) => s.key !== snooze.key)
         deps.store.setSnoozes(snooze.until === UNPARK ? others : [...others, { key: snooze.key, until: snooze.until }])
@@ -1061,7 +1061,7 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
 
     if (input.kind === 'add_step') {
       const title = input.title?.trim()
-      if (!input.taskId || !title || title.length > TASK_NAME_MAX) return { ok: false, refusal: 'invalid', message: `Name the step in at most ${TASK_NAME_MAX} characters.` }
+      if (!input.taskId || !title || title.length > TASK_NAME_MAX) return { ok: false, refusal: 'invalid', message: `Name the sub-task in at most ${TASK_NAME_MAX} characters.` }
       const task = await taskOf(brain, input.taskId)
       if (!task) return { ok: false, refusal: 'unknown_task' }
       if (!OPEN.has(task.status)) return { ok: false, refusal: 'task_closed' }
@@ -1320,14 +1320,14 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
         current = save({ ...current, step: { taskId: made } })
       }
       // The step is there: a journal line that cannot be written does not undo it.
-      await track(brain, current.taskId!, {}, `The owner added the step "${title}" (${current.step!.taskId}).`)
+      await track(brain, current.taskId!, {}, `The owner added the sub-task "${title}" (${current.step!.taskId}).`)
         .catch((err: Error) => deps.log(`[commands] ${current.opId.slice(0, 8)} add step: its journal line failed: ${err.message}`))
       return { ok: true, command: save({ ...current, state: 'applied' }) }
     } catch (err) {
       deps.log(`[commands] ${current.opId.slice(0, 8)} add step failed: ${(err as Error).message}`)
       // Refused: the page says so, and the tick does not add it behind its back.
       save({ ...current, state: 'failed', error: (err as Error).message })
-      return { ok: false, refusal: 'no_brain', message: `The step could not be added (${(err as Error).message}); try again.` }
+      return { ok: false, refusal: 'no_brain', message: `The sub-task could not be added (${(err as Error).message}); try again.` }
     }
   }
 
@@ -1535,7 +1535,7 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
         if (!current.reopened) {
           const checked = await checkReopen(brain, current.taskId!)
           if (!checked.ok) return fail(checked.message ?? checked.refusal)
-          const steps = checked.closedSteps ? ` ${checked.closedSteps} closed step${checked.closedSteps === 1 ? '' : 's'} stay closed.` : ''
+          const steps = checked.closedSteps ? ` ${checked.closedSteps} closed sub-task${checked.closedSteps === 1 ? '' : 's'} stay closed.` : ''
           const reason = current.reason ? ` Why: ${current.reason}` : ''
           // Active: a reopen starts nothing; it drops a start request that never ran.
           const how = current.message ? `Reopened by writing in its chat: "${firstLine(current.message)}".` : 'Reopened on the task board by the owner.'

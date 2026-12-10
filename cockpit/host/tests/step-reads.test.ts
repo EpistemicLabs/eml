@@ -144,7 +144,7 @@ describe('a read for a prompt', () => {
     await w.reads.forPrompt('m')
     w.state.now += 60_000
     const same = (await w.reads.forPrompt('m'))!
-    expect([same.same, same.text, same.lines.length]).toEqual([true, 'The cockpit: the steps of your task were read; nothing changed since 12:00. If that list is no longer in your conversation, call read_tree.', 1])
+    expect([same.same, same.text, same.lines.length]).toEqual([true, 'The cockpit: the sub-tasks of your task were read; nothing changed since 12:00. If that list is no longer in your conversation, call read_tree.', 1])
     w.reads.forget('m')
     expect((await w.reads.forPrompt('m'))!.same).toBe(false)
     expect((await w.reads.forPrompt('other'))!.same).toBe(false)
@@ -349,7 +349,7 @@ describe('the whole tree for a step', () => {
     const long = text(140)
     expect(long.filter((l) => l.startsWith('- s'))).toHaveLength(90)
     expect(long.at(-2)).toMatch(/^- and 50 more, read them with eml_get: (s\d+, ){39}s\d+, … /)
-    expect(text(0, 'main').slice(0, 2)).toEqual([expect.stringMatching(/^The whole tree of Shop \(main\) \[this task\], read at 12:00/), '- no steps'])
+    expect(text(0, 'main').slice(0, 2)).toEqual([expect.stringMatching(/^The whole tree of Shop \(main\) \[this task\], read at 12:00/), '- no sub-tasks'])
     expect(text(1)[0]).not.toContain('could not be found')
   })
   it('says so when it cannot be read', async () => {

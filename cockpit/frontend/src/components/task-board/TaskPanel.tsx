@@ -242,7 +242,7 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
   // The first of Close as done / Not needed is set apart from Park and Remove wait above it.
   const firstClosing = menu.findIndex((i) => i.label === 'Close as done' || i.label === 'Not needed');
   if (firstClosing > 0) menu[firstClosing] = { ...menu[firstClosing], divider: true };
-  const menuNote = held ? 'It has open steps: close or move them first.' : cannotClose ? `Its routine is ${task.owner}'s to end.` : null;
+  const menuNote = held ? 'It has open sub-tasks: close or move them first.' : cannotClose ? `Its routine is ${task.owner}'s to end.` : null;
 
 
   // A closed task: Reopen, or why it can't be reopened here. How it ended is the activity box's now line.
@@ -427,7 +427,7 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
             <span className="truncate text-body font-semibold">{agentName(partner)}</span>
             {switcher && (
               <Menu label="Sessions on it" items={sessionItems} align="start"
-                className="size-auto inline-flex h-(--target-min) w-auto min-w-0 max-w-56 gap-1 border border-border-strong px-2 tabular-nums text-ui">
+                className="size-auto inline-flex h-(--target-min) w-auto min-w-0 max-w-56 gap-1 px-2 tabular-nums text-ui text-muted-foreground hover:bg-(--color-v2-hover) hover:text-foreground">
                 <span className="min-w-0 truncate">{shownSession}</span>
                 <ChevronDown aria-hidden className="size-3 shrink-0" />
               </Menu>

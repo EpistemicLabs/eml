@@ -333,6 +333,29 @@ describe('spacesBehindRelay', () => {
   })
 })
 
+describe('crossSharedSpaces', () => {
+  it('moves every live shared space to the new schema and names the ones whose crossing did not go through; others are passed over', async () => {
+    const states: Record<string, unknown> = {
+      'tok-live': { shared: true, state: { kind: 'live' } },
+      'tok-refused': { shared: true, state: { kind: 'live' } },
+      'tok-stopped': { shared: true, state: { kind: 'stopped', why: 'x' } },
+      'tok-update': { shared: true, state: { kind: 'update_needed', why: 'x' } },
+      'tok-local': { shared: false },
+    }
+    brainAnswers.set('GET /team', (call) => ({ status: 200, body: states[String(call.auth).replace('Bearer ', '')] }))
+    brainAnswers.set('POST /team/cross', (call) => call.auth === 'Bearer tok-refused'
+      ? { status: 503, body: { error: 'The shared brain is read-only right now: it is catching up with its relay.', code: 'SHARED_BRAIN_READ_ONLY' } }
+      : { status: 200, body: { schema: 99 } })
+    const space = (name: string, token: string, shared: boolean | null = true) => ({ name, url, token, shared }) as unknown as import('../src/brain-space.js').BrainSpace
+    const before = seen.length
+    const failed = await mods.team.crossSharedSpaces([space('Live', 'tok-live'), space('Refused', 'tok-refused'), space('Stopped', 'tok-stopped'), space('Update', 'tok-update'), space('Local', 'tok-local', false)], 99)
+    expect(failed).toEqual(['"Refused" (The shared brain is read-only right now: it is catching up with its relay.)'])
+    const crossings = seen.slice(before).filter(c => c.method === 'POST' && c.url === '/team/cross')
+    expect(crossings.map(c => [c.auth, c.body])).toEqual(expect.arrayContaining([['Bearer tok-live', { schema: 99 }], ['Bearer tok-refused', { schema: 99 }]]))
+    expect(crossings).toHaveLength(2)
+  })
+})
+
 describe('sweepOrphanBrains', () => {
   it('asks the server to discard every brain no config token holds, through a token it issues and revokes; a brain with a log or in need of intervention is left', async () => {
     const config = await mods.config.readCockpitConfig()

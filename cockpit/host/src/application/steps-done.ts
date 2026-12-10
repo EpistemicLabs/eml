@@ -33,11 +33,14 @@ import { waitsBody, waitsOf, withoutReviewsOn, type Wait } from '../domain/task-
  */
 
 /** The start of the ask's text. */
-export const ALL_DONE = 'All steps done'
+export const ALL_DONE = 'All sub-tasks done'
 /** The start of the journal line, which says the task came back. */
-const CAME_BACK = `${ALL_DONE}: its last step closed, so the task comes back to `
+const CAME_BACK = `${ALL_DONE}: its last sub-task closed, so the task comes back to `
 /** The journal line of a close that the task's own check-back looks at. */
-const LEFT_TO_CHECK = `${ALL_DONE}: its last step closed, and the task has a check-back of its own, so nobody is asked.`
+const LEFT_TO_CHECK = `${ALL_DONE}: its last sub-task closed, and the task has a check-back of its own, so nobody is asked.`
+/** The same lines and ask as written before sub-tasks were called steps (until 0.28): journals and waits still hold them. */
+const CAME_BACK_BEFORE = 'All steps done: its last step closed, so the task comes back to '
+const LEFT_TO_CHECK_BEFORE = 'All steps done: its last step closed, and the task has a check-back of its own, so nobody is asked.'
 /** Only steps closed this recently bring their main task back: an old main task is not dug up. */
 export const WINDOW_MS = 7 * 24 * 60 * 60 * 1000
 /** The wait this writes: one per main task. */
@@ -80,7 +83,7 @@ export function answeredSince(task: Pick<WaitTask, 'entries'>, owner: string, cl
   for (const e of task.entries ?? []) {
     const text = e.text ?? ''
     const since = (e.at ?? '') >= closedAt
-    if (e.kind === 'note' && since && (text.startsWith(CAME_BACK) || text === LEFT_TO_CHECK || text.startsWith(RUN_REVIEWED))) return true
+    if (e.kind === 'note' && since && (text.startsWith(CAME_BACK) || text.startsWith(CAME_BACK_BEFORE) || text === LEFT_TO_CHECK || text === LEFT_TO_CHECK_BEFORE || text.startsWith(RUN_REVIEWED))) return true
     if (e.kind !== 'change') continue
     if (since && CLOSED.test(text)) return true
     if (!text.startsWith('waits → ')) continue
@@ -146,7 +149,7 @@ export async function listed(brain: Pick<EmlApi, 'get'>, status: string, after =
 function askedOf(w: Wait): string {
   const why = (w.why ?? '').trim()
   // Its question, in the words of now or of before (Looks good?), is not what it carried.
-  if (w.id === STEPS_DONE_WAIT) return why.replace(/^All steps done: /, '').replace(/ ?(?:[Ll]ooks good\?|[Rr]eview the result\.)$/, '').trim()
+  if (w.id === STEPS_DONE_WAIT) return why.replace(/^All (?:sub-tasks|steps) done: /, '').replace(/ ?(?:[Ll]ooks good\?|[Rr]eview the result\.)$/, '').trim()
   return why.replace(/^Review:\s*/i, '')
 }
 

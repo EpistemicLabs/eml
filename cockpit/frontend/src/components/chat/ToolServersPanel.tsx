@@ -61,7 +61,7 @@ function IconButton({ label, onClick, children }: { label: string; onClick: () =
         type="button"
         aria-label={label}
         onClick={onClick}
-        className={cn('flex min-h-(--target-touch) min-w-(--target-touch) items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground md:size-(--target-min) md:min-h-0 md:min-w-0', FOCUS)}
+        className={cn('flex min-h-(--target-touch) min-w-(--target-touch) items-center justify-center rounded-md text-muted-foreground hover:bg-(--color-v2-hover) hover:text-foreground md:size-(--target-min) md:min-h-0 md:min-w-0', FOCUS)}
       >
         {children}
       </button>

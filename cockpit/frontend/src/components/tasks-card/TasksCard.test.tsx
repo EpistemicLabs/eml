@@ -147,7 +147,7 @@ describe('the tasks card', () => {
       return new Response(JSON.stringify({ ...b, tasks: b.tasks.map((t) => (t.id === 'session-review-ui' ? { ...t, turn: 'agent_scheduled', group: 'steps', steps } : t)) }), { status: 200 });
     });
     renderCard();
-    const r = await waitFor(() => { const found = row(/^Session review ui, Waiting on its steps, Waiting on step “Build it” · Atlas working/); expect(found).toBeTruthy(); return found; });
+    const r = await waitFor(() => { const found = row(/^Session review ui, Waiting on its sub-tasks, Waiting on sub-task “Build it” · Atlas working/); expect(found).toBeTruthy(); return found; });
     expect(r.textContent).not.toContain('Waiting on step');
   });
 

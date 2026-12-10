@@ -265,7 +265,7 @@ function ViewSwitch({ view }: { view: BrainView }) {
     <div role="tablist" aria-label="View" className="flex h-7 shrink-0 items-center gap-0.5 rounded-md bg-muted p-0.5">
       {VIEWS.map(([v, label]) => (
         <button key={v} type="button" role="tab" aria-selected={view === v} onClick={() => setBrainFilter({ view: v })}
-          className={cn('h-6 rounded-sm px-2.5 text-ui text-muted-foreground hover:text-foreground aria-selected:bg-card aria-selected:font-medium aria-selected:text-foreground aria-selected:shadow-card', FOCUS)}>
+          className={cn('h-6 rounded-sm px-2.5 text-ui text-muted-foreground hover:text-foreground aria-selected:bg-card aria-selected:text-foreground aria-selected:shadow-card', FOCUS)}>
           {label}
         </button>
       ))}

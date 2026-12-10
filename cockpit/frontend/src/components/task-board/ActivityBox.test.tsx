@@ -57,7 +57,7 @@ describe('nowLine', () => {
 
   it('says the board\'s sentence otherwise: an undo while switching the mode, a routine, its steps', () => {
     expect(nowLine(task({ agent: 'nova', mode: 'autonomous', pending: { opId: 'o', kind: 'mode', undoUntil: ago(-1) } }), 'dominik', NOW).text).toBe('Autonomous: Nova works on it on its own. You can undo this for a few seconds');
-    expect(nowLine(task({ turn: 'agent_scheduled', group: 'steps', steps: { covered: true, open: [{ id: 'a', name: 'A', how: 'working', who: 'atlas' }] } }), 'dominik', NOW).text).toBe('Waiting on step “A” · Atlas working');
+    expect(nowLine(task({ turn: 'agent_scheduled', group: 'steps', steps: { covered: true, open: [{ id: 'a', name: 'A', how: 'working', who: 'atlas' }] } }), 'dominik', NOW).text).toBe('Waiting on sub-task “A” · Atlas working');
     const routine = nowLine(task({ turn: 'agent_scheduled', group: 'routine', agent: 'otto', mode: 'autonomous', hasSchedule: true, schedule: { crons: ['0 8 * * 1-5'], at: '2026-12-05T01:00:00Z' }, nextRunAt: '2026-12-05T01:00:00Z' }), 'dominik', NOW);
     // Its sentence says the next run: no second time in next.
     expect(routine.text).toMatch(/^Repeats/);
@@ -125,7 +125,7 @@ describe('the activity box', () => {
   it('is red for a stalled step with Start', () => {
     const { region } = box(task({ turn: 'needs_you' }), { item: item({ kind: 'stalled', text: 'Step "Run the test" has nobody on it.' }), parked: false });
     expect(tone(region)).toBe('stopped');
-    expect(within(region).getByText('A step is stalled')).toBeTruthy();
+    expect(within(region).getByText('A sub-task is stalled')).toBeTruthy();
     expect(within(region).getByRole('button', { name: 'Start' })).toBeTruthy();
   });
 

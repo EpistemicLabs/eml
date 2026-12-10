@@ -6,7 +6,7 @@ import { Menu, type MenuItem } from './Menu';
 import { FOCUS } from './styles';
 
 /** A chip in a row of choices: a label in the quiet ink, the value, and ▾ when it opens a menu. */
-export const CHIP = cn('inline-flex size-auto min-h-(--target-min) max-w-full items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 text-ui text-foreground hover:bg-muted', FOCUS);
+export const CHIP = cn('inline-flex size-auto min-h-(--target-min) max-w-full items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 text-ui text-foreground hover:bg-(--color-v2-hover)', FOCUS);
 
 function ChipBody({ label, value, menu = true, icon }: { label: string; value: ReactNode; menu?: boolean; icon?: ReactNode }) {
   return (

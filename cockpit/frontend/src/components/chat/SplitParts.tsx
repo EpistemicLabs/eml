@@ -21,7 +21,7 @@ export interface SplitMark {
   undone?: boolean;
 }
 
-const ACTION = cn('flex size-(--target-min) items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground', FOCUS);
+const ACTION = cn('flex size-(--target-min) items-center justify-center rounded-md text-muted-foreground hover:bg-(--color-v2-hover) hover:text-foreground', FOCUS);
 
 /**
  * The action row under a message: icons (each with a tooltip) that show while that message is hovered or the

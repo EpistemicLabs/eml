@@ -19,8 +19,7 @@ import type { AccountGate } from './account-gate.js'
  * makes a brain first. So the setup server also answers the account routes
  * (account.ts), and refuses the setup while the cockpit is locked.
  *
- *   GET  /api/setup  → { needed: true, account }  (account: the first run has the
- *                      account step; the real host answers { needed: false, … })
+ *   GET  /api/setup  → { needed: true }    (the real host answers { needed: false, … })
  *   POST /api/setup  { userName, agentName } → provision, then hand the port over
  *   GET  /api/account, POST /api/account/signin · code · signout → as on the host
  *
@@ -107,7 +106,7 @@ export function runFirstRunSetup(opts: SetupServerOptions): Promise<ProvisionedB
       const gate = requestGate(req, opts.allowedOrigins)
       if (!gate.allowed) { json(res, 403, { error: { code: 'FORBIDDEN', message: 'Not allowed from here' } }); return }
       const accountGate = opts.accountGate
-      if (url === '/api/setup' && method === 'GET') { json(res, 200, { needed: true, account: accountGate?.required() ?? false }); return }
+      if (url === '/api/setup' && method === 'GET') { json(res, 200, { needed: true }); return }
       // Same CSRF rule as the host: only the cockpit's own page may write.
       if (method !== 'GET' && !gate.origins.includes(req.headers.origin ?? '')) {
         json(res, 403, { error: { code: 'FORBIDDEN', message: 'Cross-origin request refused' } })

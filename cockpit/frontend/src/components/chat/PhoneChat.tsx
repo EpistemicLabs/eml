@@ -61,7 +61,7 @@ export function PhoneChat({ id, children, ...header }: ChatHeaderProps & {
 export function ChatBar({ agent, working, line, onOpen }: { agent: string; working: boolean; line: string; onOpen: () => void }) {
   return (
     <button type="button" onClick={onOpen} aria-label={`Open the chat with ${agent}`}
-      className={cn('flex min-h-(--size-phone-bar) w-full items-center gap-2.5 border-t border-border bg-card py-1 pr-1 pl-3.5 text-left text-ui hover:bg-muted/40', FOCUS)}>
+      className={cn('flex min-h-(--size-phone-bar) w-full items-center gap-2.5 border-t border-border bg-card py-1 pr-1 pl-3.5 text-left text-ui hover:bg-(--color-v2-hover)', FOCUS)}>
       <AgentTile name={agent} working={working} />
       <span className="flex min-w-0 flex-1 flex-col leading-4">
         <b className="truncate text-body font-semibold">Chat with {agent}</b>

@@ -36,10 +36,10 @@ describe('the Inbox', () => {
     const { live } = inboxItems([], 'lara', [], NOW, stalls)
     expect(live).toEqual([{
       key: 'stall:step@2026-11-18T08:00:00Z', kind: 'stalled', space: 'main', title: 'Delete the legacy service', since: '2026-11-18T08:00:00Z', taskId: 'step', parentId: 'parent',
-      text: 'Step Delete the legacy service stalled: nothing happened on it for 26 h, and nothing will start it.',
+      text: 'Sub-task Delete the legacy service stalled: nothing happened on it for 26 h, and nothing will start it.',
     }])
     expect(inboxItems([], 'dominik', [], NOW, stalls).live).toEqual([])
-    expect(stallText({ stepId: 's', name: 'X', since: '2026-11-01T00:00:00Z', why: 'due', due: '2026-11-18' }, NOW)).toBe('Step X stalled: it was due 2026-11-18 and is still open.')
+    expect(stallText({ stepId: 's', name: 'X', since: '2026-11-01T00:00:00Z', why: 'due', due: '2026-11-18' }, NOW)).toBe('Sub-task X stalled: it was due 2026-11-18 and is still open.')
   })
 
   it('leaves out an outside wait that names the viewer: someone outside has the next move', () => {

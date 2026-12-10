@@ -150,7 +150,7 @@ export function RewindMenu({ load, preview, queued, initial, busy, error, onRest
   const time = view.step === 'point' ? clockTime(view.point.time) : null;
   const title = view.step === 'point' ? `Rewind to before ${time ?? 'this message'}` : 'Rewind to before…';
   const closeButton = (
-    <button type="button" aria-label="Close" onClick={onClose} className={cn('flex size-(--target-min) flex-shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground max-md:size-(--target-touch)', FOCUS)}>
+    <button type="button" aria-label="Close" onClick={onClose} className={cn('flex size-(--target-min) flex-shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-(--color-v2-hover) hover:text-foreground max-md:size-(--target-touch)', FOCUS)}>
       <X aria-hidden className="size-3.5" />
     </button>
   );
@@ -195,7 +195,7 @@ export function RewindMenu({ load, preview, queued, initial, busy, error, onRest
                 aria-selected={index === active}
                 onMouseEnter={() => setView({ step: 'list', active: index })}
                 onClick={() => pick(index)}
-                className={cn('grid cursor-pointer grid-cols-[minmax(0,1fr)_auto] gap-x-2 rounded-md px-2 py-1', TARGET, index === active && 'bg-muted')}
+                className={cn('grid cursor-pointer grid-cols-[minmax(0,1fr)_auto] gap-x-2 rounded-md px-2 py-1', TARGET, index === active && 'bg-(--color-v2-selected)')}
               >
                 <span className="truncate text-foreground">{row.kind === 'queued' ? row.text : row.point.text}</span>
                 <span className="text-muted-foreground tabular-nums">{row.kind === 'point' ? clockTime(row.point.time) : null}</span>

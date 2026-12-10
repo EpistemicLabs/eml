@@ -29,7 +29,7 @@ export function planLink(relation: LinkRelation, from: { taskId: string; label: 
       parentId: from.taskId,
       originLink: false,
       journal: made
-        ? { created: `A step of ${from.label}.`, source: `${title} was added here as a step; this task can't close before it.` }
+        ? { created: `A sub-task of ${from.label}.`, source: `${title} was added here as a sub-task; this task can't close before it.` }
         : { created: `Split off from ${from.label} as a sub-task.`, source: `${title} was split off here as a sub-task; this task can't close before it.` },
     }
   }

@@ -60,7 +60,7 @@ function ChipMenu({
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
-        className={cn('flex max-w-full items-center gap-1 rounded-md px-1.5 py-0.5 text-muted-foreground hover:bg-muted disabled:opacity-60', FOCUS, TARGET)}
+        className={cn('flex max-w-full items-center gap-1 rounded-md px-1.5 py-0.5 text-muted-foreground hover:bg-(--color-v2-hover) disabled:opacity-60', FOCUS, TARGET)}
       >
         {icon}
         <span className="truncate">{label}</span>
@@ -90,7 +90,7 @@ function MenuOption({
       role="menuitemradio"
       aria-checked={checked}
       onClick={onSelect}
-      className={cn('flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left hover:bg-muted', FOCUS, TARGET)}
+      className={cn('flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left hover:bg-(--color-v2-hover)', FOCUS, TARGET)}
     >
       <Check className={cn('mt-1 size-3.5 flex-shrink-0', !checked && 'invisible')} strokeWidth={2} />
       <span className="min-w-0">
@@ -212,7 +212,7 @@ export function BackgroundChip({ chat, onStop }: { chat: ChatState; onStop: (tas
         {detail && <span className="block truncate text-muted-foreground">{detail}</span>}
       </span>
       {stoppable && (
-        <button type="button" aria-label={`Stop ${title}`} onClick={() => onStop(taskId)} className={cn('flex-shrink-0 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground', FOCUS, TARGET)}>
+        <button type="button" aria-label={`Stop ${title}`} onClick={() => onStop(taskId)} className={cn('flex-shrink-0 rounded p-1 text-muted-foreground hover:bg-(--color-v2-hover) hover:text-foreground', FOCUS, TARGET)}>
           <Square className="size-3.5" strokeWidth={1.8} />
         </button>
       )}
@@ -258,7 +258,7 @@ function CommandMenu({
           // Keeps the focus in the textarea.
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => onPick(command)}
-          className={cn('flex w-full items-baseline gap-2 rounded-md px-2 py-1 text-left', TARGET, index === active && 'bg-muted')}
+          className={cn('flex w-full items-baseline gap-2 rounded-md px-2 py-1 text-left', TARGET, index === active && 'bg-(--color-v2-selected)')}
         >
           <span className="flex-shrink-0 font-code text-foreground">/{command.name}</span>
           {command.argumentHint && <span className="flex-shrink-0 font-code text-muted-foreground">{command.argumentHint}</span>}
@@ -680,7 +680,7 @@ export function Composer({
             aria-label="Attach a file"
             title="Attach a file (or paste or drop one)"
             onClick={() => filePicker.current?.click()}
-            className={cn('flex items-center rounded-md px-1.5 py-0.5 text-muted-foreground hover:bg-muted', FOCUS, TARGET)}
+            className={cn('flex items-center rounded-md px-1.5 py-0.5 text-muted-foreground hover:bg-(--color-v2-hover)', FOCUS, TARGET)}
           >
             <Paperclip className="size-3.5" strokeWidth={1.8} />
           </button>
@@ -704,7 +704,7 @@ export function Composer({
           <div role="status" className={cn('min-w-0 flex-1 truncate px-1', compact ? 'text-left text-foreground' : 'text-right text-muted-foreground')}>{status}</div>
           {compact && <ContextChip chat={chat} session={session} onSetModel={onSetModel} />}
           {running && (
-            <button type="button" aria-label="Stop" onClick={onStop} className={cn(iconButton, 'border border-border hover:bg-muted')}>
+            <button type="button" aria-label="Stop" onClick={onStop} className={cn(iconButton, 'border border-border hover:bg-(--color-v2-hover)')}>
               <Square className="size-3.5" />
             </button>
           )}
