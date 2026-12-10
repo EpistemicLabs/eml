@@ -23,7 +23,7 @@ import { promptOrigin, unattended, type SpawnRequest } from './domain/spawn-requ
 import { chatSessionShouldStop, IDLE_MS, sessionToStopForRoom } from './domain/session-lifecycle.js'
 import { ceilingNotice, heapCapEnv, type SessionLimits, type SessionMemory } from './domain/session-memory.js'
 import type { DeliveryOutcome } from './domain/session-delivery.js'
-import type { StepsRead } from './application/step-reads.js'
+import type { StepsRead, TaskRead } from './application/task-reads.js'
 import type { StepsReadStore } from './steps-read-store.js'
 import { attentionAfterTurn, missingReply, shouldAskForStatus, stillRunning, type WorkerStatus } from './domain/session-attention.js'
 import { END_TURN_TOOL, reminder, type EndTurn, type EndTurnAccess, type Missing, type TurnContext, type WakeEdit } from './domain/turn-end.js'
@@ -311,9 +311,9 @@ export interface ChatContext {
   handBacks?: {
     sessionTurnEnded(sessionId: string, how: 'success' | 'interrupted' | 'error'): void
   }
-  /** Where the steps of the session's task stand, read for each prompt it is given (application/step-reads.ts). */
+  /** Where the steps of the session's task stand, read for each prompt it is given (application/task-reads.ts). */
   stepReads: {
-    forPrompt(sessionId: string, whole: boolean): Promise<StepsRead | null>
+    forPrompt(sessionId: string, whole: boolean): Promise<TaskRead>
     forget(sessionId: string): void
     tree(sessionId: string): Promise<{ text: string; isError: boolean }>
   }
@@ -1357,7 +1357,7 @@ export class ChatBridge {
         if (!(prompt ? prompt.reads : !entry.aboutStop) || !this.ctx.ledger.get(entry.sessionId)?.taskId) return added
         const reading = taken
         entry.reading = reading
-        return this.ctx.stepReads.forPrompt(entry.sessionId, entry.forgetsUnseen === true).then((read) => {
+        return this.ctx.stepReads.forPrompt(entry.sessionId, entry.forgetsUnseen === true).then(({ steps: read }) => {
           // Stopped meanwhile: nothing of it reaches the agent, so the chat shows no read for it.
           const stopped = entry.reading !== reading
           if (!stopped) entry.reading = null

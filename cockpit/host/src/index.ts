@@ -73,7 +73,7 @@ import type { RecordEndTurnDeps } from './application/record-end-turn.js'
 import { createSessionTask } from './application/session-task.js'
 import { brainIdFromProjectId, SPACE_PROJECT_ID, taskProjectId } from './project-registry.js'
 import { createHandBacks, type HandBacks } from './application/hand-backs.js'
-import { createStepReads } from './application/step-reads.js'
+import { createStepReads } from './application/task-reads.js'
 import { createStepQuestions } from './application/step-questions.js'
 import { StepsReadStore } from './steps-read-store.js'
 import type { ScheduleFields } from './domain/task-mode.js'
@@ -805,7 +805,7 @@ async function main() {
       return request.id === sessionId ? null : 'a session is starting on it already'
     },
   })
-  // Where a task's steps stand, read for each prompt to its sessions, and the whole tree for a step (application/step-reads.ts).
+  // Where a task's steps stand, read for each prompt to its sessions, and the whole tree for a step (application/task-reads.ts).
   const unroutedTurns = () => unroutedOf(ledger.list())
   const stepReads = createStepReads({
     taskOf: (sessionId) => { const entry = ledger.get(sessionId); return entry?.taskId ? { taskId: entry.taskId, space: spaces.resolve(entry.spaceId) } : null },

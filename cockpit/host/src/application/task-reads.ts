@@ -29,6 +29,18 @@ export interface StepsRead {
   at: number
 }
 
+/** What news of the task's journal went with a prompt: the text the agent reads, and the entries it names. */
+export interface JournalNewsRead {
+  text: string
+  ids: string[]
+}
+
+/** What a read for a prompt found: where the steps stand (null: no steps), and what is new in the journal (null: nothing). */
+export interface TaskRead {
+  steps: StepsRead | null
+  news: JournalNewsRead | null
+}
+
 export interface StepReadsDeps {
   taskOf(sessionId: string): { taskId: string; space: BrainSpace } | null
   brain(space: BrainSpace): Brain | null
@@ -44,8 +56,8 @@ export interface StepReadsDeps {
 }
 
 export interface StepReads {
-  /** Read for a prompt the session is given now; null: its task has no steps. `whole`: all of it, also when nothing changed. Never rejects. */
-  forPrompt(sessionId: string, whole?: boolean): Promise<StepsRead | null>
+  /** Read for a prompt the session is given now; steps null: its task has no steps. `whole`: all of it, also when nothing changed. Never rejects. */
+  forPrompt(sessionId: string, whole?: boolean): Promise<TaskRead>
   /** The session's conversation no longer holds what it read (compacted, stopped, failed). */
   forget(sessionId: string): void
   /** The whole tree of the session's task, from the root. */
@@ -155,37 +167,41 @@ export function createStepReads(deps: StepReadsDeps): StepReads {
     return Promise.race([work, late]).finally(() => clearTimeout(timer))
   }
 
+  const stepsFor = async (sessionId: string, whole: boolean): Promise<StepsRead | null> => {
+    const on = deps.taskOf(sessionId)
+    if (!on) return null
+    const at = deps.now()
+    const before = last.get(sessionId)
+    const generation = forgotten.get(sessionId) ?? 0
+    let hasSteps = withSteps.has(on.taskId) || deps.hasSteps(on.taskId)
+    try {
+      const brain = deps.brain(on.space)
+      if (!brain) return null
+      const steps = await within((async () => {
+        // Most tasks have no steps: their own links say so, without a list.
+        if (!hasSteps) hasSteps = childrenOf(await brain.get(`/engram/${encodeURIComponent(on.taskId)}`, { with_relations: 'true' }) as TaskRelations).length > 0
+        return hasSteps ? below(brain, on.taskId) : []
+      })())
+      if (steps.length === 0) return null
+      withSteps.add(on.taskId)
+      const lines = stepLines(steps, deps.zoned)
+      const print = fingerprintOf(steps)
+      const held = (forgotten.get(sessionId) ?? 0) === generation
+      const same = !whole && held && before?.taskId === on.taskId && before.print === print
+      if (!same && held) last.set(sessionId, { taskId: on.taskId, print, at, lines })
+      return { text: same ? stepsSame(deps.zoned(new Date(before!.at).toISOString())) : stepsChanged(lines), count: steps.length, lines, same, at }
+    } catch (err) {
+      deps.log(`[steps] of ${on.taskId.slice(0, 8)} not read for ${sessionId.slice(0, 8)}: ${(err as Error).message}`)
+      last.delete(sessionId)
+      // Whether it has steps is not known: the agent is not sent after some that may not be there.
+      if (!hasSteps) return null
+      return { text: STEPS_UNREAD, count: 0, lines: [], same: false, at }
+    }
+  }
+
   return {
     async forPrompt(sessionId, whole = false) {
-      const on = deps.taskOf(sessionId)
-      if (!on) return null
-      const at = deps.now()
-      const before = last.get(sessionId)
-      const generation = forgotten.get(sessionId) ?? 0
-      let hasSteps = withSteps.has(on.taskId) || deps.hasSteps(on.taskId)
-      try {
-        const brain = deps.brain(on.space)
-        if (!brain) return null
-        const steps = await within((async () => {
-          // Most tasks have no steps: their own links say so, without a list.
-          if (!hasSteps) hasSteps = childrenOf(await brain.get(`/engram/${encodeURIComponent(on.taskId)}`, { with_relations: 'true' }) as TaskRelations).length > 0
-          return hasSteps ? below(brain, on.taskId) : []
-        })())
-        if (steps.length === 0) return null
-        withSteps.add(on.taskId)
-        const lines = stepLines(steps, deps.zoned)
-        const print = fingerprintOf(steps)
-        const held = (forgotten.get(sessionId) ?? 0) === generation
-        const same = !whole && held && before?.taskId === on.taskId && before.print === print
-        if (!same && held) last.set(sessionId, { taskId: on.taskId, print, at, lines })
-        return { text: same ? stepsSame(deps.zoned(new Date(before!.at).toISOString())) : stepsChanged(lines), count: steps.length, lines, same, at }
-      } catch (err) {
-        deps.log(`[steps] of ${on.taskId.slice(0, 8)} not read for ${sessionId.slice(0, 8)}: ${(err as Error).message}`)
-        last.delete(sessionId)
-        // Whether it has steps is not known: the agent is not sent after some that may not be there.
-        if (!hasSteps) return null
-        return { text: STEPS_UNREAD, count: 0, lines: [], same: false, at }
-      }
+      return { steps: await stepsFor(sessionId, whole), news: null }
     },
 
     forget(sessionId) {

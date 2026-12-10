@@ -77,7 +77,7 @@ export interface CockpitMcpDeps {
   jobs?: (sessionId: string, input: Record<string, unknown>) => Promise<string>
   /** The answers in the threads of the calling session's task (application/read-thread.ts); absent: no tool. */
   readThread?: (sessionId: string) => Promise<ToolAnswer>
-  /** The whole tree of the calling session's task (application/step-reads.ts). */
+  /** The whole tree of the calling session's task (application/task-reads.ts). */
   readTree: (sessionId: string) => Promise<ToolAnswer>
   /** The sessions the caller may message, without itself (http.ts directoryEntries). */
   directory(sessionId: string): DirectoryEntry[]

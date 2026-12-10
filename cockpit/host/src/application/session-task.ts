@@ -100,7 +100,7 @@ const STEPS_LISTED = 30
 
 /**
  * The steps of a main task, as they are now: the open ones, then the closed ones with their outcome. In the chat their
- * results come with each prompt (application/step-reads.ts); a terminal session reads them itself.
+ * results come with each prompt (application/task-reads.ts); a terminal session reads them itself.
  */
 export function stepsContext(steps: readonly Task[], chat = true): string[] {
   if (steps.length === 0) return []

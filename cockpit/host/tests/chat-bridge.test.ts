@@ -214,7 +214,7 @@ function setup(opts: { announce?: boolean; rewindPoint?: (messageId: string) => 
     endTurnTool: opts.endTurnTool,
     modelsOffered: opts.modelsOffered,
     handBacks: opts.handBacks,
-    stepReads: opts.stepReads ?? { forPrompt: async () => null, forget: () => {}, tree: async () => ({ text: '', isError: false }) },
+    stepReads: opts.stepReads ?? { forPrompt: async () => ({ steps: null, news: null }), forget: () => {}, tree: async () => ({ text: '', isError: false }) },
     stepsRead: opts.stepsRead ?? { add: () => {}, insert: (_id, events) => events },
     presence: opts.presence,
     answered: opts.answered,
@@ -360,7 +360,7 @@ describe('where a task\'s steps stand, with a prompt', () => {
       handBacks: { sessionTurnEnded: (id, how) => { calls.push(['ended', how]) } },
       stepReads: {
         forget: (id) => { forgotten.push(id) }, tree: async () => ({ text: 'The tree.', isError: false }),
-        forPrompt: async () => { await reading.wait; if (reading.reject) throw new Error('down'); return { text: 'where they stand', count: reading.count, lines: ['- a'], same: false, at: 7 } },
+        forPrompt: async () => { await reading.wait; if (reading.reject) throw new Error('down'); return { steps: { text: 'where they stand', count: reading.count, lines: ['- a'], same: false, at: 7 }, news: null } },
       },
       stepsRead: { add: (...args) => { kept.push(args) }, insert: (_id, events) => [...events, { kind: 'notice', text: 'put back' }] },
       presence: (_id, _client, seen) => { calls.push(['presence', seen]) }, answered: () => { calls.push(['answered']) },
@@ -458,7 +458,7 @@ describe('where a task\'s steps stand, with a prompt', () => {
     const { ws, onPrompt, reading, bridge, runtimes } = await opened()
     ;(bridge as unknown as { ctx: ChatContext }).ctx.stepReads.forPrompt = async () => {
       if (how === 'failed') throw new Error('down')
-      return how === 'read' ? { text: 'where they stand', count: reading.count, lines: [], same: false, at: 7 } : null
+      return { steps: how === 'read' ? { text: 'where they stand', count: reading.count, lines: [], same: false, at: 7 } : null, news: null }
     }
     ;(bridge as unknown as { entries: Map<string, { ceilingNote: string | null }> }).entries.get('s1')!.ceilingNote = 'A tool was stopped.'
     ws.client({ type: 'send', id: 'm1', text: 'hello' })
@@ -470,7 +470,7 @@ describe('where a task\'s steps stand, with a prompt', () => {
   it('a read in which nothing changed shows no lines again, unless the chat has not shown these', async () => {
     const { ws, onPrompt, bridge, kept } = await opened()
     let read = { text: 'x', count: 4, lines: ['- a'], same: false, at: 8 }
-    ;(bridge as unknown as { ctx: ChatContext }).ctx.stepReads.forPrompt = async () => read
+    ;(bridge as unknown as { ctx: ChatContext }).ctx.stepReads.forPrompt = async () => ({ steps: read, news: null })
     const ask = async (id: string) => { ws.client({ type: 'send', id, text: id }); await onPrompt(id) }
     await ask('m1')
     read = { ...read, same: true }
@@ -712,7 +712,7 @@ describe('where a task\'s steps stand, with a prompt', () => {
   it('a runtime that may forget unseen gets all of it each time', async () => {
     const asked: boolean[] = []
     const start = (forgetsUnseen: boolean) => setup({
-      runtimeOf: 'sdk', stepReads: { forget: () => {}, tree: async () => ({ text: '', isError: false }), forPrompt: async (_id, whole) => { asked.push(whole); return null } },
+      runtimeOf: 'sdk', stepReads: { forget: () => {}, tree: async () => ({ text: '', isError: false }), forPrompt: async (_id, whole) => { asked.push(whole); return { steps: null, news: null } } },
       ...(forgetsUnseen ? { forgetsUnseen } : {}),
     })
     for (const forgets of [true, false]) {
