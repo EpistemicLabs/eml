@@ -87,12 +87,13 @@ function world(options: { failShare?: boolean; refuseShare?: boolean } = {}) {
   const snapshots = new Map<string, { records: Map<string, string>; uses: Map<string, SpaceUse | undefined> }>()
   let summary: MigrationSummary | null = null
   let crashAt: number | null = null
+  let made = 0
   const copy = (run: MigrationRun): MigrationRun => ({ ...run, file: JSON.parse(JSON.stringify(run.file)) as RunFile, journal: [...run.journal] })
   const runs: MigrationRuns = {
     list: () => stored.map(copy),
     latest: () => (stored.at(-1) ? copy(stored.at(-1)!) : null),
     create: (file) => {
-      const run: MigrationRun = { dir: `/runs/${stored.length}`, file, journal: [] }
+      const run: MigrationRun = { dir: `/runs/${made++}`, file, journal: [] }
       snapshots.set(run.dir, { records: new Map(records), uses: new Map(uses) })
       stored.push(run)
       return copy(run)
@@ -106,6 +107,7 @@ function world(options: { failShare?: boolean; refuseShare?: boolean } = {}) {
       stored.find((r) => r.dir === run.dir)!.journal.push(line)
     },
     writeSummary: (next) => { summary = next },
+    remove: (run) => { stored.splice(stored.findIndex((item) => item.dir === run.dir), 1) },
     snapshot: (run) => {
       const snap = snapshots.get(run.dir)!
       return {
@@ -219,6 +221,11 @@ describe('the layout run', () => {
     expect(w.paths.has(`${H}/subscriptions/${sub}/claude-config`)).toBe(true)
     expect(report.state).toBe('applied')
     expect(report.problems.join(' ')).toMatch(/disk full/)
+    // Failing again at the next start: the failed sharing of before is dropped, so the runs don't pile up.
+    const failedFirst = w.stored[1].dir
+    expect((await w.service().atStart()).problems.join(' ')).toMatch(/disk full/)
+    expect(w.stored.map((run) => run.dir)).not.toContain(failedFirst)
+    expect(w.stored).toHaveLength(2)
     w.allowShare()
     const again = await w.service().atStart()
     expect(w.paths.has(`${H}/chats/claude/projects/p/c1.jsonl`)).toBe(true)

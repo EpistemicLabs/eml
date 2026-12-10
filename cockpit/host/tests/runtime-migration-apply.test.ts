@@ -139,6 +139,7 @@ function world(shape: { agents: HomeAgent[]; spaces: HomeSpace[]; sessions: Arra
   let lines = 0
   let crashWhen: ((run: MigrationRun, line: JournalLine) => boolean) | null = null
   let summary: MigrationSummary | null = null
+  let made = 0
   const runs: MigrationRuns = {
     list: () => stored.map((run) => ({ ...run, file: JSON.parse(JSON.stringify(run.file)) as RunFile, journal: [...run.journal] })),
     latest: () => {
@@ -147,7 +148,7 @@ function world(shape: { agents: HomeAgent[]; spaces: HomeSpace[]; sessions: Arra
     },
     create: (file) => {
       const snapshot = { records: new Map(records), runtime: new Map(runtime), bound: new Map(bound), ledger: new Map([...ledger].map(([k, v]) => [k, v.loginId])), uses: new Map(spaceUses) }
-      const run: MigrationRun = { dir: `/runs/${file.stamp}-${String(stored.length).padStart(3, '0')}`, file, journal: [] }
+      const run: MigrationRun = { dir: `/runs/${file.stamp}-${String(made++).padStart(3, '0')}`, file, journal: [] }
       snapshots.set(run.dir, snapshot)
       stored.push(run)
       return { ...run, journal: [] }
@@ -161,6 +162,7 @@ function world(shape: { agents: HomeAgent[]; spaces: HomeSpace[]; sessions: Arra
       if (crashWhen?.(run, line)) { crashWhen = null; throw new Crash('the host died') }
     },
     writeSummary: (next) => { summary = next },
+    remove: (run) => { stored.splice(stored.findIndex((item) => item.dir === run.dir), 1) },
     snapshot: (run) => {
       const snap = snapshots.get(run.dir)!
       return {

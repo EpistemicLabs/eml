@@ -129,6 +129,8 @@ export interface MigrationRuns {
   snapshot(run: MigrationRun): MigrationSnapshot
   /** Replaces the summary in one step (a temp file renamed over it). */
   writeSummary(summary: MigrationSummary): void
+  /** A run's folder deleted: only a failed sharing of chats, which changed nothing. */
+  remove(run: MigrationRun): void
 }
 
 /** What the ops do to the home: folders on disk, records, the cockpit config, the ledger, the agents' brains. */
@@ -667,6 +669,7 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
    * end with the host, and the bridges that would say so are not up yet); asked from Settings, it waits while one runs.
    */
   async function migrateSubscriptions(atBoot: boolean): Promise<void> {
+    shareRefused = []
     if (!deps.subscriptionFolders) return
     const previousHeld = current()?.file.plan.held ?? []
     const plan = await deps.subscriptionFolders({ held: previousHeld, stepped: await steppedAgents(), fromLogin: fromLogin(), shared: sharedFolders() })
@@ -683,7 +686,13 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
     }
     shareRefused = share.ops.length > 0 ? effects.preflight(share.ops) : []
     if (shareRefused.length) deps.log(`runtime migration: ${shareRefused.join(' ')}`)
-    else if (share.ops.length > 0) await runPlan(share, 'subscription-folders')
+    else if (share.ops.length > 0) {
+      // A sharing that failed before changed nothing (it only adds links): once this one ran, its run goes, so failing
+      // at every start leaves one run, not one per start.
+      const failedBefore = runs.list().filter((run) => stageOf(run) === 'failed' && isSharing(run))
+      await runPlan(share, 'subscription-folders')
+      for (const run of failedBefore) runs.remove(run)
+    }
     deps.log(`runtime migration: one folder per subscription, ${plan.ops.length} op(s) in ${Date.now() - started} ms`)
   }
 
@@ -739,6 +748,9 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
 function unknownOp(op: never): Error {
   return new Error(`A run holds an op this version does not know (${JSON.stringify((op as { op?: unknown }).op)}); it is not taken back.`)
 }
+
+/** A layout run that only shares chats. */
+const isSharing = (run: MigrationRun) => run.file.kind === 'subscription-folders' && run.file.plan.ops.length > 0 && run.file.plan.ops.every((op) => op.op === 'share-chats')
 
 const sameHeld = (a: HeldSpace[], b: HeldSpace[]) => JSON.stringify(a) === JSON.stringify(b)
 

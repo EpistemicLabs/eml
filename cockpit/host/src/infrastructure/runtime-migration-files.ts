@@ -321,6 +321,9 @@ export function diskMigrationRuns(options: DiskRunsOptions): MigrationRuns {
         fs.closeSync(fd)
       }
     },
+    remove(run) {
+      fs.rmSync(run.dir, { recursive: true, force: true })
+    },
     writeSummary(summary) {
       fs.mkdirSync(options.root, { recursive: true, mode: OWNER_ONLY })
       const file = path.join(options.root, SUMMARY_FILE)
