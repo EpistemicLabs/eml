@@ -13,7 +13,7 @@ import SettingsRow from '../SettingsRow';
 import SettingsSection from '../SettingsSection';
 import SettingsSign from '../SettingsSign';
 import { CatalogueRow, FoldTitle, Rows } from './CatalogueRows';
-import { APPLIES_TO_NEW_SESSIONS, SkillControl, SkillIcon, sourceWords } from './SkillShared';
+import { APPLIES_TO_NEW_SESSIONS, SkillControl, SkillIcon, sourceBeyondGroup } from './SkillShared';
 
 /** What an empty group says, where it is shown at all. */
 const EMPTY: Partial<Record<SkillGroup, (home: string) => string>> = {
@@ -49,7 +49,8 @@ export default function SkillsList({ entries, space, spaces, home, signedOut, on
 
   const row = (entry: SkillEntry) => {
     const short = shortDescription(entry.description);
-    const pieces = [sourceWords(entry, entries), ...(entry.sameNameAs ? ['Same name as a library skill'] : []), ...(short ? [short] : [])];
+    const source = sourceBeyondGroup(entry, entries);
+    const pieces = [...(source ? [source] : []), ...(entry.sameNameAs ? ['Same name as a library skill'] : []), ...(short ? [short] : [])];
     return (
       <div key={entry.id} className={cn(entry.parent && 'pl-11')}>
         <CatalogueRow

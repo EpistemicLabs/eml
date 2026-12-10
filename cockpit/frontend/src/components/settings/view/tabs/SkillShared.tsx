@@ -25,6 +25,13 @@ export function sourceWords(entry: SkillEntry, entries: SkillEntry[]): string {
   }
 }
 
+/**
+ * Where a skill comes from, where its group's title does not say it already: a plugin's skill names its plugin, a
+ * project's skill its project; null for the others.
+ */
+export const sourceBeyondGroup = (entry: SkillEntry, entries: SkillEntry[]): string | null =>
+  entry.parent || entry.group === 'project' ? sourceWords(entry, entries) : null;
+
 /** A switch's name: a project's skill says its project, as a library skill may have its name. */
 export const switchName = (entry: SkillEntry): string => (entry.project ? `${entry.name} of ${entry.project.name}` : entry.name);
 

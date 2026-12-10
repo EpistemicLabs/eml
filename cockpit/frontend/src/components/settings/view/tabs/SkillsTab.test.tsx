@@ -120,14 +120,15 @@ describe('Settings › Skills', () => {
     expect(SETTINGS_MAIN_TABS.find((t) => t.id === 'agents')?.keywords).not.toContain('skills');
   });
 
-  it('groups a space\'s skills by where they come from, each with its short description and source', async () => {
+  it('groups a space\'s skills by where they come from, each with its short description, and a source only where the group does not say it', async () => {
     renderTab();
     await screen.findByRole('button', { name: /^deploy/ });
     expect(screen.getAllByRole('heading').map((h) => h.textContent)).toEqual(expect.arrayContaining(['Library', 'claude.ai', 'Claude Code plugins', 'Projects']));
     const review = within(group('Library')).getByRole('button', { name: /^review/ });
-    expect(review.textContent).toContain('Library');
-    expect(review.textContent).toContain('Reviews a diff for bugs.');
-    expect(review.textContent).not.toContain('before every merge');
+    expect(review.textContent).toBe('reviewReviews a diff for bugs.');
+    expect(within(group('claude.ai')).getByRole('button', { name: /^pdf/ }).textContent).toBe('pdf');
+    expect(within(group('Claude Code plugins')).getByRole('button', { name: /^tools@market/ }).textContent).toBe('tools@market');
+    expect(within(group('Claude Code plugins')).getByRole('button', { name: /^lint/ }).textContent).toContain('In tools@market');
     expect(within(group('Projects')).getByRole('button', { name: /^review/ }).textContent).toContain('Only in Voice');
     // What Main's account does not have is not listed for Main.
     expect(screen.queryByRole('button', { name: /^xlsx/ })).toBeNull();
@@ -185,7 +186,7 @@ describe('Settings › Skills', () => {
     renderTab();
     const search = await screen.findByRole('searchbox', { name: 'Search the skills' });
     fireEvent.change(search, { target: { value: 'bugs' } });
-    expect(screen.getByRole('button', { name: /^review.*Library/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^review.*Reviews a diff/ })).toBeTruthy();
     expect(screen.queryByRole('button', { name: /^deploy/ })).toBeNull();
     fireEvent.change(search, { target: { value: 'nothing like it' } });
     expect(screen.getByText(/No skill in Main matches “nothing like it”/)).toBeTruthy();
