@@ -25,6 +25,8 @@ interface Harness {
   factory: SessionRuntimeFactory
   /** The messages the harness took from send(), as text, in order. */
   received(): string[]
+  /** What reached the agent beside each message the worker was asked about, in order, as text. */
+  added(): Promise<string[]>
   /** The harness asks for a permission in the session started last. */
   ask(): void
   /** The process of the session started last ends on its own. */
@@ -70,6 +72,7 @@ const MEMORY_MODES: ModeOption[] = [
 /** A runtime with nothing behind it: the least an adapter has to do. */
 function memoryHarness(): Harness {
   const received: string[] = []
+  const added: Array<string | null | Promise<string | null>> = []
   let requests = 0
   let last: { ask(): void; exit(expected: boolean): void } | null = null
   const factory: SessionRuntimeFactory = {
@@ -100,7 +103,10 @@ function memoryHarness(): Harness {
         exit,
       }
       const runtime: SessionRuntime = {
-        send: (_id, text) => { received.push(text) },
+        send: (_id, text) => {
+          received.push(text)
+          if (request.worker?.onPrompt) added.push(request.worker.onPrompt(text))
+        },
         interrupt: async () => {},
         answerPermission: (requestId, answer) => {
           if (!open.delete(requestId)) return
@@ -125,7 +131,10 @@ function memoryHarness(): Harness {
     },
     history: async () => [{ kind: 'history_end' }],
   }
-  return { factory, received: () => received, ask: () => last?.ask(), die: () => last?.exit(false) }
+  return {
+    factory, received: () => received, ask: () => last?.ask(), die: () => last?.exit(false),
+    added: async () => (await Promise.all(added)).map((text) => text ?? ''),
+  }
 }
 
 /** Claude Code's runtime on the query above. */
@@ -137,6 +146,14 @@ async function claudeHarness(): Promise<Harness> {
   return {
     factory: createClaudeSdkRuntimes(),
     received: () => mine().flatMap((query) => query.taken.map(textOf)),
+    // Claude Code runs the UserPromptSubmit hook with each prompt and gives the agent its additionalContext beside it.
+    added: async () => {
+      const outputs = await Promise.all(mine().flatMap((query) => {
+        const hook = (query.options.hooks as { UserPromptSubmit: Array<{ hooks: Array<(input: object) => Promise<{ hookSpecificOutput?: { additionalContext?: string } }>> }> }).UserPromptSubmit[0].hooks[0]
+        return query.taken.map((message) => hook({ hook_event_name: 'UserPromptSubmit', prompt: textOf(message) }))
+      }))
+      return outputs.map((output) => output.hookSpecificOutput?.additionalContext ?? '')
+    },
     ask: () => {
       const canUseTool = mine().at(-1)?.options.canUseTool as (name: string, input: object, options: object) => Promise<unknown>
       void canUseTool('Bash', { command: 'ls' }, { toolUseID: `t${randomUUID()}`, signal: new AbortController().signal, suggestions: [] })
@@ -154,6 +171,8 @@ async function codexHarness(): Promise<Harness> {
   return {
     factory: createCodexChatRuntimes(spawn),
     received: () => servers.flatMap((server) => server.turnTexts().flat()),
+    // The turn's input items before the user's words.
+    added: async () => servers.flatMap((server) => server.turnTexts().map((items) => items.slice(0, -1).join('\n'))),
     ask: () => { servers.at(-1)?.ask('item/commandExecution/requestApproval', approval) },
     die: () => servers.at(-1)?.exit(1),
   }
@@ -167,6 +186,8 @@ async function qwenHarness(): Promise<Harness> {
   return {
     factory: createQwenChatRuntimes(spawn),
     received: () => clis.flatMap((cli) => cli.texts),
+    // One prompt: what is added goes in it, before the user's words.
+    added: async () => clis.flatMap((cli) => cli.texts),
     ask: () => { clis.at(-1)?.ask() },
     die: () => clis.at(-1)?.exit(1),
   }
@@ -230,6 +251,19 @@ function sessionRuntimeContract({ create }: Subject): void {
     await flush()
     expect(harness.received()).toEqual(['first', 'second'])
     expect(kinds(events)).not.toContain('user_message')
+    await runtime.close()
+  })
+
+  it('what the worker adds to a prompt reaches the agent with that prompt', async () => {
+    const harness = await create()
+    const worker = { onPrompt: async (text?: string) => `The cockpit: news for ${text ?? 'no text'}.`, endTurn: async () => { throw new Error('no call here') }, onTurnEnding: () => null }
+    const { runtime } = started(harness, { worker })
+    await flush()
+    runtime.send('m1', 'hello')
+    await flush()
+    const added = await harness.added()
+    expect(added).toHaveLength(1)
+    expect(added[0]).toContain('The cockpit: news for hello.')
     await runtime.close()
   })
 
