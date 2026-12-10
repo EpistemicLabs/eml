@@ -73,7 +73,7 @@ describe('a Claude Code plugin\'s server whose plugin is off in a space', () => 
     expect(within(spaces).queryByRole('switch', { name: 'plugin:tools:docs in Main' })).toBeNull();
     expect(within(spaces).getByRole('switch', { name: 'plugin:tools:docs in Other' })).toBeTruthy();
     expect(within(spaces).getByText('Plugin off')).toBeTruthy();
-    fireEvent.click(within(spaces).getByRole('button', { name: 'Switch it in Skills' }));
+    fireEvent.click(within(spaces).getByRole('button', { name: 'Switch it in Skills: tools@market in Main' }));
     expect(opened).toEqual([['skills', 'ccplugin:tools@market']]);
   });
 
@@ -92,7 +92,7 @@ describe('a Claude Code plugin\'s server whose plugin is off in a space', () => 
     expect(within(spaces).queryByText('Plugin off')).toBeNull();
     expect(within(spaces).queryByRole('button', { name: /^Switch/ })).toBeNull();
     expect(within(spaces).queryByRole('switch', { name: 'plugin:tools:docs in Main' })).toBeNull();
-    fireEvent.click(within(spaces).getByRole('button', { name: 'See it in Skills' }));
+    fireEvent.click(within(spaces).getByRole('button', { name: 'See it in Skills: tools@market in Main' }));
     expect(opened).toEqual([['skills', 'ccplugin:tools@market']]);
   });
 
@@ -109,8 +109,9 @@ describe('a Claude Code plugin\'s server whose plugin is off in a space', () => 
         </SettingsNavProvider>
       </QueryClientProvider>,
     );
-    const links = within(screen.getByRole('heading', { name: 'Spaces' }).closest('section') as HTMLElement).getAllByRole('button', { name: 'Switch it in Skills' });
-    links.forEach((link) => fireEvent.click(link));
+    const spaces = within(screen.getByRole('heading', { name: 'Spaces' }).closest('section') as HTMLElement);
+    fireEvent.click(spaces.getByRole('button', { name: 'Switch it in Skills: tools@market in Main' }));
+    fireEvent.click(spaces.getByRole('button', { name: 'Switch it in Skills: tools@other in Other' }));
     expect(opened).toEqual([['skills', 'ccplugin:tools@market'], ['skills', 'ccplugin:tools@other']]);
   });
 });

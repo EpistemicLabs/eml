@@ -65,13 +65,20 @@ export function pluginOffWords(entry: CatalogueEntry, spaceId: string): string |
  * there, or, where the space's Claude folder leaves it off and Skills has no switch either, to see why. None outside the
  * window or where no plugin keeps it off.
  */
-export function SwitchInSkills({ entry, spaceId }: { entry: CatalogueEntry; spaceId: string }) {
+export function SwitchInSkills({ entry, spaceId, spaceName }: {
+  entry: CatalogueEntry;
+  spaceId: string;
+  /** Where the page lists several spaces: the space, which its name says too. */
+  spaceName?: string;
+}) {
   const nav = useSettingsNav();
   const off = offWith(entry, spaceId);
   if (!nav || !off) return null;
+  const label = off.state === 'plugin-off' ? 'Switch it in Skills' : 'See it in Skills';
+  // Its name starts with what it shows, then says which plugin (and space) "it" is.
   return (
-    <button type="button" className={LINK} onClick={() => nav('skills', `ccplugin:${off.plugin}`)}>
-      {off.state === 'plugin-off' ? 'Switch it in Skills' : 'See it in Skills'}
+    <button type="button" className={LINK} aria-label={`${label}: ${off.plugin}${spaceName ? ` in ${spaceName}` : ''}`} onClick={() => nav('skills', `ccplugin:${off.plugin}`)}>
+      {label}
     </button>
   );
 }
