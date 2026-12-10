@@ -5,10 +5,9 @@ import type {
 } from '../../../domain/agent-provider.js'
 import type { SignedInAccount } from '../../../domain/subscription.js'
 import { folderFor, type FolderSet } from '../../../domain/folder-set.js'
-import { COCKPIT_SKILLS_DIR, MCP_SKILLS_DIR } from '../../../paths.js'
 import {
   COCKPIT_MCP_SERVER, EML_HOOK_CONFIG_ENV, EML_HOOK_OPTIONS, LEGACY_CURL_CONFIG, MCP_ENV_HEADERS, MCP_TOKEN_ENV, TASK_HOOK_OPTIONS, TURN_HOOK_OPTIONS, agentTempEnv, codexHook,
-  emlHookCommand, ensureHookNode, chatCapabilities, installManagedSkills, noMessageInTerminal, spacesOfHome, taskHookCommand, turnHookCommand, writeTurnHookConfig,
+  emlHookCommand, ensureHookNode, chatCapabilities, linkManagedSkills, noMessageInTerminal, spacesOfHome, taskHookCommand, turnHookCommand, writeTurnHookConfig,
   type HookCommand,
 } from '../shared.js'
 import type { Capability, ProviderCapabilities } from '../../../domain/agent-provider.js'
@@ -22,7 +21,7 @@ import { asAgentRuntime } from '../managed-runtime.js'
 import { codexRuntime } from './runtime.js'
 import { codexApiLaunch, codexChoicesOf, codexModeOf, codexSettings, readCodexSettings } from './settings.js'
 import { hasTable, removeTables, setTopLevelKey, tomlString, upsertTables, type TomlTable } from './toml.js'
-import { codexPluginArgs, codexPluginTables } from './plugin-servers.js'
+import { codexPluginArgs, codexPluginTables, codexSkillArgs } from './plugin-servers.js'
 import { hooksSourcePath, trustOwnHooks, type CodexHooks } from './hook-trust.js'
 import type { McpServerConfig } from '../../../domain/space-plugins.js'
 
@@ -68,9 +67,9 @@ import type { McpServerConfig } from '../../../domain/space-plugins.js'
  *     Nothing per boot or per space is in the hook text, so the file and its
  *     trust stay the same from boot to boot.
  *
- *   - skills/<name>/SKILL.md: the EML skills (consolidate, checkpoint,
- *     getting-started) from the bundled mcp-server and the cockpit's own
- *     (schedule, task-run), refreshed each boot. The folders those two
+ *   - skills/<name>: a link to each skill of the library (shared.ts linkManagedSkills): the
+ *     EML skills (consolidate, checkpoint, getting-started) from the bundled mcp-server and
+ *     the cockpit's own (schedule, task-run), refreshed each boot. The folders those two
  *     write to — the spawn inbox (session requests), the tasks folder — are extra writable roots
  *     of the sandbox (config.toml, sandbox_workspace_write).
  *
@@ -299,7 +298,7 @@ class CodexProvider implements AgentProvider {
   private prepareHome(codexHome: string, ctx: IsolationContext): void {
     fs.mkdirSync(codexHome, { recursive: true, mode: 0o700 })
     fs.chmodSync(codexHome, 0o700)
-    installManagedSkills([MCP_SKILLS_DIR, COCKPIT_SKILLS_DIR], codexHome)
+    linkManagedSkills(codexHome)
 
     // The cockpit updates its own Codex (runtime.ts); Codex's own check would
     // point the user at an install the cockpit does not use.
@@ -412,6 +411,8 @@ class CodexProvider implements AgentProvider {
       ...(sandboxed && settings.sandboxNetwork ? ['--config', 'sandbox_workspace_write.network_access=true'] : []),
       // The plugin servers switched on for the session's space.
       ...codexPluginArgs(pluginServerNames[req.space.id] ?? []),
+      // The skills switched off in the session's space.
+      ...codexSkillArgs(req.space.skillsOff?.codex ?? []),
       ...(api?.args ?? []),
     ]
     const args = req.resume && req.providerSessionId

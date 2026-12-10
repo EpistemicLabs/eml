@@ -1,6 +1,6 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { CLAUDE_TURN_HOOK_CONFIG, COCKPIT_SKILLS_DIR, LEGACY_EML_HOOK_CONFIG, MCP_SKILLS_DIR, spaceConfigDir, spaceEmlDir } from '../../../paths.js'
+import { CLAUDE_TURN_HOOK_CONFIG, LEGACY_EML_HOOK_CONFIG, spaceConfigDir, spaceEmlDir } from '../../../paths.js'
 import { makeTempDir } from '../../agent-folders.js'
 import { currentVersion } from './runtime.js'
 import { readClaudeJson, writeClaudeJson } from './chrome-default.js'
@@ -15,9 +15,11 @@ import { RELAY_PATH } from '../../plugins/mcp-relay.js'
 import { pluginIdSchema } from '../../../domain/plugin-manifest.js'
 import {
   EML_HOOK_OPTIONS, LEGACY_CURL_CONFIG, LIST_AGENTS_HOOK_OPTIONS, SEND_MESSAGE_HOOK_OPTIONS, TASK_HOOK_OPTIONS, TURN_HOOK_OPTIONS, brainMcpServer, callerHeaders, claudeHook, emlHookCommand, ensureHookNode,
-  installManagedSkills, listAgentsHookCommand, quote, sendMessageHookCommand, taskHookCommand, turnHookCommand, writeEmlHookConfig, writeTurnHookConfig, type HookCommand,
+  linkManagedSkills, listAgentsHookCommand, quote, sendMessageHookCommand, taskHookCommand, turnHookCommand, writeEmlHookConfig, writeTurnHookConfig, type HookCommand,
 } from '../shared.js'
 import { platform } from '../../platform/index.js'
+import { noSkillsOff, type SkillOffLists } from '../../../domain/space-skills.js'
+import { machineSettingsPath, writeSpaceQwenSettings } from '../qwen/system-settings.js'
 
 /**
  * The app's own Claude environment (decision cockpit-isolation-scope-clarified):
@@ -42,9 +44,10 @@ import { platform } from '../../platform/index.js'
  *     folder: a space's settings.json names it by its path, whichever folder
  *     the session runs in.
  * In each folder (writeLoginFiles):
- *   - skills/<name>/SKILL.md: the EML skills (consolidate, checkpoint, getting-started) from the
- *     bundled mcp-server plus the cockpit's own (schedule, task-run), refreshed each
- *     boot; a skill of the same name without the managed marker is left alone.
+ *   - skills/<name>: a link to each skill of the library (shared.ts linkManagedSkills), the EML
+ *     skills (consolidate, checkpoint, getting-started) from the bundled mcp-server and the
+ *     cockpit's own (schedule, task-run) among them, refreshed each boot; a skill of the same
+ *     name without the managed marker is left alone.
  *   - .claude.json: first-run state pre-seeded (onboarding done, theme) so an
  *     INTERACTIVE spawn opens the session instead of the "Choose the text
  *     style" wizard; per-project trust is seeded by ensureProjectTrusted().
@@ -66,6 +69,11 @@ import { platform } from '../../platform/index.js'
  *     otherwise shows on every TUI start; carries the session hooks — turn
  *     state to the host, and the EML hooks (boot, reminder, consolidate at stop) from the bundled
  *     @engramprotocol/mcp-server, reading the space's EML config.
+ *     It switches off the skills and Claude Code plugins that are off in the space
+ *     (skillOverrides, enabledPlugins; domain/space-skills.ts), only when there are any.
+ *   - qwen-settings.json (chmod 600): Qwen Code's system settings for the space's sessions
+ *     (qwen/system-settings.ts), the skills off in the space as skills.disabled, the machine's
+ *     own system settings taken in.
  *   - <home>/eml/spaces/<id>/config (chmod 600): the host's hook routes and the
  *     space's MCP token for those EML hooks — the app's own EML client config,
  *     never the user's ~/.eml. No brain token in any of them.
@@ -180,6 +188,8 @@ export interface SpaceFiles {
   settings: string
   /** EML client config of this space for those hooks (the host's hook routes + the space's MCP token). */
   emlConfig: string
+  /** Qwen Code's system settings for this space's sessions (QWEN_CODE_SYSTEM_SETTINGS_PATH): the skills off in it. */
+  qwenSettings: string
 }
 
 /** What a space's session files point at: the host's brain MCP endpoint and hook routes, with the space's per-boot MCP token. */
@@ -225,15 +235,16 @@ function mcpServerRules(host: SpaceHost, mcpServers: Record<string, unknown>, se
 }
 
 /**
- * Write one space's mcp.json, settings.json and EML hook config, the same for every kind of space, in
- * hooks/spaces/<id>/ (spaceConfigDir). Called once per space on every boot, after writeIsolationFiles (the shared
- * files), and again when its plugins change.
+ * Write one space's mcp.json, settings.json, qwen-settings.json and EML hook config, the same for every kind of space,
+ * in hooks/spaces/<id>/ (spaceConfigDir). Called once per space on every boot, after writeIsolationFiles (the shared
+ * files), and again when its plugins or its skills change.
  */
 export function writeSpaceFiles(
   spaceId: string,
   turnHookConfig: string,
   host: SpaceHost,
   servers: SpaceServers = { mcpServers: {}, outsideOn: [] },
+  skills: SkillOffLists = noSkillsOff(),
 ): SpaceFiles {
   const dir = spaceConfigDir(spaceId)
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
@@ -241,6 +252,7 @@ export function writeSpaceFiles(
   const mcpConfig = path.join(dir, 'mcp.json')
   const settings = path.join(dir, 'settings.json')
   const emlConfig = path.join(spaceEmlDir(spaceId), 'config')
+  const qwenSettings = path.join(dir, 'qwen-settings.json')
 
   writeEmlHookConfig(emlConfig, host.hooksUrl, host.mcpToken)
   const mcpServers = { ...withCaller(servers.mcpServers, host), eml_brain: brainMcpServer(host.mcpUrl, host.mcpToken) }
@@ -260,6 +272,7 @@ export function writeSpaceFiles(
     JSON.stringify({
       skipDangerousModePermissionPrompt: true,
       ...mcpServerRules(host, mcpServers, servers),
+      ...skillRules(skills),
       hooks: {
         SessionStart: [eml('session-start'), eml('mission-block'), entry(taskHookCommand(), TASK_HOOK_OPTIONS)],
         UserPromptSubmit: [turn, eml('user-prompt-submit', ['--no-cwd-nudge'])],
@@ -277,7 +290,20 @@ export function writeSpaceFiles(
     { mode: 0o600 },
   )
   fs.chmodSync(settings, 0o600)
-  return { mcpConfig, settings, emlConfig }
+  const machine = machineSettingsPath(platform.os)
+  const qwen = writeSpaceQwenSettings(qwenSettings, skills.qwen, machine)
+  if (qwen.merged) process.stderr.write(`[isolation] space ${spaceId}: its Qwen Code settings take in the machine's ${machine}\n`)
+  if (qwen.problem) process.stderr.write(`[isolation] space ${spaceId}: ${qwen.problem}\n`)
+  return { mcpConfig, settings, emlConfig, qwenSettings }
+}
+
+/** The skills and Claude Code plugins off in a space, as settings.json says it: each key only when it holds something. */
+function skillRules(skills: SkillOffLists): Record<string, unknown> {
+  const { skillOverrides, enabledPlugins } = skills.claude
+  return {
+    ...(Object.keys(skillOverrides).length > 0 ? { skillOverrides } : {}),
+    ...(Object.keys(enabledPlugins).length > 0 ? { enabledPlugins } : {}),
+  }
 }
 
 /**
@@ -355,6 +381,8 @@ export function writeRuntimeFiles(
   host: SpaceHost,
   /** The space's servers (space-plugins.ts); without them, a v1 agent.json's list (a v2 record lists none) and no outside server. */
   plugins?: SpaceServers,
+  /** The skills off in the space (application/space-skills.ts); none without them. */
+  skills?: SkillOffLists,
 ): SpaceFiles {
   const record = runtime.record
   let servers: SpaceServers = { mcpServers: {}, outsideOn: [] }
@@ -366,7 +394,7 @@ export function writeRuntimeFiles(
   } catch (err) {
     runtime.setProblem((err as Error).message)
   }
-  return writeSpaceFiles(spaceId, turnHookConfig, host, servers)
+  return writeSpaceFiles(spaceId, turnHookConfig, host, servers, skills)
 }
 
 /** Whether Claude Code holds a login in this folder: read from its file, without starting `claude`, no value leaves here. */
@@ -401,7 +429,7 @@ export function writeIsolationFiles(hookUrl: string, hookToken: string, configDi
 /** A login's folder, created owner-only when it is new: the skills, the seeded .claude.json, no stale host files. */
 export function writeLoginFiles(configDir: string, themeMigrated: boolean = claudeThemeMigrated()): void {
   fs.mkdirSync(configDir, { recursive: true, mode: 0o700 })
-  installManagedSkills([MCP_SKILLS_DIR, COCKPIT_SKILLS_DIR], configDir)
+  linkManagedSkills(configDir)
   seedClaudeJson(configDir, themeMigrated)
 
   // Before spaces, mcp.json and eml/config sat here carrying the brain token

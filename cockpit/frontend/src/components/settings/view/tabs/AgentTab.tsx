@@ -9,8 +9,9 @@
 // (rule over 200, profile over 400 characters) loads by title only — the boot
 // counts it as legacy (core boot.ts); this tab says so. Its spaces are links to
 // their pages, where what its sessions run on, start with and may do is set; its
-// stored skill list follows the people (AgentRuntime.tsx). "New agent" at the
-// right of the tabs opens its form under them.
+// skills are switched per space in Settings › Skills. Why its sessions can't
+// start heads its details. "New agent" at the right of the tabs opens its form
+// under them.
 import { useEffect, useState } from 'react';
 import { ChevronRight, Plus } from 'lucide-react';
 
@@ -24,7 +25,7 @@ import { useSettingsNav } from '../SettingsNav';
 import SettingsTabs from '../SettingsTabs';
 import SettingsRow from '../SettingsRow';
 import SettingsSection from '../SettingsSection';
-import { AgentSkillsSection, NewAgentForm } from './AgentRuntime';
+import { NewAgentForm } from './AgentRuntime';
 
 type AgentEngrams = { persona: Engram | null; rules: Engram[]; situational: Engram[]; people: Engram[] };
 
@@ -130,6 +131,9 @@ export default function AgentTab() {
         <>
           <SettingsSection title="Details">
             <SettingsCard divided>
+              {(agent.problem || !agent.ownRuntime) && (
+                <p role="alert" className="py-2.5 text-ui leading-4.5 text-stopped-ink">{agent.problem ?? 'This agent needs its own runtime before it can start sessions.'}</p>
+              )}
               <SettingsRow label="Writes as" description="The agent stamped on every engram its sessions write" inline>
                 <span className="block font-code text-ui text-foreground">{agent.id}</span>
               </SettingsRow>
@@ -143,6 +147,9 @@ export default function AgentTab() {
                     ))}
                   </ul>
                 )}
+              </SettingsRow>
+              <SettingsRow label="Skills" description="Switched per space, for every agent in it." inline>
+                {nav && <button type="button" className={LINK} onClick={() => nav('skills')}>Manage in Skills</button>}
               </SettingsRow>
             </SettingsCard>
           </SettingsSection>
@@ -210,8 +217,6 @@ export default function AgentTab() {
               </SettingsCard>
             )}
           </SettingsSection>
-
-          <AgentSkillsSection key={agent.id} agent={agent} onChanged={reload} />
         </>
       )}
     </>

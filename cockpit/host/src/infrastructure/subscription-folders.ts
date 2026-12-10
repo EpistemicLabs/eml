@@ -4,11 +4,14 @@ import * as path from 'node:path'
 import type { ProviderId } from '../domain/agent-provider.js'
 import { SHARED_CHAT_DIRS, chatCollision, chatsDirOf, subscriptionFolderOf, subscriptionsDirOf } from '../domain/subscription-folders.js'
 import { platform } from './platform/index.js'
+import { libraryDirOf } from '../domain/space-skills.js'
+import { reportLines, syncLinks } from './plugins/skill-library.js'
 
 /**
  * The subscription folders on disk (domain/subscription-folders.ts):
  *
- *   ensureSubscriptionFolder  <home>/subscriptions/<sub>/<cli>-config, owner-only, with its chat links
+ *   ensureSubscriptionFolder  <home>/subscriptions/<sub>/<cli>-config, owner-only, with its chat links and its links to
+ *                             the skill library (plugins/skill-library.ts)
  *   ensureChatLinks           each chat folder of the CLI a link to <home>/chats/<cli>/<name> (a junction on Windows):
  *                             a correct link stays, a missing one is made; a real folder there has its files linked into
  *                             the shared one and is set aside as <name>.before-link[.N]; a link to elsewhere is set aside
@@ -192,6 +195,8 @@ export function subscriptionFolders(home: string, options: SubscriptionFolderOpt
     fs.mkdirSync(dir, { recursive: true, mode: OWNER_ONLY })
     fs.chmodSync(dir, OWNER_ONLY)
     ensureChatLinks(dir, cli)
+    const skills = syncLinks(libraryDirOf(home), [path.join(dir, 'skills')], { os, symlink })
+    for (const line of reportLines(skills)) process.stderr.write(`[skills] ${line}\n`)
   }
 
   return {

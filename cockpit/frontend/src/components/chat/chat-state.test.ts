@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { backgroundLabel, effortChoice, hasFeature, nextCycleMode, latestUserMessageId, wasAtBottom, workflowDetail, EMPTY_CHAT, currentModelOption, editDiff, foldSummary, groupItems, outputPreview, keysToReveal, latestToolId, matchCommands, reduceChat, searchItems, sentMessages, statusLine, stepHistory, takeBackTarget, withPaneCommands, type ChatEvent, type ChatState } from './chat-state';
+import { backgroundLabel, effortChoice, hasFeature, nextCycleMode, latestUserMessageId, wasAtBottom, workflowDetail, EMPTY_CHAT, currentModelOption, editDiff, foldEvents, foldSummary, groupItems, outputPreview, keysToReveal, latestToolId, matchCommands, reduceChat, searchItems, sentMessages, statusLine, stepHistory, takeBackTarget, withPaneCommands, type ChatEvent, type ChatState, type LoggedEvent } from './chat-state';
 
 const fold = (events: ChatEvent[], from: ChatState = EMPTY_CHAT): ChatState =>
   events.reduce((state, event, index) => reduceChat(state, event, index + 1), from);
@@ -516,5 +516,68 @@ describe('rewinding', () => {
   it('lists /rewind among the pane\'s commands only for a runtime that rewinds', () => {
     expect(withPaneCommands([], false).map((command) => command.name)).toEqual(['split']);
     expect(withPaneCommands([], true).map((command) => command.name)).toEqual(['split', 'rewind']);
+  });
+});
+
+describe('foldEvents', () => {
+  const turns = (events: number): LoggedEvent[] => {
+    const turn = (n: number): ChatEvent[] => [
+      { kind: 'user_message', id: `u${n}`, text: `message ${n}`, queued: false },
+      { kind: 'tool_call', toolId: `t${n}`, name: 'Read', toolKind: 'read', title: `Read ${n}`, input: {} },
+      { kind: 'tool_result', toolId: `t${n}`, status: 'completed', output: 'x' },
+      { kind: 'text', blockId: `a${n}`, text: `answer ${n}` },
+    ];
+    return Array.from({ length: events / 4 }, (_, n) => turn(n)).flat().map((event, index) => ({ seq: index + 1, event }));
+  };
+
+  const oneByOne = (from: ChatState, log: LoggedEvent[]): ChatState =>
+    log.reduce((state, { seq, event }) => reduceChat(state, event, seq), from);
+  const logged = (events: ChatEvent[], first = 1): LoggedEvent[] => events.map((event, index) => ({ seq: first + index, event }));
+
+  // Every way an event changes the list: appended, replaced, inserted in the middle, settled and removed.
+  const everyChange: ChatEvent[] = [
+    { kind: 'user_message', id: 'shown', text: 'first', queued: false },
+    { kind: 'user_message', id: 'host', replaces: 'shown', text: 'first', queued: false },
+    { kind: 'user_message', id: 'waiting', text: 'second', queued: true },
+    { kind: 'thinking_delta', blockId: 'h', delta: 'hm' },
+    { kind: 'text_delta', blockId: 'a', delta: 'one ' },
+    { kind: 'text_delta', blockId: 'a', delta: 'two' },
+    { kind: 'text', blockId: 'b', text: 'final' },
+    { kind: 'tool_call', toolId: 't1', name: 'Bash', toolKind: 'execute', title: 'Run', input: {} },
+    { kind: 'tool_output_delta', toolId: 't1', delta: 'out' },
+    { kind: 'permission_request', requestId: 'p', toolId: 't1', toolName: 'Bash', title: 'Run', input: {}, reason: null, alwaysScope: null },
+    { kind: 'request_settled', requestId: 'p', outcome: 'allowed' },
+    { kind: 'question', requestId: 'q', questions: [] },
+    { kind: 'steps_read', id: 'host', at: 0, count: 1, same: false, lines: [] },
+    { kind: 'tool_call', toolId: 't2', name: 'Read', toolKind: 'read', title: 'Read', input: {} },
+    { kind: 'turn_end', reason: 'interrupted' },
+    { kind: 'compaction' },
+    { kind: 'notice', text: 'note' },
+    { kind: 'error', message: 'broke' },
+    { kind: 'message_withdrawn', id: 'host' },
+    { kind: 'text', blockId: 'c', text: 'after' },
+  ];
+
+  it('is the same state as one event at a time', () => {
+    const log = turns(40);
+    expect(foldEvents(EMPTY_CHAT, log)).toEqual(oneByOne(EMPTY_CHAT, log));
+    expect(foldEvents(EMPTY_CHAT, logged(everyChange))).toEqual(oneByOne(EMPTY_CHAT, logged(everyChange)));
+  });
+
+  it('leaves the state it starts from as it was, for every change to the list', () => {
+    everyChange.forEach((_, split) => {
+      const from = oneByOne(EMPTY_CHAT, logged(everyChange.slice(0, split)));
+      const before = structuredClone(from);
+      const rest = logged(everyChange.slice(split), split + 1);
+      const folded = foldEvents(from, rest);
+      expect(from).toEqual(before);
+      expect(folded).toEqual(oneByOne(from, rest));
+    });
+    expect(EMPTY_CHAT.items).toEqual([]);
+  });
+
+  it('keeps the list itself when no event changes it', () => {
+    const from = oneByOne(EMPTY_CHAT, turns(4));
+    expect(foldEvents(from, logged([{ kind: 'activity', state: 'working' }], 100)).items).toBe(from.items);
   });
 });

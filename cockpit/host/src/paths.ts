@@ -4,6 +4,7 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import * as os from 'node:os'
 import { isAppVersion } from './domain/app-version.js'
+import { libraryDirOf } from './domain/space-skills.js'
 
 /**
  * Central path resolution. The host runs from its own package directory: the
@@ -186,6 +187,10 @@ export const JOB_TOKENS_DIR = path.join(COCKPIT_HOME, 'job-tokens')
 // The user's own plugins and what they need: custom MCP servers (custom.json); owner-only.
 export const PLUGINS_HOME = path.join(COCKPIT_HOME, 'plugins')
 export const CUSTOM_PLUGINS_FILE = path.join(PLUGINS_HOME, 'custom.json')
+// Which skills each space's sessions load (domain/space-skills.ts, infrastructure/plugins/skill-store.ts); owner-only.
+export const SKILLS_FILE = path.join(PLUGINS_HOME, 'skills.json')
+// The skill library: one folder per skill, each linked into every CLI folder's skills/ (infrastructure/plugins/skill-library.ts).
+export const LIBRARY_DIR = libraryDirOf(COCKPIT_HOME)
 // v0.17 task runs: the home of a task's files when its project has no folder of its own.
 export const TASKS_DIR = path.join(COCKPIT_HOME, 'tasks')
 // Cockpit folders: made for brain projects that have no folder of their own

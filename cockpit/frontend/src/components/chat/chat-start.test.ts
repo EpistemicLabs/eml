@@ -16,7 +16,7 @@ const frame = (over: Partial<Parameters<typeof chatInitFrame>[0]> = {}) => chatI
 describe('chatInitFrame', () => {
   it('names the provider a new chat starts with, so the host does not fall back to its own', () => {
     expect(frame({ provider: 'codex' })).toEqual({
-      type: 'init', paneId: 'pane-1', projectId: 'p1', sessionId: 's1', spaceId: null, epoch: 3, after: 12, readOnly: true, greet: false, provider: 'codex',
+      type: 'init', paneId: 'pane-1', projectId: 'p1', sessionId: 's1', spaceId: null, epoch: 3, after: 12, batch: true, readOnly: true, greet: false, provider: 'codex',
     });
   });
 

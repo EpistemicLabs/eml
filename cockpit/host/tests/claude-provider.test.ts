@@ -498,7 +498,7 @@ describe('Claude Code on a subscription folder', () => {
       problem: () => null, setProblem: (why) => { problems.push(why) },
     }, 'space-9', join(home, 'hooks', 'claude-turn-hook.json'), host)
     expect(problems).toEqual([])
-    expect(files).toEqual({ mcpConfig: join(home, 'hooks', 'spaces', 'space-9', 'mcp.json'), settings: join(home, 'hooks', 'spaces', 'space-9', 'settings.json'), emlConfig: join(home, 'eml', 'spaces', 'space-9', 'config') })
+    expect(files).toEqual({ mcpConfig: join(home, 'hooks', 'spaces', 'space-9', 'mcp.json'), settings: join(home, 'hooks', 'spaces', 'space-9', 'settings.json'), emlConfig: join(home, 'eml', 'spaces', 'space-9', 'config'), qwenSettings: join(home, 'hooks', 'spaces', 'space-9', 'qwen-settings.json') })
     expect(existsSync(files.mcpConfig)).toBe(true)
     expect(readdirSync(dir).sort()).toEqual(['.claude.json', 'file-history', 'projects', 'skills'])
     expect(readdirSync(join(dir, 'skills'))).toEqual(expect.arrayContaining(['consolidate', 'checkpoint', 'getting-started', 'schedule', 'task-run']))

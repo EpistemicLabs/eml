@@ -3,6 +3,7 @@
 // sections into the nav's groups (a gap between two groups).
 import type { ComponentType } from 'react';
 import {
+  BookOpen,
   Bot,
   Brain,
   Database,
@@ -31,7 +32,7 @@ export type SettingsMainTabMeta = {
   keywords: string;
   icon: ComponentType<{ className?: string }>;
   blurb: string;
-  /** The nav's group: [Account] [Spaces, Subscriptions & APIs, Agents, EML Plugins] [Preferences] [Data, Advanced, About],
+  /** The nav's group: [Account] [Spaces, Subscriptions & APIs, Agents, EML Plugins, Skills] [Preferences] [Data, Advanced, About],
    * and Help on its own at the nav's foot (5). */
   group: 1 | 2 | 3 | 4 | 5;
 };
@@ -64,7 +65,7 @@ export const SETTINGS_MAIN_TABS: SettingsMainTabMeta[] = [
   {
     id: 'agents',
     label: 'Agents',
-    keywords: 'agent agents identity persona profile rules always on people skills',
+    keywords: 'agent agents identity persona profile rules always on people',
     icon: Bot,
     blurb: 'Who works in your spaces: each agent\'s persona, rules and what it knows about people, from its own brain. To change them, ask the agent in a session.',
     group: 2,
@@ -75,6 +76,14 @@ export const SETTINGS_MAIN_TABS: SettingsMainTabMeta[] = [
     keywords: 'plugins extensions notes worktrees worktree branch git ports localhost repository repo changes diff code files commits shell terminal console time tracking clock hours',
     icon: Puzzle,
     blurb: 'Views a pane can show, services such as Gmail, and your own MCP servers, switched on per space.',
+    group: 2,
+  },
+  {
+    id: 'skills',
+    label: 'Skills',
+    keywords: 'skills skill library slash commands claude.ai synced claude code plugins project skills switch per space new spaces check again',
+    icon: BookOpen,
+    blurb: 'What your agents know how to do: the library\'s skills, claude.ai\'s, the Claude Code plugins\' and the projects\', switched on per space.',
     group: 2,
   },
   {

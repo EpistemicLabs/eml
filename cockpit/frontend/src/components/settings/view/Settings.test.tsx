@@ -89,7 +89,7 @@ describe('Settings', () => {
     expect(screen.getByText('Where this cockpit keeps its files.')).toBeTruthy();
     const nav = screen.getByRole('navigation', { name: 'Settings sections' });
     expect(within(nav).getByRole('button', { name: 'Data' }).getAttribute('aria-current')).toBe('page');
-    expect(within(nav).getAllByRole('button').map((row) => row.textContent)).toEqual(['Account', 'Spaces', 'Subscriptions & APIs', 'Agents', 'EML Plugins', 'Preferences', 'Data', 'Advanced', 'About', 'Help']);
+    expect(within(nav).getAllByRole('button').map((row) => row.textContent)).toEqual(['Account', 'Spaces', 'Subscriptions & APIs', 'Agents', 'EML Plugins', 'Skills', 'Preferences', 'Data', 'Advanced', 'About', 'Help']);
   });
 
   it('on a phone opens on the list of sections and goes into one and back, like a navigation stack', () => {

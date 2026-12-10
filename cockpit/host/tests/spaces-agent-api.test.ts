@@ -35,6 +35,7 @@ const fakeSpace = (id: string, agent: string, main = false) => withRuntime({
 describe('a space and its agent over HTTP', () => {
   let server: Server
   let base: string
+  let openSpaces: { get(id: string): { skillsOff?: unknown } | undefined }
   const known = new Set(['juno', 'kira'])
   const calls: unknown[][] = []
 
@@ -63,10 +64,16 @@ describe('a space and its agent over HTTP', () => {
         const space = spaces.get(spaceId)
         if (space) space.agent = agentId
       },
-      setAgentSwitches: async () => {},
     }
     spaces.add(fakeSpace('busy', 'juno') as never)
+    openSpaces = spaces
+    // The skills per space: one off in every space but life and on in new ones, one off in new ones.
+    const { SpaceSkillService } = await import('../src/application/space-skills.js')
+    const { SkillStore } = await import('../src/infrastructure/plugins/skill-store.js')
+    const skillStore = new SkillStore(join(home, 'plugins', 'skills.json'))
+    await skillStore.update(() => ({ version: 1, skills: { 'lib:review': { on: ['life'], newSpaces: true }, 'lib:notes': { on: ['life'], newSpaces: false } }, done: [] }))
     const deps = {
+      spaceSkills: new SpaceSkillService(skillStore, () => []),
       spaces,
       turns: new TurnTracker(),
       providers: { all: () => [], get: () => undefined, default: () => undefined, forSession: () => undefined },
@@ -110,6 +117,13 @@ describe('a space and its agent over HTTP', () => {
     expect(made.status).toBe(201)
     expect(made.body?.space).toMatchObject({ name: 'Plain', agent: 'juno' })
     expect(provisioned.at(-1)).toEqual(['Plain', 'juno'])
+  })
+
+  it('opens a new space with the skills a new space gets, as it would after a restart', async () => {
+    const made = await call('POST', '/api/spaces', { name: 'Skilled' })
+    expect(made.status).toBe(201)
+    const off = { claude: { skillOverrides: { notes: 'off' }, enabledPlugins: {} }, codex: ['notes'], qwen: ['notes'] }
+    expect(openSpaces.get(made.body?.space.id)?.skillsOff).toEqual(off)
   })
 
   it('binds a new space to the agent it picks, and refuses one the home does not have', async () => {

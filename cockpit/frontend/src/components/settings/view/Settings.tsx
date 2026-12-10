@@ -10,7 +10,7 @@ import { ChevronLeft, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Dialog, DialogContent, FOCUS } from '@/shared/view/ui';
 import SettingsSidebar from './SettingsSidebar';
-import { SettingsNavProvider } from './SettingsNav';
+import { SettingsNavProvider, type SettingsBack, type SettingsNav, type SettingsPlace } from './SettingsNav';
 import { SettingsSubPageProvider, type SettingsSubPage } from './SettingsSubPage';
 import PreferencesTab from './tabs/PreferencesTab';
 import AboutTab from './tabs/AboutTab';
@@ -21,10 +21,11 @@ import SubscriptionsTab from './tabs/SubscriptionsTab';
 import DataTab from './tabs/DataTab';
 import AdvancedTab from './tabs/AdvancedTab';
 import PluginsTab from './tabs/PluginsTab';
+import SkillsTab from './tabs/SkillsTab';
 import SpacesTab from './tabs/SpacesTab';
 import { useSettingsController } from '../hooks/useSettingsController';
 import { SETTINGS_MAIN_TABS } from '../constants/constants';
-import type { SettingsProps } from '../types/types';
+import type { SettingsMainTab, SettingsProps } from '../types/types';
 
 /**
  * On a phone every field takes 16px text (smaller makes iOS zoom the page) and every button and field a full touch
@@ -51,8 +52,29 @@ function Settings({ isOpen, onClose, initialTab }: SettingsProps) {
   } = useSettingsController({ isOpen, initialTab: initialTab ?? 'account' });
   // On a phone: the list of sections, or one section. Opened for a named tab, it shows that tab.
   const [showSection, setShowSection] = useState(initialTab !== undefined);
-  useEffect(() => { if (isOpen) setShowSection(initialTab !== undefined); }, [isOpen, initialTab]);
-  const openSection = (tab: typeof activeTab) => { setActiveTab(tab); setShowSection(true); };
+  // The page inside the section a link opened it at; opening a section from the sidebar starts it at its start, and so
+  // does opening the window (or opening it at another section), and closing it forgets it.
+  const [navPlace, setNavPlace] = useState<SettingsPlace | null>(null);
+  // The way back a link asked for: the section it was in, at the place that section last told the window (`here`).
+  const [navBack, setNavBack] = useState<{ tab: SettingsMainTab; place: SettingsPlace } | null>(null);
+  const here = useRef<SettingsPlace>({});
+  const reportHere = useCallback((place: SettingsPlace) => { here.current = place; }, []);
+  useEffect(() => {
+    setNavPlace(null);
+    setNavBack(null);
+    if (isOpen) setShowSection(initialTab !== undefined);
+  }, [isOpen, initialTab]);
+  const openSection: SettingsNav = (tab, place, options) => {
+    setNavBack(options?.back ? { tab: activeTab, place: here.current } : null);
+    here.current = {};
+    setActiveTab(tab);
+    setNavPlace(place ?? null);
+    setShowSection(true);
+  };
+  const back: SettingsBack | null = navBack && {
+    label: SETTINGS_MAIN_TABS.find((tab) => tab.id === navBack.tab)?.label ?? navBack.tab,
+    go: () => openSection(navBack.tab, navBack.place),
+  };
   // A page open inside the section (a space, a plugin), as its tab reports it.
   const [subPage, setSubPage] = useState<SettingsSubPage | null>(null);
   const reportSubPage = useCallback((page: SettingsSubPage | null) => setSubPage(page), []);
@@ -86,7 +108,7 @@ function Settings({ isOpen, onClose, initialTab }: SettingsProps) {
           'max-md:pt-[env(safe-area-inset-top)] max-md:pb-[env(safe-area-inset-bottom)]',
         )}
       >
-        <SettingsSidebar activeTab={activeTab} onChange={openSection} onClose={onClose} className={cn(showSection && 'max-md:hidden')} />
+        <SettingsSidebar activeTab={activeTab} onChange={(tab) => openSection(tab)} onClose={onClose} className={cn(showSection && 'max-md:hidden')} />
 
         <section aria-label={title} className={cn('relative flex min-w-0 flex-1 flex-col', !showSection && 'max-md:hidden')}>
           {/* Phone: back to the list (or out of the page), the section's or the page's name centred. */}
@@ -132,9 +154,10 @@ function Settings({ isOpen, onClose, initialTab }: SettingsProps) {
               {blurb && <p className="mt-0.5 text-body text-muted-foreground">{blurb}</p>}
             </header>
 
-            <SettingsNavProvider value={openSection}>
+            <SettingsNavProvider value={{ open: openSection, place: navPlace, back, here: reportHere }}>
               <SettingsSubPageProvider value={reportSubPage}>
-                <div key={activeTab} className={cn('flex max-w-measure animate-fade-in flex-col gap-7 px-7 pt-3 pb-8 has-[[data-wide]]:max-w-none max-md:px-4 max-md:pb-6', PHONE_TARGETS)}>
+                {/* A section starts anew where it is opened at another page inside it. */}
+                <div key={`${activeTab}\n${JSON.stringify(navPlace)}`} className={cn('flex max-w-measure animate-fade-in flex-col gap-7 px-7 pt-3 pb-8 has-[[data-wide]]:max-w-none max-md:px-4 max-md:pb-6', PHONE_TARGETS)}>
                   {activeTab === 'account' && <AccountTab />}
 
                   {activeTab === 'agents' && <AgentTab />}
@@ -164,6 +187,8 @@ function Settings({ isOpen, onClose, initialTab }: SettingsProps) {
                   {activeTab === 'advanced' && <AdvancedTab />}
 
                   {activeTab === 'plugins' && <PluginsTab />}
+
+                  {activeTab === 'skills' && <SkillsTab />}
                 </div>
               </SettingsSubPageProvider>
             </SettingsNavProvider>

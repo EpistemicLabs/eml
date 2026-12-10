@@ -14,6 +14,7 @@ import { agentTempDir } from './infrastructure/agent-folders.js'
 import { codexConfigFile } from './infrastructure/providers/codex/index.js'
 import { qwenSettingsFile } from './infrastructure/providers/qwen/index.js'
 import type { SpacePluginFiles } from './application/space-plugins.js'
+import type { SkillOffLists } from './domain/space-skills.js'
 import { PROVIDER_IDS, type AgentProvider, type ProviderId, type SessionSpace } from './domain/agent-provider.js'
 import { subscriptionStore } from './infrastructure/subscription-store.js'
 import { DEFAULT_SPACE_COLOR, type SpaceColor } from './domain/space-color.js'
@@ -85,6 +86,10 @@ export interface BrainSpace {
   notes: NotesWatcher
   /** Writes its session files again with what the plugins now give it, keeping this boot's MCP token. */
   rewriteFiles?: (plugins: SpacePluginFiles) => void
+  /** The skills off in it (application/space-skills.ts), as its session files have them; absent: none. */
+  skillsOff?: SkillOffLists
+  /** Writes its session files again with the skills now off in it, its plugins as last written. */
+  rewriteSkills?: (skills: SkillOffLists) => void
   /**
    * Opens it on the runtime of `agent` (its own, else unbound) and writes its session files there: the space
    * moved to that agent, or the agent's record changed. Running sessions keep what they started with.
@@ -116,12 +121,13 @@ export function preferredStart(spaces: Pick<BrainSpaces, 'resolve'> | null, spac
 /**
  * The space as a session gets it. Both ways of running a session start from this, so a runtime cannot be left behind
  * on one. Only an agent's own runtime goes with it; an unbound space gets none, so no provider finds a folder for it.
- * Its agent's temp folder goes with it: an own runtime's, else the one under the home's folder of the agent.
+ * Its agent's temp folder goes with it: an own runtime's, else the one under the home's folder of the agent; and the
+ * skills off in it, for a provider that switches them off at launch (Codex).
  */
 export function sessionSpaceOf(space: BrainSpace): SessionSpace {
   const own = ownRuntimeOf(space)
   const tempDir = own ? own.tempDir : space.agent ? agentTempDir(space.agent) : null
-  return { id: space.id, mcpToken: space.mcpToken, runtime: own, files: space.files, ...(tempDir ? { tempDir } : {}) }
+  return { id: space.id, mcpToken: space.mcpToken, runtime: own, files: space.files, ...(tempDir ? { tempDir } : {}), ...(space.skillsOff ? { skillsOff: space.skillsOff } : {}) }
 }
 
 /**
@@ -305,6 +311,8 @@ export interface OpenSpaceOptions {
   run?: SpaceRun
   /** What its session files get from the plugins on in it (application/space-plugins.ts); absent = none of them. */
   plugins?: SpacePluginFiles
+  /** The skills off in it (application/space-skills.ts); absent = none. */
+  skills?: SkillOffLists
   /** Why it starts nothing when it opens unbound, after the agent upgrade's reason (a failed migration, unboundReasonOf). */
   unboundReason?: string
 }
@@ -323,9 +331,12 @@ export function openBrainSpace(opts: OpenSpaceOptions): BrainSpace {
     : null)
   // Bound anew when the space moves to another agent (rebind).
   let own = openOwn(opts.agent, opts.ownRuntime)
-  const write = (plugins: SpacePluginFiles | undefined): SpaceFiles =>
-    own ? writeRuntimeFiles(own, opts.id, opts.turnHookConfig, host, plugins) : writeSpaceFiles(opts.id, opts.turnHookConfig, host, plugins)
-  const files = write(opts.plugins)
+  // What its files were last written with: a change of its skills keeps its plugins, and the other way round.
+  let plugins = opts.plugins
+  let skills = opts.skills
+  const write = (): SpaceFiles =>
+    own ? writeRuntimeFiles(own, opts.id, opts.turnHookConfig, host, plugins, skills) : writeSpaceFiles(opts.id, opts.turnHookConfig, host, plugins, skills)
+  const files = write()
   // The main space keeps the pre-spaces locations (projects.json, workspaces/)
   // so an existing home carries on unchanged; other spaces live under spaces/<id>/.
   const registry = opts.main
@@ -355,12 +366,15 @@ export function openBrainSpace(opts: OpenSpaceOptions): BrainSpace {
     workspaces: new BrainWorkspacesClient(opts.url, opts.token),
     registry,
     notes: new NotesWatcher({ loopbackUrl: opts.url, brainToken: opts.token }),
-    rewriteFiles: (plugins) => { write(plugins) },
-    rebind: (agent, ownRuntime, plugins) => {
+    get skillsOff() { return skills },
+    rewriteFiles: (next) => { plugins = next; write() },
+    rewriteSkills: (next) => { skills = next; write() },
+    rebind: (agent, ownRuntime, next) => {
       own = openOwn(agent, ownRuntime)
       space.agent = agent
       space.runtime = own ?? unbound()
-      space.files = write(plugins)
+      plugins = next
+      space.files = write()
     },
   }
   return space

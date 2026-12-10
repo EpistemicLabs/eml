@@ -1,10 +1,13 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Catalogue, CatalogueEntry, EntryScope, Origin, SpaceEntryState } from '@/lib/plugin-catalogue';
 import { loadSpaces } from '@/stores/useSpaceStore';
+import type { SettingsMainTab } from '../../types/types';
+import { SettingsNavProvider, type SettingsPlace } from '../SettingsNav';
+import { SettingsSubPageProvider, type SettingsSubPage } from '../SettingsSubPage';
 import PluginsTab from './PluginsTab';
 import { splitCommand } from './AddCustomMcp';
 
@@ -53,6 +56,7 @@ const catalogueBody = (): Catalogue => ({
     entry('outside:claude.ai Drive', 'claude.ai Drive', 'connector', { 'main-id': { on: true, state: 'missing-in-account' }, 'other-id': { on: false, state: 'not-on-token' } }),
     entry('outside:plugin:pay:pay', 'plugin:pay:pay', 'claude-plugin', { 'main-id': { on: true, state: 'needs-sign-in' }, 'other-id': { on: false, state: 'not-on-token' } }, { version: '1.5.0', installedAt: '2026-10-24T09:00:00.000Z' }),
     entry('outside:lookup', 'lookup', 'claude-server', { 'main-id': off, 'other-id': off }),
+    entry('outside:plugin:tools:docs', 'plugin:tools:docs', 'claude-plugin', { 'main-id': { on: true, state: 'plugin-off', claudePlugin: 'tools@market' }, 'other-id': { on: false, state: 'not-on-token' } }),
     entry('project:voice:firebase', 'firebase', 'project', { 'main-id': on, 'other-id': null }, { scope: PROJECT }),
   ],
   importNotice: { count: 1 },
@@ -68,6 +72,7 @@ let catalogue: Catalogue;
 
 beforeEach(async () => {
   calls = [];
+  comesBack = [];
   repairNotice = null;
   catalogue = catalogueBody();
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -103,9 +108,99 @@ afterEach(() => {
 });
 
 const renderTab = () => render(<QueryClientProvider client={new QueryClient()}><PluginsTab /></QueryClientProvider>);
+/** The tab inside the window, which opens another section (at a page inside it) for a link. */
+const renderInWindow = (opened: Array<[SettingsMainTab, string | undefined]>, at: SettingsPlace | null = null, here: (place: SettingsPlace) => void = () => {}) => render(
+  <QueryClientProvider client={new QueryClient()}>
+    <SettingsNavProvider value={{ open: (tab, place, options) => { opened.push([tab, place?.item]); comesBack.push(options?.back === true); }, place: at, back: null, here }}><PluginsTab /></SettingsNavProvider>
+  </QueryClientProvider>,
+);
+/** Whether each section a link opened was asked to offer the way back here. */
+let comesBack: boolean[] = [];
 const patches = () => calls.filter((c) => c.url === '/api/v1/plugins/catalogue' && c.method === 'PATCH');
 
 describe('Settings › Plugins', () => {
+  it('locks a Claude Code plugin\'s server where its plugin is off, with the way to switch the plugin in Skills', async () => {
+    const opened: Array<[SettingsMainTab, string | undefined]> = [];
+    renderInWindow(opened);
+    await screen.findByRole('button', { name: /^Gmail/ });
+    expect(screen.getByRole('heading', { name: 'On in Main' }).closest('section')?.textContent).not.toContain('plugin:tools:docs');
+    fireEvent.click(screen.getByRole('button', { name: 'Off' }));
+    const row = screen.getByRole('button', { name: /^plugin:tools:docs/ }).parentElement as HTMLElement;
+    expect(row.textContent).toContain('Plugin off');
+    expect(within(row).queryByRole('switch')).toBeNull();
+    fireEvent.click(within(row).getByRole('button', { name: 'Switch it in Skills: tools@market' }));
+    expect(opened).toEqual([['skills', 'ccplugin:tools@market']]);
+  });
+
+  it('says Off in Claude Code for a server whose plugin the Claude folder leaves off, without offering a switch', async () => {
+    catalogue.entries = catalogue.entries.map((one) => (one.id === 'outside:plugin:tools:docs' ? { ...one, spaces: { ...one.spaces, 'main-id': { on: true, state: 'off-in-claude-code', claudePlugin: 'tools@market' } } } : one));
+    const opened: Array<[SettingsMainTab, string | undefined]> = [];
+    renderInWindow(opened);
+    await screen.findByRole('button', { name: /^Gmail/ });
+    fireEvent.click(screen.getByRole('button', { name: 'Off' }));
+    const row = screen.getByRole('button', { name: /^plugin:tools:docs/ }).parentElement as HTMLElement;
+    expect(row.textContent).toContain('Off in Claude Code');
+    expect(row.textContent).not.toContain('Plugin off');
+    expect(within(row).queryByRole('switch')).toBeNull();
+    expect(within(row).queryByRole('button', { name: /^Switch/ })).toBeNull();
+    fireEvent.click(within(row).getByRole('button', { name: 'See it in Skills: tools@market' }));
+    expect(opened).toEqual([['skills', 'ccplugin:tools@market']]);
+  });
+
+  it('asks Skills to offer the way back, and tells the window the view, space and entry page it is at', async () => {
+    const places: SettingsPlace[] = [];
+    const opened: Array<[SettingsMainTab, string | undefined]> = [];
+    renderInWindow(opened, null, (place) => places.push(place));
+    await screen.findByRole('button', { name: /^Gmail/ });
+    fireEvent.click(screen.getByRole('button', { name: 'Off' }));
+    fireEvent.click(screen.getByRole('button', { name: /^plugin:tools:docs/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Switch it in Skills: tools@market in Main' }));
+    expect(opened).toEqual([['skills', 'ccplugin:tools@market']]);
+    expect(comesBack).toEqual([true]);
+    await waitFor(() => expect(places.at(-1)).toEqual({ view: 'plugins', space: 'main-id', item: 'outside:plugin:tools:docs' }));
+  });
+
+  it('opens at the view, space and entry page the window says it was at', async () => {
+    let page: SettingsSubPage | null = null;
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <SettingsNavProvider value={{ open: () => {}, place: { view: 'spaces', space: 'other-id', item: 'outside:plugin:tools:docs' }, back: null, here: () => {} }}>
+          <SettingsSubPageProvider value={(shown) => { page = shown; }}><PluginsTab /></SettingsSubPageProvider>
+        </SettingsNavProvider>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByRole('heading', { name: 'Where it comes from' })).toBeTruthy();
+    await waitFor(() => expect(page?.title).toBe('plugin:tools:docs'));
+    act(() => { page?.onBack(); });
+    expect((await screen.findByRole('tab', { name: 'Spaces' })).getAttribute('aria-selected')).toBe('true');
+    fireEvent.click(screen.getByRole('tab', { name: 'Plugins' }));
+    expect(await screen.findByRole('heading', { name: /in Other/ })).toBeTruthy();
+  });
+
+  it('says Plugin off without a link where no window can open Skills', async () => {
+    renderTab();
+    await screen.findByRole('button', { name: /^Gmail/ });
+    fireEvent.click(screen.getByRole('button', { name: 'Off' }));
+    const row = screen.getByRole('button', { name: /^plugin:tools:docs/ }).parentElement as HTMLElement;
+    expect(row.textContent).toContain('Plugin off');
+    expect(within(row).queryByRole('button', { name: /in Skills/ })).toBeNull();
+  });
+
+  it('marks the cell of a Claude Code plugin\'s server Off in the Spaces view, its reason in full as its title and for a reader, without a link', async () => {
+    renderInWindow([]);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Spaces' }));
+    const table = await screen.findByRole('table');
+    const row = within(table).getAllByRole('row').find((r) => /^plugin:tools:docs/.test(within(r).queryByRole('rowheader')?.textContent ?? '')) as HTMLElement;
+    const cell = within(row).getAllByRole('cell')[0];
+    const mark = within(cell).getByText('Off');
+    expect(mark.getAttribute('aria-hidden')).toBe('true');
+    const reason = 'Plugin off: its Claude Code plugin is switched off in this space, in Skills';
+    expect(within(cell).getByTitle(reason)).toBeTruthy();
+    expect(within(cell).getByText(reason).className).toContain('sr-only');
+    expect(within(row).queryByRole('switch')).toBeNull();
+    expect(within(row).queryByRole('button', { name: /in Skills/ })).toBeNull();
+  });
+
   it('lists each plugin with its tier and parts, and opens its page with sign-ins and spaces', async () => {
     renderTab();
     fireEvent.click(await screen.findByRole('button', { name: /Gmail/ }));
@@ -157,7 +252,7 @@ describe('Settings › Plugins', () => {
     ]);
     const fold = screen.getByRole('button', { name: /^Off/ });
     expect(fold.getAttribute('aria-expanded')).toBe('false');
-    expect(fold.parentElement?.textContent).toContain('3 available');
+    expect(fold.parentElement?.textContent).toContain('4 available');
     expect(screen.queryByRole('button', { name: /Notion/ })).toBeNull();
     fireEvent.click(fold);
     expect(screen.getByRole('button', { name: /Notion/ })).toBeTruthy();
@@ -237,6 +332,15 @@ describe('Settings › Plugins', () => {
     catalogue.spaces[0].checkedAt = null;
     renderTab();
     expect(await screen.findByText(/Asking Claude Code/)).toBeTruthy();
+  });
+
+  it('has Skills read its catalogue again once Check again settles, as the Claude Code plugins were read again too', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+    client.setQueryData(['skills-catalogue'], { spaces: [], entries: [], checkedAt: new Date().toISOString(), checking: false });
+    render(<QueryClientProvider client={client}><PluginsTab /></QueryClientProvider>);
+    expect(await screen.findByText(/Checked 2m ago/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
+    await waitFor(() => expect(client.getQueryState(['skills-catalogue'])?.isInvalidated).toBe(true));
   });
 
   it('says Claude Code could not be asked when no check has ever answered', async () => {

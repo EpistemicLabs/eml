@@ -1,6 +1,5 @@
 // Settings › EML Plugins › Plugins: one space's plugins in groups: what needs the user, what is on, what is off
 // (folded), and the servers found in its projects. A row opens the entry's page; its switch switches it in this space.
-import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useState } from 'react';
 
 import { groupEntries, type CatalogueEntry, type CatalogueSpace } from '@/lib/plugin-catalogue';
@@ -13,7 +12,7 @@ import SettingsRow from '../SettingsRow';
 import { SettingsPanelLine } from '../SettingsPanel';
 import SettingsSection from '../SettingsSection';
 import SettingsSign from '../SettingsSign';
-import { checkedWords, EntryRow, Rows } from './CatalogueRows';
+import { checkedWords, EntryRow, FoldTitle, Rows } from './CatalogueRows';
 
 const needsLabel = (count: number) => (count === 1 ? '1 needs you' : `${count} need you`);
 
@@ -49,18 +48,7 @@ export default function CataloguePlugins({ entries, plugins, space, spaces, cata
     />
   );
   const fold = (key: 'off' | 'found', label: string, hint: string) => (
-    <>
-      <button
-        type="button"
-        aria-expanded={open[key] || (key === 'off' && filtered)}
-        onClick={() => setOpen({ ...open, [key]: !open[key] })}
-        className={cn('inline-flex min-h-(--target-min) items-center gap-1 text-ui font-semibold text-(--color-v2-faint) hover:text-foreground', FOCUS)}
-      >
-        {open[key] || (key === 'off' && filtered) ? <ChevronDown className="size-3.5" aria-hidden="true" /> : <ChevronRight className="size-3.5" aria-hidden="true" />}
-        {label}
-      </button>
-      <span className="font-normal">{hint}</span>
-    </>
+    <FoldTitle open={open[key] || (key === 'off' && filtered)} onToggle={() => setOpen({ ...open, [key]: !open[key] })} label={label} hint={hint} />
   );
   const offOpen = open.off || filtered;
 

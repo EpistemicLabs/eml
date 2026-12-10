@@ -22,14 +22,18 @@ export function pluginIcon(plugin: PluginView): LucideIcon {
   return plugin.mcp ? Plug : Puzzle;
 }
 
-/** The plugin's icon on a muted tile; `small` beside a title. */
-export function PluginIcon({ plugin, small }: { plugin: PluginView; small?: boolean }) {
-  const Icon = pluginIcon(plugin);
+/** An icon on a muted tile, as the catalogue's rows and pages lead with it; `small` beside a title. */
+export function IconTile({ icon: Icon, small }: { icon: LucideIcon; small?: boolean }) {
   return (
     <span aria-hidden className={cn('grid shrink-0 place-items-center rounded-lg bg-muted text-foreground', small ? 'size-6' : 'size-8')}>
       <Icon className="size-4" aria-hidden="true" />
     </span>
   );
+}
+
+/** The plugin's icon on a muted tile; `small` beside a title. */
+export function PluginIcon({ plugin, small }: { plugin: PluginView; small?: boolean }) {
+  return <IconTile icon={pluginIcon(plugin)} small={small} />;
 }
 
 /** A part in a word, as a plugin's line says it. */

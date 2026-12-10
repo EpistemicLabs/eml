@@ -80,6 +80,8 @@ import { accountRequired } from './domain/account-gate.js'
 import { handleNotesApi, type NotesChange } from './notes-api.js'
 import { projectKey, type TimeTracker } from './time-tracking.js'
 import { handlePluginsApi, mcpRelay, spacePlugins, type PluginsApiDeps, type TimeNames, type PortSession } from './plugins-api.js'
+import type { SpaceSkillService } from './application/space-skills.js'
+import { handleSkillsApi } from './skills-api.js'
 import { catalogueSpaceOf, outsideOfFolder } from './outside-host.js'
 import { readCockpitConfig, updateCockpitConfig } from './config.js'
 import type { BrainHygiene } from './brain-hygiene.js'
@@ -137,6 +139,8 @@ export interface HostDeps {
   turns: TurnTracker
   /** The Time plugin's clocks (time-tracking.ts). */
   time?: TimeTracker
+  /** The skills per space (application/space-skills.ts): a space made here opens with its off list; their API (skills-api.ts). */
+  spaceSkills?: SpaceSkillService
   /** Why sessions run without a memory ceiling here; null when they get one (session-memory.ts). */
   memoryUnavailable?: string | null
   /** The sessions' own temp folders: their settings and where they live (agent-temp-api.ts). */
@@ -169,7 +173,7 @@ export interface HostDeps {
   /** Settings › Subscriptions & APIs (subscriptions-api.ts). */
   subscriptions: SubscriptionsApiDeps['subscriptions']
   setupToken: SubscriptionsApiDeps['setupToken']
-  agentAdmin: Pick<Agents, 'details' | 'createAgent' | 'setAgentSwitches' | 'moveSpaceToAgent'>
+  agentAdmin: Pick<Agents, 'details' | 'createAgent' | 'moveSpaceToAgent'>
   /** The agent runtime migration (runtime-migration-api.ts). */
   runtimeMigration?: RuntimeMigrationApiDeps['migration']
   /** A sign-in from the page took the user's code and ended signed in (index.ts: the connector carry waiting for a signed-in folder tries again). */
@@ -609,6 +613,7 @@ function pluginsDeps(deps: HostDeps, space: BrainSpace): PluginsApiDeps {
     },
     timeNames: (refs) => timeNames(deps, refs),
     ...(deps.deviceLinks ? { deviceLinks: deps.deviceLinks } : {}),
+    ...(deps.spaceSkills ? { claudePlugins: deps.spaceSkills.claudePluginsIn.bind(deps.spaceSkills), checkClaudePlugins: deps.spaceSkills.checkAgain.bind(deps.spaceSkills) } : {}),
   }
 }
 
@@ -825,11 +830,16 @@ async function openNewSpace(deps: HostDeps, opts: { id: string; name: string; ag
   await updateCockpitConfig((config) => config && ({
     ...config, spaces: config.spaces?.map((item) => item.token === opts.token ? { ...item, use, run } : item),
   }))
+  // The skills on in new spaces are on in it, as after a restart; a skills.json that cannot be read leaves every skill on.
+  const skills = await deps.spaceSkills?.onSpaceCreated(opts.id).catch((err: Error) => {
+    process.stderr.write(`[skills] space ${opts.name}: ${err.message}; its sessions start with every skill on\n`)
+    return undefined
+  })
   const space = openBrainSpace({
     use,
     run,
     id: opts.id, name: opts.name, agent: opts.agent, main: false, shared: opts.shared, url: deps.spaces.main.url, token: opts.token, ownRuntime: deps.agents.expectsRuntime(opts.agent),
-    turnHookConfig: deps.turnHookConfig, mcpUrl: deps.mcpUrl, hooksUrl: deps.hooksUrl,
+    turnHookConfig: deps.turnHookConfig, mcpUrl: deps.mcpUrl, hooksUrl: deps.hooksUrl, ...(skills ? { skills } : {}),
   })
   deps.spaces.add(space)
   // It starts with the main space's panes; servers only once switched on for it.
@@ -1208,6 +1218,8 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
   try {
     // The cockpit's own plugins: their switches, Worktrees' reads, and Notes refused while off (plugins-api.ts).
     if (await handlePluginsApi(req, res, pluginsDeps(deps, space), url, method, json, readJson)) return true
+    // The skills per space: their catalogue and switches (skills-api.ts).
+    if (deps.spaceSkills && await handleSkillsApi(req, res, { skills: deps.spaceSkills }, url, method, json, readJson)) return true
     if (await handleNotesApi(req, res, { loopbackUrl: space.url, brainToken: space.token }, url, method, json, readJson, space.notes)) return true
 
     // The first-run setup server answers { needed: true } (setup.ts). Here:

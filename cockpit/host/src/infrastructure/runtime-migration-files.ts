@@ -251,18 +251,74 @@ const snapshotPath = (run: string, home: string, file: string) => {
   return path.join(run, 'snapshot', inside ? rel : path.join('_outside', file.replace(/^[/\\]+/, '').replace(/[:\\]/g, '_')))
 }
 
+/**
+ * Copies the files of `files` that are there into <run>/snapshot/, each under its path relative to `home` (one outside
+ * it under _outside/), owner-only, and lists the ones kept in <run>/snapshot/files.json. The kept files.
+ */
+export function writeSnapshot(run: string, home: string, files: string[]): string[] {
+  fs.mkdirSync(path.join(run, 'snapshot'), { recursive: true, mode: OWNER_ONLY })
+  const kept: string[] = []
+  for (const source of files) {
+    if (!fs.existsSync(source)) continue
+    const target = snapshotPath(run, home, source)
+    fs.mkdirSync(path.dirname(target), { recursive: true, mode: OWNER_ONLY })
+    fs.copyFileSync(source, target)
+    fs.chmodSync(target, 0o600)
+    kept.push(source)
+  }
+  fs.writeFileSync(path.join(run, 'snapshot', 'files.json'), JSON.stringify(kept, null, 2) + '\n', { mode: 0o600 })
+  return kept
+}
+
+/** The lines of a journal (one JSON value per line); a line a crash cut off is not a line, a missing journal has none. */
+export function readJournal<T>(file: string): T[] {
+  try {
+    return fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).flatMap((line) => {
+      try { return [JSON.parse(line) as T] } catch { return [] }
+    })
+  } catch {
+    return []
+  }
+}
+
+/** Appends one line to a journal and syncs it to disk; a line a crash cut off (no newline) is ended first. */
+export function appendJournal(file: string, line: unknown): void {
+  let torn = false
+  try {
+    const size = fs.statSync(file).size
+    if (size > 0) {
+      const last = Buffer.alloc(1)
+      const rd = fs.openSync(file, 'r')
+      try { fs.readSync(rd, last, 0, 1, size - 1) } finally { fs.closeSync(rd) }
+      torn = last.toString() !== '\n'
+    }
+  } catch { /* no journal yet */ }
+  const fd = fs.openSync(file, 'a', 0o600)
+  try {
+    fs.writeSync(fd, (torn ? '\n' : '') + JSON.stringify(line) + '\n')
+    fs.fsyncSync(fd)
+  } finally {
+    fs.closeSync(fd)
+  }
+}
+
+/**
+ * A new run's folder under `root`, owner-only, named by its stamp; a second run of the same stamp gets -002, -003…, so
+ * runs keep their order by name. Its path.
+ */
+export function newRunDir(root: string, stamp: string): string {
+  fs.mkdirSync(root, { recursive: true, mode: OWNER_ONLY })
+  let dir = path.join(root, stamp)
+  for (let n = 2; fs.existsSync(dir); n++) dir = path.join(root, `${stamp}-${String(n).padStart(3, '0')}`)
+  fs.mkdirSync(dir, { mode: OWNER_ONLY })
+  return dir
+}
+
 export function diskMigrationRuns(options: DiskRunsOptions): MigrationRuns {
   const read = (dir: string): MigrationRun | null => {
     const file = readJson(path.join(dir, 'plan.json')) as RunFile | null
     if (!file || file.version !== 1) return null
-    let journal: JournalLine[] = []
-    try {
-      journal = fs.readFileSync(path.join(dir, 'journal.jsonl'), 'utf8').split('\n').filter(Boolean).flatMap((line) => {
-        // A line cut off by a crash is not a line.
-        try { return [JSON.parse(line) as JournalLine] } catch { return [] }
-      })
-    } catch { /* no journal yet */ }
-    return { dir, file, journal }
+    return { dir, file, journal: readJournal<JournalLine>(path.join(dir, 'journal.jsonl')) }
   }
   const write = (run: MigrationRun) => {
     const tmp = path.join(run.dir, 'plan.json.tmp')
@@ -285,20 +341,8 @@ export function diskMigrationRuns(options: DiskRunsOptions): MigrationRuns {
       return null
     },
     create(file) {
-      let dir = path.join(options.root, file.stamp)
-      // Runs of one second keep their order by name.
-      for (let n = 2; fs.existsSync(dir); n++) dir = path.join(options.root, `${file.stamp}-${String(n).padStart(3, '0')}`)
-      fs.mkdirSync(path.join(dir, 'snapshot'), { recursive: true, mode: OWNER_ONLY })
-      const kept: string[] = []
-      for (const source of options.files()) {
-        if (!fs.existsSync(source)) continue
-        const target = snapshotPath(dir, options.home, source)
-        fs.mkdirSync(path.dirname(target), { recursive: true, mode: OWNER_ONLY })
-        fs.copyFileSync(source, target)
-        fs.chmodSync(target, 0o600)
-        kept.push(source)
-      }
-      fs.writeFileSync(path.join(dir, 'snapshot', 'files.json'), JSON.stringify(kept, null, 2) + '\n', { mode: 0o600 })
+      const dir = newRunDir(options.root, file.stamp)
+      writeSnapshot(dir, options.home, options.files())
       const run: MigrationRun = { dir, file, journal: [] }
       write(run)
       return run
@@ -306,25 +350,7 @@ export function diskMigrationRuns(options: DiskRunsOptions): MigrationRuns {
     write,
     append(run, line) {
       run.journal.push(line)
-      const file = path.join(run.dir, 'journal.jsonl')
-      // A line a crash cut off has no newline: this one starts on a line of its own.
-      let torn = false
-      try {
-        const size = fs.statSync(file).size
-        if (size > 0) {
-          const last = Buffer.alloc(1)
-          const rd = fs.openSync(file, 'r')
-          try { fs.readSync(rd, last, 0, 1, size - 1) } finally { fs.closeSync(rd) }
-          torn = last.toString() !== '\n'
-        }
-      } catch { /* no journal yet */ }
-      const fd = fs.openSync(file, 'a', 0o600)
-      try {
-        fs.writeSync(fd, (torn ? '\n' : '') + JSON.stringify(line) + '\n')
-        fs.fsyncSync(fd)
-      } finally {
-        fs.closeSync(fd)
-      }
+      appendJournal(path.join(run.dir, 'journal.jsonl'), line)
     },
     remove(run) {
       fs.rmSync(run.dir, { recursive: true, force: true })

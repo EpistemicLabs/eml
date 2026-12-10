@@ -3,6 +3,7 @@ import type { ToolProfile, McpServerSpec } from './tool-profile.js'
 import type { FolderSet } from './folder-set.js'
 import type { CodexChoices } from './agent-runtime.js'
 import type { ApiService, SignedInAccount } from './subscription.js'
+import type { SkillOffLists } from './space-skills.js'
 
 /**
  * The agent CLI a cockpit session runs, as the host sees it (ARCHITECTURE.md,
@@ -73,7 +74,11 @@ export interface SessionSpace {
     settings: string
     /** The EML client config (the host's hook routes + the MCP token) the EML hooks of this space read. */
     emlConfig: string
+    /** Qwen Code's system settings for this space (QWEN_CODE_SYSTEM_SETTINGS_PATH): the skills off in it. */
+    qwenSettings?: string
   }
+  /** The skills off in the space, per agent CLI (domain/space-skills.ts offListFor); absent: none. */
+  skillsOff?: SkillOffLists
 }
 
 /**

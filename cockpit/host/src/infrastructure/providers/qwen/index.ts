@@ -7,10 +7,9 @@ import type {
 import { folderFor, type FolderSet } from '../../../domain/folder-set.js'
 import type { SignedInAccount } from '../../../domain/subscription.js'
 import type { ModelOption, SessionRuntimeFactory, SessionRuntimeKind } from '../../../domain/session-runtime.js'
-import { COCKPIT_SKILLS_DIR, MCP_SKILLS_DIR } from '../../../paths.js'
 import {
   COCKPIT_MCP_SERVER, EML_HOOK_CONFIG_ENV, EML_HOOK_OPTIONS, MCP_TOKEN_ENV, TASK_HOOK_OPTIONS, TURN_HOOK_OPTIONS,
-  agentTempEnv, emlHookCommand, ensureHookNode, chatCapabilities, installManagedSkills, noMessageInTerminal, shellLine, spacesOfHome, taskHookCommand, turnHookCommand,
+  agentTempEnv, emlHookCommand, ensureHookNode, chatCapabilities, linkManagedSkills, noMessageInTerminal, shellLine, spacesOfHome, taskHookCommand, turnHookCommand,
   writeTurnHookConfig, type HookCommand,
 } from '../shared.js'
 import { asAgentRuntime } from '../managed-runtime.js'
@@ -21,6 +20,8 @@ import { readChatSummary } from './session-summary.js'
 import { qwenEndpointOf, qwenModeOf, qwenSandboxed, qwenSettings } from './settings.js'
 import { envHeaders, qwenPluginEntries, qwenServerArgs } from './plugin-servers.js'
 import { qwenEnv } from './env.js'
+import { platform } from '../../platform/index.js'
+import { QWEN_SYSTEM_DEFAULTS_ENV, QWEN_SYSTEM_SETTINGS_ENV, machineDefaultsPath, withoutDisabledSkills } from './system-settings.js'
 import type { McpServerConfig } from '../../../domain/space-plugins.js'
 
 /**
@@ -54,9 +55,11 @@ import type { McpServerConfig } from '../../../domain/space-plugins.js'
  *     brain MCP server (eml_brain) and the cockpit's own session tools
  *     (cockpit, the host's endpoint for terminal sessions) trusted and their
  *     tools loaded up front; the hooks. Qwen Code keeps its own state in the same file, so only these keys
- *     are replaced. No token in it.
+ *     are replaced; skills.disabled goes once carried into the skills per space (carryAndStrip): the skills
+ *     a space switches off are in its own system settings file (system-settings.ts). No token in it.
  *   - turn-hook.json (chmod 600): URL and per-boot token for the turn-state hook.
- *   - skills/<name>/SKILL.md: the EML skills and the cockpit's own.
+ *   - skills/<name>: a link to each skill of the library (shared.ts linkManagedSkills), the EML
+ *     skills and the cockpit's own among them.
  *
  * The model endpoint (base URL, model, optional key) is the API the space runs
  * on (settings.ts qwenEndpointOf) and reaches the session as OPENAI_* in its environment. The
@@ -154,6 +157,44 @@ function writePluginEntries(qwenHome: string, servers: Json): void {
   for (const name of previous) delete current[name]
   writeSettings(qwenHome, { ...settings, mcpServers: { ...current, ...servers } })
   fs.writeFileSync(pluginServersFile(qwenHome), JSON.stringify(Object.keys(servers)), { mode: 0o600 })
+}
+
+/** Carries a home's skills.disabled into the skills per space (onQwenDisabledSkills); null until the host sets it. */
+let disabledCarry: ((qwenHome: string, names: string[]) => Promise<void>) | null = null
+/** The carries under way (qwenDisabledCarried). */
+const carrying = new Set<Promise<void>>()
+
+/** Where a home's skills.disabled goes before it leaves settings.json (application/space-skills.ts carryQwenDisabled). */
+export function onQwenDisabledSkills(carry: (qwenHome: string, names: string[]) => Promise<void>): void {
+  disabledCarry = carry
+}
+
+/** Settles once every carry under way is done, carried or not. */
+export async function qwenDisabledCarried(): Promise<void> {
+  await Promise.all([...carrying])
+}
+
+/**
+ * A space switches its skills off in a settings file of its own (system-settings.ts), which adds to the home's list:
+ * one left in the home's would be off in every space on it. So the home's list is carried into the skills per space
+ * first, and taken out of settings.json only once that is written; until then it stays.
+ */
+function carryAndStrip(qwenHome: string, names: string[]): void {
+  if (names.length === 0) return
+  if (!disabledCarry) {
+    process.stderr.write(`[qwen] ${qwenHome}: skills.disabled (${names.join(', ')}) stays in settings.json — nothing to carry it into yet\n`)
+    return
+  }
+  const work = disabledCarry(qwenHome, names).then(() => {
+    const { settings, stripped } = withoutDisabledSkills(readSettings(qwenHome))
+    if (stripped.length === 0) return
+    writeSettings(qwenHome, settings)
+    process.stderr.write(`[qwen] ${qwenHome}: took ${stripped.join(', ')} out of skills.disabled in settings.json — they are off in every space now, switched per space\n`)
+  }, (err: Error) => {
+    process.stderr.write(`[qwen] ${qwenHome}: skills.disabled (${names.join(', ')}) stays in settings.json — the skills per space could not be written: ${err.message}\n`)
+  })
+  carrying.add(work)
+  void work.finally(() => carrying.delete(work))
 }
 
 function writeSettings(qwenHome: string, settings: Json): void {
@@ -259,7 +300,7 @@ class QwenProvider implements AgentProvider {
   private prepareHome(qwenHome: string, ctx: IsolationContext): void {
     fs.mkdirSync(qwenHome, { recursive: true, mode: 0o700 })
     fs.chmodSync(qwenHome, 0o700)
-    installManagedSkills([MCP_SKILLS_DIR, COCKPIT_SKILLS_DIR], qwenHome)
+    linkManagedSkills(qwenHome)
 
     writeTurnHookConfig(turnHookConfig(qwenHome), ctx.hookUrl, ctx.hookToken)
     const entry = (cmd: HookCommand, options: Record<string, unknown>) => ({ hooks: [{ type: 'command', command: shellLine(cmd), ...options }] })
@@ -324,6 +365,7 @@ class QwenProvider implements AgentProvider {
         Stop: [turn, eml('stop')],
       },
     })
+    carryAndStrip(qwenHome, withoutDisabledSkills(current).stripped)
   }
 
   /** Qwen Code's folder trust is off by default (security.folderTrust): no prompt to answer. */
@@ -366,6 +408,11 @@ class QwenProvider implements AgentProvider {
         // host's MCP endpoints (settings.json); the hooks read the space's config.
         [MCP_TOKEN_ENV]: req.space.mcpToken,
         [EML_HOOK_CONFIG_ENV]: req.space.files.emlConfig,
+        // The space's system settings: the skills it switched off (system-settings.ts); the machine's system defaults
+        // named beside it, which Qwen Code would otherwise look for next to the space's file.
+        ...(req.space.files.qwenSettings
+          ? { [QWEN_SYSTEM_SETTINGS_ENV]: req.space.files.qwenSettings, [QWEN_SYSTEM_DEFAULTS_ENV]: machineDefaultsPath(platform.os) }
+          : {}),
         OPENAI_BASE_URL: settings.baseUrl,
         OPENAI_MODEL: settings.model,
         ...(apiKey ? { OPENAI_API_KEY: apiKey } : {}),

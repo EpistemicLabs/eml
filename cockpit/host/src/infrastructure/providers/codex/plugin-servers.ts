@@ -55,3 +55,17 @@ export function codexPluginTables(bySpace: Record<string, Record<string, McpServ
 export function codexPluginArgs(names: string[]): string[] {
   return names.flatMap((name) => ['--config', `mcp_servers.${name}.enabled=true`])
 }
+
+/**
+ * The argument that switches the skills off in a session that its space switched off (domain/space-skills.ts
+ * offListFor): Codex's skills.config, one entry per skill; none when nothing is off.
+ */
+export function codexSkillArgs(off: string[]): string[] {
+  if (off.length === 0) return []
+  return ['--config', `skills.config=[${off.map((name) => `{name=${tomlString(name)},enabled=false}`).join(',')}]`]
+}
+
+/** The same for a thread of the chat (chat-runtime.ts), as a config override; none when nothing is off. */
+export function codexSkillConfig(off: string[]): Record<string, unknown> {
+  return off.length === 0 ? {} : { 'skills.config': off.map((name) => ({ name, enabled: false })) }
+}

@@ -2,9 +2,10 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { WebSocket, type RawData } from 'ws'
 import { confineEnv, sessionMessaging, type AgentProvider, type ProviderId, type TurnState } from './domain/agent-provider.js'
 import type {
-  EventStore, ModelOption, PermissionAnswer, RunningCommand, RuntimeEvent, SessionRuntime, SessionRuntimeFactory, SessionRuntimeStart, WorkflowWait,
+  EventStore, ModelOption, PermissionAnswer, RunningCommand, RuntimeEvent, SessionRuntime, SessionRuntimeFactory, SessionRuntimeStart, StoredEvent, WorkflowWait,
 } from './domain/session-runtime.js'
 import { COMMAND } from './domain/session-runtime.js'
+import { historyFrames } from './domain/history-frames.js'
 import type { FeedbackDraft, FeedbackOutcome, LinkFolderRequest, TaskHoldRequest } from './domain/session-tools.js'
 import type { SessionHandoff } from './application/session-handoff.js'
 import type { SessionTemp } from './application/session-temp.js'
@@ -45,7 +46,7 @@ import { toolLabel } from './domain/tool-label.js'
  * every event. A conversation has one writer process, not one reader.
  *
  * Wire protocol:
- *   client → { type:'init', paneId, projectId, sessionId, spaceId?, epoch?, after?, whenIdle?, readOnly?, prompt?, model?, taskId? }
+ *   client → { type:'init', paneId, projectId, sessionId, spaceId?, epoch?, after?, batch?, whenIdle?, readOnly?, prompt?, model?, taskId? }
  *   client → { type:'start' }                        (a read-only view is about to be used)
  *   client → { type:'send', text, id?, images?, files? }  (`id`: the one the view already shows it under; `files`: upload ids)
  *   client → { type:'interrupt' }
@@ -65,8 +66,9 @@ import { toolLabel } from './domain/tool-label.js'
  *   host   → { type:'switching', reason }           (the handoff is under way)
  *   host   → { type:'limits', deniedTools, mcpServers, job, liftable }  (what the session may not use; after joined and on change)
  *   host   → { type:'joined' }                      (the session takes messages from this socket now)
- *   host   → { type:'reset', epoch }                (drop the view, numbers start over)
- *   host   → { type:'event', seq, event }
+ *   host   → { type:'reset', epoch, history? }      (drop the view, numbers start over; `history`: history frames follow, keep the view until the last)
+ *   host   → { type:'history', epoch, events:[{ seq, event }], last }  (the log so far, to a client that sent `batch`: one batch in frames of ~1 MB, all in one tick)
+ *   host   → { type:'event', seq, event }           (live; to a client without `batch` also the history, one per frame)
  *   host   → { type:'tool_servers', servers, error }  (a snapshot, not part of the event log)
  *   host   → { type:'tool_server_sign_in', name, url, takesCode? }  (to the client that asked for the sign-in)
  *   host   → { type:'error', message, refused?, code? }  (`refused`: the id of a send it did not take; its view takes the message back. `code` FILE_GONE: an attached file is gone)
@@ -112,6 +114,9 @@ export const IDLE_STOP = 'stopped while idle'
 // Socket buffer above which a client is too far behind to keep streaming to; it
 // reconnects and asks for what it missed.
 const WS_MAX_BUFFERED = 16 * 1024 * 1024
+
+// About how many bytes of events one history frame holds.
+const HISTORY_FRAME_BYTES = 1024 * 1024
 
 const MAX_IMAGES = 10
 const MAX_FILES = 10
@@ -252,6 +257,8 @@ interface ChatEntry {
   forgetsUnseen?: boolean
   /** A rewind runs (application/rewind-session.ts): a message now is refused. */
   rewinding?: boolean
+  /** How many replays are reading the stored history: each sends it to every client once it has it, a joined one too. */
+  replaying?: number
   /** When each message sent here went out (epoch ms), by id: a rewind names the time. */
   sentAt?: Map<string, number>
   /** A start at a rewind point waits for a refusal: this takes it. */
@@ -435,6 +442,8 @@ type ClientMessage = {
   provider?: unknown
   epoch?: unknown
   after?: unknown
+  /** init: this view takes the log so far as history frames. */
+  batch?: unknown
   text?: unknown
   requestId?: unknown
   answer?: unknown
@@ -526,6 +535,8 @@ export function parseAnswer(value: unknown): PermissionAnswer | null {
 export class ChatBridge {
   private nonces = new Set<string>()
   private entries = new Map<string, ChatEntry>()
+  // The sockets that take history as batches (`init.batch`).
+  private batching = new WeakSet<WebSocket>()
   private log = (s: string) => process.stderr.write(`[chat] ${s}\n`)
   // Rewinds and withdrawals by the client's opId: asked again after a reconnect, the answer is the first one's.
   private rewinds = createRecentOperations<{ status: number; answer: RewindAnswer }>({ ...RECENT_OPERATIONS, now: () => Date.now() })
@@ -859,6 +870,7 @@ export class ChatBridge {
 
     // Decided here: by the time the session enters this side, the terminal has let go.
     const readOnly = data.readOnly === true && !this.ctx.terminalRuns?.(sessionId)
+    if (data.batch === true) this.batching.add(ws)
     const after = typeof data.after === 'number' ? data.after : 0
     const epoch = typeof data.epoch === 'number' ? data.epoch : null
     const path = project.path
@@ -1148,9 +1160,32 @@ export class ChatBridge {
    */
   private async replay(entry: ChatEntry, provider: AgentProvider, space: BrainSpace, stored: boolean): Promise<void> {
     const epoch = this.ctx.events.reset(entry.sessionId)
-    for (const ws of entry.clients) send(ws, { type: 'reset', epoch })
+    for (const ws of entry.clients) this.sendReset(ws, epoch, stored)
     if (!stored) return
-    for (const event of await this.earlier(entry, provider, space)) this.emit(entry, event)
+    const read: StoredEvent[] = []
+    entry.replaying = (entry.replaying ?? 0) + 1
+    try {
+      for (const event of await this.earlier(entry, provider, space)) read.push(this.ctx.events.append(entry.sessionId, event))
+    } finally {
+      entry.replaying -= 1
+      // Also when the history could not be read: a view that was told it follows waits for the last frame.
+      for (const ws of entry.clients) this.sendStored(ws, epoch, read)
+    }
+  }
+
+  /** `history`: the log follows, which a view that takes batches waits for before it changes what it shows. */
+  private sendReset(ws: WebSocket, epoch: number, history: boolean): void {
+    send(ws, { type: 'reset', epoch, ...(history && this.batching.has(ws) ? { history: true } : {}) })
+  }
+
+  /** Part of the session's log: as one batch of history frames, or one event frame each for a view that takes none. */
+  private sendStored(ws: WebSocket, epoch: number, stored: StoredEvent[]): void {
+    if (this.batching.has(ws)) for (const frame of historyFrames(epoch, stored, HISTORY_FRAME_BYTES)) send(ws, frame)
+    else this.sendEvents(ws, stored)
+  }
+
+  private sendEvents(ws: WebSocket, stored: StoredEvent[]): void {
+    for (const { seq, event } of stored) send(ws, { type: 'event', seq, event })
   }
 
   /** The session's earlier conversation, as its provider stored it. */
@@ -1901,9 +1936,13 @@ export class ChatBridge {
     entry.clients.add(ws)
     entry.lastActivity = Date.now()
     const current = this.ctx.events.epoch(entry.sessionId)
-    const from = epoch === current ? after : 0
-    if (epoch !== current) send(ws, { type: 'reset', epoch: current })
-    for (const stored of this.ctx.events.after(entry.sessionId, from)) send(ws, { type: 'event', seq: stored.seq, event: stored.event })
+    const stale = epoch !== current
+    const missed = this.ctx.events.after(entry.sessionId, stale ? 0 : after)
+    if (stale) this.sendReset(ws, current, true)
+    // While the history is still being read, a batch would pass for all of it: what is here goes as events, which a
+    // view that waits for the batch holds, and the replay's batch reaches this socket too.
+    if (entry.replaying) this.sendEvents(ws, missed)
+    else if (stale || missed.length > 0) this.sendStored(ws, current, missed)
     send(ws, { type: 'limits', ...this.limitsOf(entry.sessionId) })
     send(ws, { type: 'joined' })
   }

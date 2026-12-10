@@ -33,9 +33,14 @@ import { callerSigner, mcpRelay, onSignInRefused, pluginKeys, pluginRegistry, pl
 import { importBridgeAccounts, ownsBridgeAccounts, writeBridgeAccounts } from './infrastructure/plugins/bridge-accounts.js'
 import { bridgeAccountsFor, localServersOf } from './domain/space-plugins.js'
 import { whenSignedIn, type ClaudeSignIn } from './application/space-plugins.js'
+import { SpaceSkillService } from './application/space-skills.js'
+import { SkillStore } from './infrastructure/plugins/skill-store.js'
+import { foundInLibrary, librarySkills } from './infrastructure/plugins/skill-library.js'
+import { readClaudeFolderSkills } from './infrastructure/plugins/claude-plugin-skills.js'
+import { foundProjectSkills } from './infrastructure/plugins/project-skills.js'
 import { readAgentMcpDefinitions, readAgentRuntime } from './infrastructure/agent-records.js'
 import { writeCodexPluginServers } from './infrastructure/providers/codex/index.js'
-import { writeQwenPluginServers } from './infrastructure/providers/qwen/index.js'
+import { onQwenDisabledSkills, qwenDisabledCarried, writeQwenPluginServers } from './infrastructure/providers/qwen/index.js'
 import { readRemoteAccess } from './remote-access.js'
 import { ChatBridge, IDLE_STOP, type TurnEndFacts } from './chat-bridge.js'
 import { terminalBusyState } from './domain/session-lifecycle.js'
@@ -95,9 +100,10 @@ import { upgradeAtStart } from './agent-upgrade.js'
 import { runUpgradeAgentsCommand } from './agent-upgrade-cli.js'
 import { hostRuntimeMigration } from './runtime-migration-host.js'
 import { carrySpaceRuns } from './space-run-host.js'
+import { restoreSkillsAtBoot } from './skill-restore-host.js'
 import { unboundReasonOf } from './application/runtime-migration.js'
 import { runMigrateRuntimesCommand } from './runtime-migration-cli.js'
-import { WAITING_STARTS_FILE, BACKUPS_DIR, CHANNEL_BRIDGE_ACCOUNTS_FILE, CHAT_MODELS_FILE, CONFIG_DIR, DATA_DIR, JOBS_MIGRATION_REPORT_FILE, PLUGINS_HOME } from './paths.js'
+import { WAITING_STARTS_FILE, BACKUPS_DIR, CHANNEL_BRIDGE_ACCOUNTS_FILE, CHAT_MODELS_FILE, CONFIG_DIR, DATA_DIR, JOBS_MIGRATION_REPORT_FILE, LIBRARY_DIR, PLUGINS_HOME, SKILLS_FILE } from './paths.js'
 import type { UpgradeState } from './brain-space.js'
 import { loadSharedFlags, sweepOrphanBrains } from './team-space.js'
 import { SpawnQueue } from './spawn-queue.js'
@@ -357,6 +363,11 @@ async function main() {
   // What each space's sessions start with and may do was its agent's until 0.28.0-alpha.4: a space without its own
   // takes its agent's values, once the runtime migration is done, before the spaces open (space-run-host.ts).
   await carrySpaceRuns(log, migrated).catch((err: Error) => { log(`spaces: session settings not carried — ${err.message}`) })
+  // The skills an older cockpit kept in the agents' old folders and in copies in subscription folders go into the
+  // library once, with their switches per space, before the folders are linked (3) and the spaces open (4)
+  // (skill-restore-host.ts). One that stops is taken up again at the next start.
+  const skillStore = new SkillStore(SKILLS_FILE)
+  await restoreSkillsAtBoot(log, migrated, skillStore).catch((err: Error) => { log(`skills: not restored yet, again at the next start — ${err.message}`) })
   // The config as (1) and (2) left it.
   const config = (await readCockpitConfig()) ?? upgradedConfig
 
@@ -373,9 +384,25 @@ async function main() {
       return []
     }
   })
+  // The skills per space (application/space-skills.ts): each space opens with the skills off in it (below). The
+  // skills.disabled a Qwen home kept for every space on it is carried in as skills off everywhere before it leaves
+  // the home's settings.json; at boot before the spaces open, so they open with it.
+  const spaceSkills = new SpaceSkillService(skillStore, () => foundInLibrary(LIBRARY_DIR), {
+    spaces: () => openSpaces?.list().map((space) => ({
+      id: space.id,
+      name: space.name,
+      claudeFolder: folderFor(sessionSpaceOf(space), 'claude'),
+      projects: space.registry.list().map((project) => ({ projectId: project.projectId, name: project.customName ?? project.displayName, path: project.path })),
+    })) ?? [],
+    library: () => librarySkills(LIBRARY_DIR),
+    claudeFolder: readClaudeFolderSkills,
+    projectSkills: foundProjectSkills,
+  })
+  onQwenDisabledSkills((qwenHome, names) => spaceSkills.carryQwenDisabled(qwenHome, names, openSpaces?.list().map((space) => space.id) ?? []))
   for (const provider of providers.all()) {
     provider.prepare({ hookUrl, hookToken, mcpUrl, cockpitMcpUrl, writableDirs: [SPAWN_INBOX_DIR, TASKS_DIR] }, subscriptionSets)
   }
+  await qwenDisabledCarried()
   log('isolation files written (CLAUDE_CONFIG_DIR, CODEX_HOME, QWEN_HOME)')
 
   // (4) The agent brains (agents.ts) and the brain spaces (brain-space.ts): the
@@ -455,6 +482,9 @@ async function main() {
     for (const problem of files?.problems ?? []) log(`plugins: space ${spaceId} — ${problem}`)
     return files
   }
+  // A skills.json that cannot be read stays as it is, and the spaces start with every skill on until it can.
+  const skillsOf = (spaceId: string) => spaceSkills.filesFor(spaceId)
+    .catch((err: Error) => { log(`skills: space ${spaceId} — ${err.message}; its sessions start with every skill on`); return undefined })
   const main = openBrainSpace({
     use: config?.mainUse,
     run: config?.mainRun,
@@ -472,6 +502,7 @@ async function main() {
     mcpUrl,
     hooksUrl,
     plugins: pluginFiles(row?.id ?? 'main'),
+    skills: await skillsOf(row?.id ?? 'main'),
   })
   const spaces = new BrainSpaces(main, config?.spaceOrder)
   spacesOpen = spaces
@@ -485,6 +516,7 @@ async function main() {
       id: extraRow.id, name: extra.name ?? extraRow.name, agent: extra.agent ?? null, upgrade: upgradeStateOf(extraRow.id, extra.agent), ...(unboundReason && extra.agent ? { unboundReason } : {}), main: false, color: extra.color,
       url: server.baseUrl, token: extra.token, turnHookConfig: CLAUDE_TURN_HOOK_CONFIG, mcpUrl, hooksUrl, ownRuntime: agents.expectsRuntime(extra.agent),
       plugins: pluginFiles(extraRow.id),
+      skills: await skillsOf(extraRow.id),
     }))
     const added = spaces.get(extraRow.id)
     const runtime = added ? ownRuntimeOf(added) : null
@@ -567,6 +599,16 @@ async function main() {
     channelsChanged()
     return true
   })
+  // A skill switched later rewrites that space's session files (its next session starts with it).
+  spaceSkills.onRewrite((spaceId, off) => {
+    const space = spaces.get(spaceId)
+    if (!space?.rewriteSkills) return false
+    space.rewriteSkills(off)
+    return true
+  })
+  // The spaces' projects' skills are read now, so their off lists name a project skill by its SKILL.md name too before
+  // any session starts; a skills.json that cannot be read leaves the files as they were written.
+  await spaceSkills.spacesOpened().catch((err: Error) => { log(`skills: the projects' skills not read — ${err.message}`) })
   // The servers the projects of a space define in their own .mcp.json: on in the space until it switches them off. Its
   // files are made again when a project's file changed since (rediscover), also once now: they were first written
   // before the spaces were open, so without the projects' servers.
@@ -1939,7 +1981,7 @@ async function main() {
 
   const hostDeps: HostDeps =
     { accountGate, spaces, bridge, chat, chatFiles, turns, time, providers, reportedModels, memoryUnavailable: memory.unavailable,
-      agentTemp: { read: () => readAgentTempSettings(), write: (patch) => writeAgentTempSettings(patch), root: sessionTempRoot, cleanup: tempCleanup }, hookToken, turnHookConfig: CLAUDE_TURN_HOOK_CONFIG, spaceUse, spawns, workers: startWorker, waitingLine: () => lineView.rows(), place: (request: SpawnRequest) => line.take(inLine(request)), spawnToken, outsideToken: loadMessageToken(MESSAGE_TOKEN_FILE), deliver, hygiene, agents, agentAdmin, subscriptions, setupToken, runtimeMigration, signedIn: afterSignIn, firstRun, brainMcp, mcpUrl, hooksUrl, cockpitMcp, sessionGone, sessionTask, sessionNamed, answered: (sessionId: string) => { void taskRouter.answered(sessionId) },
+      agentTemp: { read: () => readAgentTempSettings(), write: (patch) => writeAgentTempSettings(patch), root: sessionTempRoot, cleanup: tempCleanup }, hookToken, turnHookConfig: CLAUDE_TURN_HOOK_CONFIG, spaceSkills, spaceUse, spawns, workers: startWorker, waitingLine: () => lineView.rows(), place: (request: SpawnRequest) => line.take(inLine(request)), spawnToken, outsideToken: loadMessageToken(MESSAGE_TOKEN_FILE), deliver, hygiene, agents, agentAdmin, subscriptions, setupToken, runtimeMigration, signedIn: afterSignIn, firstRun, brainMcp, mcpUrl, hooksUrl, cockpitMcp, sessionGone, sessionTask, sessionNamed, answered: (sessionId: string) => { void taskRouter.answered(sessionId) },
       taskLease: taskLease.spawn, runOperations, tasks: { board: taskBoard, commands: taskCommands, split: splitSession, brief: splitBrief, sort: sortSession, records: taskRecords, startOnTask },
       jobs: { tool: scheduleTool, zones: jobStore, spawnToken, callerOf: jobCaller },
       channelBridge: bridgeFiles(),

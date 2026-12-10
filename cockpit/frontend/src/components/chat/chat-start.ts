@@ -13,7 +13,7 @@ export interface ChatStart {
 /**
  * The frame a chat's socket opens with. `provider`: the agent CLI a new session starts with, the
  * launcher's choice before the pane's; the host ignores it for a session it knows, which keeps its own.
- * `prompt` and `model` likewise.
+ * `prompt` and `model` likewise. `batch`: the log so far comes as history frames, not event by event.
  */
 export function chatInitFrame(opts: {
   paneId: string;
@@ -33,7 +33,7 @@ export function chatInitFrame(opts: {
   const { start } = opts;
   const provider = start?.provider ?? opts.provider;
   return {
-    type: 'init', paneId: opts.paneId, projectId: opts.projectId, sessionId: opts.sessionId, spaceId: opts.spaceId, ...opts.resume, readOnly: true,
+    type: 'init', paneId: opts.paneId, projectId: opts.projectId, sessionId: opts.sessionId, spaceId: opts.spaceId, ...opts.resume, batch: true, readOnly: true,
     ...(opts.wait ? { whenIdle: true } : {}),
     // Settings › Preferences › Sessions. Only a chat someone started on purpose (a launcher queued its start)
     // may greet: a pane that merely shows an id the host does not know (restored, switched to, or whose old
