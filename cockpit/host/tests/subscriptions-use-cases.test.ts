@@ -14,13 +14,15 @@ type Account = { email: string | null; plan: string | null }
 
 function setup(agents: SubscriptionAgentView[], profile: Account | null = { email: 'a@example.com', plan: 'max' }, spacesUsing?: (id: string) => string[]) {
   const store = fileSubscriptionStore(join(mkdtempSync(join(tmpdir(), 'cockpit-subs-uc-')), 'subscriptions.json'))
+  const setAside: string[] = []
   const subscriptions = createSubscriptions({
     store,
     agents: { list: async () => agents },
     profile: async () => profile,
+    folders: { setAside: (id) => { setAside.push(id) } },
     ...(spacesUsing ? { spacesUsing } : {}),
   })
-  return { store, subscriptions }
+  return { store, subscriptions, setAside }
 }
 
 describe('the subscriptions', () => {
@@ -127,6 +129,17 @@ describe('the subscriptions', () => {
     expect(JSON.stringify(made)).not.toContain('sk-q')
     await expect(subscriptions.addApi({ baseUrl: 'x', model: 'm' })).rejects.toThrow('http(s)')
     expect((await subscriptions.addApi({ baseUrl: 'http://127.0.0.1:11434/v1', model: 'm', name: 'Local' })).name).toBe('Local')
+  })
+
+  it('sets the folder of a subscription it removes aside, with its sign-in; one still in use keeps it', async () => {
+    let using = ['Main']
+    const { subscriptions, setAside } = setup([], undefined, () => using)
+    const made = await subscriptions.addBrowserSignIn('claude', 'Work')
+    await expect(subscriptions.remove(made.id)).rejects.toMatchObject({ code: 'IN_USE' })
+    expect(setAside).toEqual([])
+    using = []
+    await subscriptions.remove(made.id)
+    expect(setAside).toEqual([made.id])
   })
 
   it('lists the agents on each, and removes one only when none runs on it', async () => {

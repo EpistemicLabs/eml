@@ -142,3 +142,22 @@ describe('sharing the chats of an old folder', () => {
     }
   })
 })
+
+describe('a removed subscription\'s folder (setAside)', () => {
+  it('goes into backups/subscriptions with its sign-in; the shared chats stay', () => {
+    const folders = subscriptionFolders(home)
+    const dir = folders.ensureSubscriptionFolder('sub-removed00001', 'claude')
+    write(join(dir, '.credentials.json'), 'secret')
+    write(join(home, 'chats', 'claude', 'projects', 'p', 's1.jsonl'), 'one\n')
+    folders.setAside('sub-removed00001')
+    expect(fs.existsSync(join(home, 'subscriptions', 'sub-removed00001'))).toBe(false)
+    const kept = fs.readdirSync(join(home, 'backups', 'subscriptions'))
+    expect(kept).toHaveLength(1)
+    expect(kept[0]).toMatch(/^sub-removed00001-/)
+    expect(read(join(home, 'backups', 'subscriptions', kept[0], 'claude-config', '.credentials.json'))).toBe('secret')
+    expect(read(join(home, 'chats', 'claude', 'projects', 'p', 's1.jsonl'))).toBe('one\n')
+    // One without a folder: nothing to do.
+    folders.setAside('sub-nofolder0001')
+    expect(fs.readdirSync(join(home, 'backups', 'subscriptions'))).toHaveLength(1)
+  })
+})

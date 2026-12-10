@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import type { ProviderId } from '../domain/agent-provider.js'
-import { SHARED_CHAT_DIRS, chatCollision, chatsDirOf, subscriptionFolderOf } from '../domain/subscription-folders.js'
+import { SHARED_CHAT_DIRS, chatCollision, chatsDirOf, subscriptionFolderOf, subscriptionsDirOf } from '../domain/subscription-folders.js'
 import { platform } from './platform/index.js'
 
 /**
@@ -83,6 +83,8 @@ export interface SubscriptionFolders {
   shareChats(cli: ProviderId, from: string): void
   /** The shared chat folder of a CLI. */
   chatsDir(cli: ProviderId): string
+  /** A removed subscription's folder, with its sign-in, into backups/subscriptions/<id>-<stamp>; its chats are shared. */
+  setAside(subscription: string): void
 }
 
 const lstatOf = (file: string): fs.Stats | null => { try { return fs.lstatSync(file) } catch { return null } }
@@ -193,6 +195,13 @@ export function subscriptionFolders(home: string, options: SubscriptionFolderOpt
   }
 
   return {
+    setAside(subscription) {
+      const dir = path.join(subscriptionsDirOf(home), subscription)
+      if (!lstatOf(dir)) return
+      const backups = path.join(home, 'backups', 'subscriptions')
+      fs.mkdirSync(backups, { recursive: true, mode: OWNER_ONLY })
+      fs.renameSync(dir, path.join(backups, `${subscription}-${new Date().toISOString().replace(/[-:.]/g, '')}`))
+    },
     ensureSubscriptionFolder(subscription, cli) {
       const dir = subscriptionFolderOf(home, subscription, cli)
       ensureFolder(cli, dir)

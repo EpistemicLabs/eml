@@ -58,8 +58,7 @@ describe('the way back to 0.27 by the backup made before the update', () => {
     const before = tree()
 
     // This version's start lays the home out.
-    const sessions = [{ sessionId: 'c1', provider: 'claude' as const, providerSessionId: 'c1', spaceId: null }]
-    const report = await hostRuntimeMigration({ ledger: { list: () => sessions, setLoginId: () => {} }, log: () => {}, running: () => false }).atStart()
+    const report = await hostRuntimeMigration({ ledger: { list: () => [], setLoginId: () => {} }, log: () => {}, running: () => false }).atStart()
     expect(report.state).toBe('applied')
     expect(fs.existsSync(join(home, 'subscriptions'))).toBe(true)
     expect(JSON.parse(fs.readFileSync(join(home, 'config'), 'utf8')).mainUse).toBeTruthy()

@@ -110,6 +110,8 @@ export interface SubscriptionsDeps {
   agents: SubscriptionAgents
   profile: TokenProfile
   spacesUsing?: (id: string) => string[]
+  /** The subscriptions' folders (infrastructure/subscription-folders.ts): a removed one's is set aside with its sign-in. */
+  folders?: { setAside(id: string): void }
 }
 
 /** Whether a name was given at all (a blank one is given, and refused). */
@@ -139,8 +141,6 @@ export function createSubscriptions(deps: SubscriptionsDeps): Subscriptions {
       ...(s.endpoint ? { endpoint: s.endpoint } : {}),
     }
   }
-
-  /** The sign-ins in the agents' own folders: Claude Code's of each agent on it, Codex's by account. */
 
   const viewOf = async (s: Subscription): Promise<SubscriptionView> => view(s, await deps.agents.list())
 
@@ -250,6 +250,8 @@ export function createSubscriptions(deps: SubscriptionsDeps): Subscriptions {
       const problem = removalProblem(s, await deps.agents.list())
       if (problem) throw new SubscriptionError('IN_USE', problem)
       deps.store.remove(id)
+      // Its sign-in goes with it, into the backups; its chats are in the shared chat folders.
+      deps.folders?.setAside(id)
     },
   }
   return subscriptions

@@ -399,6 +399,7 @@ async function main() {
     agents: agentPorts.subscriptionAgents,
     profile: (token) => claudeTokenProfile(token),
     spacesUsing: (id) => openSpaces?.list().filter((space) => Object.values(space.use ?? {}).includes(id)).map((space) => space.name) ?? [],
+    folders: subscriptionFolders(COCKPIT_HOME),
   })
   const setupToken = new SetupTokenSignIn({ nameFor: (token) => subscriptions.nameFor(token) })
   const row = brainForLocalToken(config?.token ?? brain.token)
