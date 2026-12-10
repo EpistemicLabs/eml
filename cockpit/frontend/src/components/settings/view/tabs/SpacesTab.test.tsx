@@ -10,10 +10,11 @@ import { takeSubscriptionsTarget } from '../../hooks/useAgents';
 import { SettingsNavProvider } from '../SettingsNav';
 import SpacesTab from './SpacesTab';
 
-// The list opens a space's page; the cockpit stays in the space it is in.
+// One tab per space, local and shared alike; the picked one opens under the tabs. The cockpit stays in the space it is in.
 
 const SPACES = [
   { id: 'main-id', name: 'Main', main: true, shared: false, agent: 'juno', agentName: 'Juno', color: 'coral', problem: 'Bind an agent with its own runtime in Settings › Spaces.' },
+  { id: 'team-id', name: 'Team', main: false, shared: true, agent: 'juno', agentName: 'Juno', color: 'blue', problem: 'Bind an agent with its own runtime in Settings › Spaces.' },
   { id: 'other-id', name: 'Other', main: false, shared: false, agent: 'juno', agentName: 'Juno', color: 'violet', problem: 'Bind an agent with its own runtime in Settings › Spaces.' },
   { id: 'nova-id', name: 'Nova home', main: false, shared: false, agent: 'nova', agentName: 'Nova', color: 'slate', problem: 'Bind an agent with its own runtime in Settings › Spaces.' },
 ];
@@ -44,9 +45,9 @@ let fetchMock: ReturnType<typeof hostAnswers>;
 const renderTab = () =>
   render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><SpacesTab /></QueryClientProvider>);
 
-/** Opens a space's page from the list. */
+/** Opens a space's tab. */
 const openSpace = async (name: string) => {
-  fireEvent.click(await screen.findByRole('button', { name: new RegExp(`^${name}`) }));
+  fireEvent.click(await screen.findByRole('tab', { name: new RegExp(`^${name}`) }));
 };
 
 beforeEach(async () => {
@@ -62,36 +63,40 @@ afterEach(() => {
 });
 
 describe('Settings › Spaces', () => {
-  it('lists the spaces with who works in each, "Main space" for the cockpit\'s only, and has no way to switch the space from the list', async () => {
+  it('shows one tab per space, local and shared alike, a shared one marked, opened on the active space', async () => {
     renderTab();
-    expect(await screen.findByText('Juno · Main space')).toBeTruthy();
-    expect(within(screen.getByRole('button', { name: /^Nova home/ })).getByText('Nova')).toBeTruthy();
-    expect(within(screen.getByRole('button', { name: /^Other/ })).getByText('Juno')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Switch' })).toBeNull();
-    expect(screen.queryByText('active')).toBeNull();
-    expect(screen.queryByText('/main-id.db')).toBeNull();
+    const tabs = await screen.findByRole('tablist', { name: 'Spaces' });
+    expect(within(tabs).getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Main', 'Team', 'Other', 'Nova home']);
+    expect(within(within(tabs).getByRole('tab', { name: /^Team/ })).getByRole('img', { name: 'Shared' })).toBeTruthy();
+    expect(within(tabs).getByRole('tab', { name: /^Main/ }).getAttribute('aria-selected')).toBe('true');
+    expect(screen.queryByRole('tab', { name: 'Local' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Back to Spaces' })).toBeNull();
+    expect(await screen.findByText('/main-id.db')).toBeTruthy();
   });
 
-  it('opens a picked space on its own page and leaves the open one alone', async () => {
+  it('opens a picked space under the tabs and leaves the open one alone', async () => {
     const open = getActiveSpaceId();
     renderTab();
     await openSpace('Other');
     await screen.findByText('/other-id.db');
     expect(screen.getByText('Backups')).toBeTruthy();
     expect(screen.getByRole('radiogroup', { name: 'Colour of Other' })).toBeTruthy();
+    expect(screen.getByText('Local · Juno works here')).toBeTruthy();
     expect(getActiveSpaceId()).toBe(open);
   });
 
-  it('switches between local and shared spaces with tabs', async () => {
+  it('opens New space under the tabs with a choice: Local, Shared or Join with an invite', async () => {
     renderTab();
-    const local = await screen.findByRole('tab', { name: 'Local' });
-    expect(local.getAttribute('aria-selected')).toBe('true');
-    fireEvent.click(screen.getByRole('tab', { name: 'Shared' }));
-    expect(screen.getByRole('tab', { name: 'Shared' }).getAttribute('aria-selected')).toBe('true');
-    expect(screen.getByText(/No shared space yet/)).toBeTruthy();
-    // New space, at the right of the tabs, opens the forms under them.
-    fireEvent.click(screen.getByRole('button', { name: 'New space' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'New space' }));
+    const choice = screen.getByRole('radiogroup', { name: 'Kind of new space' });
+    expect(within(choice).getAllByRole('radio').map((r) => r.textContent)).toEqual(['Local', 'Shared', 'Join with an invite']);
+    expect(screen.getByRole('combobox', { name: 'Agent of the new space' })).toBeTruthy();
+    fireEvent.click(within(choice).getByRole('radio', { name: 'Shared' }));
+    expect(screen.getByText('New shared space')).toBeTruthy();
+    fireEvent.click(within(choice).getByRole('radio', { name: 'Join with an invite' }));
     expect(screen.getByText('Join a shared space')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('radiogroup', { name: 'Kind of new space' })).toBeNull();
   });
 
   it('deletes a further local space only with its name typed; the main space and an agent\'s first space never', async () => {
@@ -258,12 +263,18 @@ describe('Settings › Spaces › what a space runs on and may do', () => {
     await loadSpaces();
   });
 
-  it('says in the list what a space lacks: a missing sign-in in orange, a missing CLI in grey', async () => {
+  it('says on top of Runs on what a space lacks, and marks the tab of one that can\'t start for a missing sign-in', async () => {
     renderInSettings();
-    expect(await screen.findByText('Juno · Main space · no Codex')).toBeTruthy();
-    expect(screen.getByText('Juno · no Claude Code, Codex or Qwen Code')).toBeTruthy();
-    const waits = await screen.findByText('Claude Code needs a sign-in');
-    expect(waits.className).toContain('text-warn-ink');
+    const runsOn = await screen.findByRole('region', { name: 'Runs on' });
+    expect(await within(runsOn).findByText('Juno · Main space · no Codex')).toBeTruthy();
+    const waits = await screen.findByRole('tab', { name: /^Waits/ });
+    expect(await within(waits).findByRole('img', { name: 'Claude Code needs a sign-in' })).toBeTruthy();
+    expect(within(screen.getByRole('tab', { name: /^Bare/ })).queryByRole('img')).toBeNull();
+    await openSpace('Waits');
+    const line = await within(screen.getByRole('region', { name: 'Runs on' })).findByText('Claude Code needs a sign-in');
+    expect(line.className).toContain('text-warn-ink');
+    await openSpace('Bare');
+    expect(await within(screen.getByRole('region', { name: 'Runs on' })).findByText('Juno · no Claude Code, Codex or Qwen Code')).toBeTruthy();
   });
 
   it('says per CLI what a space runs on, and opens that subscription or its group in Subscriptions & APIs', async () => {

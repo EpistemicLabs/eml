@@ -66,8 +66,8 @@ function SignInRow({ cli, space, sub, open }: { cli: 'claude' | 'codex'; space: 
   );
 }
 
-/** One subscription per CLI, and the CLI new sessions start with. */
-export function SpaceRunsOn({ space }: { space: SpaceInfo }) {
+/** One subscription per CLI, and the CLI new sessions start with; `status` first says what stops the space. */
+export function SpaceRunsOn({ space, status }: { space: SpaceInfo; status?: ReactNode }) {
   const subscriptions = useSubscriptions();
   const nav = useSettingsNav();
   const run = space.run ?? DEFAULT_SPACE_RUN;
@@ -121,6 +121,7 @@ export function SpaceRunsOn({ space }: { space: SpaceInfo }) {
   return (
     <SettingsSection title="Runs on" description="One subscription per CLI, chosen in Subscriptions & APIs. Chats stay when it changes.">
       <SettingsCard divided>
+        {status && <div className="py-2.5 text-ui leading-4.5 text-(--color-v2-faint)">{status}</div>}
         {CLIS.map(row)}
         <SettingsRow label="Starts with" description={`The CLI new sessions in ${space.name} use. A running session keeps its CLI.`}>
           <SettingsSegmented
