@@ -2,6 +2,7 @@
 // claude.ai connector, Claude Code plugin, `claude mcp add` server and project server is one entry with its state in each space.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
+import { pluginCatalogueKey } from './catalogue-keys';
 import { adminKey, request, send, type PluginPart, type RepairNotice } from './plugins-admin';
 
 /** Where an entry comes from: a cockpit plugin's tier, Claude Code's own config, or the project that defines it. */
@@ -72,13 +73,11 @@ export interface Catalogue {
   repairNotice: RepairNotice | null;
 }
 
-/** The catalogue's query: Settings › Skills has it read again where a switch there changes it. */
-export const catalogueKey = [...adminKey, 'catalogue'] as const;
 
 /** The catalogue; while a space's Claude folder is being read the answer is asked for again every two seconds. */
 export function useCatalogue() {
   return useQuery({
-    queryKey: catalogueKey,
+    queryKey: pluginCatalogueKey,
     queryFn: () => request<Catalogue>('/api/v1/plugins/catalogue'),
     refetchInterval: (query) => (query.state.data?.spaces.some((space) => space.checking) ? 2_000 : false),
   });
@@ -105,7 +104,7 @@ export function useSetEntry() {
   return useMutation({
     mutationFn: ({ space, entry, enabled, connections }: { space: string; entry: string; enabled: boolean; connections?: string[] }) =>
       request<Catalogue>('/api/v1/plugins/catalogue', send('PATCH', { space, entry, enabled, ...(connections !== undefined ? { connections } : {}) })),
-    onSuccess: (answer) => { qc.setQueryData(catalogueKey, answer); },
+    onSuccess: (answer) => { qc.setQueryData(pluginCatalogueKey, answer); },
     onSettled: () => refreshAll(qc),
   });
 }

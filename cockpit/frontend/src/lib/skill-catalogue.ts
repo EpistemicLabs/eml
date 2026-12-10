@@ -2,7 +2,7 @@
 // sessions may load is one entry, in its group, with a state in each space; a Claude Code plugin's skills follow it.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { catalogueKey as pluginCatalogueKey } from './plugin-catalogue';
+import { pluginCatalogueKey, skillCatalogueKey } from './catalogue-keys';
 import { request, send } from './plugins-admin';
 import { ageOf } from './time';
 
@@ -48,7 +48,6 @@ export interface SkillCatalogue {
   checking: boolean;
 }
 
-const skillsKey = ['skills-catalogue'] as const;
 
 /**
  * What a settled change has read again: the catalogue; where it may change a Claude Code plugin (its switch, or Check
@@ -56,13 +55,13 @@ const skillsKey = ['skills-catalogue'] as const;
  */
 async function refreshAfter(qc: ReturnType<typeof useQueryClient>, skill: string | null): Promise<void> {
   const plugins = skill === null || skill.startsWith('ccplugin:') ? [qc.invalidateQueries({ queryKey: pluginCatalogueKey })] : [];
-  await Promise.all([qc.invalidateQueries({ queryKey: skillsKey }), ...plugins]);
+  await Promise.all([qc.invalidateQueries({ queryKey: skillCatalogueKey }), ...plugins]);
 }
 
 /** The catalogue; while Check again reads, the answer is asked for again every two seconds. */
 export function useSkillCatalogue() {
   return useQuery({
-    queryKey: skillsKey,
+    queryKey: skillCatalogueKey,
     queryFn: () => request<SkillCatalogue>('/api/v1/skills/catalogue'),
     refetchInterval: (query) => (query.state.data?.checking ? 2_000 : false),
   });
@@ -77,7 +76,7 @@ export function useSetSkill() {
   return useMutation({
     mutationFn: ({ space, skill, enabled }: { space: string; skill: string; enabled: boolean }) =>
       request<SkillCatalogue>('/api/v1/skills/catalogue', send('PATCH', { space, skill, enabled })),
-    onSuccess: (answer) => { qc.setQueryData(skillsKey, answer); },
+    onSuccess: (answer) => { qc.setQueryData(skillCatalogueKey, answer); },
     onSettled: (_answer, _error, { skill }) => refreshAfter(qc, skill),
   });
 }
@@ -88,7 +87,7 @@ export function useSetNewSpaces() {
   return useMutation({
     mutationFn: ({ skill, enabled }: { skill: string; enabled: boolean }) =>
       request<SkillCatalogue>('/api/v1/skills/new-spaces', send('PATCH', { skill, enabled })),
-    onSuccess: (answer) => { qc.setQueryData(skillsKey, answer); },
+    onSuccess: (answer) => { qc.setQueryData(skillCatalogueKey, answer); },
     onSettled: (_answer, _error, { skill }) => refreshAfter(qc, skill),
   });
 }
