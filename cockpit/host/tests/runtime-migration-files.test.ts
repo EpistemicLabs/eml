@@ -83,6 +83,20 @@ describe('the migration on disk', () => {
     expect(diskMigrationFiles({ folders: subscriptionFolders(root), deviceOf, freeBytes: () => 500 }).preflight(share)).toEqual([])
   })
 
+  it('the preflight counts chats on the same disk as copies when a hard link there fails, and leaves nothing of its probe', async () => {
+    const { subscriptionFolders } = await import('../src/infrastructure/subscription-folders.js')
+    const old = path.join(root, 'exfat', 'claude-config')
+    write(path.join(old, 'projects', 'p', 's1.jsonl'), 'x'.repeat(100))
+    const share = [{ op: 'share-chats' as const, provider: 'claude' as const, from: old }]
+    const before = fs.readdirSync(root).sort()
+    const noLink = () => { throw Object.assign(new Error('operation not permitted'), { code: 'EPERM' }) }
+    expect(diskMigrationFiles({ folders: subscriptionFolders(root), freeBytes: () => 50, link: noLink }).preflight(share).join(' ')).toMatch(/copies 100 bytes, and .* has 50 free/)
+    // A disk that links: nothing is copied.
+    expect(diskMigrationFiles({ folders: subscriptionFolders(root), freeBytes: () => 50 }).preflight(share)).toEqual([])
+    expect(fs.readdirSync(root).sort()).toEqual(before)
+    expect(fs.statSync(path.join(old, 'projects', 'p', 's1.jsonl')).nlink).toBe(1)
+  })
+
   it("the preflight takes an agent's folder that holds only its temp folder, and refuses one that holds more", async () => {
     const { AGENTS_DIR } = await import('../src/paths.js')
     fs.mkdirSync(path.join(AGENTS_DIR, 'ada', 'tmp'), { recursive: true })

@@ -63,13 +63,15 @@ export function userPart(provider: ProviderId, name: string, text: string): stri
 }
 
 /** Link errors after which a copy is made instead: another disk, a file system without hard links, a limit. */
-const NO_LINK = new Set(['EXDEV', 'EPERM', 'EMLINK', 'ENOTSUP', 'EOPNOTSUPP', 'EACCES'])
+export const NO_LINK = new Set(['EXDEV', 'EPERM', 'EMLINK', 'ENOTSUP', 'EOPNOTSUPP', 'EACCES'])
 
 export interface SubscriptionFolderOptions {
   /** The OS the links are made for (tests pass 'win32' to see a junction). */
   os?: string
   symlink?: (target: string, path: string, type?: fs.symlink.Type | null) => void
   link?: (existing: string, target: string) => void
+  /** A file's copy where a link fails (tests pass one that fails half-way). */
+  copy?: (from: string, to: string) => void
 }
 
 export interface SubscriptionFolders {
@@ -95,7 +97,7 @@ function asideName(file: string): string {
 }
 
 /** The files under a folder, relative to it, real folders followed and links to folders not (they could loop). */
-function filesUnder(dir: string): string[] {
+export function filesUnder(dir: string): string[] {
   const out: string[] = []
   const walk = (at: string, rel: string) => {
     let entries: fs.Dirent[] = []
@@ -114,15 +116,28 @@ export function subscriptionFolders(home: string, options: SubscriptionFolderOpt
   const os = options.os ?? platform.os
   const symlink = options.symlink ?? ((target, file, type) => fs.symlinkSync(target, file, type))
   const link = options.link ?? ((existing, target) => fs.linkSync(existing, target))
+  const copy = options.copy ?? ((from, to) => fs.copyFileSync(from, to, fs.constants.COPYFILE_EXCL))
 
-  /** A hard link, else a copy (never over a file there). */
+  /**
+   * A hard link, else a copy (never over a file there). A copy is made beside the target and renamed onto it: one cut
+   * off half-way leaves no half chat, and the next share makes it whole.
+   */
   const linkOrCopy = (from: string, to: string) => {
     fs.mkdirSync(path.dirname(to), { recursive: true, mode: OWNER_ONLY })
     try {
       link(from, to)
     } catch (err) {
       if (!NO_LINK.has((err as NodeJS.ErrnoException).code ?? '')) throw err
-      fs.copyFileSync(from, to, fs.constants.COPYFILE_EXCL)
+      const tmp = `${to}.copying`
+      fs.rmSync(tmp, { force: true })
+      try {
+        copy(from, tmp)
+        if (lstatOf(to)) throw Object.assign(new Error(`${to} is there already`), { code: 'EEXIST' })
+        fs.renameSync(tmp, to)
+      } catch (failed) {
+        fs.rmSync(tmp, { force: true })
+        throw failed
+      }
     }
   }
 

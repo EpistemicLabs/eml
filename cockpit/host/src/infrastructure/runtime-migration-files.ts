@@ -8,7 +8,7 @@ import type { MemoryProject, MigrationOp, SpaceFolder } from '../domain/runtime-
 import { agentDirTaken } from './agent-folders.js'
 import { agentRuntimeFile, readAgentRuntime } from './agent-records.js'
 import { diskTranscripts } from './session-transcripts.js'
-import { CREDENTIALS, USER_CONFIG, userPart, type SubscriptionFolders } from './subscription-folders.js'
+import { CREDENTIALS, NO_LINK, USER_CONFIG, filesUnder, userPart, type SubscriptionFolders } from './subscription-folders.js'
 import { SHARED_CHAT_DIRS } from '../domain/subscription-folders.js'
 
 /**
@@ -66,6 +66,8 @@ export interface DiskEffectsOptions {
   folders?: SubscriptionFolders
   /** The bytes free on the disk of a path (tests pass a stand-in). */
   freeBytes?: (file: string) => number
+  /** A hard link, for the preflight's probe (tests pass one that fails, as on exFAT). */
+  link?: (existing: string, target: string) => void
 }
 
 /** The bytes of the files under a path (links not followed); none when it is not there. */
@@ -85,6 +87,7 @@ const statfsFree = (file: string): number => {
 export function diskMigrationFiles(options: DiskEffectsOptions = {}): Pick<MigrationEffects, 'preflight' | 'exists' | 'mkdir' | 'rename' | 'copyConfig' | 'moveAside' | 'removeEmpty' | 'transcripts' | 'writeRecord' | 'restoreRecord' | 'freshMainFolder' | 'restoreMainFolder' | 'ensureSubscriptionFolder' | 'shareChats'> {
   const deviceOf = options.deviceOf ?? ((file: string) => fs.statSync(file).dev)
   const freeBytes = options.freeBytes ?? statfsFree
+  const link = options.link ?? ((existing: string, target: string) => fs.linkSync(existing, target))
   const folders = options.folders
   const moveAside = (dir: string, run: MigrationRun) => {
     const target = path.join(run.dir, 'aside', dir.replace(/^[/\\]+/, '').replace(/[:\\]/g, '_'))
@@ -120,13 +123,33 @@ export function diskMigrationFiles(options: DiskEffectsOptions = {}): Pick<Migra
           problems.push(`${op.dir} is there already and not empty.`)
         }
       }
-      // What the layout run copies rather than links: chats on another disk than the shared ones.
+      // What the layout run copies rather than links: chats on another disk than the shared ones, or on one where a hard
+      // link fails (exFAT and the like): one probe per disk, a link of one chat file beside the shared ones, removed.
       if (folders) {
         let copied = 0
+        const links = new Map<number, boolean>()
+        const linksFrom = (provider: ProviderId, from: string, chats: string): boolean => {
+          const device = deviceOf(from)
+          const known = links.get(device)
+          if (known !== undefined) return known
+          const name = SHARED_CHAT_DIRS[provider].map((dir) => path.join(from, dir)).flatMap((dir) => filesUnder(dir).map((rel) => path.join(dir, rel)))[0]
+          if (!name) return true
+          const probe = path.join(chats, `.link-probe-${process.pid}`)
+          let works = true
+          try {
+            link(name, probe)
+          } catch (err) {
+            works = !NO_LINK.has((err as NodeJS.ErrnoException).code ?? '')
+          } finally {
+            fs.rmSync(probe, { force: true })
+          }
+          links.set(device, works)
+          return works
+        }
         for (const op of ops) {
           if (op.op === 'share-chats') {
             const chats = existingAncestor(folders.chatsDir(op.provider))
-            if (fs.existsSync(op.from) && deviceOf(op.from) !== deviceOf(chats)) copied += SHARED_CHAT_DIRS[op.provider].reduce((sum, name) => sum + sizeOf(path.join(op.from, name)), 0)
+            if (fs.existsSync(op.from) && (deviceOf(op.from) !== deviceOf(chats) || !linksFrom(op.provider, op.from, chats))) copied += SHARED_CHAT_DIRS[op.provider].reduce((sum, name) => sum + sizeOf(path.join(op.from, name)), 0)
           }
         }
         const at = existingAncestor(folders.chatsDir('claude'))

@@ -33,6 +33,17 @@ const files = (dir: string): string[] => {
 const snapshot = (dir: string) => files(dir).map((line) => `${line} ${fs.statSync(join(dir, line.split(' ')[0])).mtimeMs}`)
 
 describe('sharing the chats of an old folder', () => {
+  it('a copy that fails half-way leaves nothing at its target; the next share makes it whole', () => {
+    const old = join(home, 'a')
+    write(join(old, 'projects', 'p', 's1.jsonl'), 'one\ntwo\n')
+    const noLink = () => { throw Object.assign(new Error('operation not permitted'), { code: 'EPERM' }) }
+    const halfCopy = (_from: string, to: string) => { fs.writeFileSync(to, 'one\n'); throw Object.assign(new Error('no space left on device'), { code: 'ENOSPC' }) }
+    expect(() => subscriptionFolders(home, { link: noLink, copy: halfCopy }).shareChats('claude', old)).toThrow(/no space left/)
+    expect(files(join(home, 'chats', 'claude'))).toEqual([])
+    subscriptionFolders(home, { link: noLink }).shareChats('claude', old)
+    expect(read(join(home, 'chats', 'claude', 'projects', 'p', 's1.jsonl'))).toBe('one\ntwo\n')
+  })
+
   it('hard-links each file: the same inode, the old folder untouched', () => {
     const old = join(home, 'agents', 'ada', 'claude-config')
     write(join(old, 'projects', 'p', 's1.jsonl'), 'one\n')
