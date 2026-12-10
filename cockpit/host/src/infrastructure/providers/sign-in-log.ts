@@ -13,14 +13,9 @@ export type SignInLog = (line: string) => void
 
 export const defaultSignInLog: SignInLog = (line) => { process.stderr.write(`${line}\n`) }
 
-/**
- * Whose sign-in it is, for the log: `subscription:<id>` for a browser subscription's folder (the target names it,
- * agent-runtime.ts subscriptionSignInTarget), `agent:<id>` for an agent's runtime, `none` for a target without one.
- */
-export const signInTargetName = (target: SignInTarget): string => {
-  if (target.subscription) return `subscription:${target.subscription}`
-  return target.runtime ? `agent:${target.runtime.id}` : 'none'
-}
+/** Whose sign-in it is, for the log: `agent:<id>` for an agent's runtime, `none` for a target without one. */
+export const signInTargetName = (target: SignInTarget): string =>
+  target.runtime ? `agent:${target.runtime.id}` : 'none'
 
 /** The error of an attempt that its expiry ended after `ttlMs`, the sign-in's own limit. */
 export const expiredText = (ttlMs: number): string => `This sign-in was open for more than ${Math.round(ttlMs / 60_000)} minutes.`

@@ -35,7 +35,7 @@ import { subscriptionFolders } from './infrastructure/subscription-folders.js'
 import type { PtyBridge } from './pty-bridge.js'
 import { SAFE_MODEL, type ChatBridge } from './chat-bridge.js'
 import { spaceView, openBrainSpace, ownRuntimeOf, signInProblem, signedInFor, type BrainSpace, type BrainSpaces, sessionSpaceOf } from './brain-space.js'
-import { subscriptionSignInTarget } from './agent-runtime.js'
+import { agentSignInTarget } from './agent-runtime.js'
 import { SpaceUseError, type SpaceUseCase, type SpaceUseErrorCode } from './application/space-use.js'
 import { isSpaceColor } from './domain/space-color.js'
 import { homeHuman, provisionSpace, type AgentNames, type Human } from './provision.js'
@@ -1421,20 +1421,21 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
       const provider = id ? deps.providers.get(id) : undefined
       if (id && !provider) { json(res, 404, { error: { code: 'NOT_FOUND', message: 'Unknown provider' } }); return true }
       const [, , , section, action] = parts
-      // `?subscription=` names the browser subscription a sign-in is for: its one folder on this computer, which every
-      // agent and space on it uses, so one sign-in serves them all (an `agent` beside it is not read). Absent: the
-      // request's space. A step of a sign-in already started names its target too, and finds only that target's
-      // attempt: one for a folder that is gone is no longer open. `?login=` and `?agent=` alone are retired.
+      // `?agent=&subscription=` names the account folder a sign-in is for; absent: the request's space. A step of a
+      // sign-in already started names its target too, and finds only that target's attempt: one for an account folder
+      // that is gone is no longer open. `?login=` is retired.
       const attempt = provider && section === 'sign-in' && action
       const subscriptionId = url.searchParams.get('subscription')
       if (subscriptionId !== null) {
+        const agentId = url.searchParams.get('agent')
         try {
           const subscription = subscriptionStore.get(subscriptionId)
-          if (!provider || section !== 'sign-in' || subscription?.kind !== 'signin' || subscription.cli !== provider.id) {
-            json(res, 404, attempt ? SIGN_IN_GONE : { error: { code: 'NOT_FOUND', message: 'No matching browser subscription.' } })
+          if (!provider || section !== 'sign-in' || subscription?.kind !== 'signin' || subscription.cli !== provider.id ||
+              !agentId || !deps.agents.get(agentId) || !deps.agents.expectsRuntime(agentId)) {
+            json(res, 404, attempt ? SIGN_IN_GONE : { error: { code: 'NOT_FOUND', message: 'No matching browser subscription and agent.' } })
             return true
           }
-          const target = subscriptionSignInTarget({ provider: provider.id, id: subscriptionId, create: !action && method === 'POST' })
+          const target = agentSignInTarget(agentId, { provider: provider.id, id: subscriptionId, create: !action && method === 'POST' })
           if (!action && method === 'GET') {
             const folders = target.runtime
             const signedIn = Boolean(folders?.configDirs[provider.id]) && !!folders && await provider.auth.signedIn(folders)
@@ -1444,7 +1445,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
             return true
           }
           if (!target.runtime?.configDirs[provider.id]) {
-            json(res, 404, attempt ? SIGN_IN_GONE : { error: { code: 'NOT_FOUND', message: 'This subscription has no folder on this computer yet.' } })
+            json(res, 404, attempt ? SIGN_IN_GONE : { error: { code: 'NOT_FOUND', message: 'No account folder for this agent.' } })
             return true
           }
           await handleSignIn(req, res, provider, target, action ?? null, parts[5] ?? null, method, () => deps.signedIn?.(provider.id))

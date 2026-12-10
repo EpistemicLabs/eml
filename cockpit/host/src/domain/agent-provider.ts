@@ -283,11 +283,8 @@ export interface AgentAuth {
   invalidate(folders?: FolderSet): void
 }
 
-/**
- * What a sign-in is for: a runtime, whose folder for the CLI it lands in. `subscription` names the browser subscription
- * whose folder it is (agent-runtime.ts subscriptionSignInTarget); absent: a space's runtime.
- */
-export type SignInTarget = Pick<SessionSpace, 'runtime'> & { subscription?: string }
+/** What a sign-in is for: an agent's runtime, whose folder for the CLI it lands in (an account folder, or a space's). */
+export type SignInTarget = Pick<SessionSpace, 'runtime'>
 
 /**
  * A sign-in the host runs with the provider's CLI on the user's behalf, so the

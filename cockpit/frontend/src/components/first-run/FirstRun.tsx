@@ -167,7 +167,7 @@ export function FirstRunSignIn() {
             </button>
           </div>
         ) : ready && target ? (
-          <AgentSignIn provider="claude" label="Sign in to Claude" wide subscription={target.subscription} onDone={() => setOpen(false)} />
+          <AgentSignIn provider="claude" label="Sign in to Claude" wide agent={target.agent} subscription={target.subscription} onDone={() => setOpen(false)} />
         ) : ready ? (
           <button type="button" disabled className={cn(PRIMARY, 'w-full')}>
             Preparing the sign-in…

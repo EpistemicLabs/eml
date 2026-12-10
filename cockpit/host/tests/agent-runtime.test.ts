@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest'
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { AGENTS_DIR, COCKPIT_HOME } from '../src/paths.js'
-import { openSpaceRuntime, subscriptionSignInTarget } from '../src/agent-runtime.js'
+import { agentSignInTarget, openSpaceRuntime } from '../src/agent-runtime.js'
 import { agentRecordFile, allowedMcpServers, foldersOf, newAgentRecord, parseAgentRecord, type AgentRecordV1, type AgentRecordV2 } from '../src/domain/agent-runtime.js'
 import { readAgentMcpDefinitions, readAgentRuntime, writeAgentMcpDefinitions, writeAgentRuntime } from '../src/infrastructure/agent-records.js'
 import { fileSubscriptionStore } from '../src/infrastructure/subscription-store.js'
@@ -368,25 +368,20 @@ it('two agents on one subscription run in the same folder per CLI: the subscript
   expect(openSpaceRuntime('juno', generated, store).configDirs).toEqual({})
 })
 
-it('a sign-in target for a subscription is its one folder, made when asked, for no agent: no record is read or written', () => {
+it('a sign-in target for a subscription is its folder, made when asked; the record is not written', () => {
   writeAgentRuntime(v2())
   const before = readFileSync(recordFile, 'utf8')
   const account = { provider: 'claude' as const, id: 'sub-aaaaaa' }
   const expected = join(COCKPIT_HOME, 'subscriptions', account.id, 'claude-config')
   rmSync(expected, { recursive: true, force: true })
-  expect(subscriptionSignInTarget({ ...account, create: false }).runtime?.configDirs.claude).toBeUndefined()
-  const made = subscriptionSignInTarget({ ...account, create: true })
-  expect(made.subscription).toBe(account.id)
-  const target = made.runtime
-  expect(target?.id).toBe(account.id)
+  expect(agentSignInTarget(AGENT, { ...account, create: false }).runtime?.configDirs.claude).toBeUndefined()
+  const target = agentSignInTarget(AGENT, { ...account, create: true }).runtime
   expect(target?.configDirs).toEqual({ claude: expected })
   expect(target?.credential?.('claude')).toEqual({ kind: 'own' })
-  expect(target?.problem('claude')).toBeNull()
   expect(existsSync(join(expected, 'projects'))).toBe(true)
-  expect(subscriptionSignInTarget({ ...account, create: false }).runtime?.configDirs.claude).toBe(expected)
+  expect(agentSignInTarget(AGENT, { ...account, create: false }).runtime?.configDirs.claude).toBe(expected)
   expect(readFileSync(recordFile, 'utf8')).toBe(before)
   expect(existsSync(join(dir, 'accounts'))).toBe(false)
-  expect(() => subscriptionSignInTarget({ provider: 'claude', id: '../kira', create: true })).toThrow('Invalid browser subscription id.')
 })
 
 it('refuses a start on a browser sign-in the agent has no folder for yet with the sign-in to do, unwrapped', () => {

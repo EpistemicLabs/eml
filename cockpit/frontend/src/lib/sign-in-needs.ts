@@ -9,6 +9,8 @@ import { browserSignInQuery, useSubscriptions, type Subscription } from './subsc
 
 export type SignInNeed = {
   subscription: Pick<Subscription, 'id' | 'name' | 'cli'>;
+  /** The agent the sign-in runs for (that of its first space); never shown. */
+  agent: string;
   /** Its spaces on the subscription, in the spaces' order. */
   spaces: SpaceInfo[];
 };
@@ -17,12 +19,16 @@ export type SignInNeed = {
 export function useSignInNeeds(): SignInNeed[] {
   const { data: subs } = useSubscriptions();
   const spaces = useSpaces();
-  const groups: Array<{ subscription: Subscription & { cli: 'claude' | 'codex' }; spaces: SpaceInfo[] }> = [];
+  const groups: Array<{ subscription: Subscription & { cli: 'claude' | 'codex' }; agent: string; spaces: SpaceInfo[] }> = [];
   for (const sub of subs ?? []) {
     if (sub.kind !== 'signin' || sub.cli === 'qwen') continue;
-    const on = spaces.filter((space) => space.use?.[sub.cli] === sub.id && space.agent && spaceRuns(space));
-    if (on.length > 0) groups.push({ subscription: sub as Subscription & { cli: 'claude' | 'codex' }, spaces: on });
+    for (const space of spaces) {
+      if (space.use?.[sub.cli] !== sub.id || !space.agent || !spaceRuns(space)) continue;
+      const group = groups.find((item) => item.subscription.id === sub.id);
+      if (group) group.spaces.push(space);
+      else groups.push({ subscription: sub as Subscription & { cli: 'claude' | 'codex' }, agent: space.agent, spaces: [space] });
+    }
   }
-  const answers = useQueries({ queries: groups.map((group) => browserSignInQuery(group.subscription.cli, group.subscription.id)) });
+  const answers = useQueries({ queries: groups.map((group) => browserSignInQuery(group.subscription.cli, group.agent, group.subscription.id)) });
   return groups.filter((_, index) => answers[index]?.data?.signedIn === false);
 }

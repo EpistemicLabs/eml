@@ -20,8 +20,7 @@ import type { SetupTokenSignIn } from './infrastructure/providers/claude/setup-t
  *                                                        404 for an attempt no longer open, as GET and DELETE
  *   DELETE /api/subscriptions/claude/sign-in/:attempt  → the attempt, cancelled
  *
- * A browser sign-in (Claude Code or Codex, kind signin) signs in once in its one folder on this computer, for every
- * agent and space on it (GET/POST /api/providers/:cli/sign-in?subscription=, http.ts).
+ * Codex takes no subscription: a ChatGPT sign-in can't be shared, each agent signs in on its own page.
  */
 
 type Json = (res: http.ServerResponse, status: number, payload: unknown) => void
@@ -101,7 +100,7 @@ export async function handleSubscriptionsApi(
       else if (body.cli === 'qwen') json(res, 201, { subscription: await deps.subscriptions.addApi({ baseUrl: body.baseUrl, model: body.model, apiKey: body.apiKey, name: body.name }) })
       else if (body.cli === 'codex' && body.service !== undefined) {
         json(res, 201, { subscription: await deps.subscriptions.addCodexApi({ service: body.service, baseUrl: body.baseUrl, model: body.model, apiKey: body.apiKey, name: body.name }) })
-      } else if (body.cli === 'codex') json(res, 400, { error: { code: 'INVALID_INPUT', message: 'Codex takes a browser sign-in (kind signin) or an API.' } })
+      } else if (body.cli === 'codex') json(res, 400, { error: { code: 'INVALID_INPUT', message: 'Codex takes only an API here: a ChatGPT sign-in can\'t be shared, so each agent signs in to Codex on its own page in Settings › Agents.' } })
       else json(res, 400, { error: { code: 'INVALID_INPUT', message: 'cli must be claude, codex or qwen.' } })
     } catch (err) {
       failure(res, json, err)

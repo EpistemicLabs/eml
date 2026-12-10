@@ -23,7 +23,7 @@ export interface FirstRunSignIn {
   settle(): Promise<boolean>
 }
 
-/** The subscriptions' folders for Claude Code (agent-runtime.ts subscriptionSignInTarget). */
+/** The subscriptions' folders for Claude Code (agent-runtime.ts agentSignInTarget). */
 export interface FirstRunFolders {
   /** Whether the subscription's folder is there. */
   has(subscriptionId: string): boolean
