@@ -27,7 +27,7 @@ export default function AccountTab() {
     <div className="flex flex-col gap-7">
       <SettingsSection
         title="EML account"
-        description="Shared spaces need an EML account. Accounts are invite-only during the beta. Sign in with your email; the code arrives by mail."
+        description="Shared spaces need an EML account. Sign in with your email; the code arrives by mail."
       >
         <AccountCard account={account} />
       </SettingsSection>

@@ -21,13 +21,13 @@ describe('FirstRunSignIn', () => {
         setupCalls += 1;
         return setupCalls === 1
           ? new Response(JSON.stringify({ error: { code: 'STARTING' } }), { status: 503 })
-          : new Response(JSON.stringify({ needed: false, account: true, signIn: true }));
+          : new Response(JSON.stringify({ needed: false, signIn: true }));
       }
       return new Response(JSON.stringify({ providers: [{ id: 'claude', version: null }] }));
     }));
     render(<FirstRunSignIn />);
     expect(await screen.findByRole('heading', { name: 'Connect Claude' }, { timeout: 4000 })).toBeTruthy();
-    expect(screen.getByText('Step 3 of 3')).toBeTruthy();
+    expect(screen.getByText('Step 4 of 4')).toBeTruthy();
     expect(setupCalls).toBe(2);
   });
 });

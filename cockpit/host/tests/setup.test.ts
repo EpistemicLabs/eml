@@ -45,7 +45,7 @@ describe('runFirstRunSetup', () => {
     const done = runFirstRunSetup({ port, allowedOrigins: [origin], provision, slugify, onListening: () => listening() })
     await ready
 
-    expect(await (await fetch(`${origin}/api/setup`)).json()).toEqual({ needed: true, account: false })
+    expect(await (await fetch(`${origin}/api/setup`)).json()).toEqual({ needed: true })
     expect((await fetch(`${origin}/api/projects`)).status).toBe(503)
 
     const post = (body: unknown, from = origin) => fetch(`${origin}/api/setup`, {
@@ -73,14 +73,14 @@ describe('runFirstRunSetup', () => {
     const port = await freePort()
     const origin = `http://127.0.0.1:${port}`
     let locked = true
-    const accountGate: AccountGate = { locked: () => locked, required: () => true, check: async () => locked, signedIn: () => { locked = false }, signedOut: () => { locked = true } }
+    const accountGate: AccountGate = { locked: () => locked, check: async () => locked, signedIn: () => { locked = false }, signedOut: () => { locked = true } }
     const provision = async (): Promise<ProvisionedBrain> => ({ token: 'tok', reused: false, onboarding: 'pending' })
     let listening!: () => void
     const ready = new Promise<void>((r) => { listening = r })
     const done = runFirstRunSetup({ port, allowedOrigins: [origin], provision, slugify, accountGate, onListening: () => listening() })
     await ready
 
-    expect(await (await fetch(`${origin}/api/setup`)).json()).toEqual({ needed: true, account: true })
+    expect(await (await fetch(`${origin}/api/setup`)).json()).toEqual({ needed: true })
     const post = (path: string, body: unknown, from = origin) => fetch(`${origin}${path}`, {
       method: 'POST', headers: { 'Content-Type': 'application/json', Origin: from }, body: JSON.stringify(body),
     })
