@@ -38,6 +38,17 @@ describe('the skill store', () => {
     expect(readFileSync(file, 'utf8')).toBe(text)
   })
 
+  it('keeps what it does not know across a write: an id of an unknown kind, a field of a later cockpit', async () => {
+    const file = join(dir, 'later', 'skills.json')
+    mkdirSync(join(dir, 'later'))
+    writeFileSync(file, JSON.stringify({ version: 1, skills: { 'future:x': { on: ['space-a'], newSpaces: false } }, done: [], adopted: { 'space-a': true } }))
+    const store = new SkillStore(file)
+    await store.update((state) => setSkill(state, 'lib:review', 'space-a', false, ['space-a']))
+    const written = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>
+    expect(written.adopted).toEqual({ 'space-a': true })
+    expect(written.skills).toEqual({ 'future:x': { on: ['space-a'], newSpaces: false }, 'lib:review': { on: [], newSpaces: true } })
+  })
+
   it('refuses a file that is no JSON', async () => {
     const file = join(dir, 'garbled.json')
     writeFileSync(file, '{ not json')

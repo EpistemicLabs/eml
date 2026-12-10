@@ -106,8 +106,11 @@ describe('skill ids and names', () => {
     for (const bad of ['', '.trash', '-x', 'a b', 'a/b', 'a'.repeat(65), 'ä']) expect(isSkillName(bad)).toBe(false)
   })
 
-  it('refuses a stored state with a key that is no skill id', () => {
-    expect(() => spaceSkillsSchema.parse({ version: 1, skills: { nothing: { on: [], newSpaces: true } }, done: [] })).toThrow()
+  it('reads a stored state tolerantly: an id of a kind it does not know is kept and switches nothing', () => {
+    const stored = spaceSkillsSchema.parse({ version: 1, skills: { 'future:x': { on: [], newSpaces: true }, nothing: { on: [], newSpaces: false } }, done: [] })
+    expect(Object.keys(stored.skills)).toEqual(['future:x', 'nothing'])
+    expect(offListFor(stored, [], 'space-a')).toEqual(noSkillsOff())
     expect(spaceSkillsSchema.parse({ version: 1 })).toEqual(emptySpaceSkills())
+    expect(() => spaceSkillsSchema.parse({ version: 2 })).toThrow()
   })
 })

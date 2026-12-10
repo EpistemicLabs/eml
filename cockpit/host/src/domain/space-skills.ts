@@ -69,10 +69,14 @@ const skillRecordSchema = z.object({
 })
 export type SkillRecord = z.infer<typeof skillRecordSchema>
 
-export const spaceSkillsSchema = z.object({
+/**
+ * Read tolerantly, written strictly: an id of a kind this cockpit does not know (a later one's) is kept and switches
+ * nothing (offListFor skips it), and so is a field it does not know; a switch takes only a valid id (setSkill).
+ */
+export const spaceSkillsSchema = z.looseObject({
   version: z.literal(1),
   /** Skill id → where it is on; a skill without one is on everywhere. */
-  skills: z.record(z.string().refine((id) => parseSkillId(id) !== null, 'not a skill id'), skillRecordSchema).default({}),
+  skills: z.record(z.string(), skillRecordSchema).default({}),
   /** One-time steps already taken, so none runs twice. */
   done: z.array(z.string()).default([]),
 })
