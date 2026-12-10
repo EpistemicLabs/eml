@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import * as fs from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { MANAGED_SKILL_MARKER, foundInLibrary, syncLinks } from '../src/infrastructure/plugins/skill-library.js'
+import { MANAGED_SKILL_MARKER, foundInLibrary, plainLinkTarget, syncLinks } from '../src/infrastructure/plugins/skill-library.js'
 import { subscriptionFolders } from '../src/infrastructure/subscription-folders.js'
 import { libraryDirOf } from '../src/domain/space-skills.js'
 
@@ -51,6 +51,51 @@ describe('the links of the library', () => {
     const made: Array<{ target: string; type: string | null | undefined }> = []
     syncLinks(library, [claude], { os: 'win32', symlink: (target, path, type) => { made.push({ target: String(target), type }); fs.symlinkSync(target, path) } })
     expect(made).toEqual([{ target: join(library, 'review'), type: 'junction' }])
+  })
+
+  describe('a junction as Windows reads it back (\\\\?\\ or \\??\\ before the path)', () => {
+    const windows = (prefix: string) => ({ os: 'win32', readlink: (file: string) => `${prefix}${fs.readlinkSync(file)}` })
+
+    it.each(['\\\\?\\', '\\??\\'])('with %s: a correct one stays, one to another entry is replaced, one whose entry is gone goes', (prefix) => {
+      skill(library, 'review')
+      skill(library, 'notes')
+      skill(library, 'gone')
+      fs.mkdirSync(claude, { recursive: true })
+      fs.symlinkSync(join(library, 'review'), join(claude, 'review'))
+      fs.symlinkSync(join(library, 'review'), join(claude, 'notes'))
+      fs.symlinkSync(join(library, 'gone'), join(claude, 'gone'))
+      fs.rmSync(join(library, 'gone'), { recursive: true })
+      const result = syncLinks(library, [claude], windows(prefix))
+      expect(result).toEqual({ made: [], replaced: [join(claude, 'notes')], pruned: [join(claude, 'gone')], leftAlone: [], skipped: [], problems: [] })
+      expect(linksTo(join(claude, 'notes'), join(library, 'notes'))).toBe(true)
+      expect(syncLinks(library, [claude], windows(prefix))).toEqual({ made: [], replaced: [], pruned: [], leftAlone: [], skipped: [], problems: [] })
+    })
+  })
+
+  it('reads a Windows junction target without its NT prefix, a UNC one as a share', () => {
+    expect(plainLinkTarget('\\\\?\\C:\\Users\\u\\library\\skills\\review')).toBe('C:\\Users\\u\\library\\skills\\review')
+    expect(plainLinkTarget('\\??\\C:\\library\\review')).toBe('C:\\library\\review')
+    expect(plainLinkTarget('\\\\?\\UNC\\server\\share\\review')).toBe('\\\\server\\share\\review')
+    expect(plainLinkTarget('/home/u/library/skills/review')).toBe('/home/u/library/skills/review')
+  })
+
+  it('links a library entry that is itself a link (a skill from another repository) like any other', () => {
+    const repo = join(home, 'repo', 'deploy')
+    skill(join(home, 'repo'), 'deploy')
+    fs.mkdirSync(library, { recursive: true })
+    fs.symlinkSync(repo, join(library, 'deploy'))
+    const result = syncLinks(library, [claude])
+    expect(result.made).toEqual([join(claude, 'deploy')])
+    expect(fs.realpathSync(join(claude, 'deploy'))).toBe(fs.realpathSync(repo))
+    expect(syncLinks(library, [claude])).toEqual({ made: [], replaced: [], pruned: [], leftAlone: [], skipped: [], problems: [] })
+  })
+
+  it('reports a library entry that is a link leading nowhere, and links nothing for it', () => {
+    skill(library, 'review')
+    fs.symlinkSync(join(home, 'nowhere'), join(library, 'lost'))
+    const result = syncLinks(library, [claude])
+    expect(result.problems).toEqual([expect.stringContaining(join(library, 'lost'))])
+    expect(fs.readdirSync(claude)).toEqual(['review'])
   })
 
   it('replaces a folder the cockpit copied there (managed marker) by the link', () => {
@@ -131,8 +176,12 @@ describe('what the library holds', () => {
     skill(library, 'consolidate', `---\nname: "consolidate"\n---\n<!-- ${MANAGED_SKILL_MARKER} -->\n`)
     skill(join(library, 'synced'), 'pdf')
     skill(library, 'bad name')
+    skill(join(home, 'repo'), 'deploy', '---\nname: ship-it\n---\n')
+    fs.symlinkSync(join(home, 'repo', 'deploy'), join(library, 'deploy'))
+    fs.symlinkSync(join(home, 'nowhere'), join(library, 'lost'))
     expect(foundInLibrary(library).sort((a, b) => a.id.localeCompare(b.id))).toEqual([
       { id: 'eml:consolidate', name: 'consolidate' },
+      { id: 'lib:deploy', name: 'ship-it' },
       { id: 'lib:plain', name: 'plain' },
       { id: 'lib:review', name: 'code-review' },
     ])

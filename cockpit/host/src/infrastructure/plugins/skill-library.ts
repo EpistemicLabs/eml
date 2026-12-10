@@ -27,6 +27,8 @@ export interface SkillLinkOptions {
   /** The OS the links are made for (tests pass 'win32' to see a junction). */
   os?: string
   symlink?: (target: string, path: string, type?: fs.symlink.Type | null) => void
+  /** What a link says it points at (tests pass one that answers as Windows does for a junction). */
+  readlink?: (path: string) => string
 }
 
 /** What a sync did, each a path; `problems` as sentences for the log. */
@@ -44,6 +46,17 @@ export interface SkillLinkReport {
 const lstatOf = (file: string): fs.Stats | null => { try { return fs.lstatSync(file) } catch { return null } }
 const realOf = (file: string): string | null => { try { return fs.realpathSync(file) } catch { return null } }
 const errorText = (err: unknown) => (err as Error).message
+
+/**
+ * A link's target as a plain path: Windows reads a junction back with the NT prefix (\\?\C:\…, \??\C:\…,
+ * \\?\UNC\server\share\…), which no other path carries.
+ */
+export function plainLinkTarget(target: string): string {
+  const prefix = /^(?:\\\\\?\\|\\\?\?\\)/.exec(target)
+  if (!prefix) return target
+  const rest = target.slice(prefix[0].length)
+  return /^UNC\\/i.test(rest) ? `\\\\${rest.slice(4)}` : rest
+}
 
 /** Whether `child` lies within `parent` (or is it). */
 const within = (parent: string, child: string) => {
@@ -68,7 +81,18 @@ function libraryEntries(libraryDir: string, report: SkillLinkReport): string[] |
   }
   const names: string[] = []
   for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
-    if (NOT_LINKED.has(entry.name) || !entry.isDirectory()) continue
+    if (NOT_LINKED.has(entry.name)) continue
+    // A skill linked in from elsewhere (another repository) is one like any other; a link leading nowhere is reported.
+    if (entry.isSymbolicLink()) {
+      let target: fs.Stats
+      try {
+        target = fs.statSync(path.join(libraryDir, entry.name))
+      } catch (err) {
+        report.problems.push(`the library entry ${path.join(libraryDir, entry.name)} is a link that leads nowhere: not linked — ${errorText(err)}`)
+        continue
+      }
+      if (!target.isDirectory()) continue
+    } else if (!entry.isDirectory()) continue
     if (isSkillName(entry.name)) names.push(entry.name)
     else report.skipped.push(path.join(libraryDir, entry.name))
   }
@@ -78,6 +102,9 @@ function libraryEntries(libraryDir: string, report: SkillLinkReport): string[] |
 export function syncLinks(libraryDir: string, cliSkillDirs: string[], options: SkillLinkOptions = {}): SkillLinkReport {
   const os = options.os ?? platform.os
   const symlink = options.symlink ?? ((target, file, type) => fs.symlinkSync(target, file, type))
+  const readlink = options.readlink ?? ((file) => fs.readlinkSync(file))
+  /** Where a link in `dir` points, as a plain absolute path. */
+  const pointsOf = (dir: string, file: string) => path.resolve(dir, plainLinkTarget(readlink(file)))
   const report: SkillLinkReport = { made: [], replaced: [], pruned: [], leftAlone: [], skipped: [], problems: [] }
   const names = libraryEntries(libraryDir, report)
   // A library that cannot be read links nothing and removes nothing: its entries may all be there.
@@ -96,9 +123,9 @@ export function syncLinks(libraryDir: string, cliSkillDirs: string[], options: S
         const stat = lstatOf(entry)
         if (!stat) { link(target, entry); report.made.push(entry); continue }
         if (stat.isSymbolicLink()) {
-          if (realOf(entry) === realOf(target)) continue
+          const points = pointsOf(dir, entry)
+          if (points === path.resolve(target) || realOf(entry) === realOf(target)) continue
           // A link of the user's to elsewhere stays; one into the library that leads to another entry is the cockpit's.
-          const points = path.resolve(dir, fs.readlinkSync(entry))
           if (!intoLibrary(points) || intoKept(points)) { report.leftAlone.push(entry); continue }
           fs.rmSync(entry, { force: true })
           link(target, entry)
@@ -113,7 +140,7 @@ export function syncLinks(libraryDir: string, cliSkillDirs: string[], options: S
         }
         report.leftAlone.push(entry)
       }
-      prune(dir, (points) => intoLibrary(points) && !intoKept(points), report)
+      prune(dir, (file) => { const points = pointsOf(dir, file); return intoLibrary(points) && !intoKept(points) }, report)
     } catch (err) {
       report.problems.push(`the skills folder ${dir} cannot be linked to the library — ${errorText(err)}`)
     }
@@ -122,7 +149,7 @@ export function syncLinks(libraryDir: string, cliSkillDirs: string[], options: S
 }
 
 /** Removes the links of a CLI skills folder that point into the library (`ours`) at an entry that is gone. */
-function prune(dir: string, ours: (points: string) => boolean, report: SkillLinkReport): void {
+function prune(dir: string, ours: (link: string) => boolean, report: SkillLinkReport): void {
   let entries: fs.Dirent[]
   try {
     entries = fs.readdirSync(dir, { withFileTypes: true })
@@ -133,7 +160,7 @@ function prune(dir: string, ours: (points: string) => boolean, report: SkillLink
   for (const entry of entries) {
     if (!entry.isSymbolicLink() || NOT_LINKED.has(entry.name)) continue
     const file = path.join(dir, entry.name)
-    if (!ours(path.resolve(dir, fs.readlinkSync(file))) || fs.existsSync(file)) continue
+    if (!ours(file) || fs.existsSync(file)) continue
     fs.rmSync(file, { force: true })
     report.pruned.push(file)
   }
