@@ -112,7 +112,7 @@ const REFUSAL_MS = 20
 /** Long enough for a rewind to have started its session again and taken it. */
 const rewound = () => new Promise((resolve) => setTimeout(resolve, REFUSAL_MS * 3))
 
-function setup(opts: { announce?: boolean; rewindPoint?: (messageId: string) => Promise<RewindPoint | null>; provider?: 'claude' | 'codex'; chatRuntime?: SessionRuntimeFactory; reportsTurns?: boolean; endTurnTool?: ChatContext['endTurnTool']; transcript?: boolean; history?: RuntimeEvent[]; runtimeOf?: string; terminalRunning?: boolean; busy?: () => 'working' | 'waiting' | null; handoffBeforeStop?: (id: string) => string | null; turnDone?: ChatContext['turnDone']; worksAlone?: ChatContext['worksAlone']; turnContext?: ChatContext['turnContext']; turnWake?: ChatContext['turnWake']; agent?: string | null; tracker?: TurnTracker; zone?: string; modelsOffered?: ChatContext['modelsOffered']; handBacks?: ChatContext['handBacks']; stepReads?: ChatContext['stepReads']; forgetsUnseen?: boolean; stepsRead?: ChatContext['stepsRead']; presence?: ChatContext['presence']; answered?: ChatContext['answered']; sessionTemp?: ChatContext['sessionTemp']; onSessionEvent?: ChatContext['onSessionEvent']; launchEnv?: Record<string, string>; envOnly?: readonly string[]; sessionEnv?: Record<string, string> } = {}) {
+function setup(opts: { announce?: boolean; rewindPoint?: (messageId: string) => Promise<RewindPoint | null>; provider?: 'claude' | 'codex'; chatRuntime?: SessionRuntimeFactory; reportsTurns?: boolean; endTurnTool?: ChatContext['endTurnTool']; transcript?: boolean; history?: RuntimeEvent[] | (() => Promise<RuntimeEvent[]>); runtimeOf?: string; terminalRunning?: boolean; busy?: () => 'working' | 'waiting' | null; handoffBeforeStop?: (id: string) => string | null; turnDone?: ChatContext['turnDone']; worksAlone?: ChatContext['worksAlone']; turnContext?: ChatContext['turnContext']; turnWake?: ChatContext['turnWake']; agent?: string | null; tracker?: TurnTracker; zone?: string; modelsOffered?: ChatContext['modelsOffered']; handBacks?: ChatContext['handBacks']; stepReads?: ChatContext['stepReads']; forgetsUnseen?: boolean; stepsRead?: ChatContext['stepsRead']; presence?: ChatContext['presence']; answered?: ChatContext['answered']; sessionTemp?: ChatContext['sessionTemp']; onSessionEvent?: ChatContext['onSessionEvent']; launchEnv?: Record<string, string>; envOnly?: readonly string[]; sessionEnv?: Record<string, string> } = {}) {
   const runtimes: FakeRuntime[] = []
   const factory: SessionRuntimeFactory = {
     workerMode: 'auto',
@@ -131,7 +131,7 @@ function setup(opts: { announce?: boolean; rewindPoint?: (messageId: string) => 
       }
       return runtime
     },
-    history: async () => opts.history ?? [{ kind: 'history_end' }],
+    history: async () => (typeof opts.history === 'function' ? opts.history() : opts.history ?? [{ kind: 'history_end' }]),
     rewindPoint: async (_session, messageId) => (opts.rewindPoint ? opts.rewindPoint(messageId) : { at: `before-${messageId}` }),
   }
   const ledgerEntries = new Map<string, { runtime: string; chatMode?: string; chatModel?: string; chatEffort?: string; conversation?: string; pendingRewind?: PendingRewind }>()
@@ -3365,6 +3365,58 @@ describe('history for a view that takes it in batches', () => {
     await flush()
     expect(types(current)).toEqual([])
     expect(current.frames.map((frame) => frame.type)).toContain('joined')
+  })
+
+  /** A session whose history, once `hold` is set, is read only when the test lets each read finish. */
+  const slow = () => {
+    const reads: Array<() => void> = []
+    const read = { held: false }
+    const made = setup({ transcript: true, runtimeOf: 'sdk', history: () => (read.held ? new Promise((resolve) => { reads.push(() => resolve(history)) }) : Promise.resolve(history)) })
+    return { ...made, reads, read }
+  }
+
+  it('a view that joins while a rewind reads the history gets no batch before it is read, then one', async () => {
+    const { bridge, reads, read } = slow()
+    const asker = connect(bridge, { batch: true })
+    await flush()
+    read.held = true
+    asker.client({ type: 'rewind', opId: 'op-1', messageId: U2, conversation: true, code: false })
+    await rewound()
+    const joiner = connect(bridge, { batch: true })
+    await flush()
+    expect(types(joiner)).toEqual(['reset'])
+    expect(resets(joiner)[0]).toMatchObject({ history: true })
+    reads.shift()!()
+    await rewound()
+    expect(batches(joiner)).toHaveLength(1)
+    expect(batches(joiner)[0]).toMatchObject({ epoch: resets(joiner)[0].epoch, last: true })
+    expect(batches(joiner)[0].events.map((one) => one.event)).toEqual([mine(U1, 'first'), reply('a1'), { kind: 'history_end' }])
+  })
+
+  it('a join while the history is still read again gets live events as events, also after an overlapping read ended', async () => {
+    const { bridge, runtimes, reads, read } = slow()
+    connect(bridge, { batch: true })
+    await flush()
+    read.held = true
+    runtimes[0].emit({ kind: 'rewind_refused', detail: 'no' })
+    runtimes[0].emit({ kind: 'rewind_refused', detail: 'no' })
+    await flush()
+    expect(reads).toHaveLength(2)
+    reads.shift()!()
+    await flush()
+    runtimes[0].emit({ kind: 'text', blockId: 'live', text: 'meanwhile' })
+    const joiner = connect(bridge, { batch: true })
+    await flush()
+    expect(batches(joiner)).toEqual([])
+    expect(joiner.events()).toContainEqual({ kind: 'text', blockId: 'live', text: 'meanwhile' })
+    reads.shift()!()
+    await flush()
+    expect(batches(joiner)).toHaveLength(1)
+    expect(batches(joiner)[0].events.map((one) => one.event)).toEqual(history)
+    // Once nothing is read any more, a join gets its batch itself.
+    const later = connect(bridge, { batch: true })
+    await flush()
+    expect(types(later)).toEqual(['reset', 'history'])
   })
 
   it('a history that cannot be read still closes the batch, so the view does not wait for it', async () => {

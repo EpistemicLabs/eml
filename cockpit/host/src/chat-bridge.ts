@@ -257,6 +257,8 @@ interface ChatEntry {
   forgetsUnseen?: boolean
   /** A rewind runs (application/rewind-session.ts): a message now is refused. */
   rewinding?: boolean
+  /** How many replays are reading the stored history: each sends it to every client once it has it, a joined one too. */
+  replaying?: number
   /** When each message sent here went out (epoch ms), by id: a rewind names the time. */
   sentAt?: Map<string, number>
   /** A start at a rewind point waits for a refusal: this takes it. */
@@ -1159,9 +1161,11 @@ export class ChatBridge {
     for (const ws of entry.clients) this.sendReset(ws, epoch, stored)
     if (!stored) return
     const read: StoredEvent[] = []
+    entry.replaying = (entry.replaying ?? 0) + 1
     try {
       for (const event of await this.earlier(entry, provider, space)) read.push(this.ctx.events.append(entry.sessionId, event))
     } finally {
+      entry.replaying -= 1
       // Also when the history could not be read: a view that was told it follows waits for the last frame.
       for (const ws of entry.clients) this.sendStored(ws, epoch, read)
     }
@@ -1175,7 +1179,11 @@ export class ChatBridge {
   /** Part of the session's log: as one batch of history frames, or one event frame each for a view that takes none. */
   private sendStored(ws: WebSocket, epoch: number, stored: StoredEvent[]): void {
     if (this.batching.has(ws)) for (const frame of historyFrames(epoch, stored, HISTORY_FRAME_BYTES)) send(ws, frame)
-    else for (const { seq, event } of stored) send(ws, { type: 'event', seq, event })
+    else this.sendEvents(ws, stored)
+  }
+
+  private sendEvents(ws: WebSocket, stored: StoredEvent[]): void {
+    for (const { seq, event } of stored) send(ws, { type: 'event', seq, event })
   }
 
   /** The session's earlier conversation, as its provider stored it. */
@@ -1928,7 +1936,10 @@ export class ChatBridge {
     const stale = epoch !== current
     const missed = this.ctx.events.after(entry.sessionId, stale ? 0 : after)
     if (stale) this.sendReset(ws, current, true)
-    if (stale || missed.length > 0) this.sendStored(ws, current, missed)
+    // While the history is still being read, a batch would pass for all of it: what is here goes as events, which a
+    // view that waits for the batch holds, and the replay's batch reaches this socket too.
+    if (entry.replaying) this.sendEvents(ws, missed)
+    else if (stale || missed.length > 0) this.sendStored(ws, current, missed)
     send(ws, { type: 'limits', ...this.limitsOf(entry.sessionId) })
     send(ws, { type: 'joined' })
   }
