@@ -301,7 +301,14 @@ class CodexChatRuntime implements SessionRuntime {
     const { resume, conversationId } = this.request
     if (resume && conversationId) {
       try {
-        return await client.request('thread/resume', { threadId: conversationId, ...this.threadSettings(), excludeTurns: true })
+        const resumeThread = () => client.request('thread/resume', { threadId: conversationId, ...this.threadSettings(), excludeTurns: true })
+        return await resumeThread().catch(async (error: unknown) => {
+          // A history read of this thread in this home holds it for a moment: the session waits for it, once.
+          const reading = error instanceof AppServerError && ACTIVE_WRITER.test(error.message) ? threadReads.pending(this.request.env.CODEX_HOME, conversationId) : undefined
+          if (!reading) throw error
+          await reading.catch(() => undefined)
+          return resumeThread()
+        })
       } catch (error) {
         if (!(error instanceof AppServerError)) throw error
         if (ACTIVE_WRITER.test(error.message)) throw new Error(OPEN_ELSEWHERE)
@@ -637,19 +644,49 @@ class CodexChatRuntime implements SessionRuntime {
   }
 }
 
-/** The stored thread's turns, oldest first, read by a process of its own: the thread need not be loaded for it. */
-async function readTurns(spawnProcess: SpawnAppServer, codexHome: string, threadId: string): Promise<Turn[] | null> {
-  const client = new AppServerClient(() => spawnProcess({
-    bin: codexRuntime.bin,
-    args: APP_SERVER_ARGS,
-    cwd: codexHome,
-    // Reads files only: no session, so none of a session's environment.
-    env: { CODEX_HOME: codexHome, PATH: [codexRuntime.binDir, process.env.PATH].filter(Boolean).join(path.delimiter), ...(process.env.HOME ? { HOME: process.env.HOME } : {}) },
-  }))
-  try {
-    await client.request('initialize', { clientInfo: CLIENT })
-    client.notify('initialized')
-    const list = async (): Promise<Turn[]> => {
+/**
+ * The history reads of this process, by Codex home and thread. A read opens the thread for a moment (readTurns); a
+ * session of the same home that finds the thread held meanwhile waits for the read, then opens it (openThread).
+ */
+export const threadReads = {
+  inFlight: new Map<string, Promise<unknown>>(),
+  key: (codexHome: string | undefined, threadId: string) => `${codexHome ?? ''}\0${threadId}`,
+  /** Runs `read` as the read of that thread in that home. */
+  during<T>(codexHome: string, threadId: string, read: () => Promise<T>): Promise<T> {
+    const key = threadReads.key(codexHome, threadId)
+    const running = read()
+    threadReads.inFlight.set(key, running)
+    const forget = () => { if (threadReads.inFlight.get(key) === running) threadReads.inFlight.delete(key) }
+    running.then(forget, forget)
+    return running
+  },
+  pending: (codexHome: string | undefined, threadId: string): Promise<unknown> | undefined => threadReads.inFlight.get(threadReads.key(codexHome, threadId)),
+}
+
+/**
+ * The stored thread's turns, oldest first, read by a process of its own: the thread need not be loaded for it. It is
+ * opened first: a home lists the turns its own database knows, which is stale or empty for a thread another home ran
+ * on since (the shared sessions folder). Opening writes nothing to the rollout; the thread is let go as the process
+ * ends, and a session of this home that wanted it meanwhile waits for that (threadReads). One a session holds is read
+ * as this home knows it: that session keeps this home's database up to date.
+ */
+function readTurns(spawnProcess: SpawnAppServer, codexHome: string, threadId: string): Promise<Turn[] | null> {
+  return threadReads.during(codexHome, threadId, async () => {
+    const client = new AppServerClient(() => spawnProcess({
+      bin: codexRuntime.bin,
+      args: APP_SERVER_ARGS,
+      cwd: codexHome,
+      // Reads files only: no session, so none of a session's environment.
+      env: { CODEX_HOME: codexHome, PATH: [codexRuntime.binDir, process.env.PATH].filter(Boolean).join(path.delimiter), ...(process.env.HOME ? { HOME: process.env.HOME } : {}) },
+    }))
+    try {
+      await client.request('initialize', { clientInfo: CLIENT })
+      client.notify('initialized')
+      try {
+        await client.request('thread/resume', { threadId, excludeTurns: true })
+      } catch (error) {
+        if (!(error instanceof AppServerError) || !ACTIVE_WRITER.test(error.message)) throw error
+      }
       const turns: Turn[] = []
       let cursor: string | null = null
       do {
@@ -658,31 +695,14 @@ async function readTurns(spawnProcess: SpawnAppServer, codexHome: string, thread
         cursor = typeof page.nextCursor === 'string' && page.nextCursor ? page.nextCursor : null
       } while (cursor)
       return turns
-    }
-    // A home lists the turns its own database knows, without opening the thread: a session of this home is never
-    // kept from it. A thread it knows nothing of yet (run in another home, through the shared sessions folder) is
-    // opened (resume writes nothing to its rollout), read, and let go as this process ends; no session of this home
-    // runs it, as it would have been known then.
-    const known = await list().catch((error: unknown) => {
-      if (error instanceof AppServerError && notStored(error)) return [] as Turn[]
-      throw error
-    })
-    if (known.length > 0) return known
-    try {
-      await client.request('thread/resume', { threadId, excludeTurns: true })
     } catch (error) {
-      // Another process writes to it: what this home knows is all there is to show.
-      if (error instanceof AppServerError && ACTIVE_WRITER.test(error.message)) return known
+      // Nothing was stored under this id; any other failure is one, not an empty conversation.
+      if (error instanceof AppServerError && notStored(error)) return null
       throw error
+    } finally {
+      await client.close()
     }
-    return await list()
-  } catch (error) {
-    // Nothing was stored under this id; any other failure is one, not an empty conversation.
-    if (error instanceof AppServerError && notStored(error)) return null
-    throw error
-  } finally {
-    await client.close()
-  }
+  })
 }
 
 /**

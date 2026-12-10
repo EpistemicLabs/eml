@@ -49,7 +49,7 @@ describe.runIf(Boolean(runtime && auth))('Codex resumes a thread of another subs
     app.request('turn/start', { threadId, input: [{ type: 'text', text, text_elements: [] }] }).catch(reject)
   })
 
-  it('starts in A, resumes in B with its context, and B shows its history', async () => {
+  it('starts in A, resumes in B with its context; B and then A again show the whole history', async () => {
     const { subscriptionFolders } = await import('../src/infrastructure/subscription-folders.js')
     const { createCodexChatRuntimes } = await import('../src/infrastructure/providers/codex/chat-runtime.js')
     const folders = subscriptionFolders(home)
@@ -73,5 +73,14 @@ describe.runIf(Boolean(runtime && auth))('Codex resumes a thread of another subs
     expect(resumed.thread.id).toBe(threadId)
     expect((await turn(inB, threadId, 'What single word did you reply last time? Answer with it only.')).toLowerCase()).toContain('pong')
     await inB.close()
+
+    // Back on A: its database knew the thread with one turn; the history shows both, the one B added too.
+    const back = await createCodexChatRuntimes().history({ sessionId: 's', providerSessionId: threadId, projectPath: null, greeted: null, runtime: runtimeOn(a) })
+    expect(back.filter((event) => event.kind === 'user_message')).toHaveLength(2)
+    // And a session there opens it after the read: the read let it go.
+    const again = await opened(server(a))
+    const resumedA = await again.request('thread/resume', { threadId, cwd: home, approvalPolicy: 'never', sandbox: 'read-only', excludeTurns: true }) as { thread: { id: string } }
+    expect(resumedA.thread.id).toBe(threadId)
+    await again.close()
   }, 300_000)
 })

@@ -120,6 +120,27 @@ describe('the Codex chat runtime, a start', () => {
     await gone.runtime.close()
   })
 
+  it('waits for a history read of the same thread in its home, then continues the thread: a read never keeps a session from it', async () => {
+    const { threadReads } = await import('../src/infrastructure/providers/codex/chat-runtime.js')
+    let release = () => {}
+    const reading = threadReads.during(ENV.CODEX_HOME, 'thread-9', () => new Promise<void>((resolve) => { release = resolve }))
+    let refused = false
+    const waited = start({ resume: true, conversationId: 'thread-9' }, (server) => {
+      server.answer('thread/resume', () => {
+        if (!refused) { refused = true; throw new RefusedRequest(-32600, 'thread thread-9 already has an active writer') }
+        return { thread: { id: 'thread-9' }, model: null, reasoningEffort: null }
+      })
+    })
+    await flush()
+    expect(waited.events).toEqual([])
+    release()
+    await reading
+    await flush()
+    expect(waited.server.requestsOf('thread/resume')).toHaveLength(2)
+    expect(waited.events[0]).toEqual({ kind: 'conversation', conversationId: 'thread-9' })
+    await waited.runtime.close()
+  })
+
   it('does not fork a conversation another process still writes to, and reports any other refused resume', async () => {
     const busy = start({ resume: true, conversationId: 'thread-9' }, (server) => {
       server.answer('thread/resume', () => { throw new RefusedRequest(-32600, 'thread thread-9 already has an active writer') })
@@ -927,8 +948,10 @@ describe('the Codex chat runtime, a stored conversation', () => {
     expect(events).toEqual(historyEvents(turns))
     expect(events.filter((event) => event.kind === 'user_message')).toHaveLength(4)
     const [server] = servers
-    // A thread this home knows is read without being opened: the reader never holds it against a session.
-    expect(methods(server)).toEqual(['initialize', 'initialized', 'thread/turns/list', 'thread/turns/list'])
+    // Opened first: a home lists the turns its own database knows, which is stale or empty for a thread another home
+    // ran on (the shared sessions folder) until it opens the thread again.
+    expect(methods(server)).toEqual(['initialize', 'initialized', 'thread/resume', 'thread/turns/list', 'thread/turns/list'])
+    expect(server.requestsOf('thread/resume')).toEqual([{ threadId: 'thread-9', excludeTurns: true }])
     expect(server.requestsOf('thread/turns/list')).toEqual([
       { threadId: 'thread-9', itemsView: 'full', sortDirection: 'asc', limit: 50 },
       { threadId: 'thread-9', itemsView: 'full', sortDirection: 'asc', limit: 50, cursor: 'page-2' },
@@ -962,27 +985,25 @@ describe('the Codex chat runtime, a stored conversation', () => {
     expect(servers[0].exited).toBe(true)
   })
 
-  it('opens a thread its home does not know yet (run in another home) and reads it then; one nothing is stored under is empty', async () => {
-    const other = fakeSpawn((server) => {
+  it('reads the turns another home added since this one last opened the thread; one nothing is stored under is empty', async () => {
+    const stale = fakeSpawn((server) => {
       let opened = false
       server.answer('thread/resume', () => { opened = true; return { thread: { id: 'thread-9' } } })
-      server.answer('thread/turns/list', () => ({ data: opened ? turns : [], nextCursor: null, backwardsCursor: null }))
+      server.answer('thread/turns/list', () => ({ data: opened ? turns : turns.slice(0, 1), nextCursor: null, backwardsCursor: null }))
     })
-    expect(await createCodexChatRuntimes(other.spawn).history(ref)).toEqual(historyEvents(turns))
-    expect(methods(other.servers[0])).toEqual(['initialize', 'initialized', 'thread/turns/list', 'thread/resume', 'thread/turns/list'])
-    expect(other.servers[0].requestsOf('thread/resume')).toEqual([{ threadId: 'thread-9', excludeTurns: true }])
-    expect(other.servers[0].exited).toBe(true)
+    expect(await createCodexChatRuntimes(stale.spawn).history(ref)).toEqual(historyEvents(turns))
+    expect(stale.servers[0].exited).toBe(true)
     const gone = fakeSpawn((server) => {
       server.answer('thread/resume', () => { throw new RefusedRequest(-32600, 'no rollout found for thread id thread-9') })
     })
     expect(await createCodexChatRuntimes(gone.spawn).history(ref)).toEqual([{ kind: 'history_end' }])
-    expect(gone.servers[0].exited).toBe(true)
-    // Held by another process: shown as this home knows it, never failing.
+    expect(methods(gone.servers[0])).not.toContain('thread/turns/list')
+    // Held by a session (it runs, so this home's database follows it): read as the home knows it, never failing.
     const held = fakeSpawn((server) => {
-      server.answer('thread/turns/list', () => ({ data: [], nextCursor: null, backwardsCursor: null }))
+      server.answer('thread/turns/list', () => ({ data: turns, nextCursor: null, backwardsCursor: null }))
       server.answer('thread/resume', () => { throw new RefusedRequest(-32600, 'thread thread-9 already has an active writer') })
     })
-    expect(await createCodexChatRuntimes(held.spawn).history(ref)).toEqual([{ kind: 'history_end' }])
+    expect(await createCodexChatRuntimes(held.spawn).history(ref)).toEqual(historyEvents(turns))
   })
 
   it('reports a history it could not read instead of showing an empty conversation', async () => {
