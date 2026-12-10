@@ -1,6 +1,6 @@
 // The pieces the catalogue pages build their lists from: an entry's tile, a row with its switch beside it, and the
 // flat group of rows between hairlines.
-import { Cloud, Download, Folder, Plug, SquareTerminal, type LucideIcon } from 'lucide-react';
+import { ChevronDown, ChevronRight, Cloud, Download, Folder, Plug, SquareTerminal, type LucideIcon } from 'lucide-react';
 import { Fragment, type ReactNode } from 'react';
 
 import { onButNotLoading, ORIGIN_LABEL, stateIn, type CatalogueEntry, type CatalogueSpace } from '@/lib/plugin-catalogue';
@@ -46,6 +46,24 @@ export function checkedWords(space: CatalogueSpace): string {
   if (space.checking) return `Asking Claude Code…${account}`;
   if (space.checkedAt) return `Checked ${ageOf(space.checkedAt)}.${account}`;
   return `Claude Code could not be asked.${account}`;
+}
+
+/** A folded group's title: a toggle with its label, and a hint of what it holds beside it. */
+export function FoldTitle({ open, onToggle, label, hint }: { open: boolean; onToggle: () => void; label: string; hint: string }) {
+  return (
+    <>
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={onToggle}
+        className={cn('inline-flex min-h-(--target-min) items-center gap-1 text-ui font-semibold text-(--color-v2-faint) hover:text-foreground', FOCUS)}
+      >
+        {open ? <ChevronDown className="size-3.5" aria-hidden="true" /> : <ChevronRight className="size-3.5" aria-hidden="true" />}
+        {label}
+      </button>
+      <span className="font-normal">{hint}</span>
+    </>
+  );
 }
 
 /** A group's rows between hairlines, no box. */
