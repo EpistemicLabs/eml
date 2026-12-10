@@ -228,21 +228,49 @@ export function withoutRefused(state: ChatState, id: string): { state: ChatState
 /** A read has its message's id, so its line has one of its own. */
 const stepsReadId = (messageId: string): string => `steps:${messageId}`;
 
-function replaceAt(items: ChatItem[], index: number, item: ChatItem): ChatItem[] {
-  const next = items.slice();
+/**
+ * The list a change may write to. One event at a time copies it each time, so the state before keeps its own. A
+ * batch copies it at its first change and writes on in that copy, or a long history copies itself once per item.
+ */
+type Writable = (items: ChatItem[]) => ChatItem[];
+
+const copied: Writable = (items) => items.slice();
+
+function copiedOnce(): Writable {
+  let own: ChatItem[] | null = null;
+  return (items) => {
+    if (items !== own) own = items.slice();
+    return own;
+  };
+}
+
+function append(items: ChatItem[], item: ChatItem, writable: Writable): ChatItem[] {
+  const next = writable(items);
+  next.push(item);
+  return next;
+}
+
+function insertAt(items: ChatItem[], index: number, item: ChatItem, writable: Writable): ChatItem[] {
+  const next = writable(items);
+  next.splice(index, 0, item);
+  return next;
+}
+
+function replaceAt(items: ChatItem[], index: number, item: ChatItem, writable: Writable): ChatItem[] {
+  const next = writable(items);
   next[index] = item;
   return next;
 }
 
 /** A turn is over: nothing in it runs any more, and queued messages are next. */
-function settleTools(items: ChatItem[]): ChatItem[] {
+function settleTools(items: ChatItem[], writable: Writable): ChatItem[] {
   let next = items;
   items.forEach((item, index) => {
     if (item.type === 'tool' && item.status === 'running') {
-      if (next === items) next = items.slice();
+      if (next === items) next = writable(items);
       next[index] = { ...item, status: 'interrupted' };
     } else if ((item.type === 'assistant' || item.type === 'thinking') && item.streaming) {
-      if (next === items) next = items.slice();
+      if (next === items) next = writable(items);
       next[index] = { ...item, streaming: false };
     }
   });
@@ -324,16 +352,20 @@ function reduceAgentTool(tools: Record<string, AgentTool[]>, event: Extract<Chat
   return { ...tools, [event.parentToolId]: [...list, { id: event.toolId, toolKind: event.toolKind ?? 'other', title: event.title, status: event.status }] };
 }
 
-function unqueueFirst(items: ChatItem[]): ChatItem[] {
+function unqueueFirst(items: ChatItem[], writable: Writable): ChatItem[] {
   const index = items.findIndex((item) => item.type === 'user' && item.queued);
   if (index < 0) return items;
-  return replaceAt(items, index, { ...(items[index] as Extract<ChatItem, { type: 'user' }>), queued: false });
+  return replaceAt(items, index, { ...(items[index] as Extract<ChatItem, { type: 'user' }>), queued: false }, writable);
 }
 
 const SHOWS_IT_RUNS = new Set<ChatEvent['kind']>(['capabilities', 'text_delta', 'text', 'thinking_delta', 'thinking', 'tool_call', 'turn_end']);
 
 export function reduceChat(state: ChatState, event: ChatEvent, seq: number): ChatState {
-  const next = foldEvent(state, event, seq);
+  return applyEvent(state, event, seq, copied);
+}
+
+function applyEvent(state: ChatState, event: ChatEvent, seq: number, writable: Writable): ChatState {
+  const next = foldEvent(state, event, seq, writable);
   return next.process === 'starting' && SHOWS_IT_RUNS.has(event.kind) ? { ...next, process: 'ready' } : next;
 }
 
@@ -342,10 +374,11 @@ export interface LoggedEvent { seq: number; event: ChatEvent }
 
 /** The events folded in one go, for what comes in a batch. */
 export function foldEvents(state: ChatState, events: readonly LoggedEvent[]): ChatState {
-  return events.reduce((chat, { seq, event }) => reduceChat(chat, event, seq), state);
+  const writable = copiedOnce();
+  return events.reduce((chat, { seq, event }) => applyEvent(chat, event, seq, writable), state);
 }
 
-function foldEvent(state: ChatState, event: ChatEvent, seq: number): ChatState {
+function foldEvent(state: ChatState, event: ChatEvent, seq: number, writable: Writable): ChatState {
   const { items } = state;
   switch (event.kind) {
     case 'settings':
@@ -383,12 +416,12 @@ function foldEvent(state: ChatState, event: ChatEvent, seq: number): ChatState {
       if (shown >= 0) {
         const item = items[shown] as Extract<ChatItem, { type: 'user' }>;
         const files = event.files ?? item.files;
-        return { ...state, failed: false, items: replaceAt(items, shown, { ...item, id: event.id, queued: event.queued, images: event.images ?? item.images, ...(files ? { files } : {}) }) };
+        return { ...state, failed: false, items: replaceAt(items, shown, { ...item, id: event.id, queued: event.queued, images: event.images ?? item.images, ...(files ? { files } : {}) }, writable) };
       }
       return {
         ...state,
         failed: false,
-        items: [...items, { type: 'user', id: event.id, text: event.text, queued: event.queued, images: event.images ?? [], ...(event.files ? { files: event.files } : {}), ...(event.origin ? { origin: event.origin } : {}) }],
+        items: append(items, { type: 'user', id: event.id, text: event.text, queued: event.queued, images: event.images ?? [], ...(event.files ? { files: event.files } : {}), ...(event.origin ? { origin: event.origin } : {}) }, writable),
       };
     }
     case 'message_withdrawn': {
@@ -399,24 +432,24 @@ function foldEvent(state: ChatState, event: ChatEvent, seq: number): ChatState {
     case 'thinking_delta': {
       const type = event.kind === 'text_delta' ? 'assistant' : 'thinking';
       const index = indexOfItem(items, type, event.blockId);
-      if (index < 0) return { ...state, items: [...items, { type, id: event.blockId, text: event.delta, streaming: true }] };
+      if (index < 0) return { ...state, items: append(items, { type, id: event.blockId, text: event.delta, streaming: true }, writable) };
       const item = items[index] as Extract<ChatItem, { type: 'assistant' | 'thinking' }>;
-      return { ...state, items: replaceAt(items, index, { ...item, text: item.text + event.delta }) };
+      return { ...state, items: replaceAt(items, index, { ...item, text: item.text + event.delta }, writable) };
     }
     case 'text':
     case 'thinking': {
       const type = event.kind === 'text' ? 'assistant' : 'thinking';
       const index = indexOfItem(items, type, event.blockId);
       const item = { type, id: event.blockId, text: event.text, streaming: false } as const;
-      return { ...state, items: index < 0 ? [...items, item] : replaceAt(items, index, item) };
+      return { ...state, items: index < 0 ? append(items, item, writable) : replaceAt(items, index, item, writable) };
     }
     case 'tool_call':
       return {
         ...state,
-        items: [...items, {
+        items: append(items, {
           type: 'tool', id: event.toolId, name: event.name, toolKind: event.toolKind, title: event.title,
           input: event.input, status: 'running', output: '',
-        }],
+        }, writable),
       };
     case 'tool_output_delta': {
       // Only while it runs: a result already has all of it.
@@ -424,13 +457,13 @@ function foldEvent(state: ChatState, event: ChatEvent, seq: number): ChatState {
       if (index < 0) return state;
       const item = items[index] as Extract<ChatItem, { type: 'tool' }>;
       if (item.status !== 'running') return state;
-      return { ...state, items: replaceAt(items, index, { ...item, output: item.output + event.delta }) };
+      return { ...state, items: replaceAt(items, index, { ...item, output: item.output + event.delta }, writable) };
     }
     case 'tool_result': {
       const index = indexOfItem(items, 'tool', event.toolId);
       if (index < 0) return state;
       const item = items[index] as Extract<ChatItem, { type: 'tool' }>;
-      return { ...state, items: replaceAt(items, index, { ...item, status: event.status, output: event.output }) };
+      return { ...state, items: replaceAt(items, index, { ...item, status: event.status, output: event.output }, writable) };
     }
     case 'steps_read': {
       // Nothing new: the host sends no lines again, they are those of the read before it.
@@ -438,27 +471,27 @@ function foldEvent(state: ChatState, event: ChatEvent, seq: number): ChatState {
       const lines = before?.type === 'steps_read' ? before.lines : event.lines;
       const item: ChatItem = { type: 'steps_read', id: stepsReadId(event.id), at: event.at, count: event.count, same: event.same, lines };
       const shown = indexOfItem(items, 'steps_read', item.id);
-      if (shown >= 0) return { ...state, items: replaceAt(items, shown, item) };
+      if (shown >= 0) return { ...state, items: replaceAt(items, shown, item, writable) };
       const message = indexOfItem(items, 'user', event.id);
-      return { ...state, items: message < 0 ? [...items, item] : [...items.slice(0, message + 1), item, ...items.slice(message + 1)] };
+      return { ...state, items: message < 0 ? append(items, item, writable) : insertAt(items, message + 1, item, writable) };
     }
     case 'permission_request':
       return {
         ...state,
-        items: [...items, {
+        items: append(items, {
           type: 'permission', id: event.requestId, toolId: event.toolId, toolName: event.toolName, title: event.title,
           input: event.input, reason: event.reason, alwaysScope: event.alwaysScope, outcome: null,
           ...(event.denyStopsTurn ? { denyStopsTurn: true } : {}),
-        }],
+        }, writable),
       };
     case 'question':
-      return { ...state, items: [...items, { type: 'question', id: event.requestId, questions: event.questions, outcome: null }] };
+      return { ...state, items: append(items, { type: 'question', id: event.requestId, questions: event.questions, outcome: null }, writable) };
     case 'request_settled': {
       let index = indexOfItem(items, 'permission', event.requestId);
       if (index < 0) index = indexOfItem(items, 'question', event.requestId);
       if (index < 0) return state;
       const item = items[index] as Extract<ChatItem, { type: 'permission' | 'question' }>;
-      const settled = replaceAt(items, index, { ...item, outcome: event.outcome });
+      const settled = replaceAt(items, index, { ...item, outcome: event.outcome }, writable);
       // The tool row keeps the decision, for when it is opened.
       const toolIndex = item.type === 'permission' && item.toolId ? indexOfItem(settled, 'tool', item.toolId) : -1;
       if (toolIndex >= 0) settled[toolIndex] = { ...(settled[toolIndex] as Extract<ChatItem, { type: 'tool' }>), approval: event.outcome };
@@ -467,25 +500,25 @@ function foldEvent(state: ChatState, event: ChatEvent, seq: number): ChatState {
     case 'activity':
       return { ...state, activity: event.state };
     case 'turn_end': {
-      const settled = unqueueFirst(settleTools(items));
+      const settled = unqueueFirst(settleTools(items, writable), writable);
       return {
         ...state,
         failed: event.reason === 'error',
         agents: event.reason === 'interrupted' ? stopAgents(state.agents, true) : state.agents,
-        items: event.reason === 'interrupted' ? [...settled, { type: 'interrupted', id: `s${seq}` }] : settled,
+        items: event.reason === 'interrupted' ? append(settled, { type: 'interrupted', id: `s${seq}` }, writable) : settled,
       };
     }
     case 'history_end':
-      return { ...state, items: settleTools(items) };
+      return { ...state, items: settleTools(items, writable) };
     case 'compaction':
-      return { ...state, items: [...items, { type: 'notice', id: `s${seq}`, text: 'The conversation was compacted.' }] };
+      return { ...state, items: append(items, { type: 'notice', id: `s${seq}`, text: 'The conversation was compacted.' }, writable) };
     case 'notice':
-      return { ...state, items: [...items, { type: 'notice', id: `s${seq}`, text: event.text }] };
+      return { ...state, items: append(items, { type: 'notice', id: `s${seq}`, text: event.text }, writable) };
     case 'error':
-      return { ...state, items: [...items, { type: 'error', id: `s${seq}`, text: event.message }] };
+      return { ...state, items: append(items, { type: 'error', id: `s${seq}`, text: event.message }, writable) };
     case 'runtime_exit':
       // Whatever was running or asking went with the process; the status line must not stay stuck.
-      return { ...state, activity: 'idle', process: 'stopped', items: settleTools(items),
+      return { ...state, activity: 'idle', process: 'stopped', items: settleTools(items, writable),
         agents: stopAgents(state.agents, false),
         shells: state.shells.map((shell) => (shell.status === 'running' ? { ...shell, status: 'stopped' } : shell)),
         workflows: state.workflows.map((run) => (run.status === 'running' ? { ...run, status: 'stopped' } : run)),
