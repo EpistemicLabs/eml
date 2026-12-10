@@ -265,7 +265,7 @@ skill list. A space without one behaves as described above; the main space keeps
 ```
 <home>/agents/<id>/agent.json         agent id, brain id, allowed MCP servers and skills, temp folder, config folder per agent CLI
 <home>/agents/<id>/mcp-servers.json   definitions of the allowed servers (chmod 600)
-<home>/agents/<id>/<cli>-config/      where a space runs that names no subscription for that CLI
+<home>/agents/<id>/<cli>-config/      an old folder of before: its chats were shared once, nothing runs there
 <home>/subscriptions/<sub>/<cli>-config/   one per subscription and CLI: its sign-in, the CLI's own state, the
                                            cockpit's files for that CLI, the skills; used by every agent and space on it
 <home>/chats/<cli>/…                  the chats of every subscription folder of a CLI: claude projects and file-history,
@@ -274,11 +274,13 @@ skill list. A space without one behaves as described above; the main space keeps
 <home>/hooks/spaces/<brain id>/       a space's Claude Code mcp.json and settings.json, outside every CLI folder
 ```
 
-A space that names a subscription for a CLI runs in that subscription's folder (`agent-runtime.ts`); a switch moves
-no file, since every subscription folder of a CLI links the same chats (`infrastructure/subscription-folders.ts`).
-Skills are shared per subscription: the record's skill list is kept, not enforced.
+Every space runs each CLI in the folder of the subscription it names (`agent-runtime.ts`); a CLI it names none for
+doesn't run. A switch or a move to another agent moves no file, since every subscription folder of a CLI links the same
+chats (`infrastructure/subscription-folders.ts`). Skills are shared per subscription: the record's skill list is kept,
+not enforced. A new space gets a subscription for Claude Code and Codex (the usual ones, else a browser sign-in to sign
+in to).
 
-Stop the cockpit, then set one up. Start it again and sign the agent in once (Settings › Agents › its Claude Code row):
+Stop the cockpit, then set one up. Start it again; its spaces run on their subscriptions (Settings › Subscriptions & APIs):
 
 ```bash
 eml-cockpit agent create <id> --space <name|brain id> \
@@ -494,11 +496,12 @@ There is no fallback to the home's folders.
   keeps keys it does not know, so a rollback to 0.26/0.27 finds them.
 - **Only the runtime migration reads them**, through `host/src/infrastructure/runtime-migration-legacy.ts`; only
   files named `runtime-migration*` import it (`tests/login-model-gone.test.ts`).
-- **Every home migrates at start**, also one whose base run 0.26/0.27 undid. Then one layout run makes one folder per
-  subscription from whatever layout the home has (the login model, 0.27's main folders, alpha.1's account folders),
-  journaled and resumable, old folders untouched. The undo takes back the layout run and alpha.1's step to account
-  folders, newest first (`migrate-runtimes --undo`, the app rollback to alpha.1 or 0.26/0.27); there is no way back
-  below 0.26.
+- **Every home migrates at start**, also one whose base run 0.26/0.27 undid. Then one layout run gives every space a
+  subscription per CLI it runs and makes their folders, from whatever layout the home has (the login model, 0.27's main
+  folders, alpha.1's account folders): journaled and resumable, the old folders' chats shared, nothing carried (each
+  browser subscription signs in once), old folders untouched. The undo takes back the layout run and alpha.1's step to
+  account folders, newest first (`migrate-runtimes --undo`, the app rollback to 0.26/0.27); there is no way back to
+  alpha.1 (withdrawn) nor below 0.26.
 
 ## Projects and sessions
 
