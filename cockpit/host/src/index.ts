@@ -35,7 +35,9 @@ import { bridgeAccountsFor, localServersOf } from './domain/space-plugins.js'
 import { whenSignedIn, type ClaudeSignIn } from './application/space-plugins.js'
 import { SpaceSkillService } from './application/space-skills.js'
 import { SkillStore } from './infrastructure/plugins/skill-store.js'
-import { foundInLibrary } from './infrastructure/plugins/skill-library.js'
+import { foundInLibrary, librarySkills } from './infrastructure/plugins/skill-library.js'
+import { readClaudeFolderSkills } from './infrastructure/plugins/claude-plugin-skills.js'
+import { foundProjectSkills } from './infrastructure/plugins/project-skills.js'
 import { readAgentMcpDefinitions, readAgentRuntime } from './infrastructure/agent-records.js'
 import { writeCodexPluginServers } from './infrastructure/providers/codex/index.js'
 import { onQwenDisabledSkills, qwenDisabledCarried, writeQwenPluginServers } from './infrastructure/providers/qwen/index.js'
@@ -385,7 +387,17 @@ async function main() {
   // The skills per space (application/space-skills.ts): each space opens with the skills off in it (below). The
   // skills.disabled a Qwen home kept for every space on it is carried in as skills off everywhere before it leaves
   // the home's settings.json; at boot before the spaces open, so they open with it.
-  const spaceSkills = new SpaceSkillService(skillStore, () => foundInLibrary(LIBRARY_DIR))
+  const spaceSkills = new SpaceSkillService(skillStore, () => foundInLibrary(LIBRARY_DIR), {
+    spaces: () => openSpaces?.list().map((space) => ({
+      id: space.id,
+      name: space.name,
+      claudeFolder: folderFor(sessionSpaceOf(space), 'claude'),
+      projects: space.registry.list().map((project) => ({ projectId: project.projectId, name: project.customName ?? project.displayName, path: project.path })),
+    })) ?? [],
+    library: () => librarySkills(LIBRARY_DIR),
+    claudeFolder: readClaudeFolderSkills,
+    projectSkills: foundProjectSkills,
+  })
   onQwenDisabledSkills((qwenHome, names) => spaceSkills.carryQwenDisabled(qwenHome, names, openSpaces?.list().map((space) => space.id) ?? []))
   for (const provider of providers.all()) {
     provider.prepare({ hookUrl, hookToken, mcpUrl, cockpitMcpUrl, writableDirs: [SPAWN_INBOX_DIR, TASKS_DIR] }, subscriptionSets)

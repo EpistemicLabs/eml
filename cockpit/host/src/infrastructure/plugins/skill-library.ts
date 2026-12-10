@@ -1,6 +1,7 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { isSkillName, type FoundSkill } from '../../domain/space-skills.js'
+import type { LibrarySkill } from '../../domain/skill-catalogue.js'
 import { platform } from '../platform/index.js'
 
 /**
@@ -12,7 +13,7 @@ import { platform } from '../platform/index.js'
  *   syncLinks       each library entry a link in each CLI skills folder (a junction on Windows); a correct link stays,
  *                   a copy the cockpit made there gives way to the link, the user's own folder stays; a link into the
  *                   library whose entry is gone goes. Nothing throws: what is in the way or unreadable is reported.
- *   foundInLibrary  what the library holds, as domain/space-skills.ts takes it
+ *   foundInLibrary  what the library holds, as domain/space-skills.ts takes it (librarySkills: as the catalogue lists it)
  *
  * synced/ (claude.ai's skills) and .trash in the library are never linked, and a link into them never removed.
  */
@@ -229,23 +230,33 @@ export function skillFrontMatter(text: string): { name: string | null; descripti
   return { name: frontValue(front[1], 'name'), description: frontValue(front[1], 'description') }
 }
 
-/** The `name` a SKILL.md's front matter gives, or null. */
-function skillMdName(dir: string): string | null {
+/** What a skill folder's SKILL.md front matter gives; nothing when it cannot be read. */
+function skillMdFront(dir: string): { name: string | null; description: string | null } {
   let text: string
-  try { text = fs.readFileSync(path.join(dir, 'SKILL.md'), 'utf8') } catch { return null }
-  return skillFrontMatter(text).name
+  try { text = fs.readFileSync(path.join(dir, 'SKILL.md'), 'utf8') } catch { return { name: null, description: null } }
+  return skillFrontMatter(text)
 }
 
+/** A skill's description longer than this is cut. */
+export const MAX_SKILL_DESCRIPTION = 1024
+
 /**
- * The skills of the library, each by its folder: the cockpit's own (the managed marker) as EML skills, the others as
- * library skills, with the name their SKILL.md gives (the folder's when it gives none). An unreadable library holds none.
+ * The skills of the library as the catalogue lists them (domain/skill-catalogue.ts), each by its folder: the
+ * cockpit's own (the managed marker) as EML skills, the others as library skills, with the name their SKILL.md gives
+ * (the folder's when it gives none) and its description. An unreadable library holds none.
  */
-export function foundInLibrary(libraryDir: string): FoundSkill[] {
+export function librarySkills(libraryDir: string): LibrarySkill[] {
   const report: SkillLinkReport = { made: [], replaced: [], setAside: [], pruned: [], leftAlone: [], skipped: [], problems: [] }
   return (libraryEntries(libraryDir, report) ?? []).map((folder) => {
     const dir = path.join(libraryDir, folder)
-    return { id: `${managed(dir) ? 'eml' : 'lib'}:${folder}`, name: skillMdName(dir) ?? folder }
+    const front = skillMdFront(dir)
+    return { id: `${managed(dir) ? 'eml' : 'lib'}:${folder}`, name: front.name ?? folder, description: front.description?.slice(0, MAX_SKILL_DESCRIPTION) ?? null }
   })
+}
+
+/** The skills of the library as domain/space-skills.ts takes them: each id with the name its SKILL.md gives. */
+export function foundInLibrary(libraryDir: string): FoundSkill[] {
+  return librarySkills(libraryDir).map(({ id, name }) => ({ id, name }))
 }
 
 /** A sync's report as log lines; none when there is nothing to say beyond the links made and kept. */

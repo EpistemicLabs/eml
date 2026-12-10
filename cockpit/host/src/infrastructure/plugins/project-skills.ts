@@ -2,7 +2,7 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import type { ProjectSkill } from '../../domain/skill-catalogue.js'
 import { isOutsideName } from '../../domain/space-skills.js'
-import { skillFrontMatter } from './skill-library.js'
+import { MAX_SKILL_DESCRIPTION, skillFrontMatter } from './skill-library.js'
 
 /**
  * A project's own skills (<project>/.claude/skills/<name>/SKILL.md), read as untrusted input like its .mcp.json
@@ -13,8 +13,6 @@ import { skillFrontMatter } from './skill-library.js'
 
 export const MAX_SKILL_MD_BYTES = 64 * 1024
 export const MAX_PROJECT_SKILLS = 100
-/** A description longer than this is cut. */
-const MAX_DESCRIPTION = 1024
 
 const isRealDir = (file: string) => { try { return fs.lstatSync(file).isDirectory() } catch { return false } }
 
@@ -50,7 +48,7 @@ export function readProjectSkills(folder: string): Array<Omit<ProjectSkill, 'pro
     const text = readCapped(path.join(skills, name, 'SKILL.md'))
     if (text === null) continue
     const front = skillFrontMatter(text)
-    out.push({ name, skillName: front.name ?? name, description: front.description?.slice(0, MAX_DESCRIPTION) ?? null })
+    out.push({ name, skillName: front.name ?? name, description: front.description?.slice(0, MAX_SKILL_DESCRIPTION) ?? null })
   }
   return out
 }

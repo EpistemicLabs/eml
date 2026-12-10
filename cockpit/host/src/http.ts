@@ -81,6 +81,7 @@ import { handleNotesApi, type NotesChange } from './notes-api.js'
 import { projectKey, type TimeTracker } from './time-tracking.js'
 import { handlePluginsApi, mcpRelay, spacePlugins, type PluginsApiDeps, type TimeNames, type PortSession } from './plugins-api.js'
 import type { SpaceSkillService } from './application/space-skills.js'
+import { handleSkillsApi } from './skills-api.js'
 import { catalogueSpaceOf, outsideOfFolder } from './outside-host.js'
 import { readCockpitConfig, updateCockpitConfig } from './config.js'
 import type { BrainHygiene } from './brain-hygiene.js'
@@ -138,7 +139,7 @@ export interface HostDeps {
   turns: TurnTracker
   /** The Time plugin's clocks (time-tracking.ts). */
   time?: TimeTracker
-  /** The skills per space (application/space-skills.ts): a space made here opens with its off list. */
+  /** The skills per space (application/space-skills.ts): a space made here opens with its off list; their API (skills-api.ts). */
   spaceSkills?: SpaceSkillService
   /** Why sessions run without a memory ceiling here; null when they get one (session-memory.ts). */
   memoryUnavailable?: string | null
@@ -1216,6 +1217,8 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
   try {
     // The cockpit's own plugins: their switches, Worktrees' reads, and Notes refused while off (plugins-api.ts).
     if (await handlePluginsApi(req, res, pluginsDeps(deps, space), url, method, json, readJson)) return true
+    // The skills per space: their catalogue and switches (skills-api.ts).
+    if (deps.spaceSkills && await handleSkillsApi(req, res, { skills: deps.spaceSkills }, url, method, json, readJson)) return true
     if (await handleNotesApi(req, res, { loopbackUrl: space.url, brainToken: space.token }, url, method, json, readJson, space.notes)) return true
 
     // The first-run setup server answers { needed: true } (setup.ts). Here:

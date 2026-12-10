@@ -13,6 +13,7 @@ process.env.EML_COCKPIT_HOME = home
 afterAll(() => rmSync(home, { recursive: true, force: true }))
 
 const { SpaceSkillService } = await import('../src/application/space-skills.js')
+type SkillSources = import('../src/application/space-skills.js').SkillSources
 const { SkillStore } = await import('../src/infrastructure/plugins/skill-store.js')
 const { openBrainSpace, sessionSpaceOf } = await import('../src/brain-space.js')
 
@@ -79,5 +80,65 @@ describe('a space\'s skills', () => {
     expect(settings(space.files.settings).skillOverrides).toEqual({ review: 'off' })
     expect(Object.keys((JSON.parse(readFileSync(space.files.mcpConfig, 'utf8')) as { mcpServers: object }).mcpServers)).toEqual(['lookup', 'eml_brain'])
     expect(sessionSpaceOf(space).skillsOff).toEqual(off)
+  })
+})
+
+describe('the catalogue of the skill service', () => {
+  const setup = (name: string) => {
+    const store = new SkillStore(join(home, name, 'skills.json'))
+    const reads = { folders: 0, projects: 0 }
+    let synced = ['anthropic-skills:pdf']
+    const sources: SkillSources = {
+      spaces: () => [
+        { id: 'space-a', name: 'A', claudeFolder: '/subs/one', projects: [{ projectId: 'shop', name: 'Shop', path: '/work/shop' }] },
+        { id: 'space-b', name: 'B', claudeFolder: null, projects: [] },
+      ],
+      library: () => [{ id: 'lib:review', name: 'code-review', description: null }],
+      claudeFolder: () => { reads.folders += 1; return { synced, plugins: [] } },
+      projectSkills: (project) => { reads.projects += 1; return [{ projectId: project.projectId, projectName: project.name, name: 'lint', skillName: 'shop-lint', description: null }] },
+    }
+    const service = new SpaceSkillService(store, () => [{ id: 'lib:review', name: 'code-review' }], sources)
+    const rewritten: Array<[string, SkillOffLists]> = []
+    service.onRewrite((spaceId, off) => { rewritten.push([spaceId, off]); return true })
+    return { service, reads, rewritten, setSynced: (next: string[]) => { synced = next } }
+  }
+
+  it('lists the skills with their state per space, reading each folder once until checked again', async () => {
+    const { service, reads } = setup('catalogue')
+    const first = await service.catalogue()
+    expect(first.spaces).toEqual([{ id: 'space-a', name: 'A' }, { id: 'space-b', name: 'B' }])
+    expect(first.entries.map((entry) => [entry.id, entry.spaces])).toEqual([
+      ['lib:review', { 'space-a': 'on', 'space-b': 'on' }],
+      ['synced:anthropic-skills:pdf', { 'space-a': 'on', 'space-b': 'claude-only' }],
+      ['project:shop:lint', { 'space-a': 'on' }],
+    ])
+    await service.catalogue()
+    expect(reads).toEqual({ folders: 1, projects: 1 })
+  })
+
+  it('switches a skill in one space, and whether new spaces get it', async () => {
+    const { service, rewritten } = setup('set')
+    await service.set('space-a', 'lib:review', false)
+    expect(rewritten).toEqual([['space-a', { claude: { skillOverrides: { 'code-review': 'off', review: 'off' }, enabledPlugins: {} }, codex: ['code-review', 'review'], qwen: ['code-review', 'review'] }]])
+    await service.setNewSpaces('lib:review', false)
+    const entry = (await service.catalogue()).entries.find((one) => one.id === 'lib:review')
+    expect(entry).toMatchObject({ newSpaces: false, spaces: { 'space-a': 'off', 'space-b': 'on' } })
+  })
+
+  it('switches a project skill off by both its names, once read', async () => {
+    const { service, rewritten } = setup('project')
+    await service.catalogue()
+    await service.set('space-a', 'project:shop:lint', false)
+    expect(rewritten.at(-1)?.[1].claude.skillOverrides).toEqual({ lint: 'off', 'shop-lint': 'off' })
+  })
+
+  it('checks again: reads every folder anew and rewrites every open space', async () => {
+    const { service, reads, rewritten, setSynced } = setup('check')
+    await service.catalogue()
+    setSynced([])
+    await service.checkAgain()
+    expect(reads).toEqual({ folders: 2, projects: 2 })
+    expect(rewritten.map(([spaceId]) => spaceId)).toEqual(['space-a', 'space-b'])
+    expect((await service.catalogue()).entries.map((entry) => entry.id)).not.toContain('synced:anthropic-skills:pdf')
   })
 })
