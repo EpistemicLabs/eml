@@ -163,7 +163,7 @@ function SubscriptionFolders({ migration }: { migration: RuntimeMigration }) {
         </div>
       )}
     >
-      Each subscription now has one folder on this computer, shared by every space on it. A space keeps its chats when it switches subscription.
+      Each subscription now has one folder on this computer, shared by every space on it. Sign in once to each browser sign-in; your chats are kept.
     </Banner>
   );
 }

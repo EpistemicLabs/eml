@@ -48,7 +48,7 @@ export interface SubscriptionFolder {
   dir: string;
   /** The agent its sign-in runs for (the agent of its first space); never shown. Null: no space runs on it. */
   agent: string | null;
-  /** Predicted: a browser sign-in with nothing to carry over, or Claude Code on macOS. */
+  /** A browser sign-in: signed in once after the move, nothing is carried into its folder. */
   signInNeeded: boolean;
 }
 
