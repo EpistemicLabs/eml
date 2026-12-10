@@ -51,8 +51,6 @@ function fakes() {
       live.opened.push(`${id}:${brain.brainId}`)
     },
     reopen: async (id) => { live.reopened.push(id) },
-    signedIn: async (record) => ({ claude: record.agentId === 'juno', codex: false }),
-    accounts: async (record) => ({ claude: record.agentId === 'juno' ? { email: 'juno@example.test', plan: 'max' } : null }),
   }
   const spaces = new Map<string, AgentSpace>([
     ['life', { id: 'life', name: 'Life', agent: 'juno', ledgerKey: 'life', }],
@@ -61,7 +59,7 @@ function fakes() {
   const running = new Set<string>()
   const bound: Array<[string, string]> = []
   let failBind = false
-  const subscriptionAgents = recordSubscriptionAgents({ records: store, brains, live })
+  const subscriptionAgents = recordSubscriptionAgents({ records: store, brains })
   // The home's subscriptions: a Claude Code one and a Qwen Code API.
   const subs: Subscription[] = [
     { id: 'sub-claude', cli: 'claude', kind: 'token', name: 'Claude Max', label: 'Claude Max', who: 'a@example.test', since: '1' },
@@ -176,24 +174,23 @@ describe('an agent\'s switches', () => {
     expect(f.live.reopened).toEqual([])
   })
 
-  it('says what the UI shows of an agent: what it runs on per CLI, whether each can start, its switches and its own sign-ins', async () => {
+  it('says what the UI shows of an agent: what it runs on per CLI, whether each can start and its switches', async () => {
     expect(await f.uses.details('juno')).toEqual({
-      ownRuntime: true, chrome: true, skills: 'all', signedIn: { claude: true, codex: false },
+      ownRuntime: true, chrome: true, skills: 'all',
       qwenEndpoint: { baseUrl: 'https://h.example/v1', model: 'qwen3' },
       use: { claude: 'own', codex: 'own', qwen: 'sub-qwen01' }, start: 'claude', ask: true,
       codex: { sandboxNetwork: false, reasoningEffort: 'default' },
-      // Only the CLIs its record has a folder for.
-      ready: { claude: true },
-      accounts: { claude: { email: 'juno@example.test', plan: 'max' } },
+      // Only the CLIs its record has a folder for; its own folders are old folders, so 'own' runs nothing.
+      ready: { claude: false },
       problem: null,
     })
     // An agent without a runtime of its own has no choices: its spaces start nothing.
-    expect(await f.uses.details('old')).toEqual({ ownRuntime: false, chrome: null, skills: null, signedIn: null, qwenEndpoint: null, use: null, start: null, ask: null, codex: null, ready: null, accounts: null, problem: null })
+    expect(await f.uses.details('old')).toEqual({ ownRuntime: false, chrome: null, skills: null, qwenEndpoint: null, use: null, start: null, ask: null, codex: null, ready: null, problem: null })
     f.records.delete('juno')
-    expect(await f.uses.details('juno')).toMatchObject({ ownRuntime: true, signedIn: null, qwenEndpoint: null, use: null, problem: '/home/agents/juno/agent.json is missing' })
+    expect(await f.uses.details('juno')).toMatchObject({ ownRuntime: true, qwenEndpoint: null, use: null, problem: '/home/agents/juno/agent.json is missing' })
   })
 
-  it('is ready per CLI only on a subscription that is there or its own folder signed in', async () => {
+  it('is ready per CLI only on a subscription that is there', async () => {
     const juno = f.records.get('juno') as AgentRecord
     f.records.set('juno', { ...juno, harnesses: { claude: { configDir: '/c' }, codex: { configDir: '/x' }, qwen: { configDir: '/q' } }, use: { claude: 'sub-gone00', codex: 'own', qwen: 'sub-qwen01' } } as AgentRecord)
     expect((await f.uses.details('juno')).ready).toEqual({ claude: false, codex: false, qwen: true })
@@ -245,7 +242,6 @@ describe('what an agent runs on', () => {
       { id: 'juno', name: 'Juno', use: { claude: 'own', codex: 'own', qwen: 'sub-qwen01' }, start: 'claude' },
       { id: 'old', name: 'Old', use: null, start: null },
     ])
-    expect(await f.subscriptionAgents.accounts('ghost')).toEqual({})
   })
 
 })

@@ -22,7 +22,7 @@ let held: string | null = null
 
 beforeAll(async () => {
   const store = fileSubscriptionStore(join(mkdtempSync(join(tmpdir(), 'cockpit-subs-api-')), 'subscriptions.json'))
-  const subscriptions = createSubscriptions({ store, agents: { list: async () => agents, accounts: async () => ({}) }, profile: async () => null })
+  const subscriptions = createSubscriptions({ store, agents: { list: async () => agents }, profile: async () => null })
   const setupToken = {
     start: async () => ({ ...attempt }),
     read: (id: string) => (id === 'a1' ? { ...attempt } : null),

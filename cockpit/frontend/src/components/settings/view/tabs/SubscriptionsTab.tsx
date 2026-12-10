@@ -556,7 +556,7 @@ export default function SubscriptionsTab() {
       ? <Problem>The cockpit host is not reachable. Check that the cockpit is running, then reopen Settings.</Problem>
       : <SettingsLoading rows={3} label="Reading the subscriptions…" />;
   }
-  const of = (cli: SubscriptionCli) => subs.filter((s) => s.cli === cli && s.kind !== 'own' && s.id !== pending);
+  const of = (cli: SubscriptionCli) => subs.filter((s) => s.cli === cli && s.id !== pending);
   const close = () => setAdding(null);
   const addButton = (cli: 'claude' | 'codex' | 'qwen', label: string) => (
     <div className="py-2.5">

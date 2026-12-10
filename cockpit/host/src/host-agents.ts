@@ -5,7 +5,6 @@ import { createAgents, recordSubscriptionAgents, type AgentBrainStore, type Agen
 import type { SubscriptionAgents } from './application/subscriptions.js'
 import type { SpacePluginFiles } from './application/space-plugins.js'
 import type { AgentProvider } from './domain/agent-provider.js'
-import { foldersOf, type AgentRecord } from './domain/agent-runtime.js'
 import { readBrainInfo } from './brain-info.js'
 import { readCockpitConfig } from './config.js'
 import { diskAgentRecords } from './infrastructure/agent-records.js'
@@ -26,7 +25,6 @@ export interface HostAgentsDeps {
   agents: AgentBrains
   /** Asked on each call: the spaces open after the agents' ports are made. */
   spaces: () => BrainSpaces
-  providers: () => AgentProvider[]
   ledger: Pick<SessionLedger, 'list'>
   /** Whether a session runs now (terminal or chat). */
   isRunning: (sessionId: string) => boolean
@@ -79,21 +77,8 @@ export function hostAgentPorts(deps: HostAgentsDeps): HostAgentPorts {
         if (space.agent === agentId) deps.spaces().rebindSpace(space, agentId, deps.agents.expectsRuntime(agentId), await deps.plugins(space.id))
       }
     },
-    async signedIn(record) {
-      const answers = await Promise.all(signInsOf(record, deps.providers())
-        .map(async ({ provider, folders }) => [provider.id, await provider.auth.signedIn(folders).catch(() => false)] as const))
-      return Object.fromEntries(answers)
-    },
-    async accounts(record) {
-      const answers = await Promise.all(signInsOf(record, deps.providers())
-        .map(async ({ provider, folders }) => {
-          const signedIn = await provider.auth.signedIn(folders).catch(() => false)
-          return [provider.id, signedIn ? await provider.auth.account(folders).catch(() => null) : null] as const
-        }))
-      return Object.fromEntries(answers)
-    },
   }
-  return { brains, live, subscriptionAgents: recordSubscriptionAgents({ records: diskAgentRecords, brains, live }) }
+  return { brains, live, subscriptionAgents: recordSubscriptionAgents({ records: diskAgentRecords, brains }) }
 }
 
 /**
@@ -103,13 +88,6 @@ export function hostAgentPorts(deps: HostAgentsDeps): HostAgentPorts {
 export function followRebinds(spaces: Pick<BrainSpaces, 'onRebind'>, write: () => Promise<void>, log: (line: string) => void): void {
   spaces.onRebind(() => { void write().catch((err: Error) => log(`plugins: Codex and Qwen config — ${err.message}`)) })
 }
-
-/** Where an agent's sign-in is per CLI it runs with: the folder set of its record that has a folder for that CLI (foldersOf). */
-const signInsOf = (record: AgentRecord, providers: AgentProvider[]) =>
-  providers.flatMap((provider) => {
-    const folders = foldersOf(record).find((set) => set.configDirs[provider.id])
-    return folders ? [{ provider, folders }] : []
-  })
 
 export function hostAgents(deps: HostAgentsDeps, ports: HostAgentPorts): Agents {
   const spaces: AgentSpaces = {

@@ -45,7 +45,7 @@ describe('the first run\'s sign-in on a fresh home', () => {
     diskAgentRecords.create(newAgentRecord({ agentId: AGENT, folder, skills: 'all' }))
     const mainFolder = join(folder, 'claude-config')
     const store = fileSubscriptionStore(SUBSCRIPTIONS_FILE)
-    const subscriptions = createSubscriptions({ store, agents: { list: async () => [], accounts: async () => ({}) }, profile: async () => null })
+    const subscriptions = createSubscriptions({ store, agents: { list: async () => [] }, profile: async () => null })
     const generated = (_: string, configDir: string) => configDir
     const main: { agent: string; use?: SpaceUse; runtime: SpaceRuntime } = {
       agent: AGENT, runtime: openSpaceRuntime(AGENT, generated, store),

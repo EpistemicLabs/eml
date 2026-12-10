@@ -15,8 +15,6 @@ import SubscriptionsTab from './SubscriptionsTab';
 const SUBS = [
   { id: 'sub-max', cli: 'claude', kind: 'token', name: 'Work Max', label: 'Claude Max', who: 'ada@example.com', agents: [], spaces: ['Tokens'], removable: false, removalProblem: 'Tokens still runs on Work Max. Switch it to another subscription first.' },
   { id: 'sub-pro', cli: 'claude', kind: 'token', name: 'Private Pro', label: 'Claude Pro', who: 'private@example.com', agents: [], spaces: [], removable: true, removalProblem: null },
-  { id: 'own:claude:sachi', cli: 'claude', kind: 'own', name: "Claude Max · sachi@example.com · Sachi's own sign-in", label: 'Claude Max', who: 'sachi@example.com', agents: [{ id: 'sachi', name: 'Sachi' }], removable: false, removalProblem: null },
-  { id: 'own:codex:go@example.com', cli: 'codex', kind: 'own', name: 'ChatGPT Go · go@example.com', label: 'ChatGPT Go', who: 'go@example.com', agents: [{ id: 'atlas', name: 'atlas' }, { id: 'nova', name: 'Nova' }], removable: false, removalProblem: null },
   { id: 'sub-qwen', cli: 'qwen', kind: 'api', name: 'Qwen at MaaS', label: 'qwen3.8-27b', who: 'maas.example.com', agents: [], spaces: ['test 2'], removable: false, removalProblem: 'test 2 still runs on Qwen at MaaS. Switch it to another subscription first.', endpoint: { baseUrl: 'https://maas.example.com/v1', model: 'qwen3.8-27b' } },
   { id: 'sub-lasse', cli: 'claude', kind: 'signin', name: 'Lasse Max', label: null, who: null, agents: [], spaces: ['Main', 'test 2'], removable: false, removalProblem: 'Main and test 2 still run on Lasse Max. Switch them to another subscription first.' },
   { id: 'sub-rp', cli: 'claude', kind: 'signin', name: 'Lasse rpvibat', label: null, who: 'rp@example.com', agents: [], spaces: ['Kevin'], removable: false, removalProblem: 'Kevin still runs on Lasse rpvibat. Switch it to another subscription first.' },
@@ -160,7 +158,6 @@ describe('Settings › Subscriptions & APIs', () => {
     expect((await chips('Lasse Max')).map((c) => c.textContent)).toEqual(['Main', 'test 2']);
     expect((await chips('Work Max')).map((c) => c.textContent)).toEqual(['Tokens· starts with Claude Code']);
     expect(document.body.textContent).not.toMatch(/agent uses|\bCLI\b/);
-    expect(within(claude).queryByText("Claude Max · sachi@example.com · Sachi's own sign-in")).toBeNull();
     const qwen = section('Qwen Code APIs');
     expect(within(qwen).getByText('Qwen at MaaS')).toBeTruthy();
     expect((await chips('Qwen at MaaS')).map((c) => c.textContent)).toEqual(['test 2']);
@@ -249,7 +246,6 @@ describe('Settings › Subscriptions & APIs', () => {
   it('renames a subscription in place, and leaves it as it was on Cancel', async () => {
     await renderTab();
     const claude = await screen.findByRole('region', { name: 'Claude Code subscriptions' });
-    // An agent's own sign-in is named by what Claude Code says; only the kept ones are renamed.
     expect(within(claude).getAllByRole('button', { name: /^Rename/ })).toHaveLength(5);
     fireEvent.click(within(claude).getByRole('button', { name: 'Rename Private Pro' }));
     const field = within(claude).getByRole('textbox', { name: 'Name of Private Pro' }) as HTMLInputElement;
@@ -305,7 +301,6 @@ describe('Settings › Subscriptions & APIs', () => {
   it('offers one Add for Codex, a ChatGPT browser sign-in by default', async () => {
     await renderTab();
     const codex = await screen.findByRole('region', { name: 'Codex subscriptions' });
-    expect(within(codex).queryByText('ChatGPT Go · go@example.com')).toBeNull();
     expect(within(codex).getAllByRole('button', { name: /^Add a/ }).map((b) => b.textContent)).toEqual(['Add a Codex subscription']);
     fireEvent.click(within(codex).getByRole('button', { name: 'Add a Codex subscription' }));
     fireEvent.change(within(codex).getByRole('textbox', { name: 'Name' }), { target: { value: 'ChatGPT Plus' } });

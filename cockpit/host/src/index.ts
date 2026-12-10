@@ -387,7 +387,6 @@ async function main() {
       if (!openSpaces) throw new Error('the spaces are not open yet')
       return openSpaces
     },
-    providers: () => providers.all(),
     ledger,
     isRunning: (sessionId) => sessionRuns(sessionId),
     plugins: async (spaceId) => (await spacePlugins.snapshot()).filesFor(spaceId),

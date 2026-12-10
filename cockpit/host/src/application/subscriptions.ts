@@ -38,8 +38,6 @@ export interface SubscriptionAgentView {
 
 export interface SubscriptionAgents {
   list(): Promise<SubscriptionAgentView[]>
-  /** Per agent CLI, the sign-in in the agent's own folder; null where none is. */
-  accounts(agentId: string): Promise<Partial<Record<ProviderId, SignedInAccount | null>>>
 }
 
 /** The tokens sign-ins hold until the page names them (infrastructure/providers/claude/setup-token.ts). */
@@ -143,48 +141,14 @@ export function createSubscriptions(deps: SubscriptionsDeps): Subscriptions {
   }
 
   /** The sign-ins in the agents' own folders: Claude Code's of each agent on it, Codex's by account. */
-  const ownViews = async (agents: SubscriptionAgentView[]): Promise<SubscriptionView[]> => {
-    const onOwn = agents.filter((a) => a.use !== null && (a.use.claude === OWN || a.use.codex === OWN))
-    const accounts = await Promise.all(onOwn.map(async (a) => ({ agent: a, accounts: await deps.agents.accounts(a.id).catch((): Partial<Record<ProviderId, SignedInAccount | null>> => ({})) })))
-    const own = (cli: ProviderId, key: string, name: string, label: string | null, who: string | null, on: SubscriptionAgentView[]): SubscriptionView => ({
-      id: `own:${cli}:${key}`, cli, kind: 'own', name, label, who,
-      agents: on.map((a) => ({ id: a.id, name: a.name })),
-      spaces: [],
-      removable: false,
-      removalProblem: 'An agent\'s own sign-in stays with it.',
-    })
-    const claude = accounts.flatMap(({ agent, accounts: a }) => {
-      const account = agent.use?.claude === OWN ? a.claude : null
-      if (!account) return []
-      const label = planLabel('claude', account.plan)
-      const name = [nameOf(label, account.email), `${agent.name}'s own sign-in`].filter(Boolean).join(' · ')
-      return [own('claude', agent.id, name, label, account.email, [agent])]
-    })
-    const byAccount = new Map<string, { account: SignedInAccount; agents: SubscriptionAgentView[] }>()
-    for (const { agent, accounts: a } of accounts) {
-      const account = agent.use?.codex === OWN ? a.codex : null
-      if (!account) continue
-      const key = account.email?.toLowerCase() ?? agent.id
-      const entry = byAccount.get(key) ?? { account, agents: [] }
-      entry.agents.push(agent)
-      byAccount.set(key, entry)
-    }
-    const codex = [...byAccount.entries()].map(([key, e]) => {
-      const label = planLabel('codex', e.account.plan)
-      return own('codex', key, nameOf(label, e.account.email) ?? `Signed in for ${e.agents.map((a) => a.name).join(', ')}`, label, e.account.email, e.agents)
-    })
-    return [...claude, ...codex]
-  }
 
   const viewOf = async (s: Subscription): Promise<SubscriptionView> => view(s, await deps.agents.list())
 
   const subscriptions: Subscriptions = {
     async list() {
       const agents = await deps.agents.list()
-      const stored = deps.store.list().map((s) => view(s, agents))
-      const own = await ownViews(agents)
       const order: ProviderId[] = ['claude', 'codex', 'qwen']
-      return [...stored, ...own].sort((a, b) => order.indexOf(a.cli) - order.indexOf(b.cli))
+      return deps.store.list().map((s) => view(s, agents)).sort((a, b) => order.indexOf(a.cli) - order.indexOf(b.cli))
     },
 
     async addClaudeToken(raw, name) {

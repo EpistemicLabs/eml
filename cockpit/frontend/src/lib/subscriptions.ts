@@ -16,18 +16,18 @@ export type CodexService = 'azure' | 'openai';
 export type ApiService = ClaudeService | CodexService;
 
 export interface Subscription {
-  /** A stored one's id, or "own:<cli>:…" for an agent's own sign-in. */
+  /** Its id in the store. */
   id: string;
   cli: SubscriptionCli;
-  /** token: signed in once, shared; api: an endpoint with its key; own: an agent's own sign-in in its folder. */
-  kind: 'token' | 'api' | 'own' | 'signin';
-  /** What the user calls it (renamable); for an agent's own sign-in its plan and email. What the pickers show. */
+  /** token: signed in once, shared; api: an endpoint with its key; signin: a browser sign-in in its folder. */
+  kind: 'token' | 'api' | 'signin';
+  /** What the user calls it (renamable). What the pickers show. */
   name: string;
   /** The plan as shown ("Claude Max", "ChatGPT Go"); for an API its model. */
   label: string | null;
   /** The email it is signed in with; for an API the endpoint's host. */
   who: string | null;
-  /** The agents that run on it (own: the agents signed in with it). */
+  /** The agents that run on it. */
   agents: Array<{ id: string; name: string }>;
   /** The spaces that run on it, by name. */
   spaces?: string[];

@@ -42,9 +42,7 @@ beforeAll(async () => {
   const { AgentError } = await import('../src/application/agents.js')
   // The agents' use cases (application/agents.ts) as stand-ins: what each route asks them, and their refusals.
   admin = {
-    details: async (id: string) => (id === 'juno'
-      ? { ownRuntime: true, chrome: true, skills: 'all', signedIn: { claude: true, codex: false, qwen: false }, problem: null }
-      : { ownRuntime: true, chrome: true, skills: 'all', signedIn: { claude: false }, problem: null }),
+    details: async () => ({ ownRuntime: true, chrome: true, skills: 'all', problem: null }),
     createAgent: async (input: { name: unknown }) => {
       calls.push(['create', input])
       if (input.name === '') throw new AgentError('INVALID_NAME', 'An agent\'s name has 1–60 characters.')
@@ -93,7 +91,7 @@ describe('agents API', () => {
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({ handle: null, name: null, agents: [{
       id: 'juno', name: 'Juno', brainId: 'brain-juno', spaces: [{ id: 'brain-main', name: 'Main' }],
-      ownRuntime: true, chrome: true, skills: 'all', signedIn: { claude: true, codex: false, qwen: false }, problem: null,
+      ownRuntime: true, chrome: true, skills: 'all', problem: null,
     }] })
   })
 

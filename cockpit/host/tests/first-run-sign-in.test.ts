@@ -14,7 +14,7 @@ type Account = { email: string | null; plan: string | null }
 
 function setup(opts: { mainSignedIn?: boolean; agent?: string | null; recordUse?: SpaceUse; chosen?: SpaceUse } = {}) {
   const store = fileSubscriptionStore(join(mkdtempSync(join(tmpdir(), 'cockpit-first-run-')), 'subscriptions.json'))
-  const subscriptions = createSubscriptions({ store, agents: { list: async () => [], accounts: async () => ({}) }, profile: async () => null })
+  const subscriptions = createSubscriptions({ store, agents: { list: async () => [] }, profile: async () => null })
   const folders = new Map<string, string>()
   const signedIn = new Map<string, Account | null>()
   const opened: string[] = []

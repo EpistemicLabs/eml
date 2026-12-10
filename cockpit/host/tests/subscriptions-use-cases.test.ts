@@ -12,11 +12,11 @@ const TOKEN = `sk-ant-oat01-${'b'.repeat(40)}`
 
 type Account = { email: string | null; plan: string | null }
 
-function setup(agents: SubscriptionAgentView[], accounts: Record<string, Record<string, Account | null>> = {}, profile: Account | null = { email: 'a@example.com', plan: 'max' }, spacesUsing?: (id: string) => string[]) {
+function setup(agents: SubscriptionAgentView[], profile: Account | null = { email: 'a@example.com', plan: 'max' }, spacesUsing?: (id: string) => string[]) {
   const store = fileSubscriptionStore(join(mkdtempSync(join(tmpdir(), 'cockpit-subs-uc-')), 'subscriptions.json'))
   const subscriptions = createSubscriptions({
     store,
-    agents: { list: async () => agents, accounts: async (id) => accounts[id] ?? {} },
+    agents: { list: async () => agents },
     profile: async () => profile,
     ...(spacesUsing ? { spacesUsing } : {}),
   })
@@ -26,7 +26,7 @@ function setup(agents: SubscriptionAgentView[], accounts: Record<string, Record<
 describe('the subscriptions', () => {
   it('lists the spaces that use a subscription, and keeps it from being removed while they do', async () => {
     let using: string[] = ['Main', 'test 2']
-    const { subscriptions } = setup([], {}, undefined, () => using)
+    const { subscriptions } = setup([], undefined, () => using)
     const made = await subscriptions.addBrowserSignIn('claude', 'Lasse Max')
     expect(made).toMatchObject({ spaces: ['Main', 'test 2'], removable: false, removalProblem: 'Main and test 2 still run on Lasse Max. Switch them to another subscription first.' })
     await expect(subscriptions.remove(made.id)).rejects.toMatchObject({ code: 'IN_USE' })
@@ -37,7 +37,7 @@ describe('the subscriptions', () => {
 
   it('names the spaces that keep a subscription from being removed in words: one, two, or a list ending in "and"', async () => {
     let using: string[] = ['Main']
-    const { subscriptions } = setup([], {}, undefined, () => using)
+    const { subscriptions } = setup([], undefined, () => using)
     const made = await subscriptions.addBrowserSignIn('claude', 'Lasse Max')
     expect(made.removalProblem).toBe('Main still runs on Lasse Max. Switch it to another subscription first.')
     using = ['Main', 'test 2', 'Research']
@@ -79,7 +79,7 @@ describe('the subscriptions', () => {
   it('names a token by its plan and email when Claude Code says them and no name is given, and asks for one when it does not', async () => {
     expect((await setup([]).subscriptions.addClaudeToken(TOKEN)).name).toBe('Claude Max · a@example.com')
     expect(await setup([]).subscriptions.nameFor(TOKEN)).toBe('Claude Max · a@example.com')
-    const silent = setup([], {}, null).subscriptions
+    const silent = setup([], null).subscriptions
     expect(await silent.nameFor(TOKEN)).toBeNull()
     await expect(silent.addClaudeToken(TOKEN)).rejects.toMatchObject({ code: 'INVALID_INPUT', message: 'Give it a name, such as its plan and email.' })
   })
@@ -143,20 +143,9 @@ describe('the subscriptions', () => {
     await expect(subscriptions.remove(made.id)).rejects.toMatchObject({ code: 'NO_SUCH_SUBSCRIPTION' })
   })
 
-  it('shows each agent\'s own Claude Code sign-in, and Codex sign-ins by account with the agents signed in to it', async () => {
-    const agents: SubscriptionAgentView[] = [
-      { id: 'atlas', name: 'atlas', use: { claude: 'own', codex: 'own', qwen: null }, start: 'claude' },
-      { id: 'sachi', name: 'Sachi', use: { claude: null, codex: 'own', qwen: null }, start: 'claude' },
-      { id: 'nova', name: 'Nova', use: { claude: 'own', codex: 'own', qwen: null }, start: 'claude' },
-    ]
-    const { subscriptions } = setup(agents, {
-      atlas: { claude: { email: 'l@example.com', plan: 'max' }, codex: { email: 'L@example.com', plan: 'go' } },
-      sachi: { claude: { email: 'x@example.com', plan: 'pro' }, codex: { email: 'l@example.com', plan: 'go' } },
-      nova: { claude: null, codex: null },
-    })
-    expect(await subscriptions.list()).toEqual([
-      { id: 'own:claude:atlas', cli: 'claude', kind: 'own', name: "Claude Max · l@example.com · atlas's own sign-in", label: 'Claude Max', who: 'l@example.com', agents: [{ id: 'atlas', name: 'atlas' }], spaces: [], removable: false, removalProblem: expect.any(String) },
-      { id: 'own:codex:l@example.com', cli: 'codex', kind: 'own', name: 'ChatGPT Go · L@example.com', label: 'ChatGPT Go', who: 'L@example.com', agents: [{ id: 'atlas', name: 'atlas' }, { id: 'sachi', name: 'Sachi' }], spaces: [], removable: false, removalProblem: expect.any(String) },
-    ])
+  it('lists no sign-in of an agent\'s own folders: those are old folders, and no session runs there', async () => {
+    const agents: SubscriptionAgentView[] = [{ id: 'atlas', name: 'atlas', use: { claude: 'own', codex: 'own', qwen: null }, start: 'claude' }]
+    const { subscriptions } = setup(agents)
+    expect(await subscriptions.list()).toEqual([])
   })
 })

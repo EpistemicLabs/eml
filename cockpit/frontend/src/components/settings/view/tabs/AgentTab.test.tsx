@@ -16,8 +16,7 @@ const JUNO = {
   use: { claude: 'sub-max', codex: 'own', qwen: null }, start: 'claude', ask: true,
   codex: { sandboxNetwork: false, reasoningEffort: 'default' },
   ready: { claude: true, codex: true, qwen: false },
-  accounts: { claude: null, codex: { email: 'go@example.com', plan: 'go' } },
-  signedIn: { claude: false, codex: true, qwen: false }, problem: null,
+  problem: null,
 };
 const NOVA = {
   id: 'nova', name: 'Nova', brainId: 'b-nova', spaces: [{ id: 'nova-id', name: 'Nova home' }],
@@ -25,26 +24,23 @@ const NOVA = {
   use: { claude: null, codex: 'own', qwen: 'sub-qwen' }, start: 'claude', ask: false,
   codex: { sandboxNetwork: true, reasoningEffort: 'high' },
   ready: { claude: false, codex: false, qwen: true },
-  accounts: { claude: null, codex: null },
-  signedIn: { claude: false, codex: false, qwen: false }, problem: null,
+  problem: null,
 };
 const SACHI = {
   id: 'sachi', name: 'Sachi', brainId: 'b-sachi', spaces: [],
   ownRuntime: true, chrome: true, skills: 'all',
   use: { claude: 'own', codex: 'own', qwen: null }, start: 'claude', ask: true,
   ready: { claude: true, codex: false, qwen: false },
-  accounts: { claude: { email: 'sachi@example.com', plan: 'max' }, codex: null },
-  signedIn: { claude: true, codex: false, qwen: false }, problem: null,
+  problem: null,
 };
 const OLD = {
-  id: 'old', name: 'Old', brainId: 'b-old', spaces: [{ id: 'old-id', name: 'Old work' }], ownRuntime: false, chrome: null, skills: null, signedIn: null, problem: null,
-  use: null, start: 'qwen', ask: true, codex: null, ready: null, accounts: null,
+  id: 'old', name: 'Old', brainId: 'b-old', spaces: [{ id: 'old-id', name: 'Old work' }], ownRuntime: false, chrome: null, skills: null, problem: null,
+  use: null, start: 'qwen', ask: true, codex: null, ready: null,
 };
 
 const SUBS = [
   { id: 'sub-max', cli: 'claude', kind: 'token', name: 'Work Max', label: 'Claude Max', who: 'ada@example.com', agents: [{ id: 'juno', name: 'Juno' }], removable: false, removalProblem: null },
   { id: 'sub-pro', cli: 'claude', kind: 'token', name: 'Private Pro', label: 'Claude Pro', who: 'private@example.com', agents: [], removable: true, removalProblem: null },
-  { id: 'own:claude:sachi', cli: 'claude', kind: 'own', name: "Claude Max · sachi@example.com · Sachi's own sign-in", label: 'Claude Max', who: 'sachi@example.com', agents: [{ id: 'sachi', name: 'Sachi' }], removable: false, removalProblem: null },
   { id: 'sub-qwen', cli: 'qwen', kind: 'api', name: 'Qwen at MaaS', label: 'qwen3.8-27b', who: 'maas.example.com', agents: [{ id: 'nova', name: 'Nova' }], removable: false, removalProblem: null },
 ];
 

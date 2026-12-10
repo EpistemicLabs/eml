@@ -30,12 +30,8 @@ export type AgentInfo = {
   codex?: { sandboxNetwork: boolean; reasoningEffort: string } | null;
   /** Per CLI: its sessions can start with it now. */
   ready?: Partial<Record<SubscriptionCli, boolean>> | null;
-  /** Per CLI, who its own sign-in in its folder belongs to; null where it has none. */
-  accounts?: Partial<Record<SubscriptionCli, { email: string | null; plan: string | null } | null>> | null;
   chrome?: boolean | null;
   skills?: AgentSkills | null;
-  /** Per agent CLI its record names: signed in in its own folders; null without a readable record. */
-  signedIn?: Partial<Record<string, boolean>> | null;
   /** Why its sessions can't start now; null when they can. */
   problem?: string | null;
 };

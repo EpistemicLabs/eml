@@ -1,6 +1,6 @@
 import { AGENT_ID, newAgentRecord, parseCodexChoices, type AgentRecord, type AgentRecordV2, type CodexChoices } from '../domain/agent-runtime.js'
 import type { ProviderId } from '../domain/agent-provider.js'
-import { OWN, usualChoices, type AgentUse, type SignedInAccount } from '../domain/subscription.js'
+import { OWN, usualChoices, type AgentUse } from '../domain/subscription.js'
 import { PROVIDER_IDS } from '../domain/agent-provider.js'
 import type { SubscriptionAgents, SubscriptionStore } from './subscriptions.js'
 
@@ -61,10 +61,6 @@ export interface LiveAgents {
   open(agentId: string, brain: { brainId: string; token: string }, record: AgentRecordV2): void
   /** The spaces bound to the agent read its record again and write their session files. */
   reopen(agentId: string): Promise<void>
-  /** Whether each agent CLI the record names is signed in in the agent's folders. */
-  signedIn(record: AgentRecord): Promise<Partial<Record<ProviderId, boolean>>>
-  /** Per agent CLI the record names, the account signed in in the agent's folder; null where none is. */
-  accounts(record: AgentRecord): Promise<Partial<Record<ProviderId, SignedInAccount | null>>>
 }
 
 /** An OpenAI-compatible model endpoint (Qwen Code's sign-in in effect). */
@@ -140,8 +136,6 @@ export interface AgentDetails {
   ownRuntime: boolean
   chrome: boolean | null
   skills: 'all' | string[] | null
-  /** Per agent CLI its record names: signed in in its folders; null without a readable record. */
-  signedIn: Partial<Record<ProviderId, boolean>> | null
   /** The endpoint of the API its record names for Qwen Code; null when it names none. */
   qwenEndpoint: ModelEndpoint | null
   /** Per agent CLI what it runs on (a subscription's id, 'own', null); null without a v2 record. */
@@ -154,8 +148,6 @@ export interface AgentDetails {
   codex: CodexChoices | null
   /** Per agent CLI whether a session can start on what it names now; null without a v2 record. */
   ready: Partial<Record<ProviderId, boolean>> | null
-  /** Per agent CLI the sign-in in its own folder (Claude Code, Codex); null without a readable record. */
-  accounts: Partial<Record<ProviderId, SignedInAccount | null>> | null
   /** Why its sessions can't start now; null when they can. */
   problem: string | null
 }
@@ -199,7 +191,7 @@ function v2Record(deps: Pick<AgentsDeps, 'records' | 'brains'>, agentId: string)
 }
 
 /** The agents as the subscriptions see them (application/subscriptions.ts SubscriptionAgents): what each v2 record names. */
-export function recordSubscriptionAgents(deps: Pick<AgentsDeps, 'records' | 'brains' | 'live'>): SubscriptionAgents {
+export function recordSubscriptionAgents(deps: Pick<AgentsDeps, 'records' | 'brains'>): SubscriptionAgents {
   return {
     async list() {
       return deps.brains.list().map((agent) => {
@@ -212,13 +204,6 @@ export function recordSubscriptionAgents(deps: Pick<AgentsDeps, 'records' | 'bra
         return { id: agent.id, name: agent.name, use: null, start: null }
       })
     },
-    async accounts(agentId) {
-      try {
-        return await deps.live.accounts(deps.records.read(agentId))
-      } catch {
-        return {}
-      }
-    },
   }
 }
 
@@ -228,12 +213,11 @@ export function createAgents(deps: AgentsDeps): Agents {
   /** The endpoint of the API a record names for Qwen Code, without its key. */
   const apiEndpoint = (id: string | null): ModelEndpoint | null => (id && id !== OWN ? deps.subscriptions.get(id)?.endpoint ?? null : null)
 
-  /** Per CLI the record names: whether a session can start on it now. */
-  const readyOf = (record: AgentRecordV2, signedIn: Partial<Record<ProviderId, boolean>>): Partial<Record<ProviderId, boolean>> =>
+  /** Per CLI the record names: whether a session can start on it now; 'own' names its old folders, never run in. */
+  const readyOf = (record: AgentRecordV2): Partial<Record<ProviderId, boolean>> =>
     Object.fromEntries(PROVIDER_IDS.filter((id) => record.harnesses[id]).map((id) => {
       const value = record.use[id]
-      const ready = value === null ? false : value === OWN ? signedIn[id] === true : deps.subscriptions.get(value)?.cli === id
-      return [id, ready]
+      return [id, value !== null && value !== OWN && deps.subscriptions.get(value)?.cli === id]
     }))
 
   /** The agents' choices now, for the usual ones of a new agent. */
@@ -251,28 +235,25 @@ export function createAgents(deps: AgentsDeps): Agents {
     async details(agentId) {
       const agent = agentOf(agentId)
       if (!agent) throw new AgentError('NO_SUCH_AGENT', 'No such agent')
-      const none = { use: null, start: null, ask: null, codex: null, ready: null, accounts: null }
-      if (!agent.ownRuntime) return { ownRuntime: false, chrome: null, skills: null, signedIn: null, qwenEndpoint: null, ...none, problem: null }
+      const none = { use: null, start: null, ask: null, codex: null, ready: null }
+      if (!agent.ownRuntime) return { ownRuntime: false, chrome: null, skills: null, qwenEndpoint: null, ...none, problem: null }
       let record: AgentRecord
       try {
         record = deps.records.read(agentId)
       } catch (err) {
-        return { ownRuntime: true, chrome: null, skills: null, signedIn: null, qwenEndpoint: null, ...none, problem: (err as Error).message }
+        return { ownRuntime: true, chrome: null, skills: null, qwenEndpoint: null, ...none, problem: (err as Error).message }
       }
-      const [signedIn, accounts] = await Promise.all([deps.live.signedIn(record), deps.live.accounts(record)])
       const v2 = record.version === 2 ? record : null
       return {
         ownRuntime: true,
         chrome: record.chrome,
         skills: record.skills,
-        signedIn,
         qwenEndpoint: v2 ? apiEndpoint(v2.use.qwen) : null,
         use: v2?.use ?? null,
         start: v2?.start ?? null,
         ask: v2?.ask ?? null,
         codex: v2?.codex ?? null,
-        ready: v2 ? readyOf(v2, signedIn) : null,
-        accounts,
+        ready: v2 ? readyOf(v2) : null,
         problem: null,
       }
     },
