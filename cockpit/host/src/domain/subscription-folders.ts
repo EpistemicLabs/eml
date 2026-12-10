@@ -30,31 +30,6 @@ export const SHARED_CHAT_DIRS: Record<ProviderId, string[]> = {
   qwen: ['projects'],
 }
 
-/** What a credential file says of its age, never its value: when it was last renewed (null: it does not say), and its mtime. */
-export interface CredentialFacts {
-  refreshedAt: number | null
-  mtime: number | null
-}
-
-/** An old folder with a credential in it. */
-export interface CredentialSource {
-  folder: string
-  facts: CredentialFacts
-}
-
-/**
- * The folder whose credential is carried into a subscription's folder: the one renewed last, then the one changed
- * last, then the first by path. A renewal makes the older copies' refresh tokens stale, so only the freshest counts.
- */
-export function freshestCredential(sources: CredentialSource[]): string | null {
-  const order = (value: number | null) => value ?? -Infinity
-  const sorted = [...sources].sort((a, b) =>
-    order(b.facts.refreshedAt) - order(a.facts.refreshedAt)
-    || order(b.facts.mtime) - order(a.facts.mtime)
-    || (a.folder < b.folder ? -1 : a.folder > b.folder ? 1 : 0))
-  return sorted[0]?.folder ?? null
-}
-
 /**
  * What a chat file met in the shared folder (existing) and in an old folder (incoming) becomes:
  *   same           the same bytes: nothing to do

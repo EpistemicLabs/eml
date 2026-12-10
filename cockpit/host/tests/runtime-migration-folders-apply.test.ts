@@ -31,7 +31,7 @@ const space = (id: string, extra: Partial<HomeSpace> = {}): HomeSpace => ({ id, 
 const chat = (sessionId: string, spaceId: string | null): HomeSession => ({ sessionId, spaceId, provider: 'claude', providerSessionId: sessionId, loginId: null })
 
 /** A 0.27 home in memory: ada on her own Claude Code sign-in in her main folder, with one chat, in the main space. */
-function world(options: { failConfig?: boolean } = {}) {
+function world(options: { failShare?: boolean } = {}) {
   const paths = new Set<string>([`${MAIN}/.credentials.json`, `${MAIN}/projects/p/c1.jsonl`, `${MAIN}/settings.json`])
   const record: AgentRecordV2 = newAgentRecord({ agentId: 'ada', folder: `${A}/ada`, skills: 'all', use: { claude: 'own', codex: null, qwen: null } })
   const records = new Map([['ada', JSON.stringify({ ...record, harnesses: { claude: record.harnesses.claude } })]])
@@ -74,13 +74,10 @@ function world(options: { failConfig?: boolean } = {}) {
     freshMainFolder: (_provider, dir) => { paths.add(dir) },
     restoreMainFolder: (_provider, dir) => { moveTree(dir, `/aside${dir}`) },
     ensureSubscriptionFolder: (_provider, dir) => { paths.add(dir) },
-    carrySignIn: (_provider, from, to) => { if (paths.has(`${from}/.credentials.json`)) paths.add(`${to}/.credentials.json`) },
-    carryConfig: (_provider, sources, to) => {
-      if (options.failConfig) throw new Error('disk full')
-      for (const source of sources) if (paths.has(`${source}/settings.json`)) paths.add(`${to}/settings.json`)
-      return []
+    shareChats: (provider, from) => {
+      if (options.failShare) throw new Error('disk full')
+      for (const p of under(from)) if (p.endsWith('.jsonl')) paths.add(`${H}/chats/${provider}${p.slice(from.length)}`)
     },
-    shareChats: (provider, from) => { for (const p of under(from)) if (p.endsWith('.jsonl')) paths.add(`${H}/chats/${provider}${p.slice(from.length)}`) },
     chatsDir: (provider: ProviderId) => `${H}/chats/${provider}`,
     linkChat: (file, from, to) => { paths.add(to + file.slice(from.length)) },
     subscriptionKind: (id) => subs.get(id)?.kind,
@@ -143,8 +140,7 @@ function world(options: { failConfig?: boolean } = {}) {
   const probe = (_cli: 'claude' | 'codex', folder: string): MigrationAccount | null => (paths.has(`${folder}/.credentials.json`) ? { email: 'ada@example.com', plan: 'max' } : null)
   const service = () => createRuntimeMigration({
     runs, effects, home: async () => homeNow(),
-    subscriptionFolders: async (input) => planSubscriptionFolders({ ...homeNow(), ...input }, [...subs.values()], probe,
-      (_cli, folder) => (paths.has(`${folder}/.credentials.json`) ? { refreshedAt: null, mtime: 1 } : null), SINCE),
+    subscriptionFolders: async (input) => planSubscriptionFolders({ ...homeNow(), ...input }, [...subs.values()], probe, SINCE),
     memory: null, appVersion: '0.28.0', now: () => new Date('2026-12-09T10:00:00.000Z'), running: () => false, log: () => {},
   })
   return {
@@ -165,7 +161,7 @@ function world(options: { failConfig?: boolean } = {}) {
 const subOf = (w: ReturnType<typeof world>) => [...w.subs.keys()][0]
 
 describe('the layout run', () => {
-  it('is applied op by op and journaled: the folder with the sign-in and config, the chats shared, the space on it', async () => {
+  it('is applied op by op and journaled: the folder (no sign-in, no config carried), the chats shared, the space on it', async () => {
     const w = world()
     const before = w.oldFolder()
     const report = await w.service().atStart()
@@ -175,11 +171,12 @@ describe('the layout run', () => {
     expect(run.journal.filter((line) => 'step' in line).map((line) => (line as { step: number }).step)).toEqual(run.file.plan.ops.map((_op, i) => i))
     const sub = subOf(w)
     const dir = `${H}/subscriptions/${sub}/claude-config`
-    expect(w.paths.has(`${dir}/.credentials.json`)).toBe(true)
-    expect(w.paths.has(`${dir}/settings.json`)).toBe(true)
+    expect(w.paths.has(dir)).toBe(true)
+    expect(w.paths.has(`${dir}/.credentials.json`)).toBe(false)
+    expect(w.paths.has(`${dir}/settings.json`)).toBe(false)
     expect(w.paths.has(`${H}/chats/claude/projects/p/c1.jsonl`)).toBe(true)
     expect(w.uses.get('m')).toEqual({ claude: sub, codex: null, qwen: null })
-    expect(report.subscriptions).toEqual([{ subscription: sub, name: expect.any(String), cli: 'claude', dir, agent: 'ada', signInNeeded: false }])
+    expect(report.subscriptions).toEqual([{ subscription: sub, name: expect.any(String), cli: 'claude', dir, agent: 'ada', signInNeeded: true }])
     expect(w.oldFolder()).toEqual(before)
     // A second start plans nothing more.
     await w.service().atStart()
@@ -212,34 +209,14 @@ describe('the layout run', () => {
   })
 
   it('an op that fails takes the run back alone: the old folders as they were, no choice, no subscription', async () => {
-    const w = world({ failConfig: true })
+    const w = world({ failShare: true })
     const before = w.oldFolder()
     await w.service().atStart()
     const marks = w.stored[0].journal.filter((line): line is Extract<JournalLine, { mark: string }> => 'mark' in line)
-    expect(marks.at(-1)).toMatchObject({ mark: 'failed', why: expect.stringMatching(/^making the folder of subscription sub-[a-z0-9]+: disk full$/) })
+    expect(marks.at(-1)).toMatchObject({ mark: 'failed', why: expect.stringMatching(/^sharing the chats of .*: disk full$/) })
     expect(w.oldFolder()).toEqual(before)
     expect(w.uses.get('m')).toBeUndefined()
     expect(w.subs.size).toBe(0)
-  })
-})
-
-describe('a layout run that did not carry', () => {
-  it('failed once: the next start carries the sign-in into the folder the boot made meanwhile', async () => {
-    const failing = world({ failConfig: true })
-    await failing.service().atStart()
-    const sub = [...failing.subs.keys()][0] ?? null
-    expect(sub).toBeNull()
-    // The boot made every subscription's folder empty (index.ts); here: the folder of the subscription the next plan names.
-    const w = world()
-    await w.service().atStart()
-    const id = subOf(w)
-    const dir = `${H}/subscriptions/${id}/claude-config`
-    expect(w.paths.has(`${dir}/.credentials.json`)).toBe(true)
-    // Undone, the folder stays; applied again, it is carried into again.
-    await w.service().undo({ forRollback: true })
-    w.paths.delete(`${dir}/.credentials.json`)
-    await w.service().atStart()
-    expect(w.paths.has(`${dir}/.credentials.json`)).toBe(true)
   })
 })
 

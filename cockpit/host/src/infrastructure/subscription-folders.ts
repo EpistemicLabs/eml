@@ -2,9 +2,8 @@ import { createHash } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import type { ProviderId } from '../domain/agent-provider.js'
-import { SHARED_CHAT_DIRS, chatCollision, chatsDirOf, subscriptionFolderOf, type CredentialFacts } from '../domain/subscription-folders.js'
+import { SHARED_CHAT_DIRS, chatCollision, chatsDirOf, subscriptionFolderOf } from '../domain/subscription-folders.js'
 import { platform } from './platform/index.js'
-import { setTopLevelKey, tableHeaders, tableLines, upsertTables } from './providers/codex/toml.js'
 
 /**
  * The subscription folders on disk (domain/subscription-folders.ts):
@@ -15,11 +14,9 @@ import { setTopLevelKey, tableHeaders, tableLines, upsertTables } from './provid
  *                             the shared one and is set aside as <name>.before-link[.N]; a link to elsewhere is set aside
  *   shareChats                every chat file of an old folder hard-linked into the shared one, copied only when linking
  *                             fails; a file met twice goes by chatCollision, a conflict to conflicts/<sha of the source>/
- *   credentialFacts           how old a folder's credential is (its renewal and mtime), never its value
- *   carrySignIn               the credential of an old folder into a subscription folder, never over one there
- *   carryConfig               the user's config of the old folders, from an explicit list; never a credential
  *
- * Nothing here deletes a file or writes into an old folder: what is in the way is set aside.
+ * Nothing here deletes a file or writes into an old folder: what is in the way is set aside. No sign-in and no config
+ * is carried from an old folder: a subscription's folder starts with its chat links only.
  */
 
 const OWNER_ONLY = 0o700
@@ -37,30 +34,6 @@ export const USER_CONFIG: Record<ProviderId, { files: string[]; dirs: string[] }
 const CLAUDE_JSON_ACCOUNT = ['oauthAccount', 'primaryApiKey', 'customApiKeyResponses', 'userID']
 /** Keys of Qwen Code's settings.json that are a sign-in or the cockpit's, left out of the copy. */
 const QWEN_NOT_USER = ['security', 'mcpServers', 'env']
-/**
- * The main config file of each CLI, which the cockpit writes its own part into (prepare): the user's part is merged
- * into one there already, the cockpit's tables and keys kept.
- */
-const MERGED: Record<ProviderId, string[]> = { claude: ['settings.json', '.claude.json'], codex: ['config.toml'], qwen: ['settings.json'] }
-
-/** The user's part merged into a main config file the cockpit wrote: the user's keys and tables, then the cockpit's over them. */
-function mergeConfig(name: string, written: string, user: string): string {
-  if (name.endsWith('.json')) {
-    const parsed = (text: string) => { const value: unknown = JSON.parse(text); return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {} }
-    return JSON.stringify({ ...parsed(written), ...parsed(user) }, null, 2)
-  }
-  let merged = upsertTables(user, tableHeaders(written).map((header) => ({ header, lines: tableLines(written, header) ?? [] })))
-  for (const line of written.split('\n')) {
-    if (/^\s*\[/.test(line)) break
-    const key = /^\s*([A-Za-z0-9_.-]+)\s*=\s*(.+?)\s*$/.exec(line)
-    if (key) merged = setTopLevelKey(merged, key[1], key[2])
-  }
-  return merged
-}
-
-/** Files the CLI writes with its own state: carried when free, never named as a clash. */
-const CLI_STATE = new Set(['.claude.json'])
-
 /** What of a copied file is the user's: no account, no key, none of the cockpit's own tables (it writes them again). */
 export function userPart(provider: ProviderId, name: string, text: string): string {
   if (provider === 'claude' && name === '.claude.json') {
@@ -87,9 +60,6 @@ export function userPart(provider: ProviderId, name: string, text: string): stri
   return text
 }
 
-/** The file each CLI keeps its sign-in in, where the cockpit can read it (Qwen Code runs on APIs only here). */
-const CREDENTIAL_FILE: Partial<Record<ProviderId, string>> = { claude: '.credentials.json', codex: 'auth.json' }
-
 /** Link errors after which a copy is made instead: another disk, a file system without hard links, a limit. */
 const NO_LINK = new Set(['EXDEV', 'EPERM', 'EMLINK', 'ENOTSUP', 'EOPNOTSUPP', 'EACCES'])
 
@@ -107,10 +77,6 @@ export interface SubscriptionFolders {
   ensureFolder(cli: ProviderId, dir: string): void
   ensureChatLinks(dir: string, cli: ProviderId): void
   shareChats(cli: ProviderId, from: string): void
-  credentialFacts(cli: ProviderId, dir: string): CredentialFacts | null
-  carrySignIn(cli: ProviderId, from: string, to: string): void
-  /** Returns the names that clashed between the sources (the first one kept). */
-  carryConfig(cli: ProviderId, sources: string[], to: string): string[]
   /** The shared chat folder of a CLI. */
   chatsDir(cli: ProviderId): string
   /** A chat file or folder of `fromDir` hard-linked (copied when it can't be) to the same place under `toDir`; what is there stays. */
@@ -150,23 +116,6 @@ function filesUnder(dir: string): string[] {
   }
   walk(dir, '')
   return out
-}
-
-/** A digest of a file or a folder's files (links followed): two sources that differ here clash. */
-function digestOf(file: string): string {
-  const hash = createHash('sha256')
-  const stat = fs.statSync(file)
-  if (!stat.isDirectory()) return hash.update(fs.readFileSync(file)).digest('hex')
-  const walk = (at: string, rel: string) => {
-    for (const name of fs.readdirSync(at).sort()) {
-      const full = path.join(at, name)
-      const inner = fs.statSync(full)
-      if (inner.isDirectory()) walk(full, `${rel}${name}/`)
-      else hash.update(`${rel}${name}\0`).update(fs.readFileSync(full)).update('\0')
-    }
-  }
-  walk(file, '')
-  return hash.digest('hex')
 }
 
 export function subscriptionFolders(home: string, options: SubscriptionFolderOptions = {}): SubscriptionFolders {
@@ -252,86 +201,6 @@ export function subscriptionFolders(home: string, options: SubscriptionFolderOpt
         if (!stat?.isDirectory()) continue
         shareTree(src, sharedOf(cli, name), path.join(conflictsOf(cli, from), name))
       }
-    },
-    credentialFacts(cli, dir) {
-      const name = CREDENTIAL_FILE[cli]
-      if (!name) return null
-      const file = path.join(dir, name)
-      let mtime: number
-      try { mtime = fs.statSync(file).mtimeMs } catch { return null }
-      const stored = readJson(file)
-      if (cli === 'claude') {
-        const expiresAt = (stored?.claudeAiOauth as { expiresAt?: unknown } | undefined)?.expiresAt
-        return { refreshedAt: typeof expiresAt === 'number' ? expiresAt : null, mtime }
-      }
-      const refreshed = typeof stored?.last_refresh === 'string' ? Date.parse(stored.last_refresh) : NaN
-      return { refreshedAt: Number.isNaN(refreshed) ? null : refreshed, mtime }
-    },
-    carrySignIn(cli, from, to) {
-      const name = CREDENTIAL_FILE[cli]
-      if (!name) return
-      const source = path.join(from, name)
-      const target = path.join(to, name)
-      if (lstatOf(target) || !fs.existsSync(source)) return
-      fs.mkdirSync(to, { recursive: true, mode: OWNER_ONLY })
-      fs.copyFileSync(source, target, fs.constants.COPYFILE_EXCL)
-      fs.chmodSync(target, 0o600)
-      if (cli !== 'claude') return
-      // Claude Code keeps the account beside the credential, in .claude.json: the whole file goes with it, unless
-      // the folder names an account of its own already.
-      const json = path.join(to, '.claude.json')
-      if (readJson(json)?.oauthAccount || !fs.existsSync(path.join(from, '.claude.json'))) return
-      fs.copyFileSync(path.join(from, '.claude.json'), json)
-      fs.chmodSync(json, 0o600)
-    },
-    carryConfig(cli, sources, to) {
-      const list = USER_CONFIG[cli]
-      const clashes: string[] = []
-      /** What each name carried holds, by the source it came from. */
-      const carried = new Map<string, string>()
-      fs.mkdirSync(to, { recursive: true, mode: OWNER_ONLY })
-      for (const name of list.files) {
-        if (CREDENTIALS.has(name)) continue
-        for (const source of sources) {
-          const file = path.join(source, name)
-          if (!fs.existsSync(file)) continue
-          let text: string
-          try { text = userPart(cli, name, fs.readFileSync(file, 'utf8')) } catch { continue }
-          const first = carried.get(name)
-          if (first === undefined) {
-            carried.set(name, text)
-            const target = path.join(to, name)
-            if (!lstatOf(target)) fs.writeFileSync(target, text, { mode: 0o600 })
-            else if (MERGED[cli].includes(name)) {
-              // The cockpit wrote its part there already (an earlier boot): the user's goes in beside it.
-              try { fs.writeFileSync(target, mergeConfig(name, fs.readFileSync(target, 'utf8'), text), { mode: 0o600 }) } catch { /* a file that can't be read stays as it is */ }
-            }
-          } else if (first !== text && !CLI_STATE.has(name) && !clashes.includes(name)) {
-            clashes.push(name)
-          }
-        }
-      }
-      for (const dir of list.dirs) {
-        for (const source of sources) {
-          let names: string[] = []
-          try { names = fs.readdirSync(path.join(source, dir)).sort() } catch { continue }
-          for (const entry of names) {
-            const key = `${dir}/${entry}`
-            const file = path.join(source, dir, entry)
-            if (CREDENTIALS.has(entry) || !fs.existsSync(file)) continue
-            const digest = digestOf(file)
-            const first = carried.get(key)
-            if (first === undefined) {
-              carried.set(key, digest)
-              const target = path.join(to, dir, entry)
-              if (!lstatOf(target)) fs.cpSync(file, target, { recursive: true, dereference: true, filter: (item) => !CREDENTIALS.has(path.basename(item)) })
-            } else if (first !== digest && !clashes.includes(key)) {
-              clashes.push(key)
-            }
-          }
-        }
-      }
-      return clashes
     },
     chatsDir,
     linkChat(file, fromDir, toDir) {

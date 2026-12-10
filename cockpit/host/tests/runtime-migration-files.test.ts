@@ -73,14 +73,14 @@ describe('the migration on disk', () => {
     expect(fs.existsSync(path.join(root, 'agents', 'ada'))).toBe(false)
   })
 
-  it('the preflight counts what the layout run copies, the config carried into an agent\'s folder too, against the free disk', async () => {
+  it('the preflight counts the chats the layout run copies from another disk against the free disk', async () => {
     const { subscriptionFolders } = await import('../src/infrastructure/subscription-folders.js')
-    const login = path.join(root, 'claude-config')
-    write(path.join(login, 'CLAUDE.md'), 'x'.repeat(100))
-    const files = diskMigrationFiles({ folders: subscriptionFolders(root), freeBytes: () => 50 })
-    const to = path.join(root, 'agents', 'bo', 'claude-config')
-    expect(files.preflight([{ op: 'carry-config', provider: 'claude', from: [login], to }]).join(' ')).toMatch(/copies 100 bytes, and .* has 50 free/)
-    expect(diskMigrationFiles({ folders: subscriptionFolders(root), freeBytes: () => 500 }).preflight([{ op: 'carry-config', provider: 'claude', from: [login], to }])).toEqual([])
+    const old = path.join(root, 'other-disk', 'claude-config')
+    write(path.join(old, 'projects', 'p', 's1.jsonl'), 'x'.repeat(100))
+    const deviceOf = (file: string) => (file.includes('other-disk') ? 2 : 1)
+    const share = [{ op: 'share-chats' as const, provider: 'claude' as const, from: old }]
+    expect(diskMigrationFiles({ folders: subscriptionFolders(root), deviceOf, freeBytes: () => 50 }).preflight(share).join(' ')).toMatch(/copies 100 bytes, and .* has 50 free/)
+    expect(diskMigrationFiles({ folders: subscriptionFolders(root), deviceOf, freeBytes: () => 500 }).preflight(share)).toEqual([])
   })
 
   it("the preflight takes an agent's folder that holds only its temp folder, and refuses one that holds more", async () => {

@@ -23,7 +23,7 @@ import { SHARED_CHAT_DIRS } from '../domain/subscription-folders.js'
  * Folders move by rename only, on one disk: the preflight refuses a rename or move across disks, or into a target
  * that is there, before anything changes. The user's config is copied by an explicit list, and never a sign-in. The
  * layout run's folders, chat links and shared chats are infrastructure/subscription-folders.ts; its preflight refuses
- * a run whose copies (chats on another disk than the shared ones, the user's config) do not fit on the disk.
+ * a run whose copies (chats on another disk than the shared ones) do not fit on the disk.
  */
 
 const OWNER_ONLY = 0o700
@@ -82,7 +82,7 @@ const statfsFree = (file: string): number => {
 }
 
 /** The file part of the effects: folders, copies, renames and records. */
-export function diskMigrationFiles(options: DiskEffectsOptions = {}): Pick<MigrationEffects, 'preflight' | 'exists' | 'mkdir' | 'rename' | 'copyConfig' | 'moveAside' | 'removeEmpty' | 'transcripts' | 'writeRecord' | 'restoreRecord' | 'readRecord' | 'freshMainFolder' | 'restoreMainFolder' | 'ensureSubscriptionFolder' | 'carrySignIn' | 'carryConfig' | 'shareChats' | 'chatsDir' | 'linkChat'> {
+export function diskMigrationFiles(options: DiskEffectsOptions = {}): Pick<MigrationEffects, 'preflight' | 'exists' | 'mkdir' | 'rename' | 'copyConfig' | 'moveAside' | 'removeEmpty' | 'transcripts' | 'writeRecord' | 'restoreRecord' | 'readRecord' | 'freshMainFolder' | 'restoreMainFolder' | 'ensureSubscriptionFolder' | 'shareChats' | 'chatsDir' | 'linkChat'> {
   const deviceOf = options.deviceOf ?? ((file: string) => fs.statSync(file).dev)
   const freeBytes = options.freeBytes ?? statfsFree
   const folders = options.folders
@@ -120,17 +120,13 @@ export function diskMigrationFiles(options: DiskEffectsOptions = {}): Pick<Migra
           problems.push(`${op.dir} is there already and not empty.`)
         }
       }
-      // What the layout run copies rather than links: chats on another disk than the shared ones, and the user's config.
+      // What the layout run copies rather than links: chats on another disk than the shared ones.
       if (folders) {
         let copied = 0
         for (const op of ops) {
           if (op.op === 'share-chats') {
             const chats = existingAncestor(folders.chatsDir(op.provider))
             if (fs.existsSync(op.from) && deviceOf(op.from) !== deviceOf(chats)) copied += SHARED_CHAT_DIRS[op.provider].reduce((sum, name) => sum + sizeOf(path.join(op.from, name)), 0)
-          } else if (op.op === 'subscription-folder' || op.op === 'carry-config') {
-            for (const from of op.op === 'carry-config' ? op.from : op.configFrom) {
-              copied += [...USER_CONFIG[op.provider].files, ...USER_CONFIG[op.provider].dirs].reduce((sum, name) => sum + sizeOf(path.join(from, name)), 0)
-            }
           }
         }
         const at = existingAncestor(folders.chatsDir('claude'))
@@ -206,8 +202,6 @@ export function diskMigrationFiles(options: DiskEffectsOptions = {}): Pick<Migra
       if (fs.existsSync(dir)) moveAside(dir, run)
     },
     ensureSubscriptionFolder: folders ? (provider, dir) => folders.ensureFolder(provider, dir) : undefined,
-    carrySignIn: folders?.carrySignIn,
-    carryConfig: folders?.carryConfig,
     shareChats: folders?.shareChats,
     chatsDir: folders?.chatsDir,
     linkChat: folders?.linkChat,

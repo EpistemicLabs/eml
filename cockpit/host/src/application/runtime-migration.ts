@@ -173,10 +173,6 @@ export interface MigrationEffects {
   restoreMainFolder?(provider: ProviderId, dir: string, account: string, run: MigrationRun): void
   /** A subscription's folder, owner-only, with its chat links (infrastructure/subscription-folders.ts). */
   ensureSubscriptionFolder?(provider: ProviderId, dir: string): void
-  /** The credential of an old folder into a subscription's folder; never over one there. */
-  carrySignIn?(provider: ProviderId, from: string, to: string): void
-  /** The user's config of the old folders, the first first, then the others where a name is free; returns the names that clashed. */
-  carryConfig?(provider: ProviderId, sources: string[], to: string): string[]
   /** Every chat of an old folder hard-linked into the shared chat folder of its CLI; the old folder is never written. */
   shareChats?(provider: ProviderId, from: string): void
   /** The shared chat folder of a CLI. */
@@ -226,7 +222,7 @@ export interface RuntimeMigrationDeps {
    * alpha.1 step planned (MigrationHome.stepped), those a base run gave empty folders beside a login's (fromLogin), and
    * the old folders a layout run shared (shared).
    */
-  subscriptionFolders?: (input: { held: HeldSpace[]; stepped: string[]; fromLogin: Record<string, string>; shared: string[]; carried: string[]; laidOut: boolean }) => Promise<MigrationPlan>
+  subscriptionFolders?: (input: { held: HeldSpace[]; stepped: string[]; fromLogin: Record<string, string>; shared: string[] }) => Promise<MigrationPlan>
   /** Settles what the agents' records name from before `use` (legacy choices); at every start, before anything returns early. */
   settleChoices?: () => Promise<void>
   memory: MemoryPorts | null
@@ -342,20 +338,8 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
         effects.rename(op.from, op.to)
         return
       case 'main-folder': effects.freshMainFolder!(op.provider, op.dir, op.account); return
-      case 'subscription-folder': {
-        effects.ensureSubscriptionFolder!(op.provider, op.dir)
-        if (op.signInFrom) effects.carrySignIn!(op.provider, op.signInFrom, op.dir)
-        const sources = op.signInFrom ? [op.signInFrom, ...op.configFrom.filter((dir) => dir !== op.signInFrom)] : op.configFrom
-        const clashes = effects.carryConfig!(op.provider, sources, op.dir)
-        if (clashes.length > 0) deps.log(`runtime migration: ${op.subscription}: ${clashes.length} name(s) in more than one old folder, the first kept: ${clashes.join(', ')}`)
-        return
-      }
+      case 'subscription-folder': effects.ensureSubscriptionFolder!(op.provider, op.dir); return
       case 'share-chats': effects.shareChats!(op.provider, op.from); return
-      case 'carry-config': {
-        const clashes = effects.carryConfig!(op.provider, op.from, op.to)
-        if (clashes.length > 0) deps.log(`runtime migration: ${clashes.length} name(s) in more than one old folder, the first kept: ${clashes.join(', ')}`)
-        return
-      }
     }
   }
 
@@ -412,7 +396,6 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
       // The subscription folders and the shared chats stay: an older version reads neither, and no old folder was written.
       case 'subscription-folder': return []
       case 'share-chats': return []
-      case 'carry-config': return []
       default: throw unknownOp(op)
     }
   }
@@ -879,8 +862,6 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
   const layoutOps = () => inForce().filter((run) => run.file.kind === 'subscription-folders').flatMap((run) => run.file.plan.ops)
   /** The old folders a layout run in force shared the chats of (MigrationHome.shared). */
   const sharedFolders = (): string[] => layoutOps().flatMap((op) => (op.op === 'share-chats' ? [sharedKey(op.provider, op.from)] : []))
-  /** The folders a layout run in force carried a sign-in and config into (MigrationHome.carried). */
-  const carriedFolders = (): string[] => layoutOps().flatMap((op) => (op.op === 'subscription-folder' ? [op.dir] : op.op === 'carry-config' ? [op.to] : []))
 
   /**
    * The layout run (planSubscriptionFolders). At the boot no session runs (they end with the host, and the bridges
@@ -890,7 +871,7 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
     if (!deps.subscriptionFolders) return
     if (!again && stepUndoneByUser()) return
     const previousHeld = current()?.file.plan.held ?? []
-    const plan = await deps.subscriptionFolders({ held: previousHeld, stepped: await steppedAgents(), fromLogin: fromLogin(), shared: sharedFolders(), carried: carriedFolders(), laidOut: inForce().some((run) => run.file.kind === 'subscription-folders') })
+    const plan = await deps.subscriptionFolders({ held: previousHeld, stepped: await steppedAgents(), fromLogin: fromLogin(), shared: sharedFolders() })
     if (plan.ops.length === 0 && sameHeld(previousHeld, plan.held)) return
     if (plan.ops.length > 0 && !atBoot && deps.running()) return
     const refused = effects.preflight(plan.ops)
@@ -996,6 +977,5 @@ function describe(op: MigrationOp): string {
     case 'main-folder': return `making the main folder ${op.dir}`
     case 'subscription-folder': return `making the folder of subscription ${op.subscription}`
     case 'share-chats': return `sharing the chats of ${op.from}`
-    case 'carry-config': return `carrying the config into ${op.to}`
   }
 }

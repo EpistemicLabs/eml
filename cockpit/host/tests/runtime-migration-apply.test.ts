@@ -101,8 +101,6 @@ function world(shape: { agents: HomeAgent[]; spaces: HomeSpace[]; sessions: Arra
     freshMainFolder: (_provider, dir) => { calls.push(`main ${dir}`); paths.add(dir) },
     restoreMainFolder: (_provider, dir) => { moveAside(dir) },
     ensureSubscriptionFolder: (_provider, dir) => { calls.push(`folder ${dir}`); paths.add(dir) },
-    carrySignIn: (_provider, from, to) => { if (paths.has(`${from}/.credentials.json`)) paths.add(`${to}/.credentials.json`) },
-    carryConfig: (provider, sources, to) => { calls.push(`config ${provider} ${sources.join(',')} -> ${to}`); return [] },
     shareChats: (provider, from) => {
       calls.push(`share ${provider} ${from}`)
       for (const p of under(from)) if (p.endsWith('.jsonl')) paths.add(`${H}/chats/${provider}${p.slice(from.length)}`)
@@ -266,8 +264,7 @@ function world(shape: { agents: HomeAgent[]; spaces: HomeSpace[]; sessions: Arra
     planSubscriptions: (plan: MigrationPlan) => { stepPlan = () => plan },
     /** The layout run planned from the home as it is (planSubscriptionFolders); the CLI names ada@example.com for a Claude folder. */
     step: () => {
-      stepPlan = (input) => planSubscriptionFolders({ ...homeNow(), ...input }, [...subscriptions.values()], (cli) => (cli === 'claude' ? { email: 'ada@example.com', plan: null } : null),
-        (_cli, folder) => (paths.has(`${folder}/.credentials.json`) ? { refreshedAt: null, mtime: 1 } : null), '2026-12-06T10:00:00.000Z')
+      stepPlan = (input) => planSubscriptionFolders({ ...homeNow(), ...input }, [...subscriptions.values()], (cli) => (cli === 'claude' ? { email: 'ada@example.com', plan: null } : null), '2026-12-06T10:00:00.000Z')
     },
     /** The run alpha.1 wrote for its step to account folders, before it applied anything: the next start applies it. */
     alpha1: () => {
@@ -557,12 +554,14 @@ describe('a base run of 0.26/0.27', () => {
 })
 
 describe('the layout run and its undo', () => {
-  it('makes the subscription folder with the sign-in and shares the chats at the start after the base run; the old folders stay', async () => {
+  it('makes the subscription folder and shares the chats at the start after the base run; the old folders stay', async () => {
     const { w, base, step } = await stepped()
     expect(step).not.toEqual(base)
     expect(step.paths).toEqual(base.paths)
     expect(w.stored.map((r) => r.file.kind)).toEqual(['migration', 'subscription-folders'])
-    expect(w.paths.has(`${SUBDIR}/.credentials.json`)).toBe(true)
+    // Its folder, signed in to nothing: no sign-in is carried.
+    expect(w.paths.has(SUBDIR)).toBe(true)
+    expect(w.paths.has(`${SUBDIR}/.credentials.json`)).toBe(false)
     expect(w.paths.has(`${H}/chats/claude/projects/-x/a1.jsonl`)).toBe(true)
     expect(w.paths.has(`${H}/claude-config/projects/-x/a1.jsonl`)).toBe(true)
     expect(step.uses).toEqual({ m: { claude: SUB, codex: null, qwen: null } })
@@ -782,7 +781,7 @@ describe('an interrupted or failed run', () => {
     expect(lastMark(w.stored[0])).toMatchObject({ mark: 'applied' })
     expect(w.stored).toHaveLength(3)
     expect(lastMark(w.stored[2])).toMatchObject({ mark: 'applied' })
-    expect(w.paths.has(`${SUBDIR}/.credentials.json`)).toBe(true)
+    expect(w.paths.has(SUBDIR)).toBe(true)
     expect(w.service().rollbackState()).toBe('applied')
   })
 

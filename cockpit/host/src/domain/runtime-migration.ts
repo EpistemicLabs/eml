@@ -4,7 +4,7 @@ import * as path from 'node:path'
 import { PROVIDER_IDS, type ProviderId } from './agent-provider.js'
 import { DEFAULT_CODEX, newAgentRecord, type AgentRecord, type AgentRecordV2, type CodexChoices } from './agent-runtime.js'
 import { OWN, accountName, type AgentUse, type Subscription } from './subscription.js'
-import { SHARED_CHAT_DIRS, freshestCredential, subscriptionFolderOf, type CredentialFacts } from './subscription-folders.js'
+import { SHARED_CHAT_DIRS, subscriptionFolderOf } from './subscription-folders.js'
 
 /**
  * The agent runtime migration: a home from before the runtime model (domain/agent-runtime.ts) gets every agent onto
@@ -20,9 +20,9 @@ import { SHARED_CHAT_DIRS, freshestCredential, subscriptionFolderOf, type Creden
  *   C  an agent with a v1 record (`agent create` before version 2): the record becomes v2 with its skills and chrome,
  *      with empty Codex and Qwen folders. Its v1 MCP servers are plugins of its spaces already (the boot import).
  *
- * The layout run (planSubscriptionFolders) then makes <home>/subscriptions/<sub>/<cli>-config for every subscription,
- * carries the freshest sign-in and the user's config into it, shares the chats of every old folder
- * (domain/subscription-folders.ts) and gives each space without a choice one. Old folders are read, never changed.
+ * The layout run (planSubscriptionFolders) then makes <home>/subscriptions/<sub>/<cli>-config for every subscription a
+ * space runs on, shares the chats of every old folder (domain/subscription-folders.ts) and gives each space without a
+ * choice one. Old folders are read, never changed; no sign-in and no config is carried.
  *
  * This is the only place that knows logins: the ids in the ledger and the config of 0.26/0.27 (read for it by
  * infrastructure/runtime-migration-legacy.ts). Runs of 0.26/0.27 and of the alpha.1 step to account folders may hold
@@ -114,16 +114,6 @@ export interface MigrationHome {
   /** The old folders a layout run in force shared the chats of, as `<cli>:<folder>` (sharedKey). */
   shared?: string[]
   /**
-   * The folders a layout run in force carried a sign-in and config into. A folder there (the boot makes every
-   * subscription's, empty) is not one carried into: a run refused, failed or undone carried nothing.
-   */
-  carried?: string[]
-  /**
-   * A layout run is in force: a space's choice is one made since (in Settings), never one the main folder ran before,
-   * so the main folder is no source of it.
-   */
-  laidOut?: boolean
-  /**
    * What the agents' records name beside their folders (domain/agent-runtime.ts use, start, ask): the cockpit-wide
    * choices of before (Settings › Models of before: the CLI new sessions started with, the permission mode) and the
    * subscriptions carried over from the logins (a setup-token, a Qwen Code endpoint), by login. Absent: the defaults.
@@ -175,15 +165,10 @@ export type MigrationOp =
   | { op: 'account-folder'; agent: string; provider: ProviderId; subscription: string; from: string; to: string }
   /** A fresh main folder, owner-only; for Claude Code the real skills folder goes back into it from the account folder. */
   | { op: 'main-folder'; agent: string; provider: ProviderId; dir: string; account: string }
-  /**
-   * A subscription's folder (domain/subscription-folders.ts), with its chat links; the credential of `signInFrom` carried
-   * in (null: none to carry), and the user's config of `configFrom` (that one first, then the others where a name is free).
-   */
-  | { op: 'subscription-folder'; subscription: string; provider: ProviderId; dir: string; signInFrom: string | null; configFrom: string[] }
+  /** A subscription's folder (domain/subscription-folders.ts) with its chat links; nothing is carried into it. */
+  | { op: 'subscription-folder'; subscription: string; provider: ProviderId; dir: string }
   /** Every chat of an old folder hard-linked into the shared chat folder of its CLI; the old folder is never written. */
   | { op: 'share-chats'; provider: ProviderId; from: string }
-  /** The user's config of `from` carried into an agent's empty folder, as into a subscription's (kind B, fromLogin). */
-  | { op: 'carry-config'; provider: ProviderId; from: string[]; to: string }
 
 export interface PlannedAgent {
   id: string
@@ -230,10 +215,7 @@ export interface SubscriptionFolderNeed {
   dir: string
   /** The agent of the first space on it: the one its sign-in runs for (the page's sign-in names an agent); null: no space. */
   agent: string | null
-  /**
-   * Whether it is to be signed in once: a browser sign-in with no credential to carry, or Claude Code on macOS (its
-   * keychain entry is keyed by the folder's path).
-   */
+  /** Whether it is to be signed in once: every browser sign-in is, nothing is carried into its folder. */
   signInNeeded: boolean
 }
 
@@ -399,7 +381,7 @@ export interface MovedAccount {
 export const accountFolderOf = (agentsDir: string, agentId: string, subscription: string, cli: ProviderId): string =>
   path.join(agentsDir, agentId, 'accounts', subscription, `${cli}-config`)
 
-const FOLDER_BUCKETS = ['subscription', 'subscription-folder', 'carry-config', 'share-chats', 'space-use'] as const
+const FOLDER_BUCKETS = ['subscription', 'subscription-folder', 'share-chats', 'space-use'] as const
 const NO_USE: SpaceUse = { claude: null, codex: null, qwen: null }
 
 /**
@@ -407,10 +389,9 @@ const NO_USE: SpaceUse = { claude: null, codex: null, qwen: null }
  * its folder <home>/subscriptions/<sub>/<cli>-config, every old folder's chats are shared, and each space without a
  * choice gets one. Nothing is renamed, moved or deleted, and no record is written.
  *
- * A subscription's old folders are read where they are: a login's folder a space ran on, an agent's main folder (0.27),
- * every agent's account folder for it (alpha.1, from the record or found on disk). The freshest credential among them
- * is carried in (`facts`, freshestCredential); token and API subscriptions have none to carry, only the user's config.
- * A subscription with no old folder gets its folder at the boot, not from a run.
+ * No sign-in and no config is carried: a browser sign-in signs in once in its folder (MigrationPlan.subscriptions), a
+ * setup-token or an API keeps its secret in the store. Only the chats of the old folders (the logins', the agents' main
+ * and account folders) are kept, shared.
  *
  * A space without a choice gets what its agent ran on: a subscription its record names, else, on its own sign-in, the
  * one the CLI names in the folder the space ran in (`probe`; one there by email is reused, one it can't name gets a
@@ -425,7 +406,6 @@ export function planSubscriptionFolders(
   home: MigrationHome,
   subscriptions: Subscription[],
   probe: (cli: BrowserProvider, folder: string) => MigrationAccount | null | undefined,
-  facts: (cli: ProviderId, folder: string) => CredentialFacts | null,
   since: string,
 ): MigrationPlan {
   const buckets = new Map<string, MigrationOp[]>(FOLDER_BUCKETS.map((b) => [b, []]))
@@ -439,14 +419,6 @@ export function planSubscriptionFolders(
   const stepped = new Set(home.stepped ?? [])
   const fromLogin = home.fromLogin ?? {}
   const shared = new Set(home.shared ?? [])
-  const carried = new Set(home.carried ?? [])
-  /** The old folders of each subscription, in the order met. */
-  const sources = new Map<string, string[]>()
-  const addSource = (sub: string, folder: string | undefined) => {
-    if (!folder || !existing.has(folder)) return
-    const list = sources.get(sub) ?? []
-    if (!list.includes(folder)) sources.set(sub, [...list, folder])
-  }
   /** The folders a space given a choice now ran in: shared again. */
   const left = new Set<string>()
   /** The agent of the first space on each subscription. */
@@ -470,16 +442,6 @@ export function planSubscriptionFolders(
     const record = homeAgent.record
     if (record?.version !== 2) continue
     const id = record.agentId
-    // A kind-B agent's folders were made empty beside its login's: they get the user's config of the login's folders.
-    const login = fromLogin[id] !== undefined ? home.logins.find((item) => item.id === fromLogin[id]) : undefined
-    for (const cli of login ? PROVIDER_IDS : []) {
-      const to = record.harnesses[cli]?.configDir
-      const from = login!.configDirs[cli]
-      if (to && existing.has(to) && existing.has(from) && !carried.has(to)) push({ op: 'carry-config', provider: cli, from: [from], to })
-    }
-    for (const cli of PROVIDER_IDS) {
-      for (const [sub, { configDir }] of Object.entries(record.accounts?.[cli] ?? {})) if (known.get(sub)?.cli === cli) addSource(sub, configDir)
-    }
     /** Where a space without a choice ran per CLI. */
     const sourceOf = (space: HomeSpace, cli: ProviderId): string | undefined => {
       const main = record.harnesses[cli]?.configDir
@@ -495,12 +457,7 @@ export function planSubscriptionFolders(
       if (space.use) {
         for (const cli of PROVIDER_IDS) {
           const sub = space.use[cli]
-          const chosen = sub ? known.get(sub) : undefined
-          if (!sub || chosen?.cli !== cli) continue
-          // Where it ran before: a browser sign-in in alpha.1's account folder; a token or an API in the main folder,
-          // and only before any layout run (a choice made since never ran there).
-          addSource(sub, record.accounts?.[cli]?.[sub]?.configDir ?? (chosen.kind !== 'signin' && !home.laidOut ? record.harnesses[cli]?.configDir : undefined))
-          chosenBy(sub, id)
+          if (sub && known.get(sub)?.cli === cli) chosenBy(sub, id)
         }
         continue
       }
@@ -513,7 +470,6 @@ export function planSubscriptionFolders(
         const folder = sourceOf(space, cli)
         if (selected && selected !== OWN && known.get(selected)?.cli === cli) {
           use[cli] = selected
-          addSource(selected, folder)
           continue
         }
         // Once the alpha.1 step ran for the agent, its main folder is fresh: on macOS it would still answer through the
@@ -521,9 +477,7 @@ export function planSubscriptionFolders(
         if (selected !== OWN || !folder || stepped.has(id) || !BROWSER_CLIS.includes(cli as BrowserProvider)) continue
         const account = probe(cli as BrowserProvider, folder)
         if (account === null) continue
-        const subscription = subscriptionFor(cli as BrowserProvider, folder, account)
-        use[cli] = subscription.id
-        addSource(subscription.id, folder)
+        use[cli] = subscriptionFor(cli as BrowserProvider, folder, account).id
       }
       const before: Partial<Record<ProviderId, string>> = {}
       const after: Partial<Record<ProviderId, string>> = {}
@@ -537,18 +491,14 @@ export function planSubscriptionFolders(
     }
   }
 
+  // The folder of every subscription a space runs on; nothing is carried into it: a browser sign-in signs in once.
   const needs: SubscriptionFolderNeed[] = []
   for (const id of order) {
     const sub = known.get(id)!
     const dir = subscriptionFolderOf(cockpitHome, id, sub.cli)
-    const configFrom = sources.get(id) ?? []
-    // Carried into by a run in force already; or nothing of before to carry: the boot makes its folder (index.ts).
-    if (carried.has(dir) || configFrom.length === 0) continue
-    const signInFrom = sub.kind === 'signin'
-      ? freshestCredential(configFrom.flatMap((folder) => { const found = facts(sub.cli, folder); return found ? [{ folder, facts: found }] : [] }))
-      : null
-    push({ op: 'subscription-folder', subscription: id, provider: sub.cli, dir, signInFrom, configFrom })
-    needs.push({ subscription: id, name: sub.name, cli: sub.cli, dir, agent: agentOn.get(id) ?? null, signInNeeded: sub.kind === 'signin' && (signInFrom === null || (sub.cli === 'claude' && home.os === 'darwin')) })
+    if (existing.has(dir) || !agentOn.has(id)) continue
+    push({ op: 'subscription-folder', subscription: id, provider: sub.cli, dir })
+    needs.push({ subscription: id, name: sub.name, cli: sub.cli, dir, agent: agentOn.get(id) ?? null, signInNeeded: sub.kind === 'signin' })
   }
 
   // Every old folder: the logins', each agent's main and account folders, and account folders found on disk.

@@ -225,8 +225,8 @@ export function hostRuntimeMigration(deps: HostMigrationDeps): RuntimeMigration 
       const initial = await readMigrationHome(deps.ledger, { carry: true })
       if (initial.choices) settleAtBoot(initial.agents.map((agent) => agent.id), () => initial.choices!, deps.log)
     },
-    async subscriptionFolders({ held, stepped, fromLogin, shared, carried, laidOut }) {
-      const home = { ...await readMigrationHome(deps.ledger), held, stepped, fromLogin, shared, carried, laidOut }
+    async subscriptionFolders({ held, stepped, fromLogin, shared }) {
+      const home = { ...await readMigrationHome(deps.ledger), held, stepped, fromLogin, shared }
       const cache = new Map<string, MigrationAccount | null | undefined>()
       const needed = new Map<string, { cli: 'claude' | 'codex'; folder: string }>()
       const subscriptions = subscriptionStore.list()
@@ -244,14 +244,13 @@ export function hostRuntimeMigration(deps: HostMigrationDeps): RuntimeMigration 
       }
       const stamp = new Date().toISOString()
       const keyOf = (cli: 'claude' | 'codex', folder: string) => `${cli}:${folder}`
-      const facts = folders.credentialFacts
       // The same planner discovers exactly which old folders still need an account probe.
       planSubscriptionFolders(home, subscriptions, (cli, folder) => {
         needed.set(keyOf(cli, folder), { cli, folder })
         return undefined
-      }, facts, stamp)
+      }, stamp)
       for (const { cli, folder } of needed.values()) cache.set(keyOf(cli, folder), await browserAccount(cli, folder))
-      return planSubscriptionFolders(home, subscriptions, (cli, folder) => cache.get(keyOf(cli, folder)), facts, stamp)
+      return planSubscriptionFolders(home, subscriptions, (cli, folder) => cache.get(keyOf(cli, folder)), stamp)
     },
     memory: memoryPorts(deps.brainUrl),
     appVersion: ownVersion(),
