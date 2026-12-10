@@ -13,7 +13,8 @@ export type SyncState =
   | { kind: 'waiting_key'; epoch: number }
   | { kind: 'joining'; waiting: 'relay' | 'accept' | 'membership' | 'key' }
   | { kind: 'stopped'; why: string; relay?: { code: string; message: string } }
-  | { kind: 'update_needed'; why: string };
+  /** `schema`: the brain schema the log moved to, when a newer one stopped it */
+  | { kind: 'update_needed'; why: string; schema?: number };
 
 export interface MemberView {
   id: string;
@@ -56,7 +57,9 @@ export function stateTitle(team: TeamSnapshot): string | null {
     case 'catching_up': return 'Catching up with the relay…';
     case 'waiting_key': return 'Waiting for a brain key';
     case 'stopped': return team.mode === 'join' ? 'This join did not go through.' : 'This shared brain stopped';
-    case 'update_needed': return 'Update the cockpit to use this shared brain';
+    case 'update_needed': return team.state.schema !== undefined
+      ? `This shared brain moved to brain schema ${team.state.schema} — update the cockpit to write to it again`
+      : 'Update the cockpit to use this shared brain';
   }
 }
 
@@ -147,3 +150,16 @@ export const cancelInvite = (spaceId: string, inviteId: string) =>
 /** `confirm`: a local space is deleted with its name typed; a shared one that never came to life needs none. */
 export const removeSpace = (spaceId: string, confirm?: string) =>
   hostCall(spacePath(spaceId), { method: 'DELETE', ...(confirm === undefined ? {} : { body: JSON.stringify({ confirm }) }) });
+
+/** The brain schema release v<version> runs (brain schema N ↔ release v0.N), or null outside that line. */
+export function brainSchemaOf(version: string): number | null {
+  const [major, minor] = version.split('.').map(Number);
+  return major === 0 && Number.isInteger(minor) ? minor : null;
+}
+
+/** Whether installing v<version> lets a brain stopped for an update write again: it runs the schema the brain moved to, or a newer one. */
+export function updateReaches(state: SyncState, version: string): boolean {
+  if (state.kind !== 'update_needed' || state.schema === undefined) return false;
+  const schema = brainSchemaOf(version);
+  return schema !== null && schema >= state.schema;
+}

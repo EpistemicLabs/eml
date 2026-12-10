@@ -103,6 +103,27 @@ export async function spacesBehindRelay(spaces: BrainSpace[]): Promise<string[]>
   return behind.filter((name): name is string => name !== null)
 }
 
+/**
+ * Moves every live shared space to brain schema `schema` before the update
+ * that brings it is installed (decision shared-brain-crossing-before-update):
+ * each brain writes the crossing and stops at it, as every member's device of
+ * an older schema does, so nobody writes into it until they run the new
+ * version too. Asked after spacesBehindRelay found none behind. A brain that
+ * stopped, or waits for an update already, is passed over: it takes no write
+ * from anyone here. Returns the spaces whose crossing did not go through, by
+ * name with the server's reason.
+ */
+export async function crossSharedSpaces(spaces: BrainSpace[], schema: number): Promise<string[]> {
+  const failed = await Promise.all(spaces.filter(space => space.shared !== false).map(async (space) => {
+    const team = await ask(space, 'GET', '/team', undefined, BOOT_TIMEOUT_MS)
+    if (team.status !== 200 || team.body.shared !== true || asObject(team.body.state).kind !== 'live') return null
+    const answer = await ask(space, 'POST', '/team/cross', { schema }, LIVE_TIMEOUT_MS)
+    if (answer.status === 200) return null
+    return `"${space.name}" (${typeof answer.body.error === 'string' ? answer.body.error : `HTTP ${answer.status}`})`
+  }))
+  return failed.filter((line): line is string => line !== null)
+}
+
 // --- create and join ---
 
 /** What creating or joining needs of the home: the brain server, the binding every new space gets, the member handle. */

@@ -695,6 +695,45 @@ describe('checkpoints', () => {
   })
 })
 
+describe('the crossing before an update', () => {
+  const opened = (team: Team, entry: { record: Record<string, unknown> }) => openRecord(entry.record, BRAIN, epoch => team.keys[epoch]?.key).envelope
+
+  it('writes a crossing stamped with the new schema, stops at it, and takes no write after it', async () => {
+    const { team, relay, sync, eml } = await connected()
+    expect(await sync.cross(CURRENT_BRAIN_SCHEMA_VERSION + 1)).toEqual({ schema: CURRENT_BRAIN_SCHEMA_VERSION + 1 })
+    const op = opened(team, relay.log[1])
+    expect(op).toMatchObject({ call: 'brain.crossing', args: {}, schema: CURRENT_BRAIN_SCHEMA_VERSION + 1 })
+    expect(op.provenance.handle).toBe('juno')
+    expect(sync.state).toMatchObject({ kind: 'update_needed', schema: CURRENT_BRAIN_SCHEMA_VERSION + 1 })
+    expect(team.head).toBe(1)
+    expect(((await failure(sync.write({ name: 'engram.create', input: validNote({ title: 't-after' }) }, env(eml)))) as Error).message)
+      .toMatch(/needs an update: juno moved this shared brain to brain schema/)
+    // asked again (an update tried a second time): nothing more is written
+    expect(await sync.cross(CURRENT_BRAIN_SCHEMA_VERSION + 1)).toEqual({ schema: CURRENT_BRAIN_SCHEMA_VERSION + 1 })
+    expect(relay.log).toHaveLength(2)
+  })
+
+  it('is done when another member crossed first', async () => {
+    const { team, relay, sync } = await connected()
+    const mira = person('mira')
+    relay.inject(team.addMember(mira))
+    await until(() => team.head === 2)
+    relay.inject(team.write(mira, '', { call: 'brain.crossing', args: {}, schema: CURRENT_BRAIN_SCHEMA_VERSION + 1 }))
+    await until(() => sync.state.kind === 'update_needed')
+    expect(await sync.cross(CURRENT_BRAIN_SCHEMA_VERSION + 1)).toEqual({ schema: CURRENT_BRAIN_SCHEMA_VERSION + 1 })
+    expect(relay.log).toHaveLength(3)
+  })
+
+  it('refuses a schema this cockpit runs already, and a brain that is not live', async () => {
+    const { relay, sync } = await connected()
+    expect(await failure(sync.cross(CURRENT_BRAIN_SCHEMA_VERSION))).toBeInstanceOf(CommandError)
+    relay.closeAll()
+    await until(() => sync.state.kind === 'offline')
+    expect(((await failure(sync.cross(CURRENT_BRAIN_SCHEMA_VERSION + 1))) as Error).message).toMatch(/read-only right now: it is not connected/)
+    expect(relay.log).toHaveLength(1)
+  })
+})
+
 describe('inviting into a team brain', () => {
   const NOW = '2026-10-28T09:00:00.000Z'  // the fake relay's clock starts here; a notice may expire at most 7 days after the relay's now
   const clock = () => NOW  // every Sync here checks invites against the same fixed now, not the calendar
