@@ -1,7 +1,5 @@
 // Settings › Skills › Skills: one space's skills in groups by where they come from (EML folded, always on), found by a
 // search. A row opens the skill's page; its switch switches it in this space. A Claude Code plugin's skills follow it.
-import { useState } from 'react';
-
 import { GROUP_LABEL, groupSkills, shortDescription, type SkillEntry, type SkillGroup } from '@/lib/skill-catalogue';
 import { CLI_NAMES } from '@/lib/subscriptions';
 import type { SignInNeed } from '@/lib/sign-in-needs';
@@ -22,7 +20,7 @@ const EMPTY: Partial<Record<SkillGroup, (home: string) => string>> = {
   library: (home) => `No skills in the library yet. Put a skill's folder with its SKILL.md into ${home}/library/skills, then use Check again.`,
 };
 
-export default function SkillsList({ entries, space, spaces, home, signedOut, onPick, onOpen, onSwitch, busy, onCheck, checking }: {
+export default function SkillsList({ entries, space, spaces, home, signedOut, onPick, onOpen, onSwitch, busy, onCheck, checking, query, onQuery, emlOpen, onEmlOpen }: {
   entries: SkillEntry[];
   space: SpaceInfo;
   spaces: SpaceInfo[];
@@ -36,9 +34,13 @@ export default function SkillsList({ entries, space, spaces, home, signedOut, on
   busy: (spaceId: string, skillId: string) => boolean;
   onCheck: () => void;
   checking: boolean;
+  /** The search, kept by the tab while a skill's page is open. */
+  query: string;
+  onQuery: (query: string) => void;
+  /** Whether the EML group is unfolded, kept by the tab as the search is. */
+  emlOpen: boolean;
+  onEmlOpen: (open: boolean) => void;
 }) {
-  const [query, setQuery] = useState('');
-  const [emlOpen, setEmlOpen] = useState(false);
   const searching = query.trim() !== '';
   const groups = groupSkills(entries, space.id, query);
   const none = searching && groups.every((group) => group.entries.length === 0);
@@ -71,8 +73,8 @@ export default function SkillsList({ entries, space, spaces, home, signedOut, on
         <input
           type="search"
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Escape' && query) { e.stopPropagation(); setQuery(''); } }}
+          onChange={(e) => onQuery(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Escape' && query) { e.stopPropagation(); onQuery(''); } }}
           placeholder="Search by name or description"
           aria-label="Search the skills"
           spellCheck={false}
@@ -101,7 +103,7 @@ export default function SkillsList({ entries, space, spaces, home, signedOut, on
         if (group === 'eml') {
           const open = emlOpen || searching;
           return (
-            <SettingsSection key={group} title={<FoldTitle open={open} onToggle={() => setEmlOpen(!emlOpen)} label={GROUP_LABEL.eml} hint={`${rows.length} · always on`} />}>
+            <SettingsSection key={group} title={<FoldTitle open={open} onToggle={() => onEmlOpen(!emlOpen)} label={GROUP_LABEL.eml} hint={`${rows.length} · always on`} />}>
               {open && <Rows>{rows.map(row)}</Rows>}
             </SettingsSection>
           );

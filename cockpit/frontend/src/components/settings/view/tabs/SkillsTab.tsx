@@ -26,6 +26,9 @@ export default function SkillsTab() {
   const [view, setView] = useState<View>('skills');
   const [picked, setPicked] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
+  // The list's search and its EML fold live here, so a skill's page and back finds them as they were.
+  const [query, setQuery] = useState('');
+  const [emlOpen, setEmlOpen] = useState(false);
   const catalogue = useSkillCatalogue();
   const known = useSpaces();
   const needs = useSignInNeeds();
@@ -69,6 +72,10 @@ export default function SkillsTab() {
           busy={busy}
           onCheck={() => checkAgain.mutate()}
           checking={checkAgain.isPending}
+          query={query}
+          onQuery={setQuery}
+          emlOpen={emlOpen}
+          onEmlOpen={setEmlOpen}
         />
       )}
       {data && view === 'spaces' && <SkillsSpaces entries={entries} spaces={spaces} onOpen={setOpen} onSwitch={onSwitch} busy={busy} />}

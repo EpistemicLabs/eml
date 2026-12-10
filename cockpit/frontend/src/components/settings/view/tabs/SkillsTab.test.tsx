@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { CellState, SkillCatalogue, SkillEntry } from '@/lib/skill-catalogue';
 import { loadSpaces } from '@/stores/useSpaceStore';
 import { SETTINGS_MAIN_TABS } from '../../constants/constants';
+import { SettingsSubPageProvider, type SettingsSubPage } from '../SettingsSubPage';
 import SkillsTab from './SkillsTab';
 
 // Settings › Skills: the skills per space, built like Settings › EML Plugins: one space's skills in groups with a
@@ -92,7 +93,15 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const renderTab = () => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><SkillsTab /></QueryClientProvider>);
+/** The page the tab tells the window it has open (a skill's), with its back control. */
+let subPage: SettingsSubPage | null = null;
+const renderTab = () => render(
+  <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <SettingsSubPageProvider value={(page) => { subPage = page; }}><SkillsTab /></SettingsSubPageProvider>
+  </QueryClientProvider>,
+);
+/** "‹ Skills" in the window's header. */
+const goBack = () => act(() => { subPage?.onBack(); });
 const patches = (path = '/api/v1/skills/catalogue') => calls.filter((c) => c.url === path && c.method === 'PATCH');
 const group = (name: string | RegExp) => screen.getByRole('heading', { name }).closest('section') as HTMLElement;
 
@@ -255,6 +264,29 @@ describe('Settings › Skills', () => {
     expect(within(row(/^review · Only in Voice/)).getByRole('switch', { name: 'review of Voice in Main' })).toBeTruthy();
     fireEvent.click(within(table).getByRole('switch', { name: 'review in Other' }));
     await waitFor(() => expect(patches()[0]?.body).toEqual({ space: 'other-id', skill: 'lib:review', enabled: true }));
+  });
+
+  it('keeps the search and the open EML group when going to a skill\'s page and back', async () => {
+    renderTab();
+    fireEvent.click(await screen.findByRole('button', { name: 'EML' }));
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search the skills' }), { target: { value: 'review' } });
+    fireEvent.click(within(group('Library')).getByRole('button', { name: /^review/ }));
+    await screen.findByRole('heading', { name: 'Where it lives' });
+    goBack();
+    expect((await screen.findByRole('searchbox', { name: 'Search the skills' }) as HTMLInputElement).value).toBe('review');
+    expect(screen.queryByRole('button', { name: /^deploy/ })).toBeNull();
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search the skills' }), { target: { value: '' } });
+    expect(screen.getByRole('button', { name: 'EML' }).getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('keeps the Spaces view when going to a skill\'s page and back', async () => {
+    renderTab();
+    fireEvent.click(await screen.findByRole('tab', { name: 'Spaces' }));
+    fireEvent.click(within(await screen.findByRole('table')).getByRole('button', { name: 'deploy' }));
+    await screen.findByRole('heading', { name: 'Where it lives' });
+    goBack();
+    expect((await screen.findByRole('tab', { name: 'Spaces' })).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByRole('table')).toBeTruthy();
   });
 
   it('opens a skill\'s page from its row', async () => {
