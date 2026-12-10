@@ -85,7 +85,6 @@ async function putOn(spaces: SpaceInfo[], cli: SubscriptionCli, id: string): Pro
   return { added, refusals, kept };
 }
 
-/** The name field of the add forms: required, with what it is for. */
 /** A hint while a name is typed that differs from another subscription's only in case; null otherwise. */
 export function caseTwinHint(name: string, others: ReadonlyArray<Pick<Subscription, 'name'>>): string | null {
   const typed = name.trim();
@@ -93,6 +92,7 @@ export function caseTwinHint(name: string, others: ReadonlyArray<Pick<Subscripti
   return twin ? `“${twin.name}” differs from this name only in case.` : null;
 }
 
+/** The name field of the add forms: required, with what it is for, or a hint when another differs only in case. */
 export function NameField({ value, onChange, disabled, placeholder }: { value: string; onChange: (value: string) => void; disabled?: boolean; placeholder: string }) {
   const id = useId();
   const { data: subs } = useSubscriptions();
