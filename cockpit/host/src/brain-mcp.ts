@@ -104,9 +104,16 @@ export function sessionClient(space: BrainSpace, agent: AgentBrain, provenance?:
  * no agent bound.
  */
 export function sessionWriter(deps: Pick<BrainMcpDeps, 'agents' | 'spaces' | 'ledger' | 'providers'>, space: BrainSpace, sessionId: string): EmlApi | null {
+  const writer = writerFor(deps, space, sessionId)
+  return 'refused' in writer ? null : writer.client
+}
+
+/** The EML API as a session of `space` writes to it, with the provenance its writes carry; a refusal when the space has no agent. */
+function writerFor(deps: Pick<BrainMcpDeps, 'agents' | 'spaces' | 'ledger' | 'providers'>, space: BrainSpace, sessionId: string): { client: EmlApi; provenance: Provenance } | Refusal {
   const agent = boundAgent(deps, space)
-  if ('refused' in agent) return null
-  return sessionClient(space, agent, Provenance.forSession(sessionId, async () => sessionModel(deps, sessionId)))
+  if ('refused' in agent) return agent
+  const provenance = Provenance.forSession(sessionId, async () => sessionModel(deps, sessionId))
+  return { client: sessionClient(space, agent, provenance), provenance }
 }
 
 /** Why sessionCaller refused, as a code a caller can branch on. */
@@ -199,11 +206,9 @@ export function createBrainMcpHandler(deps: BrainMcpDeps) {
     open: ({ owner, sessionId }) => {
       const space = deps.spaces.get(owner)
       if (!space) throw new Error(`space ${owner} is gone`)
-      const agent = boundAgent(deps, space)
-      if ('refused' in agent) throw new Error(agent.refused)
-      const provenance = Provenance.forSession(sessionId, async () => sessionModel(deps, sessionId))
-      const client = sessionClient(space, agent, provenance)
-      return { client, provenance }
+      const writer = writerFor(deps, space, sessionId)
+      if ('refused' in writer) throw new Error(writer.refused)
+      return writer
     },
   })
 
