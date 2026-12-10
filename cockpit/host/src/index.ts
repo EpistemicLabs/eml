@@ -392,7 +392,6 @@ async function main() {
     isRunning: (sessionId) => sessionRuns(sessionId),
     plugins: async (spaceId) => (await spacePlugins.snapshot()).filesFor(spaceId),
     brainUrl: server.baseUrl,
-    log,
   }
   agentPorts = hostAgentPorts(hostAgentDeps)
   const agentAdmin = hostAgents(hostAgentDeps, agentPorts)
