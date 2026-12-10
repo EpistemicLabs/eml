@@ -109,7 +109,7 @@ const renderTab = () => render(<QueryClientProvider client={new QueryClient()}><
 /** The tab inside the window, which opens another section (at a page inside it) for a link. */
 const renderInWindow = (opened: Array<[SettingsMainTab, string | undefined]>) => render(
   <QueryClientProvider client={new QueryClient()}>
-    <SettingsNavProvider value={{ open: (tab, item) => { opened.push([tab, item]); }, item: null }}><PluginsTab /></SettingsNavProvider>
+    <SettingsNavProvider value={{ open: (tab, place) => { opened.push([tab, place?.item]); }, place: null }}><PluginsTab /></SettingsNavProvider>
   </QueryClientProvider>,
 );
 const patches = () => calls.filter((c) => c.url === '/api/v1/plugins/catalogue' && c.method === 'PATCH');

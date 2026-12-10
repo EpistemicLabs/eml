@@ -400,7 +400,7 @@ describe('Settings › Skills', () => {
   it('opens at a skill\'s page when a link elsewhere in Settings opened it there, and goes back to the list', async () => {
     render(
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-        <SettingsNavProvider value={{ open: () => {}, item: 'ccplugin:tools@market' }}>
+        <SettingsNavProvider value={{ open: () => {}, place: { item: 'ccplugin:tools@market' } }}>
           <SettingsSubPageProvider value={(page) => { subPage = page; }}><SkillsTab /></SettingsSubPageProvider>
         </SettingsNavProvider>
       </QueryClientProvider>,

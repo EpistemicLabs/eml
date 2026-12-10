@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 
-import { useSettingsNav, useSettingsNavItem } from './SettingsNav';
+import { useSettingsNav, useSettingsPlace } from './SettingsNav';
 
 // A link in one section of Settings opens another at a page inside it; the window forgets that page once it closes,
 // or once a section is opened without one (the command palette's openSettings('skills') opens the list).
@@ -15,11 +15,11 @@ vi.mock('@/lib/sign-in-needs', () => ({ useSignInNeeds: () => [] }));
 /** Data, with a link to a page inside Skills. */
 function DataWithLink() {
   const nav = useSettingsNav();
-  return <button type="button" onClick={() => nav?.('skills', 'ccplugin:tools@market')}>Open the plugin in Skills</button>;
+  return <button type="button" onClick={() => nav?.('skills', { item: 'ccplugin:tools@market' })}>Open the plugin in Skills</button>;
 }
 /** Skills, saying at which page it was opened. */
 function SkillsAt() {
-  return <p>Skills at {useSettingsNavItem() ?? 'its start'}</p>;
+  return <p>Skills at {useSettingsPlace()?.item ?? 'its start'}</p>;
 }
 vi.mock('./tabs/DataTab', () => ({ default: () => <DataWithLink /> }));
 vi.mock('./tabs/SkillsTab', () => ({ default: () => <SkillsAt /> }));

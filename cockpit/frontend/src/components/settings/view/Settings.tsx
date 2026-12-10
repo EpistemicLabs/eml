@@ -10,7 +10,7 @@ import { ChevronLeft, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Dialog, DialogContent, FOCUS } from '@/shared/view/ui';
 import SettingsSidebar from './SettingsSidebar';
-import { SettingsNavProvider } from './SettingsNav';
+import { SettingsNavProvider, type SettingsPlace } from './SettingsNav';
 import { SettingsSubPageProvider, type SettingsSubPage } from './SettingsSubPage';
 import PreferencesTab from './tabs/PreferencesTab';
 import AboutTab from './tabs/AboutTab';
@@ -54,12 +54,12 @@ function Settings({ isOpen, onClose, initialTab }: SettingsProps) {
   const [showSection, setShowSection] = useState(initialTab !== undefined);
   // The page inside the section a link opened it at; opening a section from the sidebar starts it at its start, and so
   // does opening the window (or opening it at another section), and closing it forgets it.
-  const [navItem, setNavItem] = useState<string | null>(null);
+  const [navPlace, setNavPlace] = useState<SettingsPlace | null>(null);
   useEffect(() => {
-    setNavItem(null);
+    setNavPlace(null);
     if (isOpen) setShowSection(initialTab !== undefined);
   }, [isOpen, initialTab]);
-  const openSection = (tab: typeof activeTab, item?: string) => { setActiveTab(tab); setNavItem(item ?? null); setShowSection(true); };
+  const openSection = (tab: typeof activeTab, place?: SettingsPlace) => { setActiveTab(tab); setNavPlace(place ?? null); setShowSection(true); };
   // A page open inside the section (a space, a plugin), as its tab reports it.
   const [subPage, setSubPage] = useState<SettingsSubPage | null>(null);
   const reportSubPage = useCallback((page: SettingsSubPage | null) => setSubPage(page), []);
@@ -139,10 +139,10 @@ function Settings({ isOpen, onClose, initialTab }: SettingsProps) {
               {blurb && <p className="mt-0.5 text-body text-muted-foreground">{blurb}</p>}
             </header>
 
-            <SettingsNavProvider value={{ open: openSection, item: navItem }}>
+            <SettingsNavProvider value={{ open: openSection, place: navPlace }}>
               <SettingsSubPageProvider value={reportSubPage}>
                 {/* A section starts anew where it is opened at another page inside it. */}
-                <div key={`${activeTab}\n${navItem ?? ''}`} className={cn('flex max-w-measure animate-fade-in flex-col gap-7 px-7 pt-3 pb-8 has-[[data-wide]]:max-w-none max-md:px-4 max-md:pb-6', PHONE_TARGETS)}>
+                <div key={`${activeTab}\n${navPlace?.item ?? ''}`} className={cn('flex max-w-measure animate-fade-in flex-col gap-7 px-7 pt-3 pb-8 has-[[data-wide]]:max-w-none max-md:px-4 max-md:pb-6', PHONE_TARGETS)}>
                   {activeTab === 'account' && <AccountTab />}
 
                   {activeTab === 'agents' && <AgentTab />}

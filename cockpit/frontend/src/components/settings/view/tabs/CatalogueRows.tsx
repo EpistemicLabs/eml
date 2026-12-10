@@ -77,7 +77,7 @@ export function SwitchInSkills({ entry, spaceId, spaceName }: {
   const label = off.state === 'plugin-off' ? 'Switch it in Skills' : 'See it in Skills';
   // Its name starts with what it shows, then says which plugin (and space) "it" is.
   return (
-    <button type="button" className={LINK} aria-label={`${label}: ${off.plugin}${spaceName ? ` in ${spaceName}` : ''}`} onClick={() => nav('skills', `ccplugin:${off.plugin}`)}>
+    <button type="button" className={LINK} aria-label={`${label}: ${off.plugin}${spaceName ? ` in ${spaceName}` : ''}`} onClick={() => nav('skills', { item: `ccplugin:${off.plugin}` })}>
       {label}
     </button>
   );
