@@ -214,5 +214,5 @@ export function subscriptionSignInTarget(account: { provider: ProviderId; id: st
       return null
     },
   }
-  return { runtime }
+  return { runtime, subscription: account.id }
 }

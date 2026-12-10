@@ -14,8 +14,10 @@ describe('expiredText', () => {
 describe('signInTargetName', () => {
   const target = (id: string): SignInTarget => ({ runtime: { id, configDirs: {}, tempDir: '', chrome: false, problem: () => null, setProblem: () => {} } })
 
-  it("names a browser subscription's folder by the subscription, an agent's runtime by the agent, and none without one", () => {
-    expect(signInTargetName(target('sub-aaaaaaaaaaaa'))).toBe('subscription:sub-aaaaaaaaaaaa')
+  it("names a browser subscription's folder by the subscription the target names, an agent's runtime by the agent, and none without one", () => {
+    expect(signInTargetName({ ...target('sub-aaaaaaaaaaaa'), subscription: 'sub-aaaaaaaaaaaa' })).toBe('subscription:sub-aaaaaaaaaaaa')
+    // Never guessed from the id's shape.
+    expect(signInTargetName(target('sub-aaaaaaaaaaaa'))).toBe('agent:sub-aaaaaaaaaaaa')
     expect(signInTargetName(target('nova'))).toBe('agent:nova')
     expect(signInTargetName({ runtime: null })).toBe('none')
   })

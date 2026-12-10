@@ -1,6 +1,5 @@
 import type { SignInTarget } from '../../domain/agent-provider.js'
 import { redactSecrets } from '../../diagnostics/redact.js'
-import { SUBSCRIPTION_ID } from '../../domain/subscription.js'
 
 /**
  * One line in the host's log per sign-in event, so a sign-in that went wrong can be followed afterwards: the
@@ -15,12 +14,12 @@ export type SignInLog = (line: string) => void
 export const defaultSignInLog: SignInLog = (line) => { process.stderr.write(`${line}\n`) }
 
 /**
- * Whose sign-in it is, for the log: `subscription:<id>` for a browser subscription's folder (agent-runtime.ts
- * subscriptionSignInTarget), `agent:<id>` for an agent's runtime, `none` for a target without one.
+ * Whose sign-in it is, for the log: `subscription:<id>` for a browser subscription's folder (the target names it,
+ * agent-runtime.ts subscriptionSignInTarget), `agent:<id>` for an agent's runtime, `none` for a target without one.
  */
 export const signInTargetName = (target: SignInTarget): string => {
-  if (!target.runtime) return 'none'
-  return SUBSCRIPTION_ID.test(target.runtime.id) ? `subscription:${target.runtime.id}` : `agent:${target.runtime.id}`
+  if (target.subscription) return `subscription:${target.subscription}`
+  return target.runtime ? `agent:${target.runtime.id}` : 'none'
 }
 
 /** The error of an attempt that its expiry ended after `ttlMs`, the sign-in's own limit. */

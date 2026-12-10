@@ -375,7 +375,9 @@ it('a sign-in target for a subscription is its one folder, made when asked, for 
   const expected = join(COCKPIT_HOME, 'subscriptions', account.id, 'claude-config')
   rmSync(expected, { recursive: true, force: true })
   expect(subscriptionSignInTarget({ ...account, create: false }).runtime?.configDirs.claude).toBeUndefined()
-  const target = subscriptionSignInTarget({ ...account, create: true }).runtime
+  const made = subscriptionSignInTarget({ ...account, create: true })
+  expect(made.subscription).toBe(account.id)
+  const target = made.runtime
   expect(target?.id).toBe(account.id)
   expect(target?.configDirs).toEqual({ claude: expected })
   expect(target?.credential?.('claude')).toEqual({ kind: 'own' })
