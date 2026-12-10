@@ -58,6 +58,19 @@ function idOf(name: string): string | null {
   return /^[a-z]/.test(id) ? id : null
 }
 
+/** Undoes an add: every step runs even when an earlier one throws. False when a step failed, so something may be left. */
+async function takeBack(ports: AddMcpPorts, id: string): Promise<boolean> {
+  let complete = true
+  for (const step of [() => ports.registry.removeCustom(id), () => ports.service.forget(id)]) {
+    try {
+      await step()
+    } catch {
+      complete = false
+    }
+  }
+  return complete
+}
+
 export async function addMcpForSession(ports: AddMcpPorts, caller: AddMcpCaller, input: Record<string, unknown>, now: () => Date = () => new Date()): Promise<ToolAnswer> {
   const name = typeof input.name === 'string' ? input.name.trim().slice(0, 60) : ''
   const id = idOf(name)
@@ -122,9 +135,8 @@ export async function addMcpForSession(ports: AddMcpPorts, caller: AddMcpCaller,
     const done = `Added and on in ${where}. ${loads}`
     return { text: remoteSignIn ? `${done} ${signInSentence}` : done, isError: false }
   } catch (error: unknown) {
-    await ports.registry.removeCustom(id)
-    await ports.service.forget(id)
-    if (error instanceof Refusal) return refusedAdd(error.code, error.message)
-    return refusedAdd('WRITE_FAILED', error instanceof Error ? error.message : 'the cockpit could not keep it')
+    const why = error instanceof Error ? error.message : 'the cockpit could not keep it'
+    if (await takeBack(ports, id)) return error instanceof Refusal ? refusedAdd(error.code, why) : refusedAdd('WRITE_FAILED', why)
+    return refusedAdd('WRITE_FAILED', `${why.replace(/[.\s]+$/, '')}; the cleanup is incomplete, so ${id} may be left half added: the user can remove it under Settings › EML Plugins`)
   }
 }

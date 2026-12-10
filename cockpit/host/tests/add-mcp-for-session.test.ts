@@ -176,7 +176,7 @@ describe('addMcpForSession', () => {
       expect((await store.spaces()).addedBy).toEqual({})
       expect(await service.enabled('a', id)).toBe(false)
     }
-    const withService = (over: Partial<Pick<SpacePluginService, 'saveConnection' | 'setPlugin' | 'recordAddedBy'>>) => ({
+    const withService = (over: Partial<Pick<SpacePluginService, 'saveConnection' | 'setPlugin' | 'recordAddedBy' | 'forget'>>) => ({
       saveConnection: service.saveConnection.bind(service),
       setPlugin: service.setPlugin.bind(service),
       recordAddedBy: service.recordAddedBy.bind(service),
@@ -211,6 +211,52 @@ describe('addMcpForSession', () => {
       const answer = await addWith({ saveConnection: async () => { throw new Error('disk full') } }, { name: 'Lookup', command: 'lookup-mcp', env: { API_KEY: 'sk-placeholder-123' }, secrets: ['API_KEY'] })
       expect(answer).toEqual({ text: 'Not added: disk full. WRITE_FAILED: nothing was kept; calling again with the same input may help.', isError: true })
       await nothingLeft('lookup')
+    })
+
+    describe('when the cleanup itself fails', () => {
+      const ran: string[] = []
+      beforeEach(() => { ran.length = 0 })
+      const withRegistry = (removeCustom: (id: string) => Promise<boolean>) => ({
+        get: registry.get.bind(registry),
+        addCustom: registry.addCustom.bind(registry),
+        signInThroughCockpit: registry.signInThroughCockpit.bind(registry),
+        removeCustom: async (id: string) => { ran.push('removeCustom'); return removeCustom(id) },
+      })
+      const lost = async (): Promise<never> => { throw new Error('custom.json is locked') }
+      const failingSetPlugin = async () => ({ ok: false as const, reason: 'no room in this space' })
+      const tryAdd = (ports: Parameters<typeof addMcpForSession>[0]) => addMcpForSession(ports, caller, { name: 'Lookup', command: 'lookup-mcp' }, () => new Date('2026-12-09T10:00:00Z'))
+      const incomplete = /^Not added: no room in this space; the cleanup is incomplete, so lookup may be left half added: the user can remove it under Settings › EML Plugins\. WRITE_FAILED: /
+
+      it('still forgets the plugin in the spaces when removing it from the registry fails, and says what is left', async () => {
+        const answer = await tryAdd({ registry: withRegistry(lost), service: withService({ setPlugin: failingSetPlugin, forget: async (id) => { ran.push('forget'); await service.forget(id) } }) })
+        expect(ran).toEqual(['removeCustom', 'forget'])
+        expect(answer.isError).toBe(true)
+        expect(answer.text).toMatch(incomplete)
+        expect((await store.spaces()).addedBy).toEqual({})
+      })
+
+      it('still removes the plugin from the registry when forgetting it fails', async () => {
+        const answer = await tryAdd({ registry: withRegistry((id) => registry.removeCustom(id)), service: withService({ setPlugin: failingSetPlugin, forget: async () => { ran.push('forget'); throw new Error('spaces.json is locked') } }) })
+        expect(ran).toEqual(['removeCustom', 'forget'])
+        expect(answer.text).toMatch(incomplete)
+        expect(await registry.get('lookup')).toBeNull()
+      })
+
+      it('runs both steps and names the plugin when both fail', async () => {
+        const answer = await tryAdd({ registry: withRegistry(lost), service: withService({ setPlugin: failingSetPlugin, forget: async () => { ran.push('forget'); throw new Error('spaces.json is locked') } }) })
+        expect(ran).toEqual(['removeCustom', 'forget'])
+        expect(answer.text).toMatch(incomplete)
+      })
+
+      it('says the cleanup is incomplete also for a failure that is not the space refusing', async () => {
+        const answer = await tryAdd({ registry: withRegistry(lost), service: withService({ recordAddedBy: async () => { throw new Error('store closed') } }) })
+        expect(answer.text).toMatch(/^Not added: store closed; the cleanup is incomplete, so lookup may be left half added: .* WRITE_FAILED: /)
+      })
+
+      it('does not put a secret in the answer', async () => {
+        const answer = await addMcpForSession({ registry: withRegistry(lost), service: withService({ setPlugin: failingSetPlugin }) }, caller, { name: 'Lookup', command: 'lookup-mcp', env: { API_KEY: 'sk-placeholder-123' }, secrets: ['API_KEY'] })
+        expect(answer.text).not.toContain('sk-placeholder-123')
+      })
     })
 
     it('takes the server back when noting who added it fails after it was switched on', async () => {
