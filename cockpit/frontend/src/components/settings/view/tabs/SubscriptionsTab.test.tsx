@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SETTINGS_MAIN_TABS } from '../../constants/constants';
 import { showAddInSettings, showSubscriptionsAt } from '../../hooks/useAgents';
 import SubscriptionsTab from './SubscriptionsTab';
+import { loadSpaces } from '@/stores/useSpaceStore';
 
 // Settings › Subscriptions & APIs: what the spaces' sessions run on, per CLI, with the spaces on each as chips; adding a
 // subscription (a browser sign-in by default, else a setup-token or an API) under a name the user gives; renaming one;
@@ -42,6 +43,8 @@ const AGENTS = [
 ];
 /** The browser sign-ins signed in on this computer: one folder each, whatever agent or space runs on it. */
 let signedIn: Set<string>;
+/** The host's failure when the page asks whether a browser sign-in is signed in, if any. */
+let stateFailure: string | null;
 
 type Call = { url: string; method: string; body: unknown };
 let calls: Call[];
@@ -65,6 +68,7 @@ beforeEach(() => {
   providersNow = [];
   signInRefusal = null;
   signedIn = new Set(['sub-lasse']);
+  stateFailure = null;
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const method = init?.method ?? 'GET';
@@ -101,6 +105,7 @@ beforeEach(() => {
     // The host asks no agent: a sign-in is the subscription's (http.ts).
     if (url.includes('agent=')) return Response.json({ error: { code: 'INVALID_INPUT', message: 'No agent here.' } }, { status: 400 });
     const check = /^\/api\/providers\/(claude|codex)\/sign-in\?subscription=([^&]+)$/.exec(url);
+    if (check && method === 'GET' && stateFailure) return Response.json({ error: { code: 'SIGN_IN_FAILED', message: stateFailure } }, { status: 400 });
     if (check && method === 'GET') return Response.json({ signedIn: signedIn.has(check[2]) });
     if (/^\/api\/providers\/(claude|codex)\/sign-in\?/.test(url) && method === 'POST') {
       if (signInRefusal) return Response.json({ error: { code: 'SIGN_IN_FAILED', message: signInRefusal } }, { status: 400 });
@@ -703,6 +708,19 @@ describe('Settings › Subscriptions & APIs › Add spaces', () => {
     expect(signInCalls('POST')).toEqual([]);
   });
 
+  it('says so when the sign-in state can\'t be read, and offers the sign-in, which switches the checked spaces', async () => {
+    stateFailure = 'Claude Code could not say.';
+    await renderTab();
+    const list = await openAdd('Lasse rpvibat');
+    fireEvent.click(box(list, 'Research'));
+    expect((await within(list).findByRole('alert')).textContent).toBe('Could not check whether Lasse rpvibat is signed in on this computer (Claude Code could not say). Sign in to use it here.');
+    expect(within(list).queryByRole('button', { name: /^(Use in|Switch) / })).toBeNull();
+    await act(async () => { fireEvent.click(within(list).getByRole('button', { name: 'Sign in to Lasse rpvibat' })); });
+    fireEvent.change(await within(list).findByLabelText('Code from the sign-in page'), { target: { value: 'code#1' } });
+    await act(async () => { fireEvent.click(within(list).getByRole('button', { name: 'Finish' })); });
+    await waitFor(() => expect(patches().map((p) => p.url)).toEqual(['/api/spaces/research-id']));
+  });
+
   it('says when chat files stayed in the folder of the previous subscription', async () => {
     spaceAnswers = { 'main-id': { status: 200, body: { space: {}, kept: 2 } } };
     await renderTab();
@@ -839,6 +857,20 @@ describe('Settings › Subscriptions & APIs › adding a browser sign-in', () =>
     await finish(claude);
     await waitFor(() => expect(patches()).toHaveLength(6));
     expect(calls.filter((c) => c.method === 'POST' && c.url.startsWith('/api/providers/claude/sign-in?'))).toHaveLength(1);
+  });
+
+  it('goes back to the spaces when the picked ones went away during the sign-in, taking the subscription back', async () => {
+    await renderTab();
+    const claude = await toSpaces();
+    fireEvent.click(box(claude, 'Research'));
+    await act(async () => { fireEvent.click(within(claude).getByRole('button', { name: 'Next: sign in' })); });
+    expect(await within(claude).findByText('For Research.')).toBeTruthy();
+    spacesNow = SPACES.filter((space) => space.id !== 'research-id');
+    await act(async () => { await loadSpaces(); });
+    expect(await within(claude).findByText('Which spaces should run on Lasse Pro?')).toBeTruthy();
+    expect(within(claude).queryByText(/serves all 0 spaces/)).toBeNull();
+    await waitFor(() => expect(calls.some((c) => c.method === 'DELETE' && c.url === '/api/subscriptions/sub-new')).toBe(true));
+    expect(patches()).toEqual([]);
   });
 
   it('leaves everything as it was on Cancel: the open sign-in ends and the subscription goes again', async () => {

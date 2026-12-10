@@ -231,7 +231,8 @@ const useToggle = () => {
  * now, and under them what checking them does. One change per checked space; what the host refuses is said next to
  * that space, which stays checked. On a browser sign-in its state is asked once, for the subscription (its one folder
  * serves every agent and space on it): signed in, every checked space switches with the button; not signed in, its one
- * sign-in is right here and every checked space switches as soon as that is done.
+ * sign-in is right here and every checked space switches as soon as that is done. A state that can't be read is said,
+ * with the sign-in.
  */
 export function AddSpaces({ sub, onClose, onKept }: { sub: Pick<Subscription, 'id' | 'name' | 'cli' | 'kind'>; onClose: () => void; onKept: (names: string[]) => void }) {
   const refresh = useRefresh();
@@ -244,8 +245,11 @@ export function AddSpaces({ sub, onClose, onKept }: { sub: Pick<Subscription, 'i
   const [refused, setRefused] = useState<Record<string, Refusal>>({});
   const [busy, setBusy] = useState(false);
   const picked = candidates.filter((space) => checked.has(space.id));
-  const signedIn = useQuery(browserSignInQuery(cli, browser ? sub.id : null)).data?.signedIn;
-  const needsSignIn = browser && signedIn === false && picked.length > 0;
+  const state = useQuery(browserSignInQuery(cli, browser ? sub.id : null));
+  const signedIn = state.data?.signedIn;
+  // A state that can't be read is said, and its sign-in offered: signing in again does no harm.
+  const unknown = browser && picked.length > 0 && state.isError;
+  const needsSignIn = browser && picked.length > 0 && (signedIn === false || state.isError);
   // Until the sign-in state is known, nothing switches on a browser sign-in.
   const ready = !browser || signedIn === true ? picked : [];
 
@@ -269,6 +273,7 @@ export function AddSpaces({ sub, onClose, onKept }: { sub: Pick<Subscription, 'i
     <div role="group" aria-label={`Add spaces to ${sub.name}`} className={cn(BOX, 'px-3 py-2.5 md:max-w-md')}>
       <p className="pb-1 text-ui text-muted-foreground">{`Which spaces should run on ${sub.name}?`}</p>
       <SpaceChoice cli={cli} name={sub.name} candidates={candidates} subs={subs} checked={checked} toggle={toggle} busy={busy} refused={refused} />
+      {unknown && <div className="pt-2.5"><Problem>{`Could not check whether ${sub.name} is signed in on this computer (${state.error.message.replace(/\.$/, '')}). Sign in to use it here.`}</Problem></div>}
       {needsSignIn && (
         <div className="pt-2.5">
           <SignInBlock
@@ -358,7 +363,7 @@ export function BrowserSignInFlow({ cli, title, lead, placeholder, otherWays, on
   };
   const withoutSpaces = () => add.mutate({ cli, kind: 'signin', name: trimmed }, { onSuccess: onClose });
   const signedIn = async () => {
-    if (!created) return;
+    if (!created || picked.length === 0) return;
     setSaving(true);
     const { refusals } = await putOn(picked, cli, created.id);
     finished.current = true;
@@ -369,6 +374,16 @@ export function BrowserSignInFlow({ cli, title, lead, placeholder, otherWays, on
     setRefused(refusals);
   };
   const done = created !== null && Object.keys(refused).length > 0;
+  // The picked spaces went away meanwhile (deleted, or no longer able to run): no sign-in for no space. Back to the
+  // spaces, the subscription taken back, as Back does.
+  const spaceless = step === 3 && created !== null && !done && !saving && picked.length === 0;
+  const takeBackRef = useRef(takeBack);
+  takeBackRef.current = takeBack;
+  useEffect(() => {
+    if (!spaceless) return;
+    takeBackRef.current();
+    setStep(2);
+  }, [spaceless]);
 
   return (
     <div className={cn(BOX, 'my-2.5 gap-3 px-4 py-3.5')}>
@@ -417,7 +432,7 @@ export function BrowserSignInFlow({ cli, title, lead, placeholder, otherWays, on
               {picked.filter((space) => refused[space.id]).map((space) => <Problem key={space.id}>{refused[space.id].message}</Problem>)}
               <Button variant="ghost" size="sm" onClick={onClose}>Close</Button>
             </div>
-          ) : (
+          ) : picked.length > 0 && (
             <SignInBlock sub={created} forWhat={servesLine(picked)} onDone={() => void signedIn()} />
           )}
           {!done && (
