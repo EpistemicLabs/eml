@@ -259,6 +259,47 @@ describe('addMcpForSession', () => {
       })
     })
 
+    it('notes who added it right after the plugin was kept, before anything else can fail', async () => {
+      let notedWhenSaving: unknown = null
+      const answer = await addWith({ saveConnection: async () => { notedWhenSaving = await service.addedBy('lookup'); throw new Error('disk full') } }, { name: 'Lookup', command: 'lookup-mcp', env: { API_KEY: 'sk-placeholder-123' }, secrets: ['API_KEY'] })
+      expect(notedWhenSaving).toEqual({ agent: 'kira', sessionId: 's1', at: '2026-12-09T10:00:00.000Z' })
+      expect(answer.text).toContain(' WRITE_FAILED: ')
+      await nothingLeft('lookup')
+    })
+
+    describe('a crash between the add and switching it on', () => {
+      const crash = async (): Promise<never> => { throw new Error('process died') }
+      const crashed = async () => {
+        const answer = await addMcpForSession(
+          { registry: { get: registry.get.bind(registry), addCustom: registry.addCustom.bind(registry), signInThroughCockpit: registry.signInThroughCockpit.bind(registry), removeCustom: crash }, service: withService({ setPlugin: crash, forget: crash }) },
+          caller, { name: 'Lookup', command: 'lookup-mcp' }, () => new Date('2026-12-09T10:00:00Z'),
+        )
+        expect(answer.text).toContain('the cleanup is incomplete')
+      }
+
+      it('leaves the plugin with its addedBy, never without', async () => {
+        await crashed()
+        expect(await registry.get('lookup')).not.toBeNull()
+        expect((await store.spaces()).addedBy).toEqual({ lookup: { agent: 'kira', sessionId: 's1', at: '2026-12-09T10:00:00.000Z' } })
+        expect(await service.enabled('a', 'lookup')).toBe(false)
+      })
+
+      it('is REFUSED for the same session with the same definition, and leaves it off: the cockpit cannot tell a crash from the user switching it off', async () => {
+        await crashed()
+        const answer = await add({ name: 'Lookup', command: 'lookup-mcp' })
+        expect(answer.isError).toBe(true)
+        expect(answer.text).toContain(' REFUSED: ')
+        expect(answer.text).toContain('Lookup was added by this session')
+        expect(await service.enabled('a', 'lookup')).toBe(false)
+      })
+
+      it('is ID_TAKEN for another session', async () => {
+        await crashed()
+        const answer = await add({ name: 'Lookup', command: 'lookup-mcp' }, { ...caller, sessionId: 's2' })
+        expect(answer.text).toContain(' ID_TAKEN: ')
+      })
+    })
+
     it('takes the server back when noting who added it fails after it was switched on', async () => {
       const answer = await addWith({ recordAddedBy: async () => { throw new Error('store closed') } }, { name: 'Lookup', command: 'lookup-mcp' })
       expect(answer.isError).toBe(true)
@@ -349,7 +390,7 @@ describe('addMcpForSession', () => {
       await service.setPlugin('a', 'lookup', false)
       const answer = await add({ name: 'Lookup', command: 'lookup-mcp' })
       expect(answer.isError).toBe(true)
-      expect(answer.text).toMatch(/^Not added: .*switched it off in Work since\. REFUSED: /)
+      expect(answer.text).toMatch(/^Not added: .*is off in Work: .*REFUSED: /)
       expect(await service.enabled('a', 'lookup')).toBe(false)
     })
   })

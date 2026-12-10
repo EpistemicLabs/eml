@@ -107,7 +107,7 @@ export async function addMcpForSession(ports: AddMcpPorts, caller: AddMcpCaller,
     // The same session adding the same definition again is a retry of its own call: it converges, and writes nothing.
     const mine = (await ports.service.addedBy(id))?.sessionId === caller.sessionId && sameMcpDefinition(stored, valid.manifest)
     if (!mine) return refusedAdd('ID_TAKEN', `the id ${id} is taken; add it under another name`)
-    if (!(await ports.service.enabled(caller.spaceId, id))) return refusedAdd('REFUSED', `${name} was added by this session, and the user switched it off in ${where} since`)
+    if (!(await ports.service.enabled(caller.spaceId, id))) return refusedAdd('REFUSED', `${name} was added by this session but is off in ${where}: the user may have switched it off, so ask them to switch it on under Settings › EML Plugins if they want it`)
     const already = `Already added by this session and on in ${where}: nothing was changed. ${loads}`
     return { text: stored.auth?.kind === 'mcp-oauth' ? `${already} ${signInSentence}` : already, isError: false }
   }
@@ -119,6 +119,8 @@ export async function addMcpForSession(ports: AddMcpPorts, caller: AddMcpCaller,
   }
   if (!added.ok) return refusedAdd('ID_TAKEN', added.reason)
   try {
+    // Who added it is kept with the plugin, so a plugin of an agent never exists without it.
+    await ports.service.recordAddedBy(id, { agent: caller.agent, sessionId: caller.sessionId, at: now().toISOString() })
     // A remote server without a key of its own signs in through the cockpit, once for every model and space.
     const { signIn } = await ports.registry.signInThroughCockpit(added.manifest)
     if (signIn === 'failed') throw new Error('the cockpit could not set up its sign-in for this server')
@@ -131,7 +133,6 @@ export async function addMcpForSession(ports: AddMcpPorts, caller: AddMcpCaller,
     }
     const on = await ports.service.setPlugin(caller.spaceId, id, true, picked.length > 0 ? picked : undefined)
     if (!on.ok) throw new Refusal('REFUSED', on.reason)
-    await ports.service.recordAddedBy(id, { agent: caller.agent, sessionId: caller.sessionId, at: now().toISOString() })
     const done = `Added and on in ${where}. ${loads}`
     return { text: remoteSignIn ? `${done} ${signInSentence}` : done, isError: false }
   } catch (error: unknown) {
