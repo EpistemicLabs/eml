@@ -1,6 +1,6 @@
 import Database from 'better-sqlite3'
 import {
-  Project, ProjectStatus, ProjectBrainState,
+  Mission, MissionStatus, MissionBrainState,
   Engram, Relation,
 } from './types'
 import { hydrateEngramTags } from './tags'
@@ -11,50 +11,50 @@ import { OPEN_TASKS_IN_SCOPE_SQL, OPEN_TASKS_COUNT_SQL, BACKLOG_COUNT_SQL, inact
 
 const MAX_PARENT_DEPTH = 5
 
-export class ProjectStore {
+export class MissionStore {
   constructor(
     private db: Database.Database,
     // v0.20: clock, ids and default actor (env.ts); reads use its clock for review_due.
     private env: Env = DEFAULT_ENV,
   ) {}
 
-  get(id: string): Project | null {
-    const row = this.db.prepare('SELECT * FROM projects WHERE id = ?').get(id) as any
+  get(id: string): Mission | null {
+    const row = this.db.prepare('SELECT * FROM missions WHERE id = ?').get(id) as any
     if (!row) return null
-    return this.rowToProject(row)
+    return this.rowToMission(row)
   }
 
-  list(filters?: { status?: ProjectStatus }): Project[] {
-    let sql = 'SELECT * FROM projects'
+  list(filters?: { status?: MissionStatus }): Mission[] {
+    let sql = 'SELECT * FROM missions'
     const params: any[] = []
     if (filters?.status) {
       sql += ' WHERE status = ?'
       params.push(filters.status)
     }
     sql += ' ORDER BY created_at DESC, id'
-    return (this.db.prepare(sql).all(...params) as any[]).map(r => this.rowToProject(r))
+    return (this.db.prepare(sql).all(...params) as any[]).map(r => this.rowToMission(r))
   }
 
   exists(id: string): boolean {
-    const row = this.db.prepare('SELECT 1 FROM projects WHERE id = ?').get(id)
+    const row = this.db.prepare('SELECT 1 FROM missions WHERE id = ?').get(id)
     return !!row
   }
 
   /**
-   * Curated brain state for a project.
+   * Curated brain state for a mission.
    * v0.9.1 Cluster 1: namespace filter removed — 1 user = 1 brain.
    *
-   * - current_status: type=status, scope=project.<id>, top 3 by updated_at DESC
+   * - current_status: type=status, scope=mission.<id>, top 3 by updated_at DESC
    * - open_tasks: tasks with status in (planned,active), sorted priority DESC, due_date ASC, last activity DESC, limit 10
    * - recent_decisions: top 5 decisions by significance DESC, created_at DESC
    * - recent_logs: top 3 logs by created_at DESC
-   * - relations: relations where source or target has scope=project.<id>, limit 20
+   * - relations: relations where source or target has scope=mission.<id>, limit 20
    */
-  getBrainState(id: string): ProjectBrainState | null {
-    const project = this.get(id)
-    if (!project) return null
+  getBrainState(id: string): MissionBrainState | null {
+    const mission = this.get(id)
+    if (!mission) return null
 
-    const scope = `project.${id}`
+    const scope = `mission.${id}`
 
     const current_status = this.queryEngrams(`
       SELECT * FROM engrams
@@ -93,30 +93,30 @@ export class ProjectStore {
       ORDER BY r.created_at DESC, r.ord DESC LIMIT 20
     `).all(scope, scope) as any[]).map(r => this.rowToRelation(r))
 
-    return { project, scope, current_status, open_tasks, open_tasks_total, backlog_tasks, recent_decisions, recent_logs, relations }
+    return { mission, scope, current_status, open_tasks, open_tasks_total, backlog_tasks, recent_decisions, recent_logs, relations }
   }
 
   // === Private ===
 
   assertNoCycle(childId: string, parentId: string): void {
     if (childId === parentId) {
-      throw new Error(`Project cycle: ${childId} cannot be its own parent`)
+      throw new Error(`Mission cycle: ${childId} cannot be its own parent`)
     }
     let currentId: string | null = parentId
     const visited = new Set<string>([childId])
     let depth = 0
     while (currentId) {
       if (visited.has(currentId)) {
-        throw new Error(`Project cycle detected: ${childId} → ... → ${currentId}`)
+        throw new Error(`Mission cycle detected: ${childId} → ... → ${currentId}`)
       }
       visited.add(currentId)
       depth++
       if (depth > MAX_PARENT_DEPTH) {
-        console.warn(`[EML] Project parent-chain for "${childId}" exceeds depth ${MAX_PARENT_DEPTH}. Consider flattening.`)
+        console.warn(`[EML] Mission parent-chain for "${childId}" exceeds depth ${MAX_PARENT_DEPTH}. Consider flattening.`)
         return
       }
-      const row = this.db.prepare('SELECT parent_project FROM projects WHERE id = ?').get(currentId) as any
-      currentId = row?.parent_project ?? null
+      const row = this.db.prepare('SELECT parent_mission FROM missions WHERE id = ?').get(currentId) as any
+      currentId = row?.parent_mission ?? null
     }
   }
 
@@ -131,19 +131,32 @@ export class ProjectStore {
     return engrams
   }
 
-  rowToProject(row: any): Project {
+  /** The ids of the workspaces a mission works in, in id order. */
+  workspacesOf(id: string): string[] {
+    return (this.db.prepare('SELECT workspace_id FROM mission_workspaces WHERE mission_id = ? ORDER BY workspace_id').all(id) as Array<{ workspace_id: string }>)
+      .map(r => r.workspace_id)
+  }
+
+  rowToMission(row: any): Mission {
     return {
       id: row.id,
       name: row.name,
       status: row.status,
+      mode: row.mode,
       goal: row.goal ?? null,
-      description: row.description ?? null,
+      intent: row.intent ?? null,
+      kpi: row.kpi ? JSON.parse(row.kpi) : null,
+      milestones: row.milestones ? JSON.parse(row.milestones) : null,
       owner: row.owner ?? null,
-      parent_project: row.parent_project ?? null,
+      agent: row.agent ?? null,
+      autonomy: row.autonomy ?? null,
+      parent_mission: row.parent_mission ?? null,
+      follows: row.follows ?? null,
       started_at: row.started_at ?? null,
       ended_at: row.ended_at ?? null,
       metadata: row.metadata ? JSON.parse(row.metadata) : null,
       status_tracks: row.status_tracks ?? null,
+      workspaces: this.workspacesOf(row.id),
       created_at: row.created_at,
       updated_at: row.updated_at,
     }

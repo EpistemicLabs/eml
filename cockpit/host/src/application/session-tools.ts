@@ -141,7 +141,7 @@ export interface LinkFolderPorts {
 
 /** link_folder: a mission's working folder, at the user's word in the chat. */
 export async function linkFolder(ports: LinkFolderPorts, input: Record<string, unknown>): Promise<ToolAnswer> {
-  const mission = typeof input.mission === 'string' ? input.mission.trim().replace(/^project\./, '') : ''
+  const mission = typeof input.mission === 'string' ? input.mission.trim().replace(/^(mission|project)\./, '') : ''
   const folder = typeof input.path === 'string' ? input.path.trim() : ''
   if (!mission || !folder) return { text: 'Not done: mission (its id, as in scope project.<id>) and path (the folder\'s absolute path) are both needed.', isError: true }
   const refused = await ports.link({ mission, path: folder }).catch((err: Error) => `the cockpit could not do it (${err.message})`)

@@ -6,7 +6,7 @@ import { contentHash, diffNote, notesScope, notesUpdate } from '../src/hooks/not
 
 const CFG = { EML_URL: 'http://brain.test', EML_API_TOKEN: 't' }
 const INPUT = { session_id: 'sess-1', cwd: '/x/eml-app' }
-const ENV = { EML_PROJECT_SCOPE: 'project.eml-app' }
+const ENV = { EML_MISSION_SCOPE: 'mission.eml-app' }
 
 type Note = { id: string; content: string; origin?: string | null; properties?: Record<string, unknown> }
 // v0.19: pane notes carry origin 'cockpit-notes' and the stamp in properties.app;
@@ -40,10 +40,10 @@ describe('diffNote', () => {
 })
 
 describe('notesScope', () => {
-  it('prefers EML_PROJECT_SCOPE, falls back to the cwd basename, rejects junk', () => {
-    expect(notesScope('/x/other', ENV)).toBe('project.eml-app')
-    expect(notesScope('/x/eml-app', {})).toBe('project.eml-app')
-    expect(notesScope('/x/eml-app', { EML_PROJECT_SCOPE: 'global; rm' })).toBe('project.eml-app')
+  it('prefers EML_MISSION_SCOPE, falls back to the cwd basename, rejects junk', () => {
+    expect(notesScope('/x/other', ENV)).toBe('mission.eml-app')
+    expect(notesScope('/x/eml-app', {})).toBe('mission.eml-app')
+    expect(notesScope('/x/eml-app', { EML_MISSION_SCOPE: 'global; rm' })).toBe('mission.eml-app')
     expect(notesScope('', {})).toBeNull()
   })
 })
@@ -53,11 +53,11 @@ describe('notesUpdate', () => {
   beforeEach(() => { stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'eml-notes-')) })
   afterEach(() => { fs.rmSync(stateDir, { recursive: true, force: true }) })
 
-  it('names the notes on the first turn, scoped by EML_PROJECT_SCOPE', async () => {
+  it('names the notes on the first turn, scoped by EML_MISSION_SCOPE', async () => {
     const seen: string[] = []
     const r = await notesUpdate(CFG, stateDir, INPUT, ENV, fakeBrain(() => [byUser('n1', '# Cockpit todos\n- [ ] a')], seen))
     expect(r.output).toContain('"Cockpit todos" (n1)')
-    expect(seen[0]).toContain('scope=project.eml-app')
+    expect(seen[0]).toContain('scope=mission.eml-app')
     expect(seen[0]).toContain('type=note')
     expect(seen[0]).toContain('origin=cockpit-notes')
   })

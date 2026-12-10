@@ -136,6 +136,6 @@ export function runnerBlock(input: GateInput): RunnerBlock | null {
   const max = input.parentId === undefined ? MAX_STANDALONE : MAX_RUNNING
   if (input.running >= max) return { kind: 'cap', running: input.running, max, standalone: input.parentId === undefined }
   // A task of the space (scope global) runs in the space's own folder (decision space-level-tasks-allowed).
-  if (!task.scope.startsWith('project.') && task.scope !== 'global') return { kind: 'no_project', scope: task.scope }
+  if (!task.scope.startsWith('mission.') && task.scope !== 'global') return { kind: 'no_project', scope: task.scope }
   return null
 }

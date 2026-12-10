@@ -21,7 +21,7 @@ describe('the migration audit on a brain with a live op log', () => {
   const brain = () => {
     const file = join(dir, 'brain.db')
     const eml = new EML({ namespace: 'test', dbPath: file })
-    writes(eml).projects.create({ id: 'eml', name: 'EML' })
+    writes(eml).missions.create({ id: 'eml', name: 'EML' })
     writes(eml).store(validNote({ scope: 'project.eml', title: 'kept' }))
     eml.close()
     return file

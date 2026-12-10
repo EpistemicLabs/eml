@@ -1,10 +1,10 @@
 import type { EML } from './index'
 import { slugifyTag } from './tags'
-import { fieldProblem, unknownFieldsError } from './fields'
+import { fieldProblem, unknownFieldsError, isBlank, type FieldSpec } from './fields'
 import { unknownKeys } from './contract/calls'
 import { RUN_ORIGINS, RUN_DRIVERS, RUN_STATES, RUN_END_REASONS, type RunState } from './runs'
 
-// --- Objects (v0.19): project · entity · tag · subject · user · agent -------------
+// --- Objects (v0.19): mission · workspace · entity · tag · subject · user · agent --
 //
 // The structure that organizes engrams, read and written through one generic
 // path (eml_read_object / eml_create_object / eml_update_object, REST
@@ -13,18 +13,43 @@ import { RUN_ORIGINS, RUN_DRIVERS, RUN_STATES, RUN_END_REASONS, type RunState } 
 // (decision write-command-set); writes go through the object commands.
 // v0.23: a run — one session on a task (runs.ts); only its member writes it.
 
-export const OBJECT_KINDS = ['project', 'entity', 'tag', 'subject', 'user', 'agent', 'run'] as const
+export const OBJECT_KINDS = ['mission', 'workspace', 'entity', 'tag', 'subject', 'user', 'agent', 'run'] as const
 export type ObjectKind = typeof OBJECT_KINDS[number]
 
-type Spec = Record<string, { kind: 'text' | 'text[]' | 'enum' | 'date' | 'map', values?: readonly string[] }>
+type Spec = Record<string, FieldSpec>
+
+/** v0.28: a mission's goal — one line (decision via next-brain-schema-collection: 100 characters). */
+export const MISSION_GOAL_MAX = 100
+export const MISSION_STATUSES = ['active', 'paused', 'done', 'archived'] as const
+export const MISSION_MODES = ['ends', 'grows'] as const
+export const MILESTONE_STATES = ['open', 'reached', 'dropped'] as const
+export const AUTONOMY_LEVELS = ['before', 'after', 'none'] as const
 
 export const OBJECT_FIELDS: Record<ObjectKind, Spec> = {
-  project: {
-    id: { kind: 'text' }, name: { kind: 'text' },
-    status: { kind: 'enum', values: ['active', 'paused', 'archived'] },
-    goal: { kind: 'text' }, description: { kind: 'text' }, owner: { kind: 'text' },
-    parent_project: { kind: 'text' }, started_at: { kind: 'date' },
+  mission: {
+    id: { kind: 'text' }, name: { kind: 'text', max: 80 },
+    status: { kind: 'enum', values: MISSION_STATUSES },
+    mode: { kind: 'enum', values: MISSION_MODES },
+    goal: { kind: 'text', max: MISSION_GOAL_MAX, notBlank: true }, intent: { kind: 'text', max: 600, notBlank: true },
+    kpi: { kind: 'map', keys: {
+      label: { kind: 'text', max: 60, notBlank: true }, unit: { kind: 'text', max: 20, notBlank: true },
+      start: { kind: 'number' }, value: { kind: 'number' }, target: { kind: 'number' }, due: { kind: 'date' },
+    } },
+    milestones: { kind: 'map[]', entries: { min: 0, max: 20 }, keys: {
+      title: { kind: 'text', max: 120, required: true }, goal: { kind: 'text', max: MISSION_GOAL_MAX, notBlank: true },
+      state: { kind: 'enum', values: MILESTONE_STATES, required: true }, due: { kind: 'date' },
+    } },
+    owner: { kind: 'text' }, agent: { kind: 'text' },
+    autonomy: { kind: 'enum', values: AUTONOMY_LEVELS },
+    parent_mission: { kind: 'text' }, follows: { kind: 'text' }, started_at: { kind: 'date' },
     status_tracks: { kind: 'text' }, metadata: { kind: 'map' },
+  },
+  workspace: {
+    id: { kind: 'text' }, name: { kind: 'text', max: 80 },
+    kind: { kind: 'enum', values: ['repo', 'folder'] },
+    repo_url: { kind: 'text' }, description: { kind: 'text', max: 300, notBlank: true },
+    status: { kind: 'enum', values: ['active', 'archived'] },
+    missions: { kind: 'text[]', entries: { min: 0, max: 50 } },
   },
   entity: {
     id: { kind: 'text' }, name: { kind: 'text' },
@@ -59,7 +84,7 @@ export const OBJECT_FIELDS: Record<ObjectKind, Spec> = {
 
 /** Fields that cannot be cleared or changed after create. */
 export const FIXED_ON_UPDATE: Record<ObjectKind, readonly string[]> = {
-  project: ['id'], entity: ['id'], tag: [], subject: [], user: ['id'], agent: ['id'],
+  mission: ['id'], workspace: ['id'], entity: ['id'], tag: [], subject: [], user: ['id'], agent: ['id'],
   run: ['id', 'task_id', 'member', 'origin', 'started_at'],
 }
 
@@ -80,11 +105,14 @@ export function checkFields(object: ObjectKind, input: Record<string, unknown>, 
   for (const [k, v] of Object.entries(input)) {
     if (v === undefined) continue
     if (v === null) {
-      if (k === 'name' || k === 'status' || k === 'kind' || k === 'driver' || k === 'state') problems.push(`${k} cannot be cleared.`)
+      if (k === 'name' || k === 'status' || k === 'kind' || k === 'driver' || k === 'state' || k === 'mode') problems.push(`${k} cannot be cleared.`)
+      // v0.28: a mission's goal and KPI are required — they change, they are not removed
+      else if (object === 'mission' && (k === 'goal' || k === 'kpi')) problems.push(`a mission's ${k} cannot be cleared — give the new one.`)
       continue
     }
     const p = fieldProblem(k, spec[k], v)
     if (p) problems.push(p)
+    else if (spec[k].notBlank && isBlank(v)) problems.push(`${k} must not be blank.`)
   }
   if (mode === 'update') {
     const fixed = FIXED_ON_UPDATE[object].filter(k => input[k] !== undefined)
@@ -150,7 +178,7 @@ export function knownAssignees(eml: EML, members?: SpaceMember[]): Set<string> {
   return new Set([...users.map(u => u.id as string), ...agents.map(a => a.id)])
 }
 
-/** How many engrams live in a project's / entity's scope. */
+/** How many engrams live in a mission's / entity's scope. */
 function scopeCount(eml: EML, scope: string): number {
   return eml.engrams.countInScope(scope)
 }
@@ -176,10 +204,11 @@ export function readObject(eml: EML, object: unknown, opts: { id?: string, statu
   }
   if (opts.id !== undefined) {
     switch (object) {
-      case 'project': {
-        const p = eml.projects.get(opts.id)
-        return p ? { ...p, engram_count: scopeCount(eml, `project.${p.id}`) } : null
+      case 'mission': {
+        const m = eml.missions.get(opts.id)
+        return m ? { ...m, engram_count: scopeCount(eml, `mission.${m.id}`) } : null
       }
+      case 'workspace': return eml.workspaces.get(opts.id)
       case 'entity': {
         const e = eml.entities.get(opts.id)
         return e ? { ...e, engram_count: scopeCount(eml, `entity.${e.id}`) } : null
@@ -192,7 +221,7 @@ export function readObject(eml: EML, object: unknown, opts: { id?: string, statu
     }
   }
   const statuses: Record<ObjectKind, readonly string[]> = {
-    project: ['active', 'paused', 'archived'], entity: ['active', 'archived'], tag: ['active', 'archived'], subject: ['active', 'closed'],
+    mission: MISSION_STATUSES, workspace: ['active', 'archived'], entity: ['active', 'archived'], tag: ['active', 'archived'], subject: ['active', 'closed'],
     user: [], agent: [], run: RUN_STATES,
   }
   if (opts.status !== undefined && !statuses[object].includes(opts.status)) {
@@ -201,10 +230,13 @@ export function readObject(eml: EML, object: unknown, opts: { id?: string, statu
       : `Invalid object: status for ${object} is one of ${statuses[object].join(', ')}.`)
   }
   switch (object) {
-    case 'project': {
-      const all = eml.projects.list(opts.status ? { status: opts.status as 'active' } : undefined)
-      return all.filter(p => opts.status || p.status !== 'archived').map(p => ({ ...p, engram_count: scopeCount(eml, `project.${p.id}`) }))
+    case 'mission': {
+      // done and archived missions only with a status filter
+      const all = eml.missions.list(opts.status ? { status: opts.status as 'active' } : undefined)
+      return all.filter(m => opts.status || (m.status !== 'archived' && m.status !== 'done')).map(m => ({ ...m, engram_count: scopeCount(eml, `mission.${m.id}`) }))
     }
+    case 'workspace':
+      return eml.workspaces.list({ status: (opts.status ?? 'active') as 'active' })
     case 'entity':
       return eml.entities.list({ status: (opts.status ?? 'active') as 'active', ...(opts.kind ? { kind: opts.kind as 'person' } : {}) }).map(e => ({ ...e, engram_count: scopeCount(eml, `entity.${e.id}`) }))
     case 'tag':

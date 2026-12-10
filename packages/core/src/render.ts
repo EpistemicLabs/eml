@@ -1,4 +1,4 @@
-import type { Engram, ScopedBrainState } from './types'
+import type { Engram, MissionKpi, ScopedBrainState } from './types'
 import { backlogLine } from './open-tasks'
 
 /** v0.10.5 DISPLAY: content-preview caps (characters). */
@@ -44,10 +44,21 @@ export function renderRecallMarkdown(query: string, results: Engram[]): string {
   return lines.join('\n')
 }
 
+/** A KPI in one line: "Active users 270 / 1000 users · due 2027-03-31". */
+export function kpiLine(kpi: MissionKpi | null): string | null {
+  if (!kpi) return null
+  const unit = kpi.unit ? ` ${kpi.unit}` : ''
+  const measure = kpi.target !== undefined
+    ? `${kpi.label ? `${kpi.label} ` : ''}${kpi.value !== undefined ? `${kpi.value} / ` : ''}${kpi.target}${unit}`
+    : kpi.label ?? null
+  const due = kpi.due ? `due ${kpi.due.slice(0, 10)}` : null
+  return [measure, due].filter(Boolean).join(' · ') || null
+}
+
 /** The metadata keys the archive op of a move writes (log/move-engrams.ts). */
 const MOVE_KEYS = new Set(['moved_to', 'moved_at', 'moved_to_name'])
 
-/** Under the header of a moved project: where it went (the space's name as recorded at the move, else the brain id) and when. */
+/** Under the header of a moved mission: where it went (the space's name as recorded at the move, else the brain id) and when. */
 function movedLine(moved: NonNullable<ScopedBrainState['moved']>): string {
   return `_Moved to the shared space ${moved.name ?? moved.to} on ${moved.at.slice(0, 10)} — its engrams live there; nothing new is filed here._`
 }
@@ -63,10 +74,21 @@ function movedLine(moved: NonNullable<ScopedBrainState['moved']>): string {
  */
 export function renderBrainStateMarkdown(state: ScopedBrainState): string {
   const lines: string[] = [`# ${state.scope} — brain state`]
-  // v0.21: a project moved into a shared space — the one line that says so comes
+  // v0.21: a mission moved into a shared space — the one line that says so comes
   // first; the scope keeps nothing new (engrams.movedFrom).
   if (state.moved) lines.push(movedLine(state.moved))
   lines.push('')
+
+  // v0.28: what a mission is for, and where its work lies (a moved one: in the space it went to)
+  if (state.mission_facts && !state.moved) {
+    const m = state.mission_facts
+    lines.push('## Mission')
+    lines.push(`- Goal: ${m.goal ?? 'none yet — brain hygiene asks its owner'}`)
+    lines.push(`- KPI: ${kpiLine(m.kpi) ?? 'none yet — brain hygiene asks its owner'} · mode ${m.mode} · ${m.status}`)
+    if (m.intent) lines.push(`- Intent: ${previewText(m.intent, SHOW_PREVIEW_CHARS)}`)
+    if (m.workspaces.length > 0) lines.push(`- Workspaces: ${m.workspaces.map(w => `${w.name}${w.repo_url ? ` (${w.repo_url})` : ''}`).join(' · ')}`)
+    lines.push('')
+  }
 
   lines.push('## Status')
   // v0.19: what this scope's status is about (the object's status_tracks).
@@ -140,7 +162,7 @@ export function renderBrainStateMarkdown(state: ScopedBrainState): string {
     lines.push('')
   }
 
-  // v0.19: the project's or entity's stable facts. The move marker is the line under the header, not a fact.
+  // v0.19: the mission's or entity's stable facts. The move marker is the line under the header, not a fact.
   const meta = state.metadata && typeof state.metadata === 'object' ? Object.entries(state.metadata).filter(([k]) => !MOVE_KEYS.has(k)) : []
   if (meta.length > 0) {
     lines.push('## Metadata')

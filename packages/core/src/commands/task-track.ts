@@ -96,6 +96,15 @@ function trackTask(ctx: CommandContext, id: string, input: TrackTaskInput): Stor
     if (fieldPatch.assignee_ids === undefined) fieldPatch.assignee_ids = null
   }
   if (input.start !== undefined && typeof input.start !== 'boolean') throw new Error('Invalid engram: start is true or false.')
+  // v0.28: a closed task waits on nobody, and a reopened one starts without the waits it had —
+  // core clears them on close and reopen; a reopen may name new ones in the same call
+  if (closing || reopening) {
+    const named = fieldPatch.waits !== undefined || fieldPatch.waiting_on !== undefined
+    if (closing && named && fieldPatch.waits !== null && fieldPatch.waiting_on !== null) {
+      throw new Error('Invalid engram: a closed task waits on nobody — leave waits out when closing it.')
+    }
+    if (!named) fieldPatch.waits = null
+  }
   // v0.23: waiting_on ↔ waits stay in step; v0.27: agent, mode, checkpoint and the start request settle together
   mirrorTaskState(old, fieldPatch)
   if (input.start === true && !(TASK_OPEN_STATUSES as readonly string[]).includes(newStatus)) {

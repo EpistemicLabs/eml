@@ -63,7 +63,7 @@ export interface ProjectSessionMeta {
 
 export type ProjectKind = 'brain' | 'folder';
 
-export type BrainProjectStatus = 'active' | 'paused' | 'archived';
+export type BrainProjectStatus = 'active' | 'paused' | 'done' | 'archived';
 
 export interface Project {
   projectId: string;

@@ -32,7 +32,7 @@ function findRun(projects: Project[], taskId: string): { project: Project; sessi
 
 /** The project a task belongs to: its scope project.<id> as a brain project. */
 function projectOfTask(projects: Project[], engram: Engram): Project | undefined {
-  const brainId = engram.scope.startsWith("project.") ? engram.scope.slice("project.".length) : null;
+  const brainId = engram.scope.startsWith("mission.") ? engram.scope.slice("mission.".length) : null;
   return brainId ? projects.find((p) => p.brainProjectId === brainId) : undefined;
 }
 

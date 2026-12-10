@@ -6,7 +6,7 @@ import type { QueryClient } from '@tanstack/react-query';
 import { brainGet, brainPost } from '@/lib/api';
 import { hostErrorMessage } from '@/lib/host-error';
 import { SPACE_HEADER } from '@/lib/space-header';
-import type { Project as BrainProject, ProjectsResponse as BrainProjectsResponse } from '@/lib/types';
+import type { MissionKpi, MissionsResponse, Project as BrainProject } from '@/lib/types';
 import type { Project } from '@/types/app';
 import { api, type ProjectsResponse } from '@/utils/api';
 
@@ -31,26 +31,29 @@ export function invalidateBrainProjects(queryClient: QueryClient) {
 }
 
 /**
- * Make a brain project (POST /object/project) in `space`, which every caller names: left out, the request would go
+ * Make a brain mission (POST /object/mission) in `space`, which every caller names: left out, the request would go
  * to whatever space is active when it leaves. The id is minted from the name against the ids the brain has now (all
- * statuses); `taken` skips that read when the caller has them.
+ * statuses); `taken` skips that read when the caller has them. Brain schema 28: a mission needs a goal (one line),
+ * a KPI (a target, a target date, or both) and a mode.
  */
 export async function createBrainProject(
-  fields: { name: string; goal?: string; description?: string; metadata?: Record<string, string> },
+  fields: { name: string; goal: string; kpi: MissionKpi; mode: 'ends' | 'grows'; intent?: string; metadata?: Record<string, string> },
   options: { space: string; taken?: ReadonlySet<string> },
 ): Promise<{ id: string; project: Record<string, unknown> }> {
   const name = fields.name.trim();
-  const taken = options.taken ?? await brainGet<BrainProjectsResponse>('/projects', undefined, options.space)
-    .then((res) => new Set(res.projects.map((p) => p.id)))
+  const taken = options.taken ?? await brainGet<MissionsResponse>('/missions', undefined, options.space)
+    .then((res) => new Set(res.missions.map((p) => p.id)))
     // Unreachable brain: the server's 400 ("already exists") still guards the id.
     .catch(() => new Set<string>());
   const id = uniqueId(slugify(name), taken);
-  if (!name || !id) throw new Error('Please provide a project name.');
-  const { object } = await brainPost<{ object: Record<string, unknown>; created: boolean }>('/object/project', {
+  if (!name || !id) throw new Error('Please provide a mission name.');
+  const { object } = await brainPost<{ object: Record<string, unknown>; created: boolean }>('/object/mission', {
     id,
     name,
-    goal: fields.goal?.trim() || undefined,
-    description: fields.description?.trim() || undefined,
+    goal: fields.goal.trim(),
+    kpi: fields.kpi,
+    mode: fields.mode,
+    intent: fields.intent?.trim() || undefined,
     status: 'active',
     metadata: fields.metadata && Object.keys(fields.metadata).length > 0 ? fields.metadata : undefined,
   }, options.space);
@@ -63,7 +66,7 @@ export type LinkTarget = { id: string; name: string; elsewhere: boolean };
 /** The open brain projects of a space, and the cockpit's view of its projects (which folder each runs in). */
 export async function loadLinkTargets(space?: string): Promise<{ brain: BrainProject[]; cockpit: Project[] }> {
   const [brain, cockpit] = await Promise.all([
-    brainGet<BrainProjectsResponse>('/projects', undefined, space).then((res) => res.projects.filter((p) => p.status !== 'archived')),
+    brainGet<MissionsResponse>('/missions', undefined, space).then((res) => res.missions.filter((p) => p.status !== 'archived' && p.status !== 'done')),
     fetch('/api/projects', space ? { headers: { [SPACE_HEADER]: space } } : undefined)
       .then((res) => (res.ok ? (res.json() as Promise<ProjectsResponse>) : { projects: [] }))
       .then((body) => (Array.isArray(body.projects) ? body.projects : []))

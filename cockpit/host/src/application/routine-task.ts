@@ -27,7 +27,7 @@ export function routineTask(routine: Routine, projectId: string | null, owner: s
     title: routineTitle(routine),
     display_title: routine.name.slice(0, 80),
     content: routine.prompt,
-    scope: `project.${brainProject}`,
+    scope: `mission.${brainProject}`,
     status: 'active',
     assignee_ids: [owner],
   }

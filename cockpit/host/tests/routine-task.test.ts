@@ -24,7 +24,7 @@ describe('the task of a routine', () => {
     const w = brainWith()
     const routine = { id: 'job-1234567890', name: 'Daily brief', prompt: 'write the brief' }
     const task = routineTask(routine, 'bp-ops', 'member')!
-    expect(task).toEqual({ title: routineTitle(routine), display_title: 'Daily brief', content: 'write the brief', scope: 'project.ops', status: 'active', assignee_ids: ['member'] })
+    expect(task).toEqual({ title: routineTitle(routine), display_title: 'Daily brief', content: 'write the brief', scope: 'mission.ops', status: 'active', assignee_ids: ['member'] })
     expect(task.title).toBe('routine-daily-brief-job-1234')
     // its text is the whole prompt: the brain sets no limit on a task's text
     expect(routineTask({ ...routine, prompt: 'x'.repeat(5000) }, 'bp-ops', 'member')!.content).toHaveLength(5000)

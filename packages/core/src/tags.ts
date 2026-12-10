@@ -4,7 +4,7 @@ import { Tag, Engram } from './types'
 /**
  * v0.12: batch-load registered tag ids onto a set of engrams IN PLACE — ONE query
  * for the whole array (chunked under SQLite's variable limit), not one per engram.
- * Shared by EngramStore and ProjectStore so tag hydration lives in ONE place across
+ * Shared by EngramStore and MissionStore so tag hydration lives in ONE place across
  * every read path (query/get/getRaw + the project brain-state snapshot).
  */
 export function hydrateEngramTags(db: Database.Database, engrams: Engram[]): void {

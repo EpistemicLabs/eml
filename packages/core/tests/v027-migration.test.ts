@@ -7,7 +7,7 @@ import { EML, CURRENT_BRAIN_SCHEMA_VERSION, hygieneCheck } from '../src'
 import { applyMigration } from '../src/database'
 import { verify } from '../src/log/rebuild'
 import { stateDump, stateHash } from '../src/log/snapshot'
-import { validNote, writes } from './fixtures'
+import { before28, validNote, writes } from './fixtures'
 
 // Schema 27 (a task's agent and mode; decision task-agent-and-mode-fields): the
 // step turns every task's delegate and delegation into the task fields agent,
@@ -77,8 +77,7 @@ describe('v0.27 migration — a task\'s agent and mode', () => {
   const props = (title: string): Props => JSON.parse(row(`task-${title}`).properties)
 
   it('brings the brain to the current schema', () => {
-    expect(CURRENT_BRAIN_SCHEMA_VERSION).toBe(27)
-    expect((db.prepare('SELECT MAX(version) AS v FROM _eml_migrations').get() as { v: number }).v).toBe(27)
+    expect((db.prepare('SELECT MAX(version) AS v FROM _eml_migrations').get() as { v: number }).v).toBe(CURRENT_BRAIN_SCHEMA_VERSION)
   })
 
   it('a task with a start request is autonomous: its agent, its checkpoint (after when it had none) and its request', () => {
@@ -156,7 +155,8 @@ describe('v0.27 migration — a task\'s agent and mode', () => {
     expect(db.prepare("SELECT name FROM sqlite_temp_master WHERE name LIKE 'm27_%'").all()).toEqual([])
     const log = db.prepare('SELECT seq, payload FROM op_log ORDER BY seq').all() as Array<{ seq: number, payload: string }>
     const payloads = log.map(e => JSON.parse(e.payload))
-    expect(payloads[payloads.length - 1]).toMatchObject({ schema: 27, call: 'brain.checkpoint', args: { state_hash: stateHash(stateDump(db)) } })
+    // (schema 28 turns the projects into missions after it)
+    expect(payloads.find(p => p.schema === 27 && p.call === 'brain.checkpoint')).toMatchObject({ args: { state_hash: stateHash(before28(stateDump(db))) } })
     writes(eml).store(validNote({ scope: 'global', title: 'after-27' }), eml.env({ handle: 'lara' }))
     expect(verify(db)).toMatchObject({ ok: true, entries: log.length + 1 })
   })

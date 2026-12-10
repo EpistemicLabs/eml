@@ -22,5 +22,5 @@ export const BRAIN_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-
 export const HANDLE = /^[a-z0-9_-]{1,63}$/
 /** A set hash: sha256 as lowercase hex. */
 export const SET_HASH = /^[0-9a-f]{64}$/
-/** The id of a project, entity, user or agent: it becomes the scope <object>.<id>. */
+/** The id of a mission, workspace, entity, user or agent: it becomes the scope <object>.<id> (a workspace has no scope). */
 export const OBJECT_ID = /^[a-z0-9_-]+$/i

@@ -20,9 +20,9 @@ function world() {
   const eml = new core.EML({ dbPath: ':memory:', namespace: 'test', clock: tickClock })
   open.push(eml)
   const run = (name: string, input: unknown) => eml.apply({ name, input })
-  run('object.create', { object: 'project', fields: { id: 'eml', name: 'EML' } })
+  run('object.create', { object: 'mission', fields: { goal: 'g', kpi: { due: '2027-06-30' }, mode: 'grows', id: 'eml', name: 'EML' } })
   const task = (title: string, parent?: string): string =>
-    run('engram.create', { type: 'task', title, content: 'a task', scope: 'project.eml', status: 'active', properties: { assignee_ids: ['lara'] }, ...(parent ? { parent_id: parent } : {}) }).id
+    run('engram.create', { type: 'task', title, content: 'a task', scope: 'mission.eml', status: 'active', properties: { assignee_ids: ['lara'] }, ...(parent ? { parent_id: parent } : {}) }).id
   const track = (id: string, patch: Record<string, unknown>) => run('task.track', { id, ...patch })
   const close = (id: string, status = 'resolved') => track(id, { status, outcome: 'done', text: 'done' })
   const read = (id: string): Read => eml.engrams.get(id)

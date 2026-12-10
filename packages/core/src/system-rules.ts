@@ -75,8 +75,9 @@ export const SYSTEM_RULES: SystemRule[] = [
   {
     category: 'behavioral-patterns',
     text:
-      'Recall before answer: when the user asks about a customer/project/topic, call eml_recall or eml_show first. ' +
+      'Recall before answer: when the user asks about a customer/mission/topic, call eml_recall or eml_show first. ' +
       'Don\'t guess from conversation memory.',
+    why: 'v0.28 (decision missions-replace-projects-with-workspaces): the mission replaces the project, scope mission.<id>; the word follows the scope the agent reads in boot and tools.',
   },
 
   // --- 3. Type vocabulary (what each type is for + which tool writes it) ---
@@ -88,7 +89,8 @@ export const SYSTEM_RULES: SystemRule[] = [
   {
     category: 'type-vocabulary',
     text:
-      'status (eml_set_status): current state of a project/scope that has changed ("v0.10 deployed", "blocked on TLS cert"). Auto-supersedes the prior active status in the same scope.',
+      'status (eml_set_status): current state of a mission/scope that has changed ("v0.10 deployed", "blocked on TLS cert"). Auto-supersedes the prior active status in the same scope.',
+    why: 'v0.28 (decision missions-replace-projects-with-workspaces): the mission replaces the project, scope mission.<id>; the word follows the scope the agent reads in boot and tools.',
   },
   {
     category: 'type-vocabulary',
@@ -127,39 +129,45 @@ export const SYSTEM_RULES: SystemRule[] = [
     category: 'scope-routing',
     text:
       'Engram scope (pick the one the engram is about):\n' +
-      '  - project.<id>: code/work in that project, including its rules\n' +
+      '  - mission.<id>: work and knowledge of that mission, including its rules\n' +
       '  - entity.<id>: external person/org/asset, including its profile\n' +
       '  - agent.<id>: how this agent works — its persona, its rules and its learnings\n' +
       '  - user.<handle>: who this person is — their profile; never a rule or a learning\n' +
-      '  - global: facts of this space that fit no project; never a rule or a learning',
+      '  - global: facts of this space that fit no mission; never a rule or a learning',
     why:
       'v0.21 (decisions rules-need-a-scope-no-global-rules and agent-brain-rules-at-agent-user-is-profile, 2026-11-04): ' +
-      'a rule always has an owner, an agent or a project, and a learning is always the agent\'s — the server refuses the rest; ' +
-      'project rules and entity profiles stay with the work, so the agent needs the map before it picks a scope.',
+      'a rule always has an owner, an agent or a mission, and a learning is always the agent\'s — the server refuses the rest; ' +
+      'mission rules and entity profiles stay with the work, so the agent needs the map before it picks a scope. ' +
+      'v0.28 (decision missions-replace-projects-with-workspaces): the mission replaces the project, scope mission.<id>; a mission holds work and knowledge, not only code.',
   },
   {
     category: 'scope-routing',
     text:
       'Identity and work: your persona, rules and learnings (agent.<id>) and the profiles of the people you work with ' +
       '(user.<handle>) are written to your agent brain and follow you into every space; everything else is work and ' +
-      'stays in this space. A learning about work here links to the task or project it came from (eml_relate).',
+      'stays in this space. A learning about work here links to the task or mission it came from (eml_relate).',
     why:
       'v0.21 (PR #139, decision cockpit-identity-agent-brain): the cockpit routes each write by scope to the agent brain ' +
-      'or the space; without the line the agent files a learning as a project note or a project rule as an agent rule, ' +
+      'or the space; without the line the agent files a learning as a mission note or a mission rule as an agent rule, ' +
       'and the 403 refusals it then meets have no map to point at.',
   },
   {
     category: 'scope-routing',
     text:
       'Scope follows the engram\'s content, not who reported it. ' +
-      'Example: "Acme reported a bug in WooCommerce" → scope=project.woocommerce (the bug is about that code), not project.acme.',
+      'Example: "Acme reported a bug in WooCommerce" → scope=mission.woocommerce (the bug is about that work), not mission.acme.',
+    why: 'v0.28 (decision missions-replace-projects-with-workspaces): the mission replaces the project, scope mission.<id>; the example names the scope the agent writes.',
   },
   {
     category: 'scope-routing',
     text:
-      'project.<id> and entity.<id> require the project/entity to exist first. ' +
-      'Create via eml_create_object(object=project|entity) before storing engrams in that scope.',
-    why: 'v0.19: objects through eml_read_object / eml_create_object / eml_update_object.',
+      'mission.<id> and entity.<id> require the mission/entity to exist first. ' +
+      'Create via eml_create_object(object=mission|entity) before storing engrams in that scope; a new mission needs ' +
+      'a goal (one line), a KPI (a number with a target, or a target date) and mode ends|grows. ' +
+      'The repos and folders a mission works in are workspaces (object=workspace); a local path never goes into the brain.',
+    why: 'v0.19: objects through eml_read_object / eml_create_object / eml_update_object. ' +
+      'v0.28 (decision missions-replace-projects-with-workspaces): the mission replaces the project, scope mission.<id>; a mission is created with what makes it measurable, so the agent asks for goal and KPI before it creates one; ' +
+      'a workspace is the portable description of a repo, its path stays with each device (Dominik, 2026-12-09, option A).',
   },
 
   // --- 5b. Tag vocabulary (controlled cross-scope facet) ---

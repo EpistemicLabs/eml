@@ -173,9 +173,9 @@ describe('v0.19 REST', () => {
 
     it('a task an agent writes has a project and a person as owner; a person\'s own writes are free', async () => {
       const asAgent = { 'X-EML-Agent': 'default' }
-      expect((await post('/object/project', { id: 'agent-work', name: 'Agent work' })).status).toBe(201)
+      expect((await post('/object/mission', { goal: 'g', kpi: { due: '2027-06-30' }, mode: 'grows', id: 'agent-work', name: 'Agent work' })).status).toBe(201)
       // no owner given: the person the agent works for, said in the reply and the journal
-      const noOwner = await create(validTask({ title: 'agent-no-owner', scope: 'project.agent-work' }), asAgent)
+      const noOwner = await create(validTask({ title: 'agent-no-owner', scope: 'mission.agent-work' }), asAgent)
       expect(noOwner.status).toBe(201)
       expect(noOwner.body.properties.assignee_ids).toEqual(['bootstrap'])
       expect(noOwner.body.owner_set).toEqual({ assignee_ids: ['bootstrap'], from: 'writer' })
@@ -185,20 +185,20 @@ describe('v0.19 REST', () => {
       expect(noOwner.body.rev).toBe(stored.rev)
       expect(journal).toContain('Owner set to bootstrap (the person the agent works for): the task was created without assignee_ids.')
       // an empty list counts as none
-      expect((await create(validTask({ title: 'agent-empty-owner', scope: 'project.agent-work', properties: { assignee_ids: [] } }), asAgent)).body.owner_set).toEqual({ assignee_ids: ['bootstrap'], from: 'writer' })
+      expect((await create(validTask({ title: 'agent-empty-owner', scope: 'mission.agent-work', properties: { assignee_ids: [] } }), asAgent)).body.owner_set).toEqual({ assignee_ids: ['bootstrap'], from: 'writer' })
       // a malformed owner is refused as sent, never replaced
-      expect((await create(validTask({ title: 'agent-bad-owner', scope: 'project.agent-work', properties: { assignee_ids: 'bootstrap' } }), asAgent)).status).toBe(400)
+      expect((await create(validTask({ title: 'agent-bad-owner', scope: 'mission.agent-work', properties: { assignee_ids: 'bootstrap' } }), asAgent)).status).toBe(400)
       // a sub-task takes its parent's owners
       expect((await post('/object/user', { id: 'mara', name: 'Mara' })).status).toBe(201)
-      const parent = await create(validTask({ title: 'agent-parent', scope: 'project.agent-work', properties: { assignee_ids: ['mara'] } }), asAgent)
-      const sub = await create(validTask({ title: 'agent-sub', scope: 'project.agent-work', parent_id: parent.body.id }), asAgent)
+      const parent = await create(validTask({ title: 'agent-parent', scope: 'mission.agent-work', properties: { assignee_ids: ['mara'] } }), asAgent)
+      const sub = await create(validTask({ title: 'agent-sub', scope: 'mission.agent-work', parent_id: parent.body.id }), asAgent)
       expect(sub.status).toBe(201)
       expect(sub.body.properties.assignee_ids).toEqual(['mara'])
       expect(sub.body.owner_set).toEqual({ assignee_ids: ['mara'], from: 'parent' })
       // a named owner stays and nothing is said; a person's own task gets no owner made up
-      const named = await create(validTask({ title: 'agent-named', scope: 'project.agent-work', properties: { assignee_ids: ['mara'] } }), asAgent)
+      const named = await create(validTask({ title: 'agent-named', scope: 'mission.agent-work', properties: { assignee_ids: ['mara'] } }), asAgent)
       expect(named.body.owner_set).toBeUndefined()
-      const own = await create(validTask({ title: 'person-no-owner', scope: 'project.agent-work' }))
+      const own = await create(validTask({ title: 'person-no-owner', scope: 'mission.agent-work' }))
       expect(own.body.owner_set).toBeUndefined()
       expect(own.body.properties.assignee_ids).toBeUndefined()
       // a task of the space: scope global (decision space-level-tasks-allowed); any other scope is refused
@@ -206,8 +206,8 @@ describe('v0.19 REST', () => {
       expect(inGlobal.body.error ?? null).toBe(null)
       const inEntity = await create(validTask({ title: 'agent-entity', scope: 'user.mara', properties: { assignee_ids: ['bootstrap'] } }), asAgent)
       expect(inEntity.status).toBe(400)
-      expect(inEntity.body.error).toBe('Invalid engram: a task an agent creates belongs to a project — scope project.<id> — or, when it serves no project, to the space — scope global; not user.mara. Take the project the work is for (the parent task\'s project for a sub-task).')
-      const ok = await create(validTask({ title: 'agent-owned', scope: 'project.agent-work', properties: { assignee_ids: ['bootstrap'] } }), asAgent)
+      expect(inEntity.body.error).toBe('Invalid engram: a task an agent creates belongs to a mission — scope mission.<id> — or, when it serves no mission, to the space — scope global; not user.mara. Take the mission the work is for (the parent task\'s mission for a sub-task).')
+      const ok = await create(validTask({ title: 'agent-owned', scope: 'mission.agent-work', properties: { assignee_ids: ['bootstrap'] } }), asAgent)
       expect(ok.status).toBe(201)
       // a track keeps both: no clearing the owner, no move to a person; a move to the space and other changes pass
       expect((await post(`/task/${ok.body.id}/track`, { assignee_ids: [] }, asAgent)).status).toBe(400)
@@ -343,19 +343,19 @@ describe('v0.19 REST', () => {
 
   describe('POST /rescope', () => {
     it('moves engrams, keeps their dates and answers refusals with a clear status', async () => {
-      await post('/object/project', { name: 'Rescope Target' })
+      await post('/object/mission', { goal: 'g', kpi: { due: '2027-06-30' }, mode: 'grows', name: 'Rescope Target' })
       const a = (await create(validDecision())).body
       const b = (await create(validNote())).body
-      const moved = await post('/rescope', { ids: [a.id, b.id], scope: 'project.rescope-target' })
+      const moved = await post('/rescope', { ids: [a.id, b.id], scope: 'mission.rescope-target' })
       expect(moved.status).toBe(200)
       expect(moved.body).toEqual({ moved: 2, unchanged: 0 })
       const after = (await get(`/engram/${a.id}`)).body
-      expect(after.scope).toBe('project.rescope-target')
+      expect(after.scope).toBe('mission.rescope-target')
       expect(after.updated_at).toBe(a.updated_at)
-      expect((await post('/rescope', { ids: [a.id], scope: 'project.rescope-target' })).body).toEqual({ moved: 0, unchanged: 1 })
-      expect((await post('/rescope', { ids: ['ghost'], scope: 'project.rescope-target' })).status).toBe(404)
-      expect((await post('/rescope', { ids: [a.id], scope: 'project.ghost' })).status).toBe(400)
-      expect((await post('/rescope', { ids: [], scope: 'project.rescope-target' })).status).toBe(400)
+      expect((await post('/rescope', { ids: [a.id], scope: 'mission.rescope-target' })).body).toEqual({ moved: 0, unchanged: 1 })
+      expect((await post('/rescope', { ids: ['ghost'], scope: 'mission.rescope-target' })).status).toBe(404)
+      expect((await post('/rescope', { ids: [a.id], scope: 'mission.ghost' })).status).toBe(400)
+      expect((await post('/rescope', { ids: [], scope: 'mission.rescope-target' })).status).toBe(400)
     })
   })
 
@@ -390,37 +390,37 @@ describe('v0.19 REST', () => {
         expect(r.status, bad).toBe(400)
         expect(r.body.error).toContain('whole number from 1 to 50')
       }
-      const refused = await get('/object/project?latest=true')
+      const refused = await get('/object/mission?latest=true')
       expect(refused.status).toBe(400)
       expect(refused.body.error).toContain('for runs only')
     })
 
     it('project: create, read one and the list, update with diff, archive sets ended_at; 404s; unknown field', async () => {
-      const c = await post('/object/project', { name: 'Rest Project', goal: 'test', metadata: { repo: 'x/y' } })
+      const c = await post('/object/mission', { kpi: { due: '2027-06-30' }, mode: 'grows', name: 'Rest Project', goal: 'test', metadata: { repo: 'x/y' } })
       expect(c.status).toBe(201)
       expect(c.body.object).toMatchObject({ id: 'rest-project', name: 'Rest Project', metadata: { repo: 'x/y' } })
 
-      const one = await get('/object/project?id=rest-project')
+      const one = await get('/object/mission?id=rest-project')
       expect(one.status).toBe(200)
       expect(one.body.object).toMatchObject({ id: 'rest-project', engram_count: 0 })
-      expect((await get('/object/project?id=ghost')).status).toBe(404)
-      expect((await get('/object/project/rest-project')).body.object).toMatchObject({ id: 'rest-project' })
-      expect((await get('/object/project/ghost')).status).toBe(404)
-      const list = await get('/object/project')
+      expect((await get('/object/mission?id=ghost')).status).toBe(404)
+      expect((await get('/object/mission/rest-project')).body.object).toMatchObject({ id: 'rest-project' })
+      expect((await get('/object/mission/ghost')).status).toBe(404)
+      const list = await get('/object/mission')
       expect(list.body.objects.map((p: { id: string }) => p.id)).toContain('rest-project')
 
-      const u = await put('/object/project/rest-project', { status_tracks: 'released version', status: 'archived' })
+      const u = await put('/object/mission/rest-project', { status_tracks: 'released version', status: 'archived' })
       expect(u.status).toBe(200)
       expect(u.body.diff.status_tracks).toEqual([null, 'released version'])
       expect(u.body.object.ended_at).toBeTruthy()
-      expect((await get('/object/project')).body.objects.map((p: { id: string }) => p.id)).not.toContain('rest-project')
-      expect((await get('/object/project?status=archived')).body.objects.map((p: { id: string }) => p.id)).toContain('rest-project')
+      expect((await get('/object/mission')).body.objects.map((p: { id: string }) => p.id)).not.toContain('rest-project')
+      expect((await get('/object/mission?status=archived')).body.objects.map((p: { id: string }) => p.id)).toContain('rest-project')
 
-      expect((await put('/object/project/ghost', { goal: 'x' })).status).toBe(404)
-      const bad = await post('/object/project', { name: 'Tagged', tags: ['a'] })
+      expect((await put('/object/mission/ghost', { goal: 'x' })).status).toBe(404)
+      const bad = await post('/object/mission', { goal: 'g', kpi: { due: '2027-06-30' }, mode: 'grows', name: 'Tagged', tags: ['a'] })
       expect(bad.status).toBe(400)
-      expect(bad.body.error).toMatch(/^Invalid object: unknown field tags for a project/)
-      const meta = await post('/object/project', { name: 'Nested', metadata: { a: { b: 1 } } })
+      expect(bad.body.error).toMatch(/^Invalid object: unknown field tags for a mission/)
+      const meta = await post('/object/mission', { goal: 'g', kpi: { due: '2027-06-30' }, mode: 'grows', name: 'Nested', metadata: { a: { b: 1 } } })
       expect(meta.status).toBe(400)
       expect(meta.body.error).toMatch(/flat map of text values/)
       expect((await post('/object/planet', { name: 'x' })).status).toBe(400)
@@ -458,7 +458,7 @@ describe('v0.19 REST', () => {
     it('every old write route is gone', async () => {
       const routes: Array<[string, string]> = [
         ['POST', '/store'], ['POST', '/context'], ['POST', '/task/x/entry'],
-        ['POST', '/project'], ['PUT', '/project/x'], ['POST', '/tag'], ['POST', '/subject'], ['PUT', '/subject/x'],
+        ['POST', '/project'], ['PUT', '/mission/x'], ['POST', '/tag'], ['POST', '/subject'], ['PUT', '/subject/x'],
         ['POST', '/entity'], ['PUT', '/entity/x'],
       ]
       for (const [method, path] of routes) {
@@ -481,7 +481,7 @@ describe('v0.19 REST', () => {
     })
 
     it('the read routes the cockpit uses stay', async () => {
-      for (const path of ['/projects', '/tags', '/subjects', '/entities', '/users', '/agents']) expect((await get(path)).status, path).toBe(200)
+      for (const path of ['/missions', '/tags', '/subjects', '/entities', '/users', '/agents']) expect((await get(path)).status, path).toBe(200)
     })
   })
 

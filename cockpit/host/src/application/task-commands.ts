@@ -831,7 +831,7 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
         if (!checked.ok) return checked
       }
       const create: CreateRequest = {
-        ...req, text, scope: ofSpace ? SPACE_TASK_SCOPE : `project.${brainProject}`,
+        ...req, text, scope: ofSpace ? SPACE_TASK_SCOPE : `mission.${brainProject}`,
         ...(req.name?.trim() ? { name: req.name.trim() } : {}), ...(goal ? { goal } : {}),
         ...(handOver ? { switchTo: handOver } : {}),
       }

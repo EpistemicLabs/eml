@@ -20,7 +20,7 @@ export function registerListTool(server: McpServer, http: EmlApi): void {
           'Engram type filter (task, decision, status, rule, event, …). Omit for all.',
         ),
         scope: z.string().optional().describe(
-          'global | project.<id> | entity.<id> | agent.<id> | user.<id>. Omit for all.',
+          'global | mission.<id> | entity.<id> | agent.<id> | user.<id>. Omit for all.',
         ),
         title: z.string().optional().describe(
           'Exact title slug — traces one anchor across status changes.',

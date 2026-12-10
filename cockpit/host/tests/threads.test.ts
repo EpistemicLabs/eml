@@ -319,7 +319,7 @@ describe('thread_read', () => {
 })
 
 describe('the session an answer starts', () => {
-  const task = { id: 'task-1', title: 'ask', display_title: 'Ask', content: 'Ask Kim.', status: 'active', scope: 'project.p', properties: {} } as never
+  const task = { id: 'task-1', title: 'ask', display_title: 'Ask', content: 'Ask Kim.', status: 'active', scope: 'mission.p', properties: {} } as never
   const base = { id: 's-9', at: '2026-11-30T10:00:00.000Z', task, text: 'one answer', channel: 'slack' as const, projectId: 'p', spaceId: null, record: undefined, sender: undefined }
   const limits = { deniedTools: ['Bash'], mcpServers: null }
 

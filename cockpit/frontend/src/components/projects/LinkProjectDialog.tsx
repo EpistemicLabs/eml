@@ -1,6 +1,7 @@
 // "Link to brain project…" for a folder-only project (decision cockpit-brain-project-model): the folder
 // joins a brain project of its space, an existing one or a new one made here. The brain project takes the
 // folder and its sessions (POST /api/projects/:id/link); the folder-only entry goes.
+import { NO_QUICK_MISSION, type QuickMission, QuickMissionFields, quickMissionFields, quickMissionProblem } from './QuickMissionFields';
 import { useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link2, X } from 'lucide-react';
@@ -29,6 +30,7 @@ export default function LinkProjectDialog({ project, onClose, onLinked }: {
   const [mode, setMode] = useState<Mode>('existing');
   const [brainId, setBrainId] = useState('');
   const [name, setName] = useState(project.displayName);
+  const [basics, setBasics] = useState<QuickMission>(NO_QUICK_MISSION);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -59,6 +61,7 @@ export default function LinkProjectDialog({ project, onClose, onLinked }: {
   const brain = useWritable(space);
   const blocked = mode !== 'new' ? null : !space ? NO_SPACE : brain.writable ? null : brain.reason;
   const ready = mode === 'existing' ? Boolean(brainId) : Boolean(name.trim()) && Boolean(space) && brain.writable;
+  const missing = mode === 'new' ? quickMissionProblem(basics) : null;
 
   const submit = async () => {
     if (!ready || busy) return;
@@ -67,7 +70,8 @@ export default function LinkProjectDialog({ project, onClose, onLinked }: {
     let target = brainId;
     try {
       if (mode === 'new' && space) {
-        const made = await createBrainProject({ name }, { space });
+        if (missing) { setError(missing); setBusy(false); return; }
+        const made = await createBrainProject({ name, ...quickMissionFields(basics) }, { space });
         invalidateBrainProjects(queryClient);
         target = made.id;
         // A retry links to the project just made instead of making another.
@@ -119,7 +123,7 @@ export default function LinkProjectDialog({ project, onClose, onLinked }: {
                 ))}
               </Select>
             )}
-            <RadioCard name="link-brain-mode" value="new" checked={mode === 'new'} onChange={() => setMode('new')} title="New project" />
+            <RadioCard name="link-brain-mode" value="new" checked={mode === 'new'} onChange={() => setMode('new')} title="New mission" />
             {mode === 'new' && (
               <>
                 <label className="flex flex-col gap-1.5">
@@ -132,6 +136,7 @@ export default function LinkProjectDialog({ project, onClose, onLinked }: {
                     onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void submit(); } }}
                   />
                 </label>
+                <QuickMissionFields idPrefix="link-new-mission" value={basics} onChange={setBasics} disabled={busy} />
                 {!space && <p className="m-0 text-ui text-muted-foreground">{NO_SPACE}</p>}
               </>
             )}

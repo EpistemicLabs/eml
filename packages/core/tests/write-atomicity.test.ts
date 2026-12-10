@@ -16,7 +16,7 @@ describe('write-path atomicity (v0.10.10 L1)', () => {
 
   beforeEach(() => {
     eml = new EML({ dbPath: ':memory:', namespace: 'test' })
-    writes(eml).projects.create({ id: 'eml', name: 'EML' })
+    writes(eml).missions.create({ id: 'eml', name: 'EML' })
   })
 
   afterEach(() => eml.close())
@@ -27,13 +27,13 @@ describe('write-path atomicity (v0.10.10 L1)', () => {
     (rawDb().prepare('SELECT count(*) AS c FROM engrams').get() as { c: number }).c
 
   it('store(): a failing FTS insert rolls back the engram row (no half-write)', () => {
-    writes(eml).store(validDecision({ scope: 'project.eml', title: 'seed', content: 'alpha one' }))
+    writes(eml).store(validDecision({ scope: 'mission.eml', title: 'seed', content: 'alpha one' }))
     const before = engramCount()
 
     rawDb().exec('DROP TABLE engrams_fts')   // next store()'s FTS insert will throw
 
     expect(() => writes(eml).store(validDecision({
-      scope: 'project.eml', title: 'doomed', content: 'beta two',
+      scope: 'mission.eml', title: 'doomed', content: 'beta two',
     }))).toThrow()
 
     // transaction rolled back → engrams table unchanged, no orphaned row
@@ -41,7 +41,7 @@ describe('write-path atomicity (v0.10.10 L1)', () => {
   })
 
   it('update(): a failing FTS re-sync rolls back the row update', () => {
-    const e = writes(eml).store(validDecision({ scope: 'project.eml', title: 'orig', content: 'original content' }))
+    const e = writes(eml).store(validDecision({ scope: 'mission.eml', title: 'orig', content: 'original content' }))
 
     rawDb().exec('DROP TABLE engrams_fts')   // update() re-syncs FTS on content change → throws
 

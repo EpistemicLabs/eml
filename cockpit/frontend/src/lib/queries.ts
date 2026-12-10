@@ -5,6 +5,7 @@ import {
 } from "@tanstack/react-query";
 import { brainGet, brainPost } from "./api";
 import type {
+  MissionsResponse,
   Engram,
   EngramStatus,
   EngramType,
@@ -44,7 +45,8 @@ export const keys = {
 export function useProjects(status?: string, enabled = true) {
   return useQuery({
     queryKey: keys.projects(status),
-    queryFn: () => brainGet<ProjectsResponse>("/projects", { status }),
+    // Brain schema 28: the brain's missions, in the shape the cockpit's views read
+    queryFn: () => brainGet<MissionsResponse>("/missions", { status }).then((r): ProjectsResponse => ({ count: r.count, projects: r.missions })),
     enabled,
   });
 }
@@ -56,7 +58,7 @@ export function useProject(
 ) {
   return useQuery({
     queryKey: keys.project(id),
-    queryFn: () => brainGet<ProjectBrainState>(`/project/${id}`),
+    queryFn: () => brainGet<ProjectBrainState>(`/mission/${id}`),
     enabled: enabled && !!id,
     ...options,
   });
@@ -79,12 +81,12 @@ export interface ProjectEngramFilters extends EngramFilters {
   review_due?: "true" | "false";
 }
 
-// GET /project/:id/engrams — scope-bound list with the project-engrams param
+// GET /mission/:id/engrams — scope-bound list with the mission-engrams params
 // set (packages/web/lib/queries.ts useProjectEngrams).
 export function useProjectEngrams(id: string, filters: ProjectEngramFilters = {}, enabled = true) {
   return useQuery({
     queryKey: keys.projectEngrams(id, filters),
-    queryFn: () => brainGet<ListResponse>(`/project/${id}/engrams`, { ...filters }),
+    queryFn: () => brainGet<ListResponse>(`/mission/${id}/engrams`, { ...filters }),
     enabled: enabled && !!id,
   });
 }

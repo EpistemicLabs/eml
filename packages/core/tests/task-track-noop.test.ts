@@ -15,7 +15,7 @@ describe('task.track: a no-op writes nothing', () => {
   beforeEach(() => {
     tick = 0
     eml = new EML({ dbPath: ':memory:', namespace: 'test', clock })
-    writes(eml).projects.create({ id: 'eml', name: 'EML' })
+    writes(eml).missions.create({ id: 'eml', name: 'EML' })
     writes(eml).tags.create({ name: 'ops' })
     writes(eml).tags.create({ name: 'infra' })
     writes(eml).subjects.create({ name: 'launch' })
@@ -25,7 +25,7 @@ describe('task.track: a no-op writes nothing', () => {
   afterEach(() => eml.close())
 
   const task = () => writes(eml).store(validTask({
-    scope: 'project.eml', title: 'steady', tags: ['ops', 'infra'], subjects: ['launch', 'audit'],
+    scope: 'mission.eml', title: 'steady', tags: ['ops', 'infra'], subjects: ['launch', 'audit'],
     properties: { priority: 'high', intent: 'users see X', stage: 'planning', blockers: ['b1'] },
   }))
   const state = (id: string) => {

@@ -496,7 +496,7 @@ export function createTaskBoard(deps: TaskBoardDeps) {
     }
   }
 
-  const projectOf = (scope: string) => scope.startsWith('project.') ? scope.slice('project.'.length) : null
+  const projectOf = (scope: string) => scope.startsWith('mission.') ? scope.slice('mission.'.length) : null
 
   /** One task by id with its parent and origin read from its relations; null when it can't be read. */
   const fetchLineage = async (brain: Pick<EmlApi, 'get'>, spaceId: string, id: string): Promise<LineageTask | null> => {
@@ -994,7 +994,7 @@ export function createTaskBoard(deps: TaskBoardDeps) {
     if (!brain) return { ok: false, refusal: 'no_brain' }
     const want = Math.max(1, Math.min(CLOSED_MAX, Math.floor(limit)))
     // One more than asked, from each list: a list that has it says older ones are left.
-    const query = { type: 'task', scope: `project.${project}`, order_by: 'updated_at', limit: want + 1, with_origin: 'true' }
+    const query = { type: 'task', scope: `mission.${project}`, order_by: 'updated_at', limit: want + 1, with_origin: 'true' }
     const strictList = async (status: string): Promise<Row[]> => {
       const rows = (q: Record<string, string | number>) => brain.get('/list', { ...q, status }).then((r) => (r as { engrams?: Row[] }).engrams ?? [])
       // A brain server from before with_origin refuses it: the tasks still list, without origins.

@@ -1,0 +1,2969 @@
+{
+ "schema": 28,
+ "state_hash": "eb8c9a298cf3dc346af02f6204e61c819d308a9b3f5eeba58856aa369f331c4e",
+ "genesis": {
+  "state_hash": "db2274941de17098295e0d2ed50519e0730791b723cbcd930d5787919779e6ce",
+  "data": "H4sIAAAAAAAAE12OQQqAMAwE/9KzL/ArIiWWWKq2lSTFg/h3L9UabzvDsuxpwGMSNv0wdgaTJ4iWy7Sg+0kBr4QGO7e6BAnYiF6IgTnkZI9MK+/gfr4S4QbywfIkfav9KYxUo16+bi0bT57eAAAA"
+ },
+ "entries": [
+  {
+   "seq": 1,
+   "at": "2026-11-19T08:00:00.000Z",
+   "op_id": "aa29a723-ee9e-5b79-86e4-aa27a4831d62",
+   "prev_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+   "payload_hash": "10658cbb4705b27602e21e23edad5af0a4db1de09a6ce5a861ac4c8e7661e49e",
+   "hash": "81abded4d2f1156a4d0e2b5a74ece7c505d4b24b60750b58a6a31e3913e9dbd3",
+   "payload": "{\"op_id\":\"aa29a723-ee9e-5b79-86e4-aa27a4831d62\",\"schema\":28,\"call\":\"brain.genesis\",\"args\":{\"brain\":\"6f1d2c3b-4a59-4e68-9b7a-0c1d2e3f4a5b\",\"state_hash\":\"db2274941de17098295e0d2ed50519e0730791b723cbcd930d5787919779e6ce\"},\"provenance\":{\"handle\":null,\"agent\":null,\"ingestion_method\":\"other\",\"session_id\":null,\"model\":null,\"harness\":null}}"
+  },
+  {
+   "seq": 2,
+   "at": "2026-11-19T08:00:00.001Z",
+   "op_id": "00000000-0000-4000-8000-000000000000",
+   "prev_hash": "81abded4d2f1156a4d0e2b5a74ece7c505d4b24b60750b58a6a31e3913e9dbd3",
+   "payload_hash": "5f742c6f02bd0e6b04519b1f3833982637355ecc933c5720ef12bd733a81c315",
+   "hash": "7d193db145db8edf05d5420cd338f0ba47e2ce29368b8ca69cd5edca2dc05113",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000000\",\"schema\":28,\"call\":\"object.create\",\"args\":{\"object\":\"agent\",\"fields\":{\"id\":\"juno\",\"name\":\"Juno\"}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 3,
+   "at": "2026-11-19T08:00:00.002Z",
+   "op_id": "00000000-0000-4000-8000-000000000001",
+   "prev_hash": "7d193db145db8edf05d5420cd338f0ba47e2ce29368b8ca69cd5edca2dc05113",
+   "payload_hash": "de998bb43aaaf5934ea096ec92fd97ad8cbb6fb21a915b009c00e3815af52758",
+   "hash": "835e8fe6f07decaf0fc7a86beffb7ca5c7881595e5554b99de4cec6d3c32f815",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000001\",\"schema\":28,\"call\":\"object.update\",\"args\":{\"object\":\"agent\",\"id\":\"juno\",\"patch\":{\"description\":\"the agent\"}},\"provenance\":{\"handle\":null,\"agent\":null,\"ingestion_method\":null,\"session_id\":null,\"model\":null,\"harness\":null}}"
+  },
+  {
+   "seq": 4,
+   "at": "2026-11-19T08:00:00.003Z",
+   "op_id": "00000000-0000-4000-8000-000000000002",
+   "prev_hash": "835e8fe6f07decaf0fc7a86beffb7ca5c7881595e5554b99de4cec6d3c32f815",
+   "payload_hash": "ae03efe3679a47e14f42b06a79dec8f7123c04d7e24c0ba8dce034ffad773e76",
+   "hash": "c98c6082fae8002bb317c7703f0034b2ca3cafc5f6243f9ed2b91039823cd176",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000002\",\"schema\":28,\"call\":\"object.create\",\"args\":{\"object\":\"user\",\"fields\":{\"id\":\"ada\",\"name\":\"Ada\"}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 5,
+   "at": "2026-11-19T08:00:00.004Z",
+   "op_id": "00000000-0000-4000-8000-000000000003",
+   "prev_hash": "c98c6082fae8002bb317c7703f0034b2ca3cafc5f6243f9ed2b91039823cd176",
+   "payload_hash": "4bdc96edff33ee0667bae939b86fcd0f7889c46cbd1473ed76a2a8b9b672bdac",
+   "hash": "0df86ebe2ed2686cd00704e4a1ba620fc323c9d45489d174ecb9c022a05d857c",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000003\",\"schema\":28,\"call\":\"object.update\",\"args\":{\"object\":\"user\",\"id\":\"ada\",\"patch\":{\"email\":\"ada@example.com\"}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 6,
+   "at": "2026-11-19T08:00:00.005Z",
+   "op_id": "00000000-0000-4000-8000-000000000004",
+   "prev_hash": "0df86ebe2ed2686cd00704e4a1ba620fc323c9d45489d174ecb9c022a05d857c",
+   "payload_hash": "73b7b0545c4d948c29e51190a1bef1a4d9794599f97c7c07057ce52681ce7188",
+   "hash": "1a85370ba96fa953455c58a517284d0b2ccb2fb580d3ae6a58a68e7e742f5e81",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000004\",\"schema\":28,\"call\":\"object.create\",\"args\":{\"object\":\"mission\",\"fields\":{\"goal\":\"the test goal is reached\",\"kpi\":{\"due\":\"2027-06-30\"},\"mode\":\"grows\",\"id\":\"p\",\"name\":\"P\"}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 7,
+   "at": "2026-11-19T08:00:00.006Z",
+   "op_id": "00000000-0000-4000-8000-000000000005",
+   "prev_hash": "1a85370ba96fa953455c58a517284d0b2ccb2fb580d3ae6a58a68e7e742f5e81",
+   "payload_hash": "da668fce6d58218cc0a5564407bdbfcf4b4915a96b9cd7637f9f4cf0cebd5c40",
+   "hash": "dd73900ca3d6e4122c2d461de6bdf09fe6e9b53192c9c350c91c6535c96ccd26",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000005\",\"schema\":28,\"call\":\"object.create\",\"args\":{\"object\":\"project\",\"fields\":{\"goal\":\"q is done\",\"kpi\":{\"label\":\"steps\",\"value\":1,\"target\":3},\"mode\":\"ends\",\"id\":\"q\",\"name\":\"Q\",\"parent_project\":\"p\",\"milestones\":[{\"title\":\"first\",\"state\":\"open\"}]}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 8,
+   "at": "2026-11-19T08:00:00.007Z",
+   "op_id": "00000000-0000-4000-8000-000000000006",
+   "prev_hash": "dd73900ca3d6e4122c2d461de6bdf09fe6e9b53192c9c350c91c6535c96ccd26",
+   "payload_hash": "c0bd7a69025992a9c6d3f66cd846f6d78a5808004df3e296085ff63d33899fed",
+   "hash": "07dea78621d7f2f0b4fec27f02d6c133e83604702217985c2eb61ac21101a69d",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000006\",\"schema\":28,\"call\":\"object.create\",\"args\":{\"object\":\"workspace\",\"fields\":{\"id\":\"p-repo\",\"name\":\"P repo\",\"kind\":\"repo\",\"repo_url\":\"https://example.com/p.git\",\"missions\":[\"p\"]}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 9,
+   "at": "2026-11-19T08:00:00.008Z",
+   "op_id": "00000000-0000-4000-8000-000000000007",
+   "prev_hash": "07dea78621d7f2f0b4fec27f02d6c133e83604702217985c2eb61ac21101a69d",
+   "payload_hash": "3fe80724ab26c177cc546b5fae5fa93f14e4def4abaf6c8ab784ba1ec21c9d5e",
+   "hash": "d51a3e67b180bee8c8719ce7a196e255589c26b95594126d0d1c1b8e22a9f9e1",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000007\",\"schema\":28,\"call\":\"object.update\",\"args\":{\"object\":\"workspace\",\"id\":\"p-repo\",\"patch\":{\"missions\":[\"p\",\"q\"],\"description\":\"the code of p and q\"}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 10,
+   "at": "2026-11-19T08:00:00.009Z",
+   "op_id": "00000000-0000-4000-8000-000000000008",
+   "prev_hash": "d51a3e67b180bee8c8719ce7a196e255589c26b95594126d0d1c1b8e22a9f9e1",
+   "payload_hash": "4fb374674ebb8650eb6fa96b349efd5bc7d34b593ea46f44331a52261b41be1b",
+   "hash": "f4e624842c14fd512dd9315978fee3fd09ed138564d49b3886633301d4bd5fc3",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000008\",\"schema\":28,\"call\":\"object.update\",\"args\":{\"object\":\"mission\",\"id\":\"q\",\"patch\":{\"status\":\"done\"}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 11,
+   "at": "2026-11-19T08:00:00.010Z",
+   "op_id": "00000000-0000-4000-8000-000000000009",
+   "prev_hash": "f4e624842c14fd512dd9315978fee3fd09ed138564d49b3886633301d4bd5fc3",
+   "payload_hash": "b3d1edde81bf284f3b3cf6da23e3cbf99034a8cf78138ebfc400bbb79e0f8718",
+   "hash": "13ebd915f4d5be222573214b5ba545f0198e552917773d9ae3f62d5c68bc1dc6",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000009\",\"schema\":28,\"call\":\"object.create\",\"args\":{\"object\":\"entity\",\"fields\":{\"id\":\"acme\",\"name\":\"Acme\",\"kind\":\"org\"}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 12,
+   "at": "2026-11-19T08:00:00.011Z",
+   "op_id": "00000000-0000-4000-8000-00000000000a",
+   "prev_hash": "13ebd915f4d5be222573214b5ba545f0198e552917773d9ae3f62d5c68bc1dc6",
+   "payload_hash": "34253d2e9c0ec9b9d100ad488db7d274a1fd6b6e55313086f126d70d4cfeee90",
+   "hash": "fd21b6f8f875e5d8c693b75761e06c1c65d07e23ef553a780330de5a5f62874d",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-00000000000a\",\"schema\":28,\"call\":\"object.create\",\"args\":{\"object\":\"tag\",\"fields\":{\"name\":\"ops\"}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 13,
+   "at": "2026-11-19T08:00:00.012Z",
+   "op_id": "00000000-0000-4000-8000-00000000000b",
+   "prev_hash": "fd21b6f8f875e5d8c693b75761e06c1c65d07e23ef553a780330de5a5f62874d",
+   "payload_hash": "a999ca8f7c983dd61c0328cbc785afcd1391c7fb2639f4b1c24906e9e59db872",
+   "hash": "aa2f27d588969b2d84fecd9fc059e4fdf7bfa5236aa9e422c20d15be1ff866e3",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-00000000000b\",\"schema\":28,\"call\":\"object.create\",\"args\":{\"object\":\"tag\",\"fields\":{\"name\":\"old\",\"status\":\"archived\"}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 14,
+   "at": "2026-11-19T08:00:00.013Z",
+   "op_id": "00000000-0000-4000-8000-00000000000c",
+   "prev_hash": "aa2f27d588969b2d84fecd9fc059e4fdf7bfa5236aa9e422c20d15be1ff866e3",
+   "payload_hash": "6c7176b0ad75cfd5700ed7b78901c28ab6036eed5b945232a7e88c05d3dbf52f",
+   "hash": "23dcb164acc83773f2cb06004bde94ca4444d0f782147460377d84a5f9672b79",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-00000000000c\",\"schema\":28,\"call\":\"object.create\",\"args\":{\"object\":\"subject\",\"fields\":{\"name\":\"launch\"}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 15,
+   "at": "2026-11-19T08:00:00.014Z",
+   "op_id": "00000000-0000-4000-8000-00000000000d",
+   "prev_hash": "23dcb164acc83773f2cb06004bde94ca4444d0f782147460377d84a5f9672b79",
+   "payload_hash": "7f3a3995b1116d9d2212d8a3b70d3a619752ab32215cfc86e052dca1db0d61c0",
+   "hash": "4c58e54debf6aa01bd576b78f9014e21f0c889841a25ee74b4e68f93d2afca2a",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-00000000000d\",\"schema\":28,\"call\":\"object.create\",\"args\":{\"object\":\"subject\",\"fields\":{\"name\":\"done-strand\",\"status\":\"closed\"}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 16,
+   "at": "2026-11-19T08:00:00.015Z",
+   "op_id": "00000000-0000-4000-8000-00000000000e",
+   "prev_hash": "4c58e54debf6aa01bd576b78f9014e21f0c889841a25ee74b4e68f93d2afca2a",
+   "payload_hash": "e90ff0d74ab3d6d6d59af50ddf1054e9bf8699165de37c731b4e98d9061875d6",
+   "hash": "b2fa8143390e676cc8b9a65d08d089d1876b25fecf703e16537c3f42ef17e3d5",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-00000000000e\",\"schema\":28,\"call\":\"object.update\",\"args\":{\"object\":\"entity\",\"id\":\"acme\",\"patch\":{\"description\":\"a customer\"}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 17,
+   "at": "2026-11-19T08:00:00.016Z",
+   "op_id": "00000000-0000-4000-8000-00000000000f",
+   "prev_hash": "b2fa8143390e676cc8b9a65d08d089d1876b25fecf703e16537c3f42ef17e3d5",
+   "payload_hash": "3048aab47be177a3e561e01411ebcf3922c37ecf23a5bac90248e947c130f2b3",
+   "hash": "845079d7638c193bc15ef7863612e6ae449df0399bc26216190a36650d948bc7",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-00000000000f\",\"schema\":28,\"call\":\"object.update\",\"args\":{\"object\":\"tag\",\"id\":\"ops\",\"patch\":{\"description\":\"operations\"}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 18,
+   "at": "2026-11-19T08:00:00.017Z",
+   "op_id": "00000000-0000-4000-8000-000000000010",
+   "prev_hash": "845079d7638c193bc15ef7863612e6ae449df0399bc26216190a36650d948bc7",
+   "payload_hash": "7328f0cba26f8b822e9f6cc157da89a7beaf8d65bc1a3717e8ff0ddfb69ef9c5",
+   "hash": "c2294c701a04014b26a05aa19eaea6b2851cbdff3ceef6293d19b2fd95089801",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000010\",\"schema\":28,\"call\":\"object.update\",\"args\":{\"object\":\"subject\",\"id\":\"launch\",\"patch\":{\"description\":\"the launch\"}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 19,
+   "at": "2026-11-19T08:00:00.018Z",
+   "op_id": "00000000-0000-4000-8000-000000000011",
+   "prev_hash": "c2294c701a04014b26a05aa19eaea6b2851cbdff3ceef6293d19b2fd95089801",
+   "payload_hash": "97e3e5cb91abd81d20061e0f328183c6c6316fe43efabd4facd5a3960d74007e",
+   "hash": "24d13ac9c8b74254f1206e8886c41187add2b23dd4fe75c31b060f9381f0cbbf",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000011\",\"schema\":28,\"call\":\"engram.create\",\"args\":{\"content\":\"a test task\",\"scope\":\"mission.p\",\"title\":\"parent\",\"status\":\"active\",\"type\":\"task\",\"properties\":{}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 20,
+   "at": "2026-11-19T08:00:00.019Z",
+   "op_id": "00000000-0000-4000-8000-000000000012",
+   "prev_hash": "24d13ac9c8b74254f1206e8886c41187add2b23dd4fe75c31b060f9381f0cbbf",
+   "payload_hash": "aa404090ed5124e281b24e63d50edfef8e3ed6816e498ef7deed51df91843aa3",
+   "hash": "c212fb06bd2d1f3c90cddda7801ea7c29c9341323b96d6d4c90f442cd003302a",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000012\",\"schema\":28,\"call\":\"engram.create\",\"args\":{\"content\":\"a test task\",\"scope\":\"mission.p\",\"title\":\"child\",\"parent_id\":\"ee824dc8-7bca-57f4-825f-6d781967b61e\",\"properties\":{\"display_title\":\"Build the child step of the parent\",\"goal\":\"the child step is built\",\"agent\":\"assistant\",\"mode\":\"autonomous\",\"checkpoint\":\"after\",\"depends_on\":[\"ee824dc8-7bca-57f4-825f-6d781967b61e\"]},\"type\":\"task\"},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 21,
+   "at": "2026-11-19T08:00:00.020Z",
+   "op_id": "00000000-0000-4000-8000-000000000013",
+   "prev_hash": "c212fb06bd2d1f3c90cddda7801ea7c29c9341323b96d6d4c90f442cd003302a",
+   "payload_hash": "55ee8ec30aea3c4fd93153230f702590636243a4e5a96e2b4f3bd308dcdb196d",
+   "hash": "58ec5b771432655ad777fa392d9c87c950b03d23ea5dd6288d8609cbf8765828",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000013\",\"schema\":28,\"call\":\"engram.create\",\"args\":{\"content\":\"chose the test option\",\"scope\":\"mission.p\",\"title\":\"bound\",\"task_id\":\"ee824dc8-7bca-57f4-825f-6d781967b61e\",\"properties\":{\"rationale\":\"test rationale\",\"alternatives\":[\"test alternative\"],\"binding\":\"task\"},\"type\":\"decision\"},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 22,
+   "at": "2026-11-19T08:00:00.021Z",
+   "op_id": "00000000-0000-4000-8000-000000000014",
+   "prev_hash": "58ec5b771432655ad777fa392d9c87c950b03d23ea5dd6288d8609cbf8765828",
+   "payload_hash": "a7c88ff205b29d98a98df3543b9338cb6984cc4df74dec649b1b3a0ada9078fd",
+   "hash": "4d86022f025675a2af4ebba75d8f2fa469a990939036e1bc6c20c09e519a493e",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000014\",\"schema\":28,\"call\":\"engram.create\",\"args\":{\"content\":\"a test note\",\"scope\":\"mission.p\",\"title\":\"kept\",\"task_id\":\"ee824dc8-7bca-57f4-825f-6d781967b61e\",\"properties\":{\"binding\":\"task\"},\"type\":\"note\"},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 23,
+   "at": "2026-11-19T08:00:00.022Z",
+   "op_id": "00000000-0000-4000-8000-000000000015",
+   "prev_hash": "4d86022f025675a2af4ebba75d8f2fa469a990939036e1bc6c20c09e519a493e",
+   "payload_hash": "1f9721502bbd56d4988a69b3049890f5b382781f71778c96a2a84f8012fa862b",
+   "hash": "1844d0cb25b12a5f65482266f3a4d6c4430eb0a23ac1f3b4fea6d04c1aa6b88b",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000015\",\"schema\":28,\"call\":\"engram.create\",\"args\":{\"content\":\"see [[bound]] and [[nowhere]]\",\"scope\":\"mission.p\",\"title\":\"note\",\"tags\":[\"ops\"],\"subjects\":[\"launch\"],\"type\":\"note\",\"properties\":{}},\"provenance\":{\"handle\":\"ada\",\"agent\":null,\"ingestion_method\":\"direct\",\"session_id\":\"s2\",\"model\":null,\"harness\":null}}"
+  },
+  {
+   "seq": 24,
+   "at": "2026-11-19T08:00:00.023Z",
+   "op_id": "00000000-0000-4000-8000-000000000016",
+   "prev_hash": "1844d0cb25b12a5f65482266f3a4d6c4430eb0a23ac1f3b4fea6d04c1aa6b88b",
+   "payload_hash": "6481174e47b1115032784dd4ad0f571eb85fbb28644fb7dfa1f550dc20f7f654",
+   "hash": "b9220271bfd0c92a8ecdb2477e0922a92961ede6d97e3c39c1a148b543304a2d",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000016\",\"schema\":28,\"call\":\"engram.create\",\"args\":{\"content\":\"a test status\",\"scope\":\"mission.p\",\"type\":\"status\",\"properties\":{\"state\":\"test state\"}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 25,
+   "at": "2026-11-19T08:00:00.024Z",
+   "op_id": "00000000-0000-4000-8000-000000000017",
+   "prev_hash": "b9220271bfd0c92a8ecdb2477e0922a92961ede6d97e3c39c1a148b543304a2d",
+   "payload_hash": "998e8f86f161b5b4ff3d59f0db598e9c1e3fa934a4113973156583757bcc3dd3",
+   "hash": "fdff1d8ee87655c34c606b61c48950d7eae2c429e63d50ac624f09c05a0fad73",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000017\",\"schema\":28,\"call\":\"engram.create\",\"args\":{\"content\":\"next state\",\"scope\":\"mission.p\",\"properties\":{\"state\":\"next\"},\"type\":\"status\"},\"provenance\":{\"handle\":\"ada\",\"agent\":null,\"ingestion_method\":\"direct\",\"session_id\":\"s2\",\"model\":null,\"harness\":null}}"
+  },
+  {
+   "seq": 26,
+   "at": "2026-11-19T08:00:00.025Z",
+   "op_id": "00000000-0000-4000-8000-000000000018",
+   "prev_hash": "fdff1d8ee87655c34c606b61c48950d7eae2c429e63d50ac624f09c05a0fad73",
+   "payload_hash": "fb532c613711a691d10ce3f91671b2b29194a1c1df240bf611bd32e23432522e",
+   "hash": "9905c697e42e8b19ca6fc2fd91cae565a8bafed8dcb2f80ac45afc4edf474171",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000018\",\"schema\":28,\"call\":\"engram.create\",\"args\":{\"content\":\"Do the test thing.\",\"scope\":\"mission.p\",\"title\":\"rule-one\",\"type\":\"rule\",\"properties\":{\"applies\":\"always\",\"why\":\"test why\",\"agreed\":\"yes\"}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 27,
+   "at": "2026-11-19T08:00:00.026Z",
+   "op_id": "00000000-0000-4000-8000-000000000019",
+   "prev_hash": "9905c697e42e8b19ca6fc2fd91cae565a8bafed8dcb2f80ac45afc4edf474171",
+   "payload_hash": "bb21f4f62e777277384e49e3246d438d9db63d43b3cd4e8743bb63e6f00f62eb",
+   "hash": "0b47a908d419a946f487e40055fd17008c237a58d439cfd07c56a07a7e22adc3",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000019\",\"schema\":28,\"call\":\"engram.create\",\"args\":{\"content\":\"a test profile\",\"scope\":\"user.ada\",\"title\":\"ada\",\"properties\":{\"core\":true},\"type\":\"profile\"},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 28,
+   "at": "2026-11-19T08:00:00.027Z",
+   "op_id": "00000000-0000-4000-8000-00000000001a",
+   "prev_hash": "0b47a908d419a946f487e40055fd17008c237a58d439cfd07c56a07a7e22adc3",
+   "payload_hash": "375d665ceaab40b4d1995f87f1cb07752e86db6fc8fbbb1f4ad751c91e5b5fc7",
+   "hash": "603b9b09d2289d999f6bd42617821082bbb81b872d6e48aa975294577960bcf3",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-00000000001a\",\"schema\":28,\"call\":\"engram.create\",\"args\":{\"content\":\"a test profile\",\"scope\":\"user.ada\",\"title\":\"ada-2\",\"properties\":{\"core\":true},\"type\":\"profile\"},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 29,
+   "at": "2026-11-19T08:00:00.028Z",
+   "op_id": "00000000-0000-4000-8000-00000000001b",
+   "prev_hash": "603b9b09d2289d999f6bd42617821082bbb81b872d6e48aa975294577960bcf3",
+   "payload_hash": "af25cee2160831a0ca19b1750ade0ea7563ee8ceed3b2adebeda49f8c2c104b3",
+   "hash": "c13eb79d711988754fbba82fc5311977a989cc7bc1fe17183572e0ef16e4ac36",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-00000000001b\",\"schema\":28,\"call\":\"engram.create\",\"args\":{\"content\":\"a test event\",\"scope\":\"mission.p\",\"title\":\"shipped\",\"type\":\"event\",\"properties\":{\"occurred_at\":\"2026-10-01T10:00:00Z\",\"change_type\":\"completed\"}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 30,
+   "at": "2026-11-19T08:00:00.029Z",
+   "op_id": "00000000-0000-4000-8000-00000000001c",
+   "prev_hash": "c13eb79d711988754fbba82fc5311977a989cc7bc1fe17183572e0ef16e4ac36",
+   "payload_hash": "0c1cf7aa782b4a148157c6e4b14616c2ec8566c8399280eafac734f14a140e97",
+   "hash": "5c5e96851340d73583333d9c0126ddc51a0955b7b25b35812348930c44e45ce7",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-00000000001c\",\"schema\":28,\"call\":\"engram.create\",\"args\":{\"content\":\"a test log\",\"scope\":\"mission.p\",\"title\":\"session\",\"type\":\"log\",\"properties\":{\"what\":\"test what\",\"landed\":\"test landed\",\"next\":\"test next\"}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 31,
+   "at": "2026-11-19T08:00:00.030Z",
+   "op_id": "00000000-0000-4000-8000-00000000001d",
+   "prev_hash": "5c5e96851340d73583333d9c0126ddc51a0955b7b25b35812348930c44e45ce7",
+   "payload_hash": "7552873add57634e8c4d25e183befef49cc969e008578908b44c1cc223da86c6",
+   "hash": "47e7b67a52d6a459eb79c4d41499385761e619653602019620e4254b1e1d98d1",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-00000000001d\",\"schema\":28,\"call\":\"engram.create\",\"args\":{\"content\":\"a test reference\",\"scope\":\"mission.p\",\"title\":\"ref\",\"type\":\"reference\",\"properties\":{\"source\":\"https://example.org/doc\"}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 32,
+   "at": "2026-11-19T08:00:00.031Z",
+   "op_id": "00000000-0000-4000-8000-00000000001e",
+   "prev_hash": "47e7b67a52d6a459eb79c4d41499385761e619653602019620e4254b1e1d98d1",
+   "payload_hash": "7d3a25a38f2680898c4549d3e9b1d9607369d1797a5578bfb8a6fdb55dcf1cfe",
+   "hash": "dcbdb16a26186c2910dbd25bf2508f5a5cd2e3cef6600e8af1a0c6033df4fdc1",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-00000000001e\",\"schema\":28,\"call\":\"task.track\",\"args\":{\"text\":\"started\",\"status\":\"active\",\"stage\":\"implementation\",\"tags\":[\"ops\"],\"id\":\"5127a839-d710-57d3-a9d6-9ba2edcae240\"},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 33,
+   "at": "2026-11-19T08:00:00.032Z",
+   "op_id": "00000000-0000-4000-8000-00000000001f",
+   "prev_hash": "dcbdb16a26186c2910dbd25bf2508f5a5cd2e3cef6600e8af1a0c6033df4fdc1",
+   "payload_hash": "2981ad14aa17240f67984a34605289cbf3d430e2ebd2de3a97b8da93bd6978e2",
+   "hash": "ed79cf9cc3ab9cb0a04acba0bae41aadeb77bc601b952d277e1228a37e63b132",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-00000000001f\",\"schema\":28,\"call\":\"task.track\",\"args\":{\"waits\":[{\"id\":\"w1\",\"who\":\"ada\",\"why\":\"which way?\"}],\"id\":\"5127a839-d710-57d3-a9d6-9ba2edcae240\"},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 34,
+   "at": "2026-11-19T08:00:00.033Z",
+   "op_id": "00000000-0000-4000-8000-000000000020",
+   "prev_hash": "ed79cf9cc3ab9cb0a04acba0bae41aadeb77bc601b952d277e1228a37e63b132",
+   "payload_hash": "37f6f7010daca03753c2903acccc30bf04e41ce6ca1eb1dee5e91f2516c7e707",
+   "hash": "2ee68e01252fc93b3ed48103634d204a8fc6d20791eaec5b1197890c352a0d14",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000020\",\"schema\":28,\"call\":\"task.track\",\"args\":{\"status\":\"resolved\",\"outcome\":\"done\",\"text\":\"finished\",\"id\":\"5127a839-d710-57d3-a9d6-9ba2edcae240\"},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 35,
+   "at": "2026-11-19T08:00:00.034Z",
+   "op_id": "00000000-0000-4000-8000-000000000021",
+   "prev_hash": "2ee68e01252fc93b3ed48103634d204a8fc6d20791eaec5b1197890c352a0d14",
+   "payload_hash": "d7f7dcf4580089c0b1aa22be21625786a399439017850d10a6df7a15260ddcd7",
+   "hash": "131c601b6ba5b83731cfc0ad2f10d70c8f381e916af73b6d44f74ee9d918a3ef",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000021\",\"schema\":28,\"call\":\"task.track\",\"args\":{\"status\":\"resolved\",\"outcome\":\"done\",\"text\":\"closed\",\"keep\":[\"3c6bc2f8-74bd-57ed-8639-f65f2dea03f6\"],\"id\":\"ee824dc8-7bca-57f4-825f-6d781967b61e\"},\"provenance\":{\"handle\":\"ada\",\"agent\":null,\"ingestion_method\":\"direct\",\"session_id\":\"s2\",\"model\":null,\"harness\":null}}"
+  },
+  {
+   "seq": 36,
+   "at": "2026-11-19T08:00:00.035Z",
+   "op_id": "00000000-0000-4000-8000-000000000022",
+   "prev_hash": "131c601b6ba5b83731cfc0ad2f10d70c8f381e916af73b6d44f74ee9d918a3ef",
+   "payload_hash": "774d937c59492ae1c576b767bcd72dcbae2ada1c168f4b560356d5d1beb60dcc",
+   "hash": "55d4dcd38d044ba6b22dd5eab1a00c929fbc33ad43e57a804a7b103ebbb421a2",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000022\",\"schema\":28,\"call\":\"task.track\",\"args\":{\"status\":\"active\",\"text\":\"reopened\",\"id\":\"ee824dc8-7bca-57f4-825f-6d781967b61e\"},\"provenance\":{\"handle\":\"ada\",\"agent\":null,\"ingestion_method\":\"direct\",\"session_id\":\"s2\",\"model\":null,\"harness\":null}}"
+  },
+  {
+   "seq": 37,
+   "at": "2026-11-19T08:00:00.036Z",
+   "op_id": "00000000-0000-4000-8000-000000000023",
+   "prev_hash": "55d4dcd38d044ba6b22dd5eab1a00c929fbc33ad43e57a804a7b103ebbb421a2",
+   "payload_hash": "b096b4f0b6631ff09957f97043472cd3fe264950bede661ea7c7b8b395a917dd",
+   "hash": "3225bd5df8f0b0930e341fbd72dabd879b71c2289c373fb4696a6419f2934c10",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000023\",\"schema\":28,\"call\":\"engram.create\",\"args\":{\"content\":\"a test task\",\"scope\":\"mission.p\",\"title\":\"successor\",\"supersedes\":[\"ee824dc8-7bca-57f4-825f-6d781967b61e\"],\"type\":\"task\",\"properties\":{}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 38,
+   "at": "2026-11-19T08:00:00.037Z",
+   "op_id": "00000000-0000-4000-8000-000000000024",
+   "prev_hash": "3225bd5df8f0b0930e341fbd72dabd879b71c2289c373fb4696a6419f2934c10",
+   "payload_hash": "8ec2dee55a55019ad53b18da2e2f07588816d381ae0cde8cbf0b1964f6d70aae",
+   "hash": "761725b871de3c3475178073a40599f27c8334145b46960938ad9935bddd5c87",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000024\",\"schema\":28,\"call\":\"task.track\",\"args\":{\"subjects\":[\"launch\"],\"priority\":\"high\",\"id\":\"a4edef98-2db4-5da2-90e3-47d42f5dec94\"},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 39,
+   "at": "2026-11-19T08:00:00.038Z",
+   "op_id": "00000000-0000-4000-8000-000000000025",
+   "prev_hash": "761725b871de3c3475178073a40599f27c8334145b46960938ad9935bddd5c87",
+   "payload_hash": "480c3aec2ab70ad17a37bb8df94e6cc984ae033127b9bb5df6f8e2689e663c0f",
+   "hash": "a84b3443b1ca0e6accdabbd35a850486e78a27f85e7596d3d7a9b2fbe21e515d",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000025\",\"schema\":28,\"call\":\"task.track\",\"args\":{\"display_title\":\"Launch the successor\",\"text\":\"named for the list\",\"id\":\"a4edef98-2db4-5da2-90e3-47d42f5dec94\"},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 40,
+   "at": "2026-11-19T08:00:00.039Z",
+   "op_id": "00000000-0000-4000-8000-000000000026",
+   "prev_hash": "a84b3443b1ca0e6accdabbd35a850486e78a27f85e7596d3d7a9b2fbe21e515d",
+   "payload_hash": "4db14a38d80ee730be4ed99edd2a4dff1dda923d3ec71d7a5d91e1d5aef3de76",
+   "hash": "0ff7916336104ccbc34e16b1ddf8b767eabb15fc9625d5759c892360079eb77f",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000026\",\"schema\":28,\"call\":\"task.track\",\"args\":{\"agent\":\"juno\",\"mode\":\"autonomous\",\"goal\":\"the successor is launched\",\"requested_at\":\"2026-11-19T09:00:00Z\",\"text\":\"autonomous\",\"id\":\"a4edef98-2db4-5da2-90e3-47d42f5dec94\"},\"provenance\":{\"handle\":\"ada\",\"agent\":null,\"ingestion_method\":\"direct\",\"session_id\":\"s2\",\"model\":null,\"harness\":null}}"
+  },
+  {
+   "seq": 41,
+   "at": "2026-11-19T08:00:00.040Z",
+   "op_id": "00000000-0000-4000-8000-000000000027",
+   "prev_hash": "0ff7916336104ccbc34e16b1ddf8b767eabb15fc9625d5759c892360079eb77f",
+   "payload_hash": "8a6773af418680af9eb78b11b614fbe2d40f83071f19fa043125c7615cabb567",
+   "hash": "e9e23483a633324658e0fcde2e6c63555ff1a6929731374674bf878c808314dc",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000027\",\"schema\":28,\"call\":\"task.track\",\"args\":{\"checkpoint\":\"before\",\"id\":\"a4edef98-2db4-5da2-90e3-47d42f5dec94\"},\"provenance\":{\"handle\":\"ada\",\"agent\":null,\"ingestion_method\":\"direct\",\"session_id\":\"s2\",\"model\":null,\"harness\":null}}"
+  },
+  {
+   "seq": 42,
+   "at": "2026-11-19T08:00:00.041Z",
+   "op_id": "00000000-0000-4000-8000-000000000028",
+   "prev_hash": "e9e23483a633324658e0fcde2e6c63555ff1a6929731374674bf878c808314dc",
+   "payload_hash": "d018520756614bbca3010c7fcf8d63a4ca962997ef4cba3d78bef14be83b0cae",
+   "hash": "37ffddbca53ad9d0dfcc92dc31c0a345c5c33e86947438f8f7e2ff0edf0260a9",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000028\",\"schema\":28,\"call\":\"task.track\",\"args\":{\"start\":true,\"text\":\"start it again\",\"id\":\"a4edef98-2db4-5da2-90e3-47d42f5dec94\"},\"provenance\":{\"handle\":\"ada\",\"agent\":null,\"ingestion_method\":\"direct\",\"session_id\":\"s2\",\"model\":null,\"harness\":null}}"
+  },
+  {
+   "seq": 43,
+   "at": "2026-11-19T08:00:00.042Z",
+   "op_id": "00000000-0000-4000-8000-000000000029",
+   "prev_hash": "37ffddbca53ad9d0dfcc92dc31c0a345c5c33e86947438f8f7e2ff0edf0260a9",
+   "payload_hash": "b302a4ebf3336093b57262762b3f28421393bea886b8a6f7879f808136e1414c",
+   "hash": "b2935c355d495a6277749b34e245b42ba15a50a03bf4edd0761b3125af89fbfa",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000029\",\"schema\":28,\"call\":\"task.track\",\"args\":{\"schedule\":{\"crons\":[\"0 8 * * 1-5\",\" 0 18,22 * * 1-5 \"],\"time_zone\":\"Europe/Berlin\"},\"id\":\"a4edef98-2db4-5da2-90e3-47d42f5dec94\"},\"provenance\":{\"handle\":\"ada\",\"agent\":null,\"ingestion_method\":\"direct\",\"session_id\":\"s2\",\"model\":null,\"harness\":null}}"
+  },
+  {
+   "seq": 44,
+   "at": "2026-11-19T08:00:00.043Z",
+   "op_id": "00000000-0000-4000-8000-00000000002a",
+   "prev_hash": "b2935c355d495a6277749b34e245b42ba15a50a03bf4edd0761b3125af89fbfa",
+   "payload_hash": "893aa1170566ab682480c465985487d541c9eb3c74daa41a3b5e1d8d606e2a53",
+   "hash": "2b191f9484e0e0b4cf6e5d83a7e8e3c5284000b5f9e9ec35c244800cd19a8b7d",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-00000000002a\",\"schema\":28,\"call\":\"task.track\",\"args\":{\"schedule\":{\"ends_at\":\"2026-12-31\",\"paused\":true,\"by_session\":\"s1\",\"by\":\"juno\",\"why\":\"check whether the vendor answered\",\"at\":\"2026-11-20\",\"crons\":[\"0 8 * * 1-5\"],\"time_zone\":\"Europe/Berlin\"},\"text\":\"checks again on Friday\",\"id\":\"a4edef98-2db4-5da2-90e3-47d42f5dec94\"},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 45,
+   "at": "2026-11-19T08:00:00.044Z",
+   "op_id": "00000000-0000-4000-8000-00000000002b",
+   "prev_hash": "2b191f9484e0e0b4cf6e5d83a7e8e3c5284000b5f9e9ec35c244800cd19a8b7d",
+   "payload_hash": "a59f4e8a9809b3c642e554649922e27c9d522739097db1c78ab71846c0668b6a",
+   "hash": "44f8f9d967de467d442655c0555aa3b953dee85293e1670d093f0bc386611d32",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-00000000002b\",\"schema\":28,\"call\":\"task.track\",\"args\":{\"schedule\":{\"crons\":[\"0 8 * * 1-5\"],\"time_zone\":\"Europe/Berlin\",\"why\":\"no wake-up to go with\",\"by\":\"juno\",\"by_session\":\"s1\"},\"text\":\"the wake-up fired\",\"id\":\"a4edef98-2db4-5da2-90e3-47d42f5dec94\"},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 46,
+   "at": "2026-11-19T08:00:00.045Z",
+   "op_id": "00000000-0000-4000-8000-00000000002c",
+   "prev_hash": "44f8f9d967de467d442655c0555aa3b953dee85293e1670d093f0bc386611d32",
+   "payload_hash": "70305f50a699294f116fffce6556b29c01acc85cf79236d092d20e78a7785d26",
+   "hash": "35a0114ae518316eea4738149a00a208b6c13e06ccb3fd262698af384ee0d1ca",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-00000000002c\",\"schema\":28,\"call\":\"task.track\",\"args\":{\"schedule\":{\"at\":\"2026-11-21T08:00:00Z\",\"why\":\"look again\",\"by\":\"juno\",\"by_session\":\"s1\",\"crons\":[\"0 8 * * 1-5\"],\"time_zone\":\"Europe/Berlin\"},\"id\":\"a4edef98-2db4-5da2-90e3-47d42f5dec94\"},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 47,
+   "at": "2026-11-19T08:00:00.046Z",
+   "op_id": "00000000-0000-4000-8000-00000000002d",
+   "prev_hash": "35a0114ae518316eea4738149a00a208b6c13e06ccb3fd262698af384ee0d1ca",
+   "payload_hash": "190c93c90ac9fc9469587076362a9b96bc927837d44983e3885e9b238f77b438",
+   "hash": "3e2802d80ca81b701363854a0c3bbad903fbde0b15c6f219086d9ead45f0c65b",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-00000000002d\",\"schema\":28,\"call\":\"task.track\",\"args\":{\"schedule\":{\"at\":\"2026-11-21T08:00:00Z\",\"why\":\"call the vendor\",\"by\":\"ada\",\"crons\":[\"0 8 * * 1-5\"],\"time_zone\":\"Europe/Berlin\"},\"id\":\"a4edef98-2db4-5da2-90e3-47d42f5dec94\"},\"provenance\":{\"handle\":\"ada\",\"agent\":null,\"ingestion_method\":\"direct\",\"session_id\":\"s2\",\"model\":null,\"harness\":null}}"
+  },
+  {
+   "seq": 48,
+   "at": "2026-11-19T08:00:00.047Z",
+   "op_id": "00000000-0000-4000-8000-00000000002e",
+   "prev_hash": "3e2802d80ca81b701363854a0c3bbad903fbde0b15c6f219086d9ead45f0c65b",
+   "payload_hash": "74c0c97375b3759bc8d0be546e951c4eed6e33a8ade296cce85525f6448bd707",
+   "hash": "ebbbb5a94c42a61251a8574d8155bb56306042c41d62b05e18b6210e8bcd03d4",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-00000000002e\",\"schema\":28,\"call\":\"task.track\",\"args\":{\"waits\":[{\"id\":\"s1\",\"who\":\"ada\",\"kind\":\"question\",\"why\":\"which one?\",\"since\":\"2026-11-19T09:05:00.000Z\",\"session_id\":\"s1\"},{\"id\":\"s2\",\"who\":\"ada\",\"kind\":\"review\",\"why\":\"please look\",\"since\":\"2026-11-19T09:06:00Z\",\"session_id\":\"s2\",\"snoozed_until\":\"2026-11-22\"},{\"id\":\"s4\",\"who\":\"ada\",\"kind\":\"outside\",\"why\":\"waiting for the vendor\",\"since\":\"2026-11-19T09:06:30.000Z\",\"snoozed_until\":\"open\"},{\"id\":\"s5\",\"who\":\"ada\",\"kind\":\"do\",\"why\":\"call the vendor\",\"since\":\"2026-11-19T09:06:40.000Z\",\"due\":\"2026-11-21\"},{\"id\":\"s6\",\"who\":\"outside:vendor\",\"kind\":\"outside\",\"why\":\"send the quote\",\"due\":\"2026-11-21T10:00:00+01:00\"}],\"id\":\"a4edef98-2db4-5da2-90e3-47d42f5dec94\"},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 49,
+   "at": "2026-11-19T08:00:00.048Z",
+   "op_id": "00000000-0000-4000-8000-00000000002f",
+   "prev_hash": "ebbbb5a94c42a61251a8574d8155bb56306042c41d62b05e18b6210e8bcd03d4",
+   "payload_hash": "16fd79fd6eec2d454bcd3e1edf53a29bea47c06f087e2398422ab13fc5e52b90",
+   "hash": "f3ac12fb644555da94c4585040f5ae4ed123bcb3f0255a973e5430999efb4e9c",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-00000000002f\",\"schema\":28,\"call\":\"task.track\",\"args\":{\"waiting_on\":{\"who\":\"ada\",\"kind\":\"go\",\"why\":\"go ahead?\",\"since\":\"2026-11-19T09:07:00.000Z\",\"session_id\":\"s3\"},\"id\":\"a4edef98-2db4-5da2-90e3-47d42f5dec94\"},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 50,
+   "at": "2026-11-19T08:00:00.049Z",
+   "op_id": "00000000-0000-4000-8000-000000000030",
+   "prev_hash": "f3ac12fb644555da94c4585040f5ae4ed123bcb3f0255a973e5430999efb4e9c",
+   "payload_hash": "8a76e01cda7bc32c579e4c3f7729f3da07bf38853ae5f84977084df1a6a6b8fc",
+   "hash": "956548046a2cf37d0187ed73769127c911419b399d463699e40f8f2959ef3ba1",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000030\",\"schema\":28,\"call\":\"task.track\",\"args\":{\"waits\":[],\"id\":\"a4edef98-2db4-5da2-90e3-47d42f5dec94\"},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 51,
+   "at": "2026-11-19T08:00:00.050Z",
+   "op_id": "00000000-0000-4000-8000-000000000031",
+   "prev_hash": "956548046a2cf37d0187ed73769127c911419b399d463699e40f8f2959ef3ba1",
+   "payload_hash": "309e85efe60006bc2df02e1da85f7a3837ccd9e9dede08a6e8f4f79ef0f1f8dc",
+   "hash": "b80e7f663b542d778fac6efd4f0c31ac6a7b8b8189a9c9bdc23ffc442e8bab51",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000031\",\"schema\":28,\"call\":\"task.track\",\"args\":{\"agent\":\"assistant\",\"id\":\"a4edef98-2db4-5da2-90e3-47d42f5dec94\"},\"provenance\":{\"handle\":\"ada\",\"agent\":null,\"ingestion_method\":\"direct\",\"session_id\":\"s2\",\"model\":null,\"harness\":null}}"
+  },
+  {
+   "seq": 52,
+   "at": "2026-11-19T08:00:00.051Z",
+   "op_id": "00000000-0000-4000-8000-000000000032",
+   "prev_hash": "b80e7f663b542d778fac6efd4f0c31ac6a7b8b8189a9c9bdc23ffc442e8bab51",
+   "payload_hash": "84e6a8628f8d9a110389e2feae472ffe43d40846702e3a72348c1fc368f06df0",
+   "hash": "7ffa318f8bc04a915b640d1df7d1dd9c20eb5da8a94253a9dc620f793c6ae71b",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000032\",\"schema\":28,\"call\":\"task.track\",\"args\":{\"mode\":\"with_you\",\"text\":\"with its owner; the schedule and the agent stay\",\"id\":\"a4edef98-2db4-5da2-90e3-47d42f5dec94\"},\"provenance\":{\"handle\":\"ada\",\"agent\":null,\"ingestion_method\":\"direct\",\"session_id\":\"s2\",\"model\":null,\"harness\":null}}"
+  },
+  {
+   "seq": 53,
+   "at": "2026-11-19T08:00:00.052Z",
+   "op_id": "00000000-0000-4000-8000-000000000033",
+   "prev_hash": "7ffa318f8bc04a915b640d1df7d1dd9c20eb5da8a94253a9dc620f793c6ae71b",
+   "payload_hash": "e70d7cbf2f7ca6e8cbe5f490785178cc53f27cad3652c1938ad2e1909ece8283",
+   "hash": "608f3842f44000443a39b1e8de0367c033fe68a4c238c2c46212b35fd55894d5",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000033\",\"schema\":28,\"call\":\"task.track\",\"args\":{\"provider\":\"codex\",\"text\":\"runs on Codex\",\"id\":\"a4edef98-2db4-5da2-90e3-47d42f5dec94\"},\"provenance\":{\"handle\":\"ada\",\"agent\":null,\"ingestion_method\":\"direct\",\"session_id\":\"s2\",\"model\":null,\"harness\":null}}"
+  },
+  {
+   "seq": 54,
+   "at": "2026-11-19T08:00:00.053Z",
+   "op_id": "00000000-0000-4000-8000-000000000034",
+   "prev_hash": "608f3842f44000443a39b1e8de0367c033fe68a4c238c2c46212b35fd55894d5",
+   "payload_hash": "64e545bea291529c7fd9175dc6c8b4f4d2cab94f78bf80ebbafd5144f206da1a",
+   "hash": "10d68f5df78da72eebceb2d813072932b7caaadf5ffb207213f066156e0e003b",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000034\",\"schema\":28,\"call\":\"task.track\",\"args\":{\"provider\":\"qwen\",\"id\":\"5127a839-d710-57d3-a9d6-9ba2edcae240\"},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 55,
+   "at": "2026-11-19T08:00:00.054Z",
+   "op_id": "00000000-0000-4000-8000-000000000035",
+   "prev_hash": "10d68f5df78da72eebceb2d813072932b7caaadf5ffb207213f066156e0e003b",
+   "payload_hash": "7eb517c7d02fa7160ea9737deb6e4f11e0c6f4d95b596d727d618720b18db71c",
+   "hash": "0c732c9245d1f81451131098d0efdcd63969fab561e150cb5ec4619ae574b800",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000035\",\"schema\":28,\"call\":\"task.track\",\"args\":{\"provider\":null,\"id\":\"5127a839-d710-57d3-a9d6-9ba2edcae240\"},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 56,
+   "at": "2026-11-19T08:00:00.055Z",
+   "op_id": "00000000-0000-4000-8000-000000000036",
+   "prev_hash": "0c732c9245d1f81451131098d0efdcd63969fab561e150cb5ec4619ae574b800",
+   "payload_hash": "907abd045869546971fbd07cc3182e0fe937acb16520e4e8596bc5d3c6f32c90",
+   "hash": "caf93f48e5a3e04fa062ecd47786c4f92c96e558aa908e305fede37677659a1e",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000036\",\"schema\":28,\"call\":\"task.track\",\"args\":{\"mode\":\"with_you\",\"text\":\"with its owner\",\"id\":\"5127a839-d710-57d3-a9d6-9ba2edcae240\"},\"provenance\":{\"handle\":\"ada\",\"agent\":null,\"ingestion_method\":\"direct\",\"session_id\":\"s2\",\"model\":null,\"harness\":null}}"
+  },
+  {
+   "seq": 57,
+   "at": "2026-11-19T08:00:00.056Z",
+   "op_id": "00000000-0000-4000-8000-000000000037",
+   "prev_hash": "caf93f48e5a3e04fa062ecd47786c4f92c96e558aa908e305fede37677659a1e",
+   "payload_hash": "3987501e837ff6cd120774ccaa6c063b20c6996b9b500a674c7e73f9cabbdf26",
+   "hash": "d88b1cbf1d9b7f9286794b5162fed883a5af835f16df4879d55d5637af7ce778",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000037\",\"schema\":28,\"call\":\"object.create\",\"args\":{\"object\":\"run\",\"fields\":{\"id\":\"session-1\",\"task_id\":\"a4edef98-2db4-5da2-90e3-47d42f5dec94\",\"member\":\"juno\",\"agent\":\"juno\",\"origin\":\"runner\",\"driver\":\"agent\"}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 58,
+   "at": "2026-11-19T08:00:00.057Z",
+   "op_id": "00000000-0000-4000-8000-000000000038",
+   "prev_hash": "d88b1cbf1d9b7f9286794b5162fed883a5af835f16df4879d55d5637af7ce778",
+   "payload_hash": "9d6971096ce537363a7a66f3985a92053410e94ccc97a7c8f1f67a5ec5ede4a4",
+   "hash": "3880343632e4402e858c094ab0f6f479a3b30b130530cfb3bc86df5bf966e4ba",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000038\",\"schema\":28,\"call\":\"object.update\",\"args\":{\"object\":\"run\",\"id\":\"session-1\",\"patch\":{\"state\":\"idle\",\"result\":\"Draft ready for review.\"}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 59,
+   "at": "2026-11-19T08:00:00.058Z",
+   "op_id": "00000000-0000-4000-8000-000000000039",
+   "prev_hash": "3880343632e4402e858c094ab0f6f479a3b30b130530cfb3bc86df5bf966e4ba",
+   "payload_hash": "c3820df9f8bed3f5561e68dc2b05190d5b33b4a039bfa54777041fe0ca795c61",
+   "hash": "a0f8b59d7bd71fcbda38d0b928794480ddb79220283b5abfed6ffe52507cabba",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000039\",\"schema\":28,\"call\":\"object.update\",\"args\":{\"object\":\"run\",\"id\":\"session-1\",\"patch\":{\"state\":\"ended\",\"end_reason\":\"finished\"}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 60,
+   "at": "2026-11-19T08:00:00.059Z",
+   "op_id": "00000000-0000-4000-8000-00000000003a",
+   "prev_hash": "a0f8b59d7bd71fcbda38d0b928794480ddb79220283b5abfed6ffe52507cabba",
+   "payload_hash": "d9df9250e3148e742d730d0726249a75cfaecc62f83b3da3697df2250b5a8c5e",
+   "hash": "86da901528ac530abe317c7eaf40220e2d44f0acaf69a936e76390f7b0b718b5",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-00000000003a\",\"schema\":28,\"call\":\"object.update\",\"args\":{\"object\":\"run\",\"id\":\"session-1\",\"patch\":{\"state\":\"running\",\"last_activity_at\":\"2026-11-19T09:40:00Z\"}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 61,
+   "at": "2026-11-19T08:00:00.060Z",
+   "op_id": "00000000-0000-4000-8000-00000000003b",
+   "prev_hash": "86da901528ac530abe317c7eaf40220e2d44f0acaf69a936e76390f7b0b718b5",
+   "payload_hash": "e370d88f55b2fc52cb80857e5ce495eeac7e3edcf6a3420fad2a583029c34ad0",
+   "hash": "950e292ea5f420c7cc346147b3a35e19afa9707982d315c01b0cbca43798e259",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-00000000003b\",\"schema\":28,\"call\":\"object.update\",\"args\":{\"object\":\"run\",\"id\":\"session-1\",\"patch\":{\"state\":\"ended\",\"end_reason\":\"crashed\",\"ended_at\":\"2026-11-19T09:50:00Z\"}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 62,
+   "at": "2026-11-19T08:00:00.061Z",
+   "op_id": "00000000-0000-4000-8000-00000000003c",
+   "prev_hash": "950e292ea5f420c7cc346147b3a35e19afa9707982d315c01b0cbca43798e259",
+   "payload_hash": "a9a4e99043366ada52367788bae69cb639518a329059a4f92dbc6244216880cb",
+   "hash": "f7f2efd86aff375994280ea54368268f11ff790f7a68f3117164b9ebb5418dd5",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-00000000003c\",\"schema\":28,\"call\":\"object.create\",\"args\":{\"object\":\"run\",\"fields\":{\"id\":\"session-2\",\"task_id\":\"a4edef98-2db4-5da2-90e3-47d42f5dec94\",\"member\":\"ada\",\"origin\":\"user\",\"driver\":\"human\",\"state\":\"idle\",\"started_at\":\"2026-11-19T09:30:00.000Z\"}},\"provenance\":{\"handle\":\"ada\",\"agent\":null,\"ingestion_method\":\"direct\",\"session_id\":\"s2\",\"model\":null,\"harness\":null}}"
+  },
+  {
+   "seq": 63,
+   "at": "2026-11-19T08:00:00.062Z",
+   "op_id": "00000000-0000-4000-8000-00000000003d",
+   "prev_hash": "f7f2efd86aff375994280ea54368268f11ff790f7a68f3117164b9ebb5418dd5",
+   "payload_hash": "73d738b44f9d5ffc89e84c3caa3cc6f707d595d5040b21eae484e48b6936f9ea",
+   "hash": "510b84b9ef1f1dde6b5500ad6d2c9c70ee87ba54323324634a45c04b930bfc7d",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-00000000003d\",\"schema\":28,\"call\":\"engram.update\",\"args\":{\"id\":\"5dcceee2-3e01-5619-b58f-051530eda904\",\"patch\":{\"content\":\"see [[kept]] again\",\"tags\":[],\"subjects\":[\"launch\"]}},\"provenance\":{\"handle\":\"ada\",\"agent\":null,\"ingestion_method\":\"direct\",\"session_id\":\"s2\",\"model\":null,\"harness\":null}}"
+  },
+  {
+   "seq": 64,
+   "at": "2026-11-19T08:00:00.063Z",
+   "op_id": "00000000-0000-4000-8000-00000000003e",
+   "prev_hash": "510b84b9ef1f1dde6b5500ad6d2c9c70ee87ba54323324634a45c04b930bfc7d",
+   "payload_hash": "1dee95f9e8fe6b6890e1243a8bd71ccbfde1ddea14babb70bfcae436461d04ad",
+   "hash": "678bef87a63e256dff4e7c4ae7e737cd5257669fa4f9965102d198fb0cbb1cda",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-00000000003e\",\"schema\":28,\"call\":\"engram.update\",\"args\":{\"id\":\"3260395c-8aac-5bd6-bb12-cc655a46ba05\",\"patch\":{\"properties\":{\"next\":\"go on\"}}},\"provenance\":{\"handle\":\"ada\",\"agent\":null,\"ingestion_method\":\"direct\",\"session_id\":\"s2\",\"model\":null,\"harness\":null}}"
+  },
+  {
+   "seq": 65,
+   "at": "2026-11-19T08:00:00.064Z",
+   "op_id": "00000000-0000-4000-8000-00000000003f",
+   "prev_hash": "678bef87a63e256dff4e7c4ae7e737cd5257669fa4f9965102d198fb0cbb1cda",
+   "payload_hash": "fedd061009385e5daa23f16b7352a69a1a6844c10b5f2a04885cbd425b593b23",
+   "hash": "52182f4db8aabed54a5584cde3c7cccd1d38ff7b6b39a51db89f388c40391ce2",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-00000000003f\",\"schema\":28,\"call\":\"engram.create\",\"args\":{\"content\":\"chose the test option\",\"scope\":\"mission.p\",\"title\":\"standing-one\",\"type\":\"decision\",\"properties\":{\"rationale\":\"test rationale\",\"alternatives\":[\"test alternative\"]}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 66,
+   "at": "2026-11-19T08:00:00.065Z",
+   "op_id": "00000000-0000-4000-8000-000000000040",
+   "prev_hash": "52182f4db8aabed54a5584cde3c7cccd1d38ff7b6b39a51db89f388c40391ce2",
+   "payload_hash": "c1de7b252ccf3e6e1a6b9a367d3e4592e396dd6c289371a48c7f9bd451579eba",
+   "hash": "3653f5fc079f469f7766f66511fade60409556874560897e1c2b9f99e0b7838e",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000040\",\"schema\":28,\"call\":\"engram.update\",\"args\":{\"id\":\"d4393748-c2f3-5b5b-a002-b4c718e82820\",\"patch\":{\"review_note\":\"still holds\"}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 67,
+   "at": "2026-11-19T08:00:00.066Z",
+   "op_id": "00000000-0000-4000-8000-000000000041",
+   "prev_hash": "3653f5fc079f469f7766f66511fade60409556874560897e1c2b9f99e0b7838e",
+   "payload_hash": "563e4a58da660e419a6f09cad8b7efc78b052dd4dc186fe4ce9fc188c2e08554",
+   "hash": "f86aebf7a550030c87f871234e80faa0f710da0f800b7d7f19feee3582c3b607",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000041\",\"schema\":28,\"call\":\"engram.confirm_review\",\"args\":{\"id\":\"d4393748-c2f3-5b5b-a002-b4c718e82820\",\"text\":\"confirmed again\"},\"provenance\":{\"handle\":\"ada\",\"agent\":null,\"ingestion_method\":\"direct\",\"session_id\":\"s2\",\"model\":null,\"harness\":null}}"
+  },
+  {
+   "seq": 68,
+   "at": "2026-11-19T08:00:00.067Z",
+   "op_id": "00000000-0000-4000-8000-000000000042",
+   "prev_hash": "f86aebf7a550030c87f871234e80faa0f710da0f800b7d7f19feee3582c3b607",
+   "payload_hash": "fda586439074f84f3479d0805d0eee6da68e1a3f27cc23c8b669f98122797863",
+   "hash": "4db276af612e1d5f5c687f0712e74ce1b5fe7c54b8bf11a66e44647a83ff654a",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000042\",\"schema\":28,\"call\":\"engram.confirm_review\",\"args\":{\"id\":\"a4edef98-2db4-5da2-90e3-47d42f5dec94\",\"text\":\"still relevant\"},\"provenance\":{\"handle\":\"ada\",\"agent\":null,\"ingestion_method\":\"direct\",\"session_id\":\"s2\",\"model\":null,\"harness\":null}}"
+  },
+  {
+   "seq": 69,
+   "at": "2026-11-19T08:00:00.068Z",
+   "op_id": "00000000-0000-4000-8000-000000000043",
+   "prev_hash": "4db276af612e1d5f5c687f0712e74ce1b5fe7c54b8bf11a66e44647a83ff654a",
+   "payload_hash": "bb238cb01f1656400e8cc4dc93bc0ae0ba6fa60318be5dcecb371c73e2e0734e",
+   "hash": "fbd72dad1c70973d38fae585499f9f1df5b125037e8d48019e3d0da6a3a7e768",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000043\",\"schema\":28,\"call\":\"engram.create\",\"args\":{\"content\":\"chose the test option\",\"scope\":\"mission.p\",\"title\":\"replacement\",\"type\":\"decision\",\"properties\":{\"rationale\":\"test rationale\",\"alternatives\":[\"test alternative\"]}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 70,
+   "at": "2026-11-19T08:00:00.069Z",
+   "op_id": "00000000-0000-4000-8000-000000000044",
+   "prev_hash": "fbd72dad1c70973d38fae585499f9f1df5b125037e8d48019e3d0da6a3a7e768",
+   "payload_hash": "14c4f45e5ecbfca70a487811dad8ab31c256e16d4a3be35a61f4d50ce4c62402",
+   "hash": "2c40ee7011b95bc0c50dac8975243b06f0859dce88bfcbe571ce351c12932f04",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000044\",\"schema\":28,\"call\":\"engram.update\",\"args\":{\"id\":\"d0e9c2b6-72db-5381-b856-ac03ccd85752\",\"patch\":{\"supersedes\":[\"d4393748-c2f3-5b5b-a002-b4c718e82820\"]}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 71,
+   "at": "2026-11-19T08:00:00.070Z",
+   "op_id": "00000000-0000-4000-8000-000000000045",
+   "prev_hash": "2c40ee7011b95bc0c50dac8975243b06f0859dce88bfcbe571ce351c12932f04",
+   "payload_hash": "2535457332f0d19acd29a9fd419311d87f3313da53b87deca70e50f6a79f8779",
+   "hash": "4c71f41bd96fdca00b03bee323dfe6c2249bd8d6b5c1a491fc54d4ba44bce0e3",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000045\",\"schema\":28,\"call\":\"engram.update\",\"args\":{\"id\":\"64a9c14b-da02-5ddb-87ac-317dd1237224\",\"patch\":{\"status\":\"invalidated\"}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 72,
+   "at": "2026-11-19T08:00:00.071Z",
+   "op_id": "00000000-0000-4000-8000-000000000046",
+   "prev_hash": "4c71f41bd96fdca00b03bee323dfe6c2249bd8d6b5c1a491fc54d4ba44bce0e3",
+   "payload_hash": "29c99940029109ef32aa16117ce32c8cd9a29df78de80f5c83424f8533b0db11",
+   "hash": "d6f9f6fc7bc66702241999106d2decc20720eaa8d866ac87d6b934207b851d1f",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000046\",\"schema\":28,\"call\":\"engram.create\",\"args\":{\"scope\":\"agent.juno\",\"title\":\"ask-first\",\"content\":\"Ask before acting.\",\"type\":\"learning\",\"evidence\":{\"source\":\"user\",\"happened\":\"once\",\"quote\":\"ask me\"}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 73,
+   "at": "2026-11-19T08:00:00.072Z",
+   "op_id": "00000000-0000-4000-8000-000000000047",
+   "prev_hash": "d6f9f6fc7bc66702241999106d2decc20720eaa8d866ac87d6b934207b851d1f",
+   "payload_hash": "bf21910a5cd6c74cabb4e4eec4bc0c34c0107afd93a8431a3496c5d2160968d4",
+   "hash": "3f4fbecc7eed80c73320b6bcfbbec7adc4f822fa6e4f35a37f47fab26bf2ca41",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000047\",\"schema\":28,\"call\":\"learning.add_evidence\",\"args\":{\"id\":\"6f51c0cd-af12-5989-a923-0be55099061b\",\"source\":\"observed\",\"happened\":\"twice\",\"content\":\"Ask before acting, always.\"},\"provenance\":{\"handle\":\"ada\",\"agent\":null,\"ingestion_method\":\"direct\",\"session_id\":\"s2\",\"model\":null,\"harness\":null}}"
+  },
+  {
+   "seq": 74,
+   "at": "2026-11-19T08:00:00.073Z",
+   "op_id": "00000000-0000-4000-8000-000000000048",
+   "prev_hash": "3f4fbecc7eed80c73320b6bcfbbec7adc4f822fa6e4f35a37f47fab26bf2ca41",
+   "payload_hash": "6e12d5ede4b252564b1dc2a22ad4e94a31c4cbe32f98aab34325ea5afba644e0",
+   "hash": "53caa2f2a1b1c1d898fe5837146b6af9b44f3ea3989d1c629bf8bb316081ddb7",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000048\",\"schema\":28,\"call\":\"relation.create\",\"args\":{\"source_id\":\"5dcceee2-3e01-5619-b58f-051530eda904\",\"target_id\":\"d4393748-c2f3-5b5b-a002-b4c718e82820\",\"relation\":\"supports\",\"detection_method\":\"manual\"},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 75,
+   "at": "2026-11-19T08:00:00.074Z",
+   "op_id": "00000000-0000-4000-8000-000000000049",
+   "prev_hash": "53caa2f2a1b1c1d898fe5837146b6af9b44f3ea3989d1c629bf8bb316081ddb7",
+   "payload_hash": "0511256687d8c54443b2172c6baec805298bb26fc68746657bf4f83bcb779f51",
+   "hash": "592d1291d4a8aeaafeac333a2e06371ad7ce8b0f9d0661553dcb35df81bf071b",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000049\",\"schema\":28,\"call\":\"engram.rescope\",\"args\":{\"ids\":[\"3260395c-8aac-5bd6-bb12-cc655a46ba05\",\"3c6bc2f8-74bd-57ed-8639-f65f2dea03f6\"],\"scope\":\"project.q\"},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 76,
+   "at": "2026-11-19T08:00:00.075Z",
+   "op_id": "00000000-0000-4000-8000-00000000004a",
+   "prev_hash": "592d1291d4a8aeaafeac333a2e06371ad7ce8b0f9d0661553dcb35df81bf071b",
+   "payload_hash": "2cce031fcef56138071c9df075342dbd5b155bda2a9208b29b1053b0c6df07e0",
+   "hash": "b608fa7d71bf00dfb2d9b83441018393cf35535cb71cb670b1c5daeffc9ef1b7",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-00000000004a\",\"schema\":28,\"call\":\"engram.retag\",\"args\":{\"ids\":[\"3c6bc2f8-74bd-57ed-8639-f65f2dea03f6\",\"5dcceee2-3e01-5619-b58f-051530eda904\"],\"add\":[\"ops\"],\"remove\":[\"old\"]},\"provenance\":{\"handle\":\"ada\",\"agent\":null,\"ingestion_method\":\"direct\",\"session_id\":\"s2\",\"model\":null,\"harness\":null}}"
+  },
+  {
+   "seq": 77,
+   "at": "2026-11-19T08:00:00.076Z",
+   "op_id": "00000000-0000-4000-8000-00000000004b",
+   "prev_hash": "b608fa7d71bf00dfb2d9b83441018393cf35535cb71cb670b1c5daeffc9ef1b7",
+   "payload_hash": "faf752462010d5a73cdac7d76f00317fed0749662c221aa22e73f89329b649f8",
+   "hash": "ef8cdd68505424d5ea55a47829ca122c2248172ccf2ab877110fa140039616b7",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-00000000004b\",\"schema\":28,\"call\":\"engram.create\",\"args\":{\"content\":\"a test task\",\"scope\":\"mission.p\",\"title\":\"leaving\",\"parent_id\":\"a4edef98-2db4-5da2-90e3-47d42f5dec94\",\"type\":\"task\",\"properties\":{}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 78,
+   "at": "2026-11-19T08:00:00.077Z",
+   "op_id": "00000000-0000-4000-8000-00000000004c",
+   "prev_hash": "ef8cdd68505424d5ea55a47829ca122c2248172ccf2ab877110fa140039616b7",
+   "payload_hash": "fd544bf92865f1788c5a65c06b6b297735947be1492658fc43fd6815d030b0fb",
+   "hash": "a4867ed797364444010c71c1ecf933dbf62832ff223e420aff6fc9b073fd1fed",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-00000000004c\",\"schema\":28,\"call\":\"task.track\",\"args\":{\"text\":\"handed over\",\"id\":\"fc58dc56-29c4-54be-8c88-d44512b70333\"},\"provenance\":{\"handle\":\"ada\",\"agent\":null,\"ingestion_method\":\"direct\",\"session_id\":\"s2\",\"model\":null,\"harness\":null}}"
+  },
+  {
+   "seq": 79,
+   "at": "2026-11-19T08:00:00.078Z",
+   "op_id": "00000000-0000-4000-8000-00000000004d",
+   "prev_hash": "a4867ed797364444010c71c1ecf933dbf62832ff223e420aff6fc9b073fd1fed",
+   "payload_hash": "e89fb0c02888cc24fbe425a4f6ef8b898ef7df88b6864e724c1a180f0bc94f5c",
+   "hash": "a850e142ce246fac5292c39e7e4d6b09d2c6bbaf20091175fdf46612417d7bf4",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-00000000004d\",\"schema\":28,\"call\":\"engram.move_out\",\"args\":{\"ids\":[\"fc58dc56-29c4-54be-8c88-d44512b70333\"],\"set_hash\":\"6740d53cb5b4b68eaacf30fe3e053e8cb5f3934a44c5e88f146c85ea6a4f0dad\",\"drop_relations\":[\"7b206309-0096-563a-a429-bca9cb581d80\"],\"target\":{\"brain\":\"da1792fd-761e-4230-b673-9a7bd00c74ab\",\"op_id\":\"20000000-0000-4000-8000-000000000000\"}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 80,
+   "at": "2026-11-19T08:00:00.079Z",
+   "op_id": "00000000-0000-4000-8000-00000000004e",
+   "prev_hash": "a850e142ce246fac5292c39e7e4d6b09d2c6bbaf20091175fdf46612417d7bf4",
+   "payload_hash": "28c62ea34938f2317beb89b3b8385031ca51600ea422a96771c006cb4cf2cb06",
+   "hash": "c58025469c8466e71f01b174189ff4504066d4ef5df3e27e8fc1ebbe93d755cf",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-00000000004e\",\"schema\":28,\"call\":\"object.update\",\"args\":{\"object\":\"mission\",\"id\":\"p\",\"patch\":{\"status\":\"archived\"}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 81,
+   "at": "2026-11-19T08:00:00.080Z",
+   "op_id": "00000000-0000-4000-8000-00000000004f",
+   "prev_hash": "c58025469c8466e71f01b174189ff4504066d4ef5df3e27e8fc1ebbe93d755cf",
+   "payload_hash": "782595e9be5a1f29c9e03efb084010d329aa0ca5f31de78be1d117ee15cd4f45",
+   "hash": "0ec8788fb1fea4381c0cabdaf15cad951ef3ce6434f1ce0ed6578cbae95687ac",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-00000000004f\",\"schema\":28,\"call\":\"provenance.restamp\",\"args\":{\"from_handle\":\"juno\",\"to_handle\":\"ada\",\"agent\":\"juno\"},\"provenance\":{\"handle\":\"ada\",\"agent\":null,\"ingestion_method\":\"direct\",\"session_id\":\"s2\",\"model\":null,\"harness\":null}}"
+  },
+  {
+   "seq": 82,
+   "at": "2026-11-19T08:00:00.081Z",
+   "op_id": "00000000-0000-4000-8000-000000000050",
+   "prev_hash": "0ec8788fb1fea4381c0cabdaf15cad951ef3ce6434f1ce0ed6578cbae95687ac",
+   "payload_hash": "9e480d9e7ffc1d2abc3f51604130128c1a5ef6604af3a2baedd928e3392a6640",
+   "hash": "ee12c2be0adaa80397a54dd65e7f1dbc861f87391f9bb758d43db90e46d8d8a8",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000050\",\"schema\":28,\"call\":\"relation.create\",\"args\":{\"source_id\":\"6f51c0cd-af12-5989-a923-0be55099061b\",\"target_id\":\"2f8fad5b-d9cb-469f-a165-70867728950e\",\"relation\":\"refines\",\"detection_method\":\"manual\",\"target_brain\":\"0f8fad5b-d9cb-469f-a165-70867728950e\"},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 83,
+   "at": "2026-11-19T08:00:00.082Z",
+   "op_id": "00000000-0000-4000-8000-000000000051",
+   "prev_hash": "ee12c2be0adaa80397a54dd65e7f1dbc861f87391f9bb758d43db90e46d8d8a8",
+   "payload_hash": "ab7a0db603f0c296ed8a9cfb65a0fd2e5456a3c836144f8ccea8363963bca941",
+   "hash": "9a1d5723d54a72f45cf4d6d372fcb641e2d4bef50d7ebd90e1c20b9100c675df",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000051\",\"schema\":28,\"call\":\"relation.move_end\",\"args\":{\"from_brain\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"to_brain\":\"1f8fad5b-d9cb-469f-a165-70867728950e\",\"relations\":[\"7061c3f3-6425-50c2-8d0c-bb6c111d5108\"]},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 84,
+   "at": "2026-11-19T08:00:00.083Z",
+   "op_id": "00000000-0000-4000-8000-000000000052",
+   "prev_hash": "9a1d5723d54a72f45cf4d6d372fcb641e2d4bef50d7ebd90e1c20b9100c675df",
+   "payload_hash": "0b0b188f595a7710e71c8225287cef26dec9a13d9baea3d063d5980df14bf6d3",
+   "hash": "901e383f467b9046d00317443de87816958edc8c7cc87c146e0af198218ea8a8",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000052\",\"schema\":28,\"call\":\"engram.import\",\"args\":{\"source\":{\"brain\":\"8e8e901c-66d5-46cd-bcab-1a2bc0760e71\",\"head_seq\":7},\"set_hash\":\"7ce46e7a3a5aeeb182eda5c85150f0576dd693fdba4459d4e59aa490107791af\",\"rows\":{\"missions\":[{\"id\":\"moved\",\"name\":\"Moved\",\"status\":\"active\",\"mode\":\"grows\",\"goal\":\"the test goal is reached\",\"intent\":null,\"kpi\":\"{\\\"due\\\":\\\"2027-06-30\\\"}\",\"milestones\":null,\"owner\":null,\"agent\":null,\"autonomy\":null,\"parent_mission\":null,\"follows\":null,\"started_at\":null,\"ended_at\":null,\"metadata\":null,\"status_tracks\":null,\"created_at\":\"2026-10-20T08:00:00.001Z\",\"updated_at\":\"2026-10-20T08:00:00.001Z\"}],\"entities\":[],\"users\":[],\"agents\":[],\"tags\":[{\"id\":\"carried\",\"name\":\"carried\",\"description\":null,\"status\":\"active\",\"created_at\":\"2026-10-20T08:00:00.003Z\"},{\"id\":\"ops\",\"name\":\"ops\",\"description\":null,\"status\":\"active\",\"created_at\":\"2026-10-20T08:00:00.002Z\"}],\"subjects\":[],\"engrams\":[{\"id\":\"e3b6f7b9-3837-5eda-b926-44b4fcc58141\",\"type\":\"task\",\"scope\":\"mission.moved\",\"title\":\"moved-task\",\"content\":\"a test task\",\"status\":\"active\",\"significance\":\"normal\",\"properties\":\"{\\\"mode\\\":\\\"with_you\\\"}\",\"origin\":null,\"ingested_by\":\"kai\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s9\",\"model\":null,\"harness\":null,\"created_at\":\"2026-10-20T08:00:00.004Z\",\"updated_at\":\"2026-10-20T08:00:00.005Z\",\"rev\":3},{\"id\":\"11f3ecd4-bfc4-5b5b-ab7d-7a8551a48c53\",\"type\":\"decision\",\"scope\":\"mission.moved\",\"title\":\"moved-decision\",\"content\":\"chose the test option\",\"status\":\"active\",\"significance\":\"normal\",\"properties\":\"{\\\"rationale\\\":\\\"test rationale\\\",\\\"alternatives\\\":[\\\"test alternative\\\"],\\\"binding\\\":\\\"task\\\",\\\"review_due_at\\\":\\\"2026-12-19T08:00:00.006Z\\\"}\",\"origin\":null,\"ingested_by\":\"kai\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s9\",\"model\":null,\"harness\":null,\"created_at\":\"2026-10-20T08:00:00.006Z\",\"updated_at\":\"2026-10-20T08:00:00.006Z\",\"rev\":1}],\"entries\":[{\"id\":\"7d4c50d4-5e54-5aca-aa36-3351021067b8\",\"engram_id\":\"e3b6f7b9-3837-5eda-b926-44b4fcc58141\",\"kind\":\"change\",\"at\":\"2026-10-20T08:00:00.004Z\",\"author\":\"kai\",\"agent\":null,\"session_id\":\"s9\",\"model\":null,\"stage\":null,\"text\":\"created (active)\",\"source\":null,\"stance\":null,\"quote\":null,\"rule_id\":null},{\"id\":\"05b5314a-763d-55ec-9504-7ad8fced806f\",\"engram_id\":\"e3b6f7b9-3837-5eda-b926-44b4fcc58141\",\"kind\":\"note\",\"at\":\"2026-10-20T08:00:00.005Z\",\"author\":\"kai\",\"agent\":null,\"session_id\":\"s9\",\"model\":null,\"stage\":null,\"text\":\"progress\",\"source\":null,\"stance\":null,\"quote\":null,\"rule_id\":null},{\"id\":\"b401e1cc-60e0-550c-9b2f-9cc38c8dfabe\",\"engram_id\":\"e3b6f7b9-3837-5eda-b926-44b4fcc58141\",\"kind\":\"change\",\"at\":\"2026-10-20T08:00:00.006Z\",\"author\":\"kai\",\"agent\":null,\"session_id\":\"s9\",\"model\":null,\"stage\":null,\"text\":\"decision taken: moved-decision (11f3ecd4-bfc4-5b5b-ab7d-7a8551a48c53)\",\"source\":null,\"stance\":null,\"quote\":null,\"rule_id\":null}],\"relations\":[{\"id\":\"6ba2cbc3-4803-5a9f-b3c1-655f001ac9b8\",\"source_id\":\"11f3ecd4-bfc4-5b5b-ab7d-7a8551a48c53\",\"target_id\":\"e3b6f7b9-3837-5eda-b926-44b4fcc58141\",\"relation\":\"derived_from\",\"detection_method\":\"agent_declared\",\"strength\":1,\"explanation\":null,\"metadata\":null,\"created_at\":\"2026-10-20T08:00:00.006Z\",\"source_brain\":null,\"target_brain\":null}],\"engram_tags\":[{\"engram_id\":\"e3b6f7b9-3837-5eda-b926-44b4fcc58141\",\"tag_id\":\"carried\",\"created_at\":\"2026-10-20T08:00:00.004Z\"},{\"engram_id\":\"e3b6f7b9-3837-5eda-b926-44b4fcc58141\",\"tag_id\":\"ops\",\"created_at\":\"2026-10-20T08:00:00.004Z\"}],\"engram_subjects\":[]}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 85,
+   "at": "2026-11-19T08:00:00.084Z",
+   "op_id": "00000000-0000-4000-8000-000000000053",
+   "prev_hash": "901e383f467b9046d00317443de87816958edc8c7cc87c146e0af198218ea8a8",
+   "payload_hash": "6e6f0bb1bc51196e0c8e93a42fc32f35fdda819d6c5cd914a9f693c56f65fb05",
+   "hash": "f8bd0cff9f8e05c5c49939b94c08bb999fc67507dcf321b3cf138fa803a970b3",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000053\",\"schema\":28,\"call\":\"engram.create\",\"args\":{\"content\":\"chose the test option\",\"scope\":\"mission.q\",\"title\":\"rev-checked\",\"type\":\"decision\",\"properties\":{\"rationale\":\"test rationale\",\"alternatives\":[\"test alternative\"]}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 86,
+   "at": "2026-11-19T08:00:00.085Z",
+   "op_id": "00000000-0000-4000-8000-000000000054",
+   "prev_hash": "f8bd0cff9f8e05c5c49939b94c08bb999fc67507dcf321b3cf138fa803a970b3",
+   "payload_hash": "c9be33b48e740537c072941ecf5b9d7b3baca9a25be0941bcc7ba1ff0bc5dfc9",
+   "hash": "2f08e41a47495db3ec724bc334bf4978cb7887d394955aea63fec55fa095373c",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000054\",\"schema\":28,\"call\":\"engram.update\",\"args\":{\"id\":\"4537bf83-411e-55a0-afbd-68b28385a303\",\"patch\":{\"content\":\"at rev 1\"},\"base_rev\":1},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 87,
+   "at": "2026-11-19T08:00:00.086Z",
+   "op_id": "00000000-0000-4000-8000-000000000055",
+   "prev_hash": "2f08e41a47495db3ec724bc334bf4978cb7887d394955aea63fec55fa095373c",
+   "payload_hash": "828878df1510b6c0080dae173ea591a7281f5deb99b8ed238792990bd448b774",
+   "hash": "6907ab548db23f632e80c9785dbbbd3cb984fc90df154f0f34a38e7b37a459cb",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000055\",\"schema\":28,\"call\":\"engram.create\",\"args\":{\"scope\":\"agent.juno\",\"title\":\"check-deploy-logs\",\"content\":\"Check the deploy logs after every rollout.\",\"type\":\"learning\",\"evidence\":{\"source\":\"observed\",\"happened\":\"seen once\"}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 88,
+   "at": "2026-11-19T08:00:00.087Z",
+   "op_id": "00000000-0000-4000-8000-000000000056",
+   "prev_hash": "6907ab548db23f632e80c9785dbbbd3cb984fc90df154f0f34a38e7b37a459cb",
+   "payload_hash": "7fd5db0c4a7d53af94fee872ce9e190bb7aa96cde2cfd71c768fba75ecd83d30",
+   "hash": "c13733b793d83a61e2d76f095f19148e1dd0ea5982c3337f1cc23a671d3d6161",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000056\",\"schema\":28,\"call\":\"engram.create\",\"args\":{\"scope\":\"agent.juno\",\"title\":\"write-release-notes\",\"content\":\"Write the release notes, then check them twice.\",\"type\":\"learning\",\"evidence\":{\"source\":\"observed\",\"happened\":\"seen once\"}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 89,
+   "at": "2026-11-19T08:00:00.088Z",
+   "op_id": "00000000-0000-4000-8000-000000000057",
+   "prev_hash": "c13733b793d83a61e2d76f095f19148e1dd0ea5982c3337f1cc23a671d3d6161",
+   "payload_hash": "4baac912b91ef62526fe4c507c48c48867e806de9c9cd7dab3179f1ecfaae3c8",
+   "hash": "4e07737159bf6b9c73c9f1ff3673574eb862f13e571f8de537748a9c37b74718",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000057\",\"schema\":28,\"call\":\"engram.create\",\"args\":{\"scope\":\"agent.juno\",\"title\":\"keep-deploy-notes\",\"content\":\"Keep deploy notes next to the release logs.\",\"type\":\"learning\",\"evidence\":{\"source\":\"observed\",\"happened\":\"seen once\"}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 90,
+   "at": "2026-11-19T08:00:00.089Z",
+   "op_id": "00000000-0000-4000-8000-000000000058",
+   "prev_hash": "4e07737159bf6b9c73c9f1ff3673574eb862f13e571f8de537748a9c37b74718",
+   "payload_hash": "479e407cfb32d2e9659fd25da838f63c3ba0e58b2ae01cec04d5c04dc785768f",
+   "hash": "37fdafe96b77fc8edffa36801160817cf8d453444ea6b024c31710a77b910fb4",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000058\",\"schema\":28,\"call\":\"engram.create\",\"args\":{\"scope\":\"agent.juno\",\"title\":\"read-server-output\",\"content\":\"Read the server output first when a request fails.\",\"type\":\"learning\",\"evidence\":{\"source\":\"observed\",\"happened\":\"seen once\"}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 91,
+   "at": "2026-11-19T08:00:00.090Z",
+   "op_id": "00000000-0000-4000-8000-000000000059",
+   "prev_hash": "37fdafe96b77fc8edffa36801160817cf8d453444ea6b024c31710a77b910fb4",
+   "payload_hash": "bddc9432b8ec7cd39ba3c7e89c9a74dc0ab0502e013a75805cabf6bfebd845ac",
+   "hash": "e30f937e144023635566fbd1697cddc56c0f76fa87811cebd9c6f28419d74979",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000059\",\"schema\":28,\"call\":\"engram.create\",\"args\":{\"content\":\"a test task\",\"scope\":\"mission.q\",\"title\":\"tracked\",\"type\":\"task\",\"properties\":{}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  }
+ ],
+ "refused": [
+  {
+   "name": "engram.create",
+   "input": {
+    "content": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "scope": "agent.juno",
+    "title": "too-long",
+    "type": "rule",
+    "properties": {
+     "applies": "always",
+     "why": "test why",
+     "agreed": "yes"
+    }
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid engram: a rule's content is at most 200 characters (got 201) — state only what to do. Put the rationale in why and playbook or examples in detail.",
+    "data": null
+   }
+  },
+  {
+   "name": "engram.create",
+   "input": {
+    "content": "chose the test option",
+    "scope": "mission.q",
+    "title": "no-alternative",
+    "type": "decision",
+    "properties": {
+     "rationale": "because"
+    }
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid engram: a decision needs alternatives.",
+    "data": null
+   }
+  },
+  {
+   "name": "engram.create",
+   "input": {
+    "content": "a test note",
+    "scope": "mission.nowhere",
+    "title": "no-such-project",
+    "type": "note",
+    "properties": {}
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Scope \"mission.nowhere\" references unknown mission \"nowhere\". Create it first with eml_create_object(object=mission, name=…, id=nowhere, goal=…, kpi=…, mode=ends|grows).",
+    "data": null
+   }
+  },
+  {
+   "name": "engram.create",
+   "input": {
+    "content": "a test note",
+    "scope": "Mission Q",
+    "title": "no-such-scope",
+    "type": "note",
+    "properties": {}
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid scope \"Mission Q\". Must match one of: global, mission.<id>, agent.<id>, user.<id>, entity.<id>.",
+    "data": null
+   }
+  },
+  {
+   "name": "engram.create",
+   "input": {
+    "content": "a test note",
+    "scope": "mission.q",
+    "title": "no-such-tag",
+    "tags": [
+     "unregistered"
+    ],
+    "type": "note",
+    "properties": {}
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "tag \"unregistered\" not found — create it via the tag registry first",
+    "data": null
+   }
+  },
+  {
+   "name": "engram.create",
+   "input": {
+    "type": "memo",
+    "scope": "mission.q",
+    "title": "no-such-type",
+    "content": "a memo"
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid engram: unknown type \"memo\". Valid types: decision, rule, profile, status, task, event, log, reference, note, learning.",
+    "data": null
+   }
+  },
+  {
+   "name": "engram.create",
+   "input": {
+    "content": "a test task",
+    "scope": "mission.q",
+    "title": "born-closed",
+    "status": "resolved",
+    "type": "task",
+    "properties": {}
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid engram: a task is created planned or active — done things are not tasks (record them as an event or in the log).",
+    "data": null
+   }
+  },
+  {
+   "name": "engram.create",
+   "input": {
+    "type": "learning",
+    "scope": "agent.juno",
+    "title": "check-deploy-release",
+    "content": "Check deploy logs and release notes.",
+    "evidence": {
+     "source": "observed",
+     "happened": "seen again"
+    }
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "TOPIC_EXISTS",
+    "message": "Invalid engram: an active learning on this topic exists — add the incident to it (learning.add_evidence with its id), or pass new_topic for a different topic.",
+    "data": {
+     "matches": [
+      {
+       "id": "43abe328-4769-50ac-a01a-0b90fa326d93",
+       "scope": "agent.juno",
+       "title": "keep-deploy-notes",
+       "content": "Keep deploy notes next to the release logs.",
+       "coverage": 0.8
+      },
+      {
+       "id": "fc7a7f22-22f1-58d3-a60a-7f9a1228f1d0",
+       "scope": "agent.juno",
+       "title": "check-deploy-logs",
+       "content": "Check the deploy logs after every rollout.",
+       "coverage": 0.6
+      },
+      {
+       "id": "3a8e65b5-04b1-520e-b3e4-c3d064425728",
+       "scope": "agent.juno",
+       "title": "write-release-notes",
+       "content": "Write the release notes, then check them twice.",
+       "coverage": 0.6
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "engram.update",
+   "input": {
+    "id": "4537bf83-411e-55a0-afbd-68b28385a303",
+    "patch": {
+     "content": "stale"
+    },
+    "base_rev": 1
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "CONFLICT",
+    "message": "engram 4537bf83-411e-55a0-afbd-68b28385a303 changed since rev 1: it is at rev 2.",
+    "data": {
+     "current_rev": 2
+    }
+   }
+  },
+  {
+   "name": "engram.update",
+   "input": {
+    "id": "4537bf83-411e-55a0-afbd-68b28385a303",
+    "patch": {
+     "status": "pending"
+    }
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid engram: status can be set to invalidated or active (a reactivation). Superseded comes from supersedes on the new engram.",
+    "data": null
+   }
+  },
+  {
+   "name": "task.track",
+   "input": {
+    "id": "4537bf83-411e-55a0-afbd-68b28385a303",
+    "text": "not a task"
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid engram: 4537bf83-411e-55a0-afbd-68b28385a303 is a decision, not a task — use eml_update.",
+    "data": null
+   }
+  },
+  {
+   "name": "relation.create",
+   "input": {
+    "source_id": "4537bf83-411e-55a0-afbd-68b28385a303",
+    "target_id": "4537bf83-411e-55a0-afbd-68b28385a303",
+    "relation": "likes",
+    "detection_method": "manual"
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "invalid relation \"likes\" — one of supports, contradicts, supersedes, derived_from, refines, related_to, blocks, part_of",
+    "data": null
+   }
+  },
+  {
+   "name": "object.create",
+   "input": {
+    "object": "mission",
+    "fields": {
+     "id": "Not A Slug",
+     "name": "X"
+    }
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid object: a mission id is letters, digits, - and _ (it becomes the scope mission.<id>).",
+    "data": null
+   }
+  },
+  {
+   "name": "object.update",
+   "input": {
+    "object": "tag",
+    "id": "unregistered",
+    "patch": {
+     "description": "none"
+    }
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "NOT_FOUND",
+    "message": "tag \"unregistered\" not found",
+    "data": null
+   }
+  },
+  {
+   "name": "engram.retag",
+   "input": {
+    "ids": [
+     "4537bf83-411e-55a0-afbd-68b28385a303"
+    ],
+    "add": [
+     "unregistered"
+    ],
+    "remove": []
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "tag \"unregistered\" not found — create it via the tag registry first",
+    "data": null
+   }
+  },
+  {
+   "name": "engram.rescope",
+   "input": {
+    "ids": [
+     "4537bf83-411e-55a0-afbd-68b28385a303"
+    ],
+    "scope": "mission.nowhere"
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Scope \"mission.nowhere\" references unknown mission \"nowhere\". Create it first with eml_create_object(object=mission, name=…, id=nowhere, goal=…, kpi=…, mode=ends|grows).",
+    "data": null
+   }
+  },
+  {
+   "name": "task.track",
+   "input": {
+    "id": "b4c9a237-14b6-593d-933a-2ced1908cb75",
+    "text": "progress",
+    "done_when": "it ships"
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid engram: unknown field done_when for a task. Allowed: text, status, outcome, keep, stage, content, title, intent, context, priority, assignee_ids, due_date, blockers, parent_id, scope, supersedes, tags, subjects, depends_on, checkpoint, waiting_on, goal, display_title, agent, mode, requested_at, start, schedule, waits, provider.",
+    "data": null
+   }
+  },
+  {
+   "name": "engram.update",
+   "input": {
+    "id": "4537bf83-411e-55a0-afbd-68b28385a303",
+    "patch": {
+     "content": "changed"
+    },
+    "note": "x"
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid command: unknown field note — engram.update takes id, patch and base_rev.",
+    "data": null
+   }
+  },
+  {
+   "name": "engram.update",
+   "input": {
+    "id": "4537bf83-411e-55a0-afbd-68b28385a303",
+    "patch": {
+     "properties": {
+      "toString": "x"
+     }
+    }
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid engram: unknown field toString for a decision. Allowed: rationale, alternatives, binding, review_due_at, detail.",
+    "data": null
+   }
+  },
+  {
+   "name": "engram.create",
+   "input": {
+    "content": "a test note",
+    "scope": "mission.q",
+    "title": "null-field",
+    "type": "note",
+    "properties": {
+     "verdict": null
+    }
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid engram: unknown field verdict for a note. Allowed: binding, detail.",
+    "data": null
+   }
+  },
+  {
+   "name": "engram.create",
+   "input": {
+    "content": "a test note",
+    "scope": "mission.q",
+    "title": "inherited-name",
+    "type": "note",
+    "properties": {
+     "constructor": "x"
+    }
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid engram: unknown field constructor for a note. Allowed: binding, detail.",
+    "data": null
+   }
+  },
+  {
+   "name": "engram.create",
+   "input": {
+    "type": "learning",
+    "scope": "agent.juno",
+    "title": "lesson-in-evidence",
+    "content": "Keep the lesson out of the evidence.",
+    "new_topic": true,
+    "evidence": {
+     "source": "observed",
+     "happened": "once",
+     "title": "another-title"
+    }
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid command: unknown field title in evidence — it takes source, happened, quote, stance and rule_id.",
+    "data": null
+   }
+  },
+  {
+   "name": "engram.confirm_review",
+   "input": {
+    "id": "4537bf83-411e-55a0-afbd-68b28385a303",
+    "text": "still holds",
+    "note": "x"
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid command: unknown field note — engram.confirm_review takes id and text.",
+    "data": null
+   }
+  },
+  {
+   "name": "object.create",
+   "input": {
+    "object": "tag",
+    "fields": {
+     "name": "extra"
+    },
+    "note": "x"
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid command: unknown field note — object.create takes object and fields.",
+    "data": null
+   }
+  },
+  {
+   "name": "object.create",
+   "input": {
+    "object": "tag",
+    "fields": {
+     "name": "extra",
+     "valueOf": "x"
+    }
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid object: unknown field valueOf for a tag. Allowed: name, description, status.",
+    "data": null
+   }
+  },
+  {
+   "name": "object.update",
+   "input": {
+    "object": "mission",
+    "id": "q",
+    "patch": {
+     "goal": "none"
+    },
+    "note": "x"
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid command: unknown field note — object.update takes object, id and patch.",
+    "data": null
+   }
+  },
+  {
+   "name": "engram.import",
+   "input": {
+    "source": {
+     "brain": "b",
+     "head_seq": 1,
+     "note": "x"
+    },
+    "set_hash": "",
+    "rows": {}
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid command: engram.import: unknown field note in source — it takes brain and head_seq.",
+    "data": null
+   }
+  },
+  {
+   "name": "engram.move_out",
+   "input": {
+    "ids": [
+     "4537bf83-411e-55a0-afbd-68b28385a303"
+    ],
+    "set_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "drop_relations": [],
+    "target": {
+     "brain": "b",
+     "op_id": "o",
+     "note": "x"
+    }
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid command: engram.move_out: unknown field note in target — it takes brain and op_id.",
+    "data": null
+   }
+  },
+  {
+   "name": "task.track",
+   "input": {
+    "id": "b4c9a237-14b6-593d-933a-2ced1908cb75",
+    "mode": "alone"
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid engram: mode must be one of autonomous, with_you.",
+    "data": null
+   }
+  },
+  {
+   "name": "task.track",
+   "input": {
+    "id": "b4c9a237-14b6-593d-933a-2ced1908cb75",
+    "agent": " "
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid engram: agent must not be blank — leave it out, or send null to clear it.",
+    "data": null
+   }
+  },
+  {
+   "name": "task.track",
+   "input": {
+    "id": "b4c9a237-14b6-593d-933a-2ced1908cb75",
+    "agent": [
+     "juno",
+     "ada"
+    ]
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid engram: agent must be text.",
+    "data": null
+   }
+  },
+  {
+   "name": "task.track",
+   "input": {
+    "id": "b4c9a237-14b6-593d-933a-2ced1908cb75",
+    "mode": "autonomous",
+    "goal": null
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid engram: mode autonomous needs the task's agent — one of its owner's agents (agent).",
+    "data": null
+   }
+  },
+  {
+   "name": "task.track",
+   "input": {
+    "id": "b4c9a237-14b6-593d-933a-2ced1908cb75",
+    "mode": "with_you",
+    "requested_at": "2026-11-20T08:00:00Z"
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid engram: requested_at — only an autonomous task has a start request.",
+    "data": null
+   }
+  },
+  {
+   "name": "task.track",
+   "input": {
+    "id": "b4c9a237-14b6-593d-933a-2ced1908cb75",
+    "start": "yes"
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid engram: start is true or false.",
+    "data": null
+   }
+  },
+  {
+   "name": "task.track",
+   "input": {
+    "id": "b4c9a237-14b6-593d-933a-2ced1908cb75",
+    "delegate": "juno"
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid engram: unknown field delegate for a task. Allowed: text, status, outcome, keep, stage, content, title, intent, context, priority, assignee_ids, due_date, blockers, parent_id, scope, supersedes, tags, subjects, depends_on, checkpoint, waiting_on, goal, display_title, agent, mode, requested_at, start, schedule, waits, provider.",
+    "data": null
+   }
+  },
+  {
+   "name": "task.track",
+   "input": {
+    "id": "b4c9a237-14b6-593d-933a-2ced1908cb75",
+    "delegation": null
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid engram: unknown field delegation for a task. Allowed: text, status, outcome, keep, stage, content, title, intent, context, priority, assignee_ids, due_date, blockers, parent_id, scope, supersedes, tags, subjects, depends_on, checkpoint, waiting_on, goal, display_title, agent, mode, requested_at, start, schedule, waits, provider.",
+    "data": null
+   }
+  },
+  {
+   "name": "task.track",
+   "input": {
+    "id": "b4c9a237-14b6-593d-933a-2ced1908cb75",
+    "provider": "gpt"
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid engram: provider must be one of claude, codex, qwen.",
+    "data": null
+   }
+  },
+  {
+   "name": "task.track",
+   "input": {
+    "id": "b4c9a237-14b6-593d-933a-2ced1908cb75",
+    "provider": ""
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid engram: provider must be one of claude, codex, qwen.",
+    "data": null
+   }
+  },
+  {
+   "name": "task.track",
+   "input": {
+    "id": "b4c9a237-14b6-593d-933a-2ced1908cb75",
+    "provider": 7
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid engram: provider must be one of claude, codex, qwen.",
+    "data": null
+   }
+  },
+  {
+   "name": "task.track",
+   "input": {
+    "id": "b4c9a237-14b6-593d-933a-2ced1908cb75",
+    "waits": [],
+    "waiting_on": {
+     "who": "ada"
+    }
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid engram: pass waits or waiting_on, not both — waiting_on follows the most urgent wait.",
+    "data": null
+   }
+  },
+  {
+   "name": "object.create",
+   "input": {
+    "object": "mission",
+    "fields": {
+     "name": "No goal",
+     "kpi": {
+      "due": "2027-01-01"
+     },
+     "mode": "ends"
+    }
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid object: a new mission needs goal (what is true when it is reached, one line).",
+    "data": null
+   }
+  },
+  {
+   "name": "object.create",
+   "input": {
+    "object": "mission",
+    "fields": {
+     "name": "No KPI",
+     "goal": "it is done",
+     "mode": "ends"
+    }
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid object: a new mission needs kpi (a number with a target, or at least a target date due).",
+    "data": null
+   }
+  },
+  {
+   "name": "object.create",
+   "input": {
+    "object": "mission",
+    "fields": {
+     "name": "Long goal",
+     "goal": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "kpi": {
+      "due": "2027-01-01"
+     },
+     "mode": "ends"
+    }
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid object: goal is at most 100 characters (got 101).",
+    "data": null
+   }
+  },
+  {
+   "name": "object.create",
+   "input": {
+    "object": "mission",
+    "fields": {
+     "name": "Blind KPI",
+     "goal": "it is done",
+     "kpi": {
+      "label": "users"
+     },
+     "mode": "grows"
+    }
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid object: a KPI needs target (the number to reach) or due (the target date), or both.",
+    "data": null
+   }
+  },
+  {
+   "name": "object.create",
+   "input": {
+    "object": "mission",
+    "fields": {
+     "name": "Text KPI",
+     "goal": "it is done",
+     "kpi": {
+      "target": "1000"
+     },
+     "mode": "grows"
+    }
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid object: kpi.target must be a number.",
+    "data": null
+   }
+  },
+  {
+   "name": "object.create",
+   "input": {
+    "object": "mission",
+    "fields": {
+     "name": "No mode",
+     "goal": "it is done",
+     "kpi": {
+      "due": "2027-01-01"
+     }
+    }
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid object: a new mission needs mode (ends: done when its goal is reached · grows: ongoing, milestone by milestone).",
+    "data": null
+   }
+  },
+  {
+   "name": "object.create",
+   "input": {
+    "object": "mission",
+    "fields": {
+     "name": "Orphan",
+     "goal": "it is done",
+     "kpi": {
+      "due": "2027-01-01"
+     },
+     "mode": "ends",
+     "parent_mission": "nowhere"
+    }
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid object: parent_mission: mission \"nowhere\" does not exist.",
+    "data": null
+   }
+  },
+  {
+   "name": "object.update",
+   "input": {
+    "object": "mission",
+    "id": "q",
+    "patch": {
+     "goal": null
+    }
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid object: a mission's goal cannot be cleared — give the new one.",
+    "data": null
+   }
+  },
+  {
+   "name": "object.update",
+   "input": {
+    "object": "mission",
+    "id": "q",
+    "patch": {
+     "follows": "q"
+    }
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid object: follows cannot be the mission itself.",
+    "data": null
+   }
+  },
+  {
+   "name": "object.update",
+   "input": {
+    "object": "mission",
+    "id": "p",
+    "patch": {
+     "status": "done"
+    }
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid object: only a mission with mode ends is done — a growing mission moves on with its next milestone (or is archived).",
+    "data": null
+   }
+  },
+  {
+   "name": "object.update",
+   "input": {
+    "object": "mission",
+    "id": "q",
+    "patch": {
+     "milestones": [
+      {
+       "title": "one"
+      }
+     ]
+    }
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid object: milestones[0] needs state.",
+    "data": null
+   }
+  },
+  {
+   "name": "object.create",
+   "input": {
+    "object": "workspace",
+    "fields": {
+     "name": "Token repo",
+     "kind": "repo",
+     "repo_url": "https://user:secret@example.com/r.git"
+    }
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid object: repo_url must not carry a user name, password or token — give the URL without them.",
+    "data": null
+   }
+  },
+  {
+   "name": "object.create",
+   "input": {
+    "object": "workspace",
+    "fields": {
+     "name": "Same repo",
+     "kind": "repo",
+     "repo_url": "https://EXAMPLE.com/p"
+    }
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid object: workspace \"p-repo\" holds this repo already (https://example.com/p) — link its missions there.",
+    "data": null
+   }
+  },
+  {
+   "name": "object.create",
+   "input": {
+    "object": "workspace",
+    "fields": {
+     "name": "No kind"
+    }
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid object: a workspace needs kind — repo (a git repository) or folder.",
+    "data": null
+   }
+  },
+  {
+   "name": "object.update",
+   "input": {
+    "object": "workspace",
+    "id": "p-repo",
+    "patch": {
+     "missions": [
+      "nowhere"
+     ]
+    }
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid object: missions: \"nowhere\" does not exist.",
+    "data": null
+   }
+  },
+  {
+   "name": "task.track",
+   "input": {
+    "id": "b4c9a237-14b6-593d-933a-2ced1908cb75",
+    "status": "resolved",
+    "outcome": "done",
+    "text": "closed",
+    "waits": [
+     {
+      "id": "w",
+      "who": "ada"
+     }
+    ]
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid engram: a closed task waits on nobody — leave waits out when closing it.",
+    "data": null
+   }
+  },
+  {
+   "name": "task.track",
+   "input": {
+    "id": "b4c9a237-14b6-593d-933a-2ced1908cb75",
+    "schedule": {
+     "crons": [
+      "0 8 * * *"
+     ],
+     "paused": "yes"
+    }
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid engram: schedule.paused must be true or false.",
+    "data": null
+   }
+  },
+  {
+   "name": "task.track",
+   "input": {
+    "id": "b4c9a237-14b6-593d-933a-2ced1908cb75",
+    "schedule": {
+     "at": "2026-11-20",
+     "by": " "
+    }
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid engram: schedule.by must not be blank.",
+    "data": null
+   }
+  },
+  {
+   "name": "task.track",
+   "input": {
+    "id": "b4c9a237-14b6-593d-933a-2ced1908cb75",
+    "schedule": {
+     "at": "2026-11-20",
+     "by": 7
+    }
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid engram: schedule.by must be text.",
+    "data": null
+   }
+  },
+  {
+   "name": "task.track",
+   "input": {
+    "id": "b4c9a237-14b6-593d-933a-2ced1908cb75",
+    "waits": [
+     {
+      "id": "w",
+      "who": "ada",
+      "kind": "do",
+      "due": "friday"
+     }
+    ]
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid engram: waits[0].due must be an ISO date (YYYY-MM-DD or a full timestamp).",
+    "data": null
+   }
+  },
+  {
+   "name": "task.track",
+   "input": {
+    "id": "b4c9a237-14b6-593d-933a-2ced1908cb75",
+    "schedule": {
+     "time_zone": "Europe/Berlin"
+    }
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid engram: schedule needs a repeating time (crons) or a wake-up (at).",
+    "data": null
+   }
+  },
+  {
+   "name": "task.track",
+   "input": {
+    "id": "b4c9a237-14b6-593d-933a-2ced1908cb75",
+    "schedule": {
+     "why": "look again",
+     "by_session": "s1"
+    }
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid engram: schedule needs a repeating time (crons) or a wake-up (at).",
+    "data": null
+   }
+  },
+  {
+   "name": "task.track",
+   "input": {
+    "id": "b4c9a237-14b6-593d-933a-2ced1908cb75",
+    "schedule": {
+     "cron": "0 8 * * *"
+    }
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid engram: schedule has unknown key cron (it takes crons, at, why, by, by_session, time_zone, paused, ends_at).",
+    "data": null
+   }
+  },
+  {
+   "name": "task.track",
+   "input": {
+    "id": "b4c9a237-14b6-593d-933a-2ced1908cb75",
+    "schedule": {
+     "crons": [
+      "0 8 * * *"
+     ],
+     "session": "new"
+    }
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid engram: schedule has unknown key session (it takes crons, at, why, by, by_session, time_zone, paused, ends_at).",
+    "data": null
+   }
+  },
+  {
+   "name": "task.track",
+   "input": {
+    "id": "b4c9a237-14b6-593d-933a-2ced1908cb75",
+    "schedule": {
+     "crons": "0 8 * * *"
+    }
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid engram: schedule.crons must be a list of text.",
+    "data": null
+   }
+  },
+  {
+   "name": "task.track",
+   "input": {
+    "id": "b4c9a237-14b6-593d-933a-2ced1908cb75",
+    "schedule": {
+     "crons": []
+    }
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid engram: schedule.crons takes 1 to 10 entries (got 0).",
+    "data": null
+   }
+  },
+  {
+   "name": "task.track",
+   "input": {
+    "id": "b4c9a237-14b6-593d-933a-2ced1908cb75",
+    "schedule": {
+     "crons": [],
+     "at": "2026-11-20"
+    }
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid engram: schedule.crons takes 1 to 10 entries (got 0).",
+    "data": null
+   }
+  },
+  {
+   "name": "task.track",
+   "input": {
+    "id": "b4c9a237-14b6-593d-933a-2ced1908cb75",
+    "schedule": {
+     "crons": [
+      "0 8 * * *",
+      " "
+     ]
+    }
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid engram: schedule.crons[1] must not be blank.",
+    "data": null
+   }
+  },
+  {
+   "name": "task.track",
+   "input": {
+    "id": "b4c9a237-14b6-593d-933a-2ced1908cb75",
+    "schedule": {
+     "crons": [
+      "0 8 * * *",
+      " 0 8 * * * "
+     ]
+    }
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid engram: schedule.crons: 0 8 * * * occurs twice.",
+    "data": null
+   }
+  },
+  {
+   "name": "task.track",
+   "input": {
+    "id": "b4c9a237-14b6-593d-933a-2ced1908cb75",
+    "schedule": {
+     "crons": [
+      "0 8 * * *",
+      "1 8 * * *",
+      "2 8 * * *",
+      "3 8 * * *",
+      "4 8 * * *",
+      "5 8 * * *",
+      "6 8 * * *",
+      "7 8 * * *",
+      "8 8 * * *",
+      "9 8 * * *",
+      "10 8 * * *"
+     ]
+    }
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid engram: schedule.crons takes 1 to 10 entries (got 11).",
+    "data": null
+   }
+  },
+  {
+   "name": "task.track",
+   "input": {
+    "id": "b4c9a237-14b6-593d-933a-2ced1908cb75",
+    "schedule": {
+     "at": "2026-11-20",
+     "why": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    }
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid engram: schedule.why is at most 2000 characters (got 2001).",
+    "data": null
+   }
+  },
+  {
+   "name": "task.track",
+   "input": {
+    "id": "b4c9a237-14b6-593d-933a-2ced1908cb75",
+    "schedule": {
+     "at": "tomorrow"
+    }
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid engram: schedule.at must be an ISO date (YYYY-MM-DD or a full timestamp).",
+    "data": null
+   }
+  },
+  {
+   "name": "task.track",
+   "input": {
+    "id": "b4c9a237-14b6-593d-933a-2ced1908cb75",
+    "schedule": {
+     "at": "2026-11-20",
+     "ends_at": "never"
+    }
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid engram: schedule.ends_at must be an ISO date (YYYY-MM-DD or a full timestamp).",
+    "data": null
+   }
+  },
+  {
+   "name": "task.track",
+   "input": {
+    "id": "b4c9a237-14b6-593d-933a-2ced1908cb75",
+    "waits": [
+     {
+      "id": "w",
+      "who": "ada",
+      "snoozed_until": "someday"
+     }
+    ]
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid engram: a wait's snoozed_until is an ISO date or \"open\".",
+    "data": null
+   }
+  },
+  {
+   "name": "task.track",
+   "input": {
+    "id": "b4c9a237-14b6-593d-933a-2ced1908cb75",
+    "waits": [
+     {
+      "id": "w",
+      "who": "ada"
+     },
+     {
+      "id": "w",
+      "who": "juno"
+     }
+    ]
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid engram: waits: id w occurs twice.",
+    "data": null
+   }
+  },
+  {
+   "name": "task.track",
+   "input": {
+    "id": "b4c9a237-14b6-593d-933a-2ced1908cb75",
+    "waits": [
+     {
+      "id": "w",
+      "who": "ada",
+      "kind": "someday"
+     }
+    ]
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid engram: waits[0].kind must be one of question, go, stopped, do, review, outside.",
+    "data": null
+   }
+  },
+  {
+   "name": "task.track",
+   "input": {
+    "id": "b4c9a237-14b6-593d-933a-2ced1908cb75",
+    "waits": {
+     "id": "w",
+     "who": "ada"
+    }
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid engram: waits must be a list of entries.",
+    "data": null
+   }
+  },
+  {
+   "name": "object.create",
+   "input": {
+    "object": "run",
+    "fields": {
+     "id": "for-ada",
+     "task_id": "b4c9a237-14b6-593d-933a-2ced1908cb75",
+     "member": "ada",
+     "origin": "user",
+     "driver": "human"
+    }
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid object: a run's member is the member who writes it (juno), not ada.",
+    "data": null
+   }
+  },
+  {
+   "name": "object.create",
+   "input": {
+    "object": "run",
+    "fields": {
+     "id": "on-a-decision",
+     "task_id": "4537bf83-411e-55a0-afbd-68b28385a303",
+     "member": "juno",
+     "origin": "user",
+     "driver": "human"
+    }
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid object: task_id 4537bf83-411e-55a0-afbd-68b28385a303 is not a task of this brain.",
+    "data": null
+   }
+  },
+  {
+   "name": "object.create",
+   "input": {
+    "object": "run",
+    "fields": {
+     "id": "session-1",
+     "task_id": "b4c9a237-14b6-593d-933a-2ced1908cb75",
+     "member": "juno",
+     "origin": "user",
+     "driver": "human"
+    }
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid object: run \"session-1\" already exists.",
+    "data": null
+   }
+  },
+  {
+   "name": "object.create",
+   "input": {
+    "object": "run",
+    "fields": {
+     "id": "no-origin",
+     "task_id": "b4c9a237-14b6-593d-933a-2ced1908cb75",
+     "member": "juno",
+     "driver": "human"
+    }
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid object: a run needs origin.",
+    "data": null
+   }
+  },
+  {
+   "name": "object.update",
+   "input": {
+    "object": "run",
+    "id": "session-2",
+    "patch": {
+     "state": "ended"
+    }
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid object: only its member ada changes run session-2.",
+    "data": null
+   }
+  },
+  {
+   "name": "object.update",
+   "input": {
+    "object": "run",
+    "id": "session-1",
+    "patch": {
+     "task_id": "b4c9a237-14b6-593d-933a-2ced1908cb75"
+    }
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid object: task_id cannot change.",
+    "data": null
+   }
+  },
+  {
+   "name": "object.update",
+   "input": {
+    "object": "run",
+    "id": "session-1",
+    "patch": {
+     "state": null
+    }
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid object: state cannot be cleared.",
+    "data": null
+   }
+  },
+  {
+   "name": "object.create",
+   "input": {
+    "object": "run",
+    "fields": {
+     "id": "early-end",
+     "task_id": "b4c9a237-14b6-593d-933a-2ced1908cb75",
+     "member": "juno",
+     "origin": "user",
+     "driver": "human",
+     "end_reason": "finished"
+    }
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid object: end_reason is for an ended run.",
+    "data": null
+   }
+  },
+  {
+   "name": "object.create",
+   "input": {
+    "object": "run",
+    "fields": {
+     "id": "old-state",
+     "task_id": "b4c9a237-14b6-593d-933a-2ced1908cb75",
+     "member": "juno",
+     "origin": "user",
+     "driver": "human",
+     "state": "awaiting_input"
+    }
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid object: state must be one of running, idle, ended.",
+    "data": null
+   }
+  },
+  {
+   "name": "object.create",
+   "input": {
+    "object": "run",
+    "fields": {
+     "id": "with-lease",
+     "task_id": "b4c9a237-14b6-593d-933a-2ced1908cb75",
+     "member": "juno",
+     "origin": "user",
+     "driver": "human",
+     "heartbeat_at": "2026-11-19T09:00:00Z"
+    }
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid object: unknown field heartbeat_at for a run. Allowed: id, task_id, member, agent, origin, driver, state, started_at, last_activity_at, ended_at, end_reason, result.",
+    "data": null
+   }
+  },
+  {
+   "name": "object.create",
+   "input": {
+    "object": "run",
+    "fields": {
+     "id": "bad-reason",
+     "task_id": "b4c9a237-14b6-593d-933a-2ced1908cb75",
+     "member": "juno",
+     "origin": "user",
+     "driver": "human",
+     "state": "ended",
+     "end_reason": "bored"
+    }
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid object: end_reason must be one of finished, put_away, failed, crashed.",
+    "data": null
+   }
+  }
+ ]
+}

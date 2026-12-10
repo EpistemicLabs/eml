@@ -9,7 +9,7 @@ import { MemoryRouter } from 'react-router';
 
 const fx = vi.hoisted(() => ({ calls: [] as Array<Record<string, unknown>>, full: false }));
 
-const entry = (id: string, type: string, created_at: string, scope = 'project.code', extra: Record<string, unknown> = {}) => ({
+const entry = (id: string, type: string, created_at: string, scope = 'mission.code', extra: Record<string, unknown> = {}) => ({
   id, type, scope, title: id, content: id, status: 'active', created_at, updated_at: created_at,
   ingested_by: 'dominik', agent: 'motti', tags: [], subjects: [], review_due: false, ...extra,
 });
@@ -17,13 +17,13 @@ const entry = (id: string, type: string, created_at: string, scope = 'project.co
 vi.mock('@/lib/api', () => ({
   brainGet: async (path: string, params: Record<string, unknown> = {}) => {
     fx.calls.push({ path, ...params });
-    if (path === '/projects') return { projects: [
-      { id: 'main', name: 'EML Main', status: 'active', parent_project: null },
-      { id: 'code', name: 'EML Code', status: 'active', parent_project: 'main' },
-      { id: 'old', name: 'Old site', status: 'archived', parent_project: null },
+    if (path === '/missions') return { missions: [
+      { id: 'main', name: 'EML Main', status: 'active', parent_mission: null },
+      { id: 'code', name: 'EML Code', status: 'active', parent_mission: 'main' },
+      { id: 'old', name: 'Old site', status: 'archived', parent_mission: null },
     ] };
     if (path === '/subjects') return { subjects: [] };
-    if (path === '/list' && params.review_due === 'true') return { count: 1, engrams: [entry('old-rule', 'rule', '2026-10-29T10:00:00Z', 'project.code', { review_due: true })] };
+    if (path === '/list' && params.review_due === 'true') return { count: 1, engrams: [entry('old-rule', 'rule', '2026-10-29T10:00:00Z', 'mission.code', { review_due: true })] };
     if (path === '/list' && fx.full) {
       const n = Number(params.limit);
       return { count: n, engrams: Array.from({ length: n }, (_, i) => entry(`task-${i}`, 'task', new Date(Date.UTC(2026, 11, 7) - i * 60_000).toISOString())) };
@@ -71,7 +71,7 @@ describe('the Brain page', () => {
     show();
     await screen.findByText('brain-page-purpose');
     const scopes = fx.calls.filter((c) => c.path === '/list' && !c.review_due).map((c) => c.scope);
-    expect(new Set(scopes)).toEqual(new Set(['project.main', 'project.code']));
+    expect(new Set(scopes)).toEqual(new Set(['mission.main', 'mission.code']));
   });
 
   it('shows everything when a remembered mission is not in this space, and says so in the filter', async () => {

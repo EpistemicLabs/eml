@@ -17,7 +17,7 @@ describe('render — authorship + assignee surfacing', () => {
 
   it('show renders task assignee (→) and status/log author (by)', () => {
     const md = renderBrainStateMarkdown({
-      scope: 'project.x',
+      scope: 'mission.x',
       current_status: [
         { id: 's1', content: 'v1 live', status: 'active', significance: 'normal',
           properties: {}, ingested_by: 'bob' } as any,
@@ -39,9 +39,9 @@ describe('render — authorship + assignee surfacing', () => {
   })
 
   it('show renders a task\'s stage as [prio·status·stage], omitted when unset (v0.15)', () => {
-    const base = { type: 'task', significance: 'normal', scope: 'project.x', status: 'active', ingested_by: null }
+    const base = { type: 'task', significance: 'normal', scope: 'mission.x', status: 'active', ingested_by: null }
     const md = renderBrainStateMarkdown({
-      scope: 'project.x', current_status: [], recent_decisions: [], recent_logs: [], rules: [], pending_reviews: [],
+      scope: 'mission.x', current_status: [], recent_decisions: [], recent_logs: [], rules: [], pending_reviews: [],
       open_tasks: [
         { ...base, id: 't1', title: 'staged', content: 'staged task', properties: { priority: 'high', stage: 'implementation' } },
         { ...base, id: 't2', title: 'plain', content: 'plain task', properties: { priority: 'low' } },
@@ -52,9 +52,9 @@ describe('render — authorship + assignee surfacing', () => {
   })
 
   it('show renders a task\'s intent after the content preview, omitted when unset', () => {
-    const base = { type: 'task', significance: 'normal', scope: 'project.x', status: 'active', ingested_by: null }
+    const base = { type: 'task', significance: 'normal', scope: 'mission.x', status: 'active', ingested_by: null }
     const md = renderBrainStateMarkdown({
-      scope: 'project.x', current_status: [], recent_decisions: [], recent_logs: [], rules: [], pending_reviews: [],
+      scope: 'mission.x', current_status: [], recent_decisions: [], recent_logs: [], rules: [], pending_reviews: [],
       open_tasks: [
         { ...base, id: 't1', title: 'why', content: 'do it', properties: { priority: 'high', intent: 'users see X' } },
         { ...base, id: 't2', title: 'plain', content: 'plain task', properties: { priority: 'low' } },

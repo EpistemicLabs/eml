@@ -64,7 +64,7 @@ export const QWEN_SESSION_ENV: Readonly<Record<string, string>> = {
   COCKPIT_SCHEDULE_JS: 'the schedule CLI (skill schedule)',
   COCKPIT_DIAGNOSE_JS: 'the diagnostics CLI (skill report-issue)',
   EML_HOOK_CONFIG: 'the space\'s EML hook config, which the EML hooks read (shared.ts EML_HOOK_CONFIG_ENV)',
-  EML_PROJECT_SCOPE: 'the session\'s project, whose notes and project block the EML hooks show',
+  EML_MISSION_SCOPE: 'the session\'s mission, whose notes and mission block the EML hooks show',
   NODE_OPTIONS: 'the heap cap the cockpit sets for the session\'s Qwen Code (session-limits.ts), not for the servers it starts',
 }
 

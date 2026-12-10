@@ -293,7 +293,7 @@ describe('the migration of jobs.json to schedules on tasks', () => {
     const w = world([v1('job-12345678-loose', { taskId: null })], [])
     const result = await w.migration.run()
     expect(result).toMatchObject({ moved: 1, failed: [] })
-    expect(w.posts[0]).toMatchObject({ path: '/engram/task', body: { title: 'routine-daily-brief-job-1234', display_title: 'Daily brief', content: 'Write the brief.', scope: 'project.ops', assignee_ids: ['member'] } })
+    expect(w.posts[0]).toMatchObject({ path: '/engram/task', body: { title: 'routine-daily-brief-job-1234', display_title: 'Daily brief', content: 'Write the brief.', scope: 'mission.ops', assignee_ids: ['member'] } })
     expect(w.posts[1]).toEqual({ space: 'main-id', path: '/task/made-0/track', body: { schedule: { crons: ['0 8 * * 1-5'], time_zone: 'UTC' } } })
     expect(w.store.get('made-0')).toMatchObject({ id: 'made-0', taskId: 'made-0', projectId: 'bp-ops' })
     expect(w.moved).toEqual([['job-12345678-loose', 'made-0']])

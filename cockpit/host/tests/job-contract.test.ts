@@ -50,7 +50,7 @@ describe('job contract v1', () => {
     delivered = []
     working = []
     room = true
-    task = { id: JOB_ID, title: 'customer-mail', content: 'Answer customer mail as drafts.', status: 'active', scope: 'project.customer', properties: { assignee_ids: ['member'], display_title: 'Customer mail' } }
+    task = { id: JOB_ID, title: 'customer-mail', content: 'Answer customer mail as drafts.', status: 'active', scope: 'mission.customer', properties: { assignee_ids: ['member'], display_title: 'Customer mail' } }
     ensureJobTokens([SPACE, OTHER], dir)
     runner = new JobRunner({
       // every pass reads the tasks: no minute to wait

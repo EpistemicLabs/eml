@@ -46,7 +46,7 @@ function write(): Frozen {
   })
   writeEverything(eml)
   const juno = eml.env({ handle: 'juno', session_id: 's1', model: 'm', harness: 'h', ingestion_method: 'mcp' })
-  const decision = writes(eml).store(validDecision({ scope: 'project.q', title: 'rev-checked' }), juno)
+  const decision = writes(eml).store(validDecision({ scope: 'mission.q', title: 'rev-checked' }), juno)
   eml.apply({ name: 'engram.update', input: { id: decision.id, patch: { content: 'at rev 1' }, base_rev: 1 } }, juno)
   // learnings whose terms overlap: the topic gate ranks them, and near-ties must rank alike everywhere
   for (const [title, content] of [
@@ -59,37 +59,37 @@ function write(): Frozen {
     if (!learned.written) throw new Error(`${title} was taken as an existing topic`)
   }
 
-  const task = writes(eml).store(validTask({ scope: 'project.q', title: 'tracked' }), juno)
+  const task = writes(eml).store(validTask({ scope: 'mission.q', title: 'tracked' }), juno)
 
   const actor = juno.actor
   const tries: Array<[string, unknown]> = [
     ['engram.create', validRule({ scope: 'agent.juno', title: 'too-long', content: 'x'.repeat(201) })],
-    ['engram.create', { ...validDecision({ scope: 'project.q', title: 'no-alternative' }), properties: { rationale: 'because' } }],
-    ['engram.create', validNote({ scope: 'project.nowhere', title: 'no-such-project' })],
-    ['engram.create', validNote({ scope: 'Project Q', title: 'no-such-scope' })],
-    ['engram.create', validNote({ scope: 'project.q', title: 'no-such-tag', tags: ['unregistered'] })],
-    ['engram.create', { type: 'memo', scope: 'project.q', title: 'no-such-type', content: 'a memo' }],
-    ['engram.create', validTask({ scope: 'project.q', title: 'born-closed', status: 'resolved' })],
+    ['engram.create', { ...validDecision({ scope: 'mission.q', title: 'no-alternative' }), properties: { rationale: 'because' } }],
+    ['engram.create', validNote({ scope: 'mission.nowhere', title: 'no-such-project' })],
+    ['engram.create', validNote({ scope: 'Mission Q', title: 'no-such-scope' })],
+    ['engram.create', validNote({ scope: 'mission.q', title: 'no-such-tag', tags: ['unregistered'] })],
+    ['engram.create', { type: 'memo', scope: 'mission.q', title: 'no-such-type', content: 'a memo' }],
+    ['engram.create', validTask({ scope: 'mission.q', title: 'born-closed', status: 'resolved' })],
     ['engram.create', { type: 'learning', scope: 'agent.juno', title: 'check-deploy-release', content: 'Check deploy logs and release notes.', evidence: { source: 'observed', happened: 'seen again' } }],
     ['engram.update', { id: decision.id, patch: { content: 'stale' }, base_rev: 1 }],
     ['engram.update', { id: decision.id, patch: { status: 'pending' } }],
     ['task.track', { id: decision.id, text: 'not a task' }],
     ['relation.create', { source_id: decision.id, target_id: decision.id, relation: 'likes', detection_method: 'manual' }],
-    ['object.create', { object: 'project', fields: { id: 'Not A Slug', name: 'X' } }],
+    ['object.create', { object: 'mission', fields: { id: 'Not A Slug', name: 'X' } }],
     ['object.update', { object: 'tag', id: 'unregistered', patch: { description: 'none' } }],
     ['engram.retag', { ids: [decision.id], add: ['unregistered'], remove: [] }],
-    ['engram.rescope', { ids: [decision.id], scope: 'project.nowhere' }],
+    ['engram.rescope', { ids: [decision.id], scope: 'mission.nowhere' }],
     // a key the call does not take is refused, never ignored (schema 22): top level, envelope, nested, a null value, an inherited name
     ['task.track', { id: task.id, text: 'progress', done_when: 'it ships' }],
     ['engram.update', { id: decision.id, patch: { content: 'changed' }, note: 'x' }],
     ['engram.update', { id: decision.id, patch: { properties: { toString: 'x' } } }],
-    ['engram.create', { ...validNote({ scope: 'project.q', title: 'null-field' }), properties: { verdict: null } }],
-    ['engram.create', { ...validNote({ scope: 'project.q', title: 'inherited-name' }), properties: { constructor: 'x' } }],
+    ['engram.create', { ...validNote({ scope: 'mission.q', title: 'null-field' }), properties: { verdict: null } }],
+    ['engram.create', { ...validNote({ scope: 'mission.q', title: 'inherited-name' }), properties: { constructor: 'x' } }],
     ['engram.create', { type: 'learning', scope: 'agent.juno', title: 'lesson-in-evidence', content: 'Keep the lesson out of the evidence.', new_topic: true, evidence: { source: 'observed', happened: 'once', title: 'another-title' } }],
     ['engram.confirm_review', { id: decision.id, text: 'still holds', note: 'x' }],
     ['object.create', { object: 'tag', fields: { name: 'extra' }, note: 'x' }],
     ['object.create', { object: 'tag', fields: { name: 'extra', valueOf: 'x' } }],
-    ['object.update', { object: 'project', id: 'q', patch: { goal: 'none' }, note: 'x' }],
+    ['object.update', { object: 'mission', id: 'q', patch: { goal: 'none' }, note: 'x' }],
     ['engram.import', { source: { brain: 'b', head_seq: 1, note: 'x' }, set_hash: '', rows: {} }],
     ['engram.move_out', { ids: [decision.id], set_hash: '0'.repeat(64), drop_relations: [], target: { brain: 'b', op_id: 'o', note: 'x' } }],
     // schema 27: a task's agent and mode — autonomous needs an agent and a goal, keeps its checkpoint, has the only
@@ -108,6 +108,24 @@ function write(): Frozen {
     ['task.track', { id: task.id, provider: 7 }],
     // schema 23: one shape of waits per call, and who writes a run
     ['task.track', { id: task.id, waits: [], waiting_on: { who: 'ada' } }],
+    // schema 28: a mission needs a goal (≤ 100 characters), a KPI that measures and a mode; a workspace's repo URL
+    // carries no credentials and is held once; done is for a mission that ends; a closed task waits on nobody
+    ['object.create', { object: 'mission', fields: { name: 'No goal', kpi: { due: '2027-01-01' }, mode: 'ends' } }],
+    ['object.create', { object: 'mission', fields: { name: 'No KPI', goal: 'it is done', mode: 'ends' } }],
+    ['object.create', { object: 'mission', fields: { name: 'Long goal', goal: 'x'.repeat(101), kpi: { due: '2027-01-01' }, mode: 'ends' } }],
+    ['object.create', { object: 'mission', fields: { name: 'Blind KPI', goal: 'it is done', kpi: { label: 'users' }, mode: 'grows' } }],
+    ['object.create', { object: 'mission', fields: { name: 'Text KPI', goal: 'it is done', kpi: { target: '1000' }, mode: 'grows' } }],
+    ['object.create', { object: 'mission', fields: { name: 'No mode', goal: 'it is done', kpi: { due: '2027-01-01' } } }],
+    ['object.create', { object: 'mission', fields: { name: 'Orphan', goal: 'it is done', kpi: { due: '2027-01-01' }, mode: 'ends', parent_mission: 'nowhere' } }],
+    ['object.update', { object: 'mission', id: 'q', patch: { goal: null } }],
+    ['object.update', { object: 'mission', id: 'q', patch: { follows: 'q' } }],
+    ['object.update', { object: 'mission', id: 'p', patch: { status: 'done' } }],
+    ['object.update', { object: 'mission', id: 'q', patch: { milestones: [{ title: 'one' }] } }],
+    ['object.create', { object: 'workspace', fields: { name: 'Token repo', kind: 'repo', repo_url: 'https://user:secret@example.com/r.git' } }],
+    ['object.create', { object: 'workspace', fields: { name: 'Same repo', kind: 'repo', repo_url: 'https://EXAMPLE.com/p' } }],
+    ['object.create', { object: 'workspace', fields: { name: 'No kind' } }],
+    ['object.update', { object: 'workspace', id: 'p-repo', patch: { missions: ['nowhere'] } }],
+    ['task.track', { id: task.id, status: 'resolved', outcome: 'done', text: 'closed', waits: [{ id: 'w', who: 'ada' }] }],
     // schema 25: the schedule is the task's own field
     ['task.track', { id: task.id, schedule: { crons: ['0 8 * * *'], paused: 'yes' } }],
     ['task.track', { id: task.id, schedule: { at: '2026-11-20', by: ' ' } }],

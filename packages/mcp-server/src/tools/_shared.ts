@@ -41,4 +41,4 @@ export const detail = () => z.string().optional().describe(
 export const isoDate = (what: string) => z.string().describe(what)
 export const optIsoDate = (what: string) => z.string().optional().describe(what)
 
-export const SCOPE_ANY = 'Narrowest true scope: project.<id> (usual) · entity.<id> · agent.<id> · user.<id> · global.'
+export const SCOPE_ANY = 'Narrowest true scope: mission.<id> (usual) · entity.<id> · agent.<id> · user.<id> · global.'

@@ -32,7 +32,7 @@ function world(tasks: Task[], opts: { bound?: string[]; candidates?: Array<{ id:
       if (path === '/list') return { engrams: query?.task_id ? (opts.bound ?? []).map((id) => ({ id })) : [] }
       const t = byId.get(path.slice('/engram/'.length))
       if (!t) throw new Error('not found')
-      return { ...t, title: t.title ?? t.id, scope: t.scope ?? 'project.eml', relations: t.relations ?? [] }
+      return { ...t, title: t.title ?? t.id, scope: t.scope ?? 'mission.eml', relations: t.relations ?? [] }
     },
     async post(path: string, body: Record<string, unknown>) {
       posts.push({ path, body })
@@ -805,14 +805,14 @@ describe('send in a closed task\'s chat', () => {
 
 describe('as follow-up', () => {
   it('makes a planned task in the same project with owner, agent and checkpoint, linked to the one it follows', async () => {
-    const w = world([{ ...owned('t1', { agent: 'atlas', mode: 'autonomous', checkpoint: 'before', display_title: 'Build the fold' }, 'resolved'), scope: 'project.ui', title: 'build-fold' }])
+    const w = world([{ ...owned('t1', { agent: 'atlas', mode: 'autonomous', checkpoint: 'before', display_title: 'Build the fold' }, 'resolved'), scope: 'mission.ui', title: 'build-fold' }])
     const r = await w.commands.submit({ opId: 'op-f', kind: 'follow_up', spaceId: 'main', taskId: 't1', message: 'Now the phone layout' })
     expect(r).toMatchObject({ ok: true, command: { state: 'pending', kind: 'follow_up' } })
     w.later(UNDO_WINDOW_MS + 1)
     await w.commands.tick()
     const created = w.posts.find((p) => p.path === '/engram/task')!.body
     expect(created).toEqual({
-      title: 'follow-up-build-fold', display_title: 'Follow-up: Build the fold', content: 'Now the phone layout', scope: 'project.ui', status: 'planned',
+      title: 'follow-up-build-fold', display_title: 'Follow-up: Build the fold', content: 'Now the phone layout', scope: 'mission.ui', status: 'planned',
       assignee_ids: ['lara'], agent: 'atlas', checkpoint: 'before',
     })
     const id = w.store.get('op-f')!.followUp!.taskId
@@ -1868,7 +1868,7 @@ describe('the panel\'s buttons (release 1 of the new Inbox)', () => {
     await add()
     await add()
     expect(w.posts.filter((p) => p.path === '/engram/task').map((p) => p.body)).toEqual([
-      { title: 'get-the-signature', display_title: 'Get the signature', content: 'Get the signature', scope: 'project.eml', status: 'planned', parent_id: 't', assignee_ids: ['lara'] },
+      { title: 'get-the-signature', display_title: 'Get the signature', content: 'Get the signature', scope: 'mission.eml', status: 'planned', parent_id: 't', assignee_ids: ['lara'] },
     ])
     expect(await w.commands.submit({ opId: 'op-e', kind: 'add_step', spaceId: 'main', taskId: 't', title: '  ' })).toMatchObject({ ok: false, refusal: 'invalid' })
   })
@@ -1996,7 +1996,7 @@ describe('create (the New task window)', () => {
     const r = await w.commands.submit(create('op-only', { goal: 'The export has the VAT line.', priority: 'high', dueDate: '2026-12-20', dependsOn: ['t-a'] }))
     expect(r).toMatchObject({ ok: true, command: { kind: 'create', state: 'applied', created: { taskId: 'new-0', linked: true, journaled: true } } })
     expect(w.posts).toEqual([
-      { path: '/engram/task', body: { title: 'check-the-invoice-export', display_title: 'Check the invoice export', content: 'Check the invoice export\nIt drops the VAT line.', scope: 'project.ui', status: 'planned', assignee_ids: ['lara'], goal: 'The export has the VAT line.', priority: 'high', due_date: '2026-12-20', depends_on: ['t-a'] } },
+      { path: '/engram/task', body: { title: 'check-the-invoice-export', display_title: 'Check the invoice export', content: 'Check the invoice export\nIt drops the VAT line.', scope: 'mission.ui', status: 'planned', assignee_ids: ['lara'], goal: 'The export has the VAT line.', priority: 'high', due_date: '2026-12-20', depends_on: ['t-a'] } },
       { path: '/task/new-0/track', body: { text: 'Made by lara in the New task window.' } },
     ])
     w.later(UNDO_WINDOW_MS + 1)

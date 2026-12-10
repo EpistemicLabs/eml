@@ -71,7 +71,7 @@ class World {
   task(id: string, schedule: ScheduleFields | null, patch: Partial<RunnerTask> & { space?: string | null; owner?: string[] } = {}): WorldTask {
     const { space = null, owner = ['member'], properties, ...rest } = patch
     const task: WorldTask = {
-      id, title: `slug-${id}`, content: `Do the work of ${id}.`, status: 'active', scope: 'project.eml', ingested_by: 'member', space,
+      id, title: `slug-${id}`, content: `Do the work of ${id}.`, status: 'active', scope: 'mission.eml', ingested_by: 'member', space,
       properties: { assignee_ids: owner, display_title: `Task ${id}`, ...(schedule ? { agent: 'atlas', mode: 'autonomous', checkpoint: 'none', schedule } : {}), ...properties },
       ...rest,
     }
@@ -245,7 +245,7 @@ describe('deriving what is due', () => {
     world.now = Date.parse('2026-11-10T00:00:30Z')
     await runner.tick()
     expect(world.started[0].record).toMatchObject({ id: 'daily', taskId: 'daily', projectId: 'bp-other', limited: true, toolProfile: { deny: ['Bash'] } })
-    expect(world.started[0].task).toMatchObject({ id: 'daily', scope: 'project.eml' })
+    expect(world.started[0].task).toMatchObject({ id: 'daily', scope: 'mission.eml' })
   })
 
   it('tells a routine\'s run what its autonomy level asks, and that no run closes a task with repeating times', async () => {
@@ -2561,12 +2561,12 @@ describe('the log', () => {
 
 describe('where a new session of a task starts', () => {
   it('is the record\'s project, which wins over the task\'s own', () => {
-    expect(runProjectOf({ projectId: 'bp-ops' }, { scope: 'project.sales' })).toBe('bp-ops')
+    expect(runProjectOf({ projectId: 'bp-ops' }, { scope: 'mission.sales' })).toBe('bp-ops')
     expect(runProjectOf({ projectId: 'bp-ops' }, {})).toBe('bp-ops')
   })
 
   it('is the project of the task\'s scope when the record names none', () => {
-    expect(runProjectOf({ projectId: null }, { scope: 'project.sales' })).toBe('bp-sales')
+    expect(runProjectOf({ projectId: null }, { scope: 'mission.sales' })).toBe('bp-sales')
   })
 
   it('is the space\'s own folder for a task of the space (scope global)', () => {

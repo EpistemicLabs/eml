@@ -1,10 +1,9 @@
-// Missions: the page that answers "is each mission getting there?". A mission is a brain project, called a mission
-// in the UI only. Pure rules here, so they are tested without a browser; the page is components/missions.
+// Missions: the page that answers "is each mission getting there?". A mission is the brain's mission (schema 28). Pure rules here, so they are tested without a browser; the page is components/missions.
 import { useQueries, useQuery } from '@tanstack/react-query';
 
 import { brainGet, brainPut } from '@/lib/api';
 import { agentName, type Board, boardColumnOf, type BoardTask, cardWaiting, closedAsTask, ENDED, lastActive, TURN_META } from '@/lib/task-board';
-import type { Engram, ListResponse, Project, ProjectBrainState, ProjectsResponse } from '@/lib/types';
+import type { Engram, ListResponse, MissionKpi, MissionsResponse, Project, ProjectBrainState, Workspace } from '@/lib/types';
 
 /** A brain project of one space, as the Missions page shows it. */
 export interface Mission extends Project { spaceId: string; spaceName: string }
@@ -14,18 +13,17 @@ export const missionKey = (m: Pick<Mission, 'spaceId' | 'id'>): string => `${m.s
 // ---- KPI ----
 
 /**
- * A mission's KPI, read from its project's metadata: string keys kpi_label, kpi_unit, kpi_start, kpi_target,
- * kpi_value. No history, so no trend. Missing or not a number: no KPI.
+ * A mission's KPI as the page shows it, from the brain's kpi field (schema 28): a number with its target, a target
+ * date, or both. No history, so no trend. measure is null for a KPI that is only a target date.
  */
 export interface Kpi {
-  label: string; value: string; target: string; start: string | null; pct: number;
-  /** The value without its unit, for the overview's large number. */
-  amount: string;
-  /** The share of the way as shown: "<1%" once there is any progress, ">99%" until the target is reached. */
-  share: string;
+  label: string;
+  measure: { value: string; target: string; start: string | null; pct: number; amount: string; share: string } | null;
+  /** The target date, YYYY-MM-DD, when the KPI has one. */
+  due: string | null;
 }
 
-/** A KPI number as the mission reads it: plain digits with one decimal point or comma; anything else is no number. */
+/** A KPI number as typed: plain digits with one decimal point or comma; anything else is no number. */
 export const kpiNumber = (raw: unknown): number | null => {
   if (typeof raw === 'number') return Number.isFinite(raw) ? raw : null;
   if (typeof raw !== 'string' || !raw.trim()) return null;
@@ -45,77 +43,74 @@ export function withUnit(n: number, unit: string): string {
   return unit === '%' ? `${text}%` : `${text} ${unit}`;
 }
 
-export function kpiOf(metadata: Record<string, unknown> | null | undefined): Kpi | null {
-  if (!metadata) return null;
-  const value = kpiNumber(metadata.kpi_value);
-  const target = kpiNumber(metadata.kpi_target);
-  if (value === null || target === null) return null;
-  const start = kpiNumber(metadata.kpi_start);
-  const unit = typeof metadata.kpi_unit === 'string' ? metadata.kpi_unit.trim() : '';
-  const label = typeof metadata.kpi_label === 'string' && metadata.kpi_label.trim() ? metadata.kpi_label.trim() : 'KPI';
+export function kpiOf(kpi: MissionKpi | null | undefined): Kpi | null {
+  if (!kpi) return null;
+  const due = typeof kpi.due === 'string' && kpi.due ? kpi.due.slice(0, 10) : null;
+  const label = kpi.label?.trim() || 'KPI';
+  const target = typeof kpi.target === 'number' && Number.isFinite(kpi.target) ? kpi.target : null;
+  if (target === null) return due ? { label, measure: null, due } : null;
+  const unit = kpi.unit?.trim() ?? '';
+  const start = typeof kpi.start === 'number' ? kpi.start : null;
   const from = start ?? 0;
+  const value = typeof kpi.value === 'number' ? kpi.value : from;
   // The share of the way from the start to the target; a target below the start (fewer hours, lower churn) works too.
   const span = target - from;
   const raw = span === 0 ? (value === target ? 1 : 0) : (value - from) / span;
   const pct = Math.round(Math.min(1, Math.max(0, raw)) * 100);
   const share = pct === 0 && raw > 0 ? '<1%' : pct === 100 && raw < 1 ? '>99%' : `${pct}%`;
-  return { label, value: withUnit(value, unit), target: withUnit(target, unit), start: start === null ? null : withUnit(start, unit), pct, amount: withUnit(value, ''), share };
+  return {
+    label, due,
+    measure: { value: withUnit(value, unit), target: withUnit(target, unit), start: start === null ? null : withUnit(start, unit), pct, amount: withUnit(value, ''), share },
+  };
 }
 
-/** The KPI fields as typed: label, unit, start, current value, target. */
-export type KpiFields = { label: string; unit: string; start: string; value: string; target: string };
-export const NO_KPI: KpiFields = { label: '', unit: '', start: '', value: '', target: '' };
+/** The KPI fields as typed: label, unit, start, current value, target and the target date. */
+export type KpiFields = { label: string; unit: string; start: string; value: string; target: string; due: string };
+export const NO_KPI: KpiFields = { label: '', unit: '', start: '', value: '', target: '', due: '' };
 
 /**
- * The KPI as project metadata, or an error. Nothing typed: no KPI. A KPI needs a target; start defaults to 0 and the
- * current value to the start. Every number must be one the Missions page can read.
+ * The KPI as the brain stores it, or an error. A mission needs one (brain schema 28): a target, a target date, or
+ * both. Start defaults to 0 and the current value to the start. Every number must be a plain number.
  */
-export function kpiMetadata(kpi: KpiFields): { metadata?: Record<string, string>; error?: string } {
-  const t = { label: kpi.label.trim(), unit: kpi.unit.trim(), start: kpi.start.trim(), value: kpi.value.trim(), target: kpi.target.trim() };
-  if (!t.label && !t.unit && !t.start && !t.value && !t.target) return {};
-  if (!t.target) return { error: 'A KPI needs a target.' };
+export function kpiValue(kpi: KpiFields): { kpi?: MissionKpi; error?: string } {
+  const t = { label: kpi.label.trim(), unit: kpi.unit.trim(), start: kpi.start.trim(), value: kpi.value.trim(), target: kpi.target.trim(), due: kpi.due.trim() };
+  if (!t.target && !t.due) return { error: 'A mission needs a KPI: a target to reach, a target date, or both.' };
+  if (!t.target && (t.start || t.value)) return { error: 'A KPI with a start or current value needs a target.' };
   for (const [name, raw] of [['Start', t.start], ['Current value', t.value], ['Target', t.target]] as const) {
     if (raw && kpiNumber(raw) === null) return { error: `${name} must be a plain number, like 40 or 99.5.` };
   }
-  const start = t.start || '0';
-  const metadata: Record<string, string> = { kpi_start: start, kpi_value: t.value || start, kpi_target: t.target };
-  if (t.label) metadata.kpi_label = t.label;
-  if (t.unit) metadata.kpi_unit = t.unit;
-  return { metadata };
+  if (t.due && !/^\d{4}-\d{2}-\d{2}$/.test(t.due)) return { error: 'The target date is a date, like 2027-03-31.' };
+  const out: MissionKpi = {};
+  if (t.label) out.label = t.label;
+  if (t.unit) out.unit = t.unit;
+  if (t.target) {
+    const start = kpiNumber(t.start || '0')!;
+    out.start = start;
+    out.value = t.value ? kpiNumber(t.value)! : start;
+    out.target = kpiNumber(t.target)!;
+  }
+  if (t.due) out.due = t.due;
+  return { kpi: out };
 }
-
-/** The KPI keys a mission's metadata holds (kpiOf reads them). */
-const KPI_KEYS = ['kpi_label', 'kpi_unit', 'kpi_start', 'kpi_value', 'kpi_target'] as const;
 
 /** The KPI fields filled with what the mission has now, as text the dialog edits. */
-export function kpiFieldsOf(metadata: Record<string, unknown> | null | undefined): KpiFields {
-  const text = (key: string) => {
-    const v = metadata?.[key];
-    return typeof v === 'string' ? v : typeof v === 'number' && Number.isFinite(v) ? String(v) : '';
+export function kpiFieldsOf(kpi: MissionKpi | null | undefined): KpiFields {
+  const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? String(v) : '');
+  return {
+    label: kpi?.label ?? '', unit: kpi?.unit ?? '', start: num(kpi?.start), value: num(kpi?.value), target: num(kpi?.target),
+    due: typeof kpi?.due === 'string' ? kpi.due.slice(0, 10) : '',
   };
-  return { label: text('kpi_label'), unit: text('kpi_unit'), start: text('kpi_start'), value: text('kpi_value'), target: text('kpi_target') };
 }
 
-/**
- * The mission's metadata with its KPI replaced: every kpi_* key goes, the new ones come in, the other keys stay.
- * The brain replaces the whole map on an update, so the other keys must be sent along.
- */
-export function withKpi(metadata: Record<string, unknown> | null | undefined, kpi: Record<string, string> | undefined): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const [k, v] of Object.entries(metadata ?? {})) {
-    if ((KPI_KEYS as readonly string[]).includes(k)) continue;
-    if (typeof v === 'string') out[k] = v;
-    else if (v !== null && v !== undefined) out[k] = String(v);
-  }
-  return { ...out, ...(kpi ?? {}) };
-}
+/** A goal fits the two lines the Missions overview gives it; the brain holds it to 100 characters (schema 28). */
+export const GOAL_MAX = 100;
 
-/** Changes a mission in its own space's brain: name, goal, description, metadata or status (PUT /object/project/:id). */
+/** Changes a mission in its own space's brain (PUT /object/mission/:id). Goal and KPI change, they are not cleared. */
 export function updateMission(
   m: Pick<Mission, 'id' | 'spaceId'>,
-  patch: { goal?: string | null; description?: string | null; metadata?: Record<string, string> | null; status?: 'active' | 'archived' },
+  patch: { goal?: string; intent?: string | null; kpi?: MissionKpi; mode?: 'ends' | 'grows'; status?: 'active' | 'done' | 'archived' },
 ): Promise<unknown> {
-  return brainPut(`/object/project/${encodeURIComponent(m.id)}`, patch, m.spaceId);
+  return brainPut(`/object/mission/${encodeURIComponent(m.id)}`, patch, m.spaceId);
 }
 
 // ---- the tree ----
@@ -126,15 +121,15 @@ export interface MissionNode { mission: Mission; key: string; depth: number; par
 const MAX_DEPTH = 5;
 
 /**
- * The active missions in tree order: each top mission, then its sub-missions (parent_project in the same space)
+ * The active missions in tree order: each top mission, then its sub-missions (parent_mission in the same space)
  * indented under it. Within a level the most recently active first; `activity` gives each key its last activity.
  */
 export function missionTree(missions: readonly Mission[], activity: (key: string) => number): MissionNode[] {
   const shown = missions.filter((m) => m.status === 'active');
   const byKey = new Map(shown.map((m) => [missionKey(m), m]));
   const parentOf = (m: Mission): string | null => {
-    if (!m.parent_project) return null;
-    const key = `${m.spaceId}/${m.parent_project}`;
+    if (!m.parent_mission) return null;
+    const key = `${m.spaceId}/${m.parent_mission}`;
     return byKey.has(key) && key !== missionKey(m) ? key : null;
   };
   const kids = new Map<string | null, Mission[]>();
@@ -154,7 +149,7 @@ export function missionTree(missions: readonly Mission[], activity: (key: string
     for (const c of children) walk(c, depth + 1, key);
   };
   for (const m of order(kids.get(null) ?? [])) walk(m, 0, null);
-  // A cycle in parent_project leaves missions no root reaches: they show as top missions.
+  // A cycle in parent_mission leaves missions no root reaches: they show as top missions.
   for (const m of order(shown.filter((x) => !seen.has(missionKey(x))))) walk(m, 0, null);
   return out;
 }
@@ -234,7 +229,7 @@ const missionStateKey = (m: Pick<Mission, 'spaceId' | 'id'>) => ['mission-state'
 export function useMissionState(m: Pick<Mission, 'spaceId' | 'id'>, enabled = true) {
   return useQuery({
     queryKey: missionStateKey(m),
-    queryFn: () => brainGet<ProjectBrainState>(`/project/${encodeURIComponent(m.id)}`, undefined, m.spaceId),
+    queryFn: () => brainGet<ProjectBrainState>(`/mission/${encodeURIComponent(m.id)}`, undefined, m.spaceId),
     enabled,
     staleTime: 60_000,
   });
@@ -250,7 +245,7 @@ export function latestUpdate(state: ProjectBrainState | undefined): MissionUpdat
 export function useEarlierUpdates(m: Pick<Mission, 'spaceId' | 'id'>, enabled: boolean) {
   return useQuery({
     queryKey: ['mission-updates', m.spaceId, m.id] as const,
-    queryFn: () => brainGet<ListResponse>(`/project/${encodeURIComponent(m.id)}/engrams`, { type: 'status', status: 'superseded', limit: 50 }, m.spaceId),
+    queryFn: () => brainGet<ListResponse>(`/mission/${encodeURIComponent(m.id)}/engrams`, { type: 'status', status: 'superseded', limit: 50 }, m.spaceId),
     enabled,
     staleTime: 60_000,
     select: (res) => res.engrams.map(updateOf).sort((a, b) => b.at.localeCompare(a.at)),
@@ -263,7 +258,7 @@ export function useMissions(spaces: Board['spaces'] | undefined) {
   const results = useQueries({
     queries: list.map((s) => ({
       queryKey: ['missions', s.id] as const,
-      queryFn: () => brainGet<ProjectsResponse>('/projects', undefined, s.id),
+      queryFn: () => brainGet<MissionsResponse>('/missions', undefined, s.id),
       staleTime: 60_000,
     })),
   });
@@ -271,7 +266,7 @@ export function useMissions(spaces: Board['spaces'] | undefined) {
   const failed: Array<{ spaceId: string; name: string; retry: () => void }> = [];
   results.forEach((r, i) => {
     const s = list[i];
-    if (r.data) for (const p of r.data.projects) missions.push({ ...p, spaceId: s.id, spaceName: s.name });
+    if (r.data) for (const p of r.data.missions) missions.push({ ...p, spaceId: s.id, spaceName: s.name });
     if (r.isError) failed.push({ spaceId: s.id, name: s.name, retry: () => { void r.refetch(); } });
   });
   return { missions, failed, loading: !spaces || results.some((r) => r.isPending) };
@@ -315,4 +310,21 @@ export function journalOf(board: Pick<Board, 'tasks' | 'closed' | 'events'>, key
     lines.push({ at: c.closedAt, taskId: t.id, spaceId: t.spaceId, task: name(t), what: [ENDED[c.status]?.toLowerCase() ?? 'closed', c.outcome].filter(Boolean).join(': ') });
   }
   return lines.sort((a, b) => b.at.localeCompare(a.at)).slice(0, limit);
+}
+
+// ---- workspaces ----
+
+/**
+ * The workspaces a mission works in (brain schema 28): the repos and folders its sessions run in, as the brain
+ * knows them — name, kind, repo URL. Where each lies on this device is the cockpit's folder list.
+ */
+export function useMissionWorkspaces(m: Pick<Mission, 'spaceId' | 'workspaces'>): Workspace[] {
+  const { data } = useQuery({
+    queryKey: ['workspaces', m.spaceId] as const,
+    queryFn: () => brainGet<{ objects: Workspace[] }>('/object/workspace', undefined, m.spaceId),
+    staleTime: 60_000,
+    enabled: (m.workspaces ?? []).length > 0,
+  });
+  const ids = new Set(m.workspaces ?? []);
+  return (data?.objects ?? []).filter((w) => ids.has(w.id));
 }

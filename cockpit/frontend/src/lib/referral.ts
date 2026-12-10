@@ -90,7 +90,8 @@ export function useAnswered(): () => void {
 // ---- 👎: a "Feedback to EML" task in the user's own space ----
 
 /** The brain project the feedback tasks go into, in the user's own space. */
-export const FEEDBACK_PROJECT = { id: 'eml-feedback', name: 'EML feedback', goal: 'Tell the makers of EML what is missing.' };
+// Brain schema 28: a mission needs a KPI and a mode — this one grows with every report that reaches the makers.
+export const FEEDBACK_PROJECT = { id: 'eml-feedback', name: 'EML feedback', goal: 'Tell the makers of EML what is missing.', kpi: { label: 'Reports sent', start: 0, value: 0, target: 1 }, mode: 'grows' };
 export const FEEDBACK_TASK_TITLE = 'Feedback to EML';
 export const FEEDBACK_PROMPT = 'Use the report-issue skill. I answered 👎 to "Do you like EML?" in the cockpit: start by asking me what is missing for me, then collect my feedback and send it to the makers of EML once I approved the draft.';
 
@@ -101,15 +102,15 @@ export const FEEDBACK_PROMPT = 'Use the report-issue skill. I answered 👎 to "
  */
 export async function startFeedbackTask(space: string, viewer: string): Promise<StartOutcome> {
   try {
-    await brainGet(`/project/${FEEDBACK_PROJECT.id}`, undefined, space).catch(async (err: unknown) => {
+    await brainGet(`/mission/${FEEDBACK_PROJECT.id}`, undefined, space).catch(async (err: unknown) => {
       if (!(err instanceof ApiError) || err.status !== 404) throw err;
-      await brainPost('/object/project', { ...FEEDBACK_PROJECT, status: 'active' }, space);
+      await brainPost('/object/mission', { ...FEEDBACK_PROJECT, status: 'active' }, space);
     });
     const task = await brainPost<{ id: string }>('/engram/task', {
       title: followUpTitle(FEEDBACK_TASK_TITLE),
       display_title: FEEDBACK_TASK_TITLE,
       content: 'The user answered 👎 to "Do you like EML?" in the cockpit. Find out what is missing for them and send it to the makers of EML (report-issue skill, send_feedback).',
-      scope: `project.${FEEDBACK_PROJECT.id}`,
+      scope: `mission.${FEEDBACK_PROJECT.id}`,
       assignee_ids: [viewer],
       origin: 'cockpit-like-prompt',
     }, space);

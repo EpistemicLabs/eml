@@ -177,7 +177,7 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')('Q
     const { hooks } = settings()
     expect(Object.keys(hooks)).toEqual(['SessionStart', 'UserPromptSubmit', 'PermissionRequest', 'PostToolUse', 'Stop'])
     expect(hooks.SessionStart[0].hooks[0].command).toMatch(/ hook session-start$/)
-    expect(hooks.SessionStart[1].hooks[0].command).toMatch(/ hook project-block$/)
+    expect(hooks.SessionStart[1].hooks[0].command).toMatch(/ hook mission-block$/)
     // The session's task (task-hook.ts), as plain stdout like the EML hooks.
     expect(hooks.SessionStart[2].hooks[0]).toMatchObject({ timeout: 10, command: expect.stringMatching(/task-hook\.js --plain$/) })
     expect(hooks.UserPromptSubmit[1].hooks[0].command).toMatch(/ hook user-prompt-submit --no-cwd-nudge$/)
