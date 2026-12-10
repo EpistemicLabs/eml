@@ -31,6 +31,11 @@ export interface BrainWorkspace {
   missions: string[]
 }
 
+/** A non-2xx answer of the brain; 503 is a shared brain not connected to its relay yet (it takes no write). */
+export class BrainWriteError extends Error {
+  constructor(public status: number, message: string) { super(message) }
+}
+
 /** The brain's workspace objects over loopback + Bearer, like the project list (brain-projects.ts). */
 export class BrainWorkspacesClient {
   constructor(private loopbackUrl: string, private token: string) {}
@@ -43,7 +48,7 @@ export class BrainWorkspacesClient {
     })
     const text = await res.text()
     const parsed = text ? JSON.parse(text) as Record<string, unknown> : {}
-    if (!res.ok) throw new Error(`brain ${method} ${route} → ${res.status}${typeof parsed.error === 'string' ? `: ${parsed.error}` : ''}`)
+    if (!res.ok) throw new BrainWriteError(res.status, `brain ${method} ${route} → ${res.status}${typeof parsed.error === 'string' ? `: ${parsed.error}` : ''}`)
     return parsed
   }
 
@@ -138,14 +143,20 @@ export async function registerWorkspace(space: Pick<BrainSpace, 'registry'> & { 
 }
 
 /** Every linked folder of the space's registry that is not registered yet (at start, after the update to schema 28). */
-export async function registerWorkspaces(space: Pick<BrainSpace, 'registry' | 'id'> & { workspaces: BrainWorkspacesClient, projects?: Pick<BrainSpace['projects'], 'list'> }): Promise<number> {
+/**
+ * What a registration run did: how many folders it registered, and whether the brain took no write yet (a
+ * shared brain not connected to its relay answers 503) — then the caller tries again once it is live.
+ */
+export interface Registered { registered: number; notLive: boolean }
+
+export async function registerWorkspaces(space: Pick<BrainSpace, 'registry' | 'id'> & { workspaces: BrainWorkspacesClient, projects?: Pick<BrainSpace['projects'], 'list'> }): Promise<Registered> {
   let pending = space.registry.list().filter((e) => e.kind === 'brain' && e.brainProjectId && e.path && !e.workspaceId && !isCockpitFolder(e.path))
-  if (pending.length === 0) return 0
+  if (pending.length === 0) return { registered: 0, notLive: false }
   // an entry of a mission the brain does not have (gone, or a copied brain) waits: the brain would refuse it
   if (space.projects) {
     const missions = new Set((await space.projects.list()).map((m) => m.id))
     pending = pending.filter((e) => missions.has(e.brainProjectId as string))
-    if (pending.length === 0) return 0
+    if (pending.length === 0) return { registered: 0, notLive: false }
   }
   const known = await space.workspaces.list()
   let registered = 0
@@ -153,8 +164,34 @@ export async function registerWorkspaces(space: Pick<BrainSpace, 'registry' | 'i
     try {
       if (await registerWorkspace(space, entry, known)) registered++
     } catch (err) {
+      // a shared brain not live yet takes none of them: the caller tries again later, without a line per folder
+      if (err instanceof BrainWriteError && err.status === 503) return { registered, notLive: true }
       console.log(`[workspaces] ${space.id}: ${entry.projectId} not registered: ${(err as Error).message}`)
     }
   }
-  return registered
+  return { registered, notLive: false }
+}
+
+/**
+ * registerWorkspaces, again every `everyMs` while the space's shared brain is not live yet (after a start the
+ * relay connects a little later), up to `tries` times. A private brain is done after one run.
+ */
+export function registerWhenLive(
+  space: Parameters<typeof registerWorkspaces>[0] & { name: string },
+  log: (line: string) => void,
+  opts: { everyMs?: number, tries?: number } = {},
+): void {
+  const everyMs = opts.everyMs ?? 60_000
+  let left = opts.tries ?? 60
+  const run = () => {
+    left--
+    registerWorkspaces(space)
+      .then(({ registered, notLive }) => {
+        if (registered > 0) log(`space ${space.name}: ${registered} folder${registered === 1 ? '' : 's'} registered as workspace${registered === 1 ? '' : 's'}`)
+        if (notLive && left > 0) setTimeout(run, everyMs).unref?.()
+        else if (notLive) log(`space ${space.name}: workspaces not registered — its shared brain did not go live; the next start tries again`)
+      })
+      .catch((err: Error) => log(`space ${space.name}: workspaces not registered: ${err.message}`))
+  }
+  run()
 }
