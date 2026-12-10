@@ -152,16 +152,19 @@ describe('Settings › Plugins', () => {
     expect(within(row).queryByRole('button', { name: 'Switch it in Skills' })).toBeNull();
   });
 
-  it('marks the cell of a Claude Code plugin\'s server Plugin off in the Spaces view, with the way to Skills', async () => {
-    const opened: Array<[SettingsMainTab, string | undefined]> = [];
-    renderInWindow(opened);
+  it('marks the cell of a Claude Code plugin\'s server Off in the Spaces view, its reason in full as its title and for a reader, without a link', async () => {
+    renderInWindow([]);
     fireEvent.click(await screen.findByRole('tab', { name: 'Spaces' }));
     const table = await screen.findByRole('table');
     const row = within(table).getAllByRole('row').find((r) => /^plugin:tools:docs/.test(within(r).queryByRole('rowheader')?.textContent ?? '')) as HTMLElement;
-    expect(row.textContent).toContain('Plugin off');
+    const cell = within(row).getAllByRole('cell')[0];
+    const mark = within(cell).getByText('Off');
+    expect(mark.getAttribute('aria-hidden')).toBe('true');
+    const reason = 'Plugin off: its Claude Code plugin is switched off in this space, in Skills';
+    expect(within(cell).getByTitle(reason)).toBeTruthy();
+    expect(within(cell).getByText(reason).className).toContain('sr-only');
     expect(within(row).queryByRole('switch')).toBeNull();
-    fireEvent.click(within(row).getByRole('button', { name: 'Switch it in Skills' }));
-    expect(opened).toEqual([['skills', 'ccplugin:tools@market']]);
+    expect(within(row).queryByRole('button', { name: /in Skills/ })).toBeNull();
   });
 
   it('lists each plugin with its tier and parts, and opens its page with sign-ins and spaces', async () => {

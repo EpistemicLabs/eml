@@ -48,6 +48,12 @@ export const NOT_LOADING = 'Does not load here';
  */
 export const PLUGIN_OFF_WORDS: Record<PluginOffState, string> = { 'plugin-off': 'Plugin off', 'off-in-claude-code': OFF_IN_CLAUDE_CODE };
 
+/** The same in full, where only a short mark shows (the Spaces table's cell). */
+export const PLUGIN_OFF_REASON: Record<PluginOffState, string> = {
+  'plugin-off': 'Plugin off: its Claude Code plugin is switched off in this space, in Skills',
+  'off-in-claude-code': 'Off in Claude Code: the space\'s Claude folder does not enable its plugin',
+};
+
 /** Why a Claude Code plugin's server has no switch in a space, in words; null where its plugin does not keep it off. */
 export function pluginOffWords(entry: CatalogueEntry, spaceId: string): string | null {
   const off = offWith(entry, spaceId);
