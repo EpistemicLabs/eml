@@ -1,16 +1,14 @@
 // The home's human and agents as the host lists them (GET /api/agents): the
 // human's handle and name, and per agent its id, display name, the brain's id,
-// the spaces it works in and its stored skill list (host application/agents.ts
+// the spaces it works in and why its sessions can't start (host application/agents.ts
 // AgentDetails). What sessions run on, start with and may do is each space's
-// (Settings › Spaces). Settings › Account, Agents and Spaces read it when they open;
-// Settings › Agents creates agents (POST /api/agents) and keeps their skill lists
-// (PATCH /api/agents/:id). Every reader gets what any of them read last.
+// (Settings › Spaces), and so are the skills (Settings › Skills). Settings › Account,
+// Agents and Spaces read it when they open; Settings › Agents creates agents
+// (POST /api/agents). Every reader gets what any of them read last.
 import { useCallback, useEffect, useState } from 'react';
 
 import { errorText } from '@/lib/team';
 import type { SubscriptionCli } from '@/lib/subscriptions';
-
-export type AgentSkills = 'all' | string[];
 
 export type AgentInfo = {
   id: string;
@@ -19,7 +17,6 @@ export type AgentInfo = {
   spaces: Array<{ id: string; name: string }>;
   /** Its sessions run in its own environment (its own folders per CLI). Missing from an older host. */
   ownRuntime?: boolean;
-  skills?: AgentSkills | null;
   /** Why its sessions can't start now; null when they can. */
   problem?: string | null;
 };
@@ -76,7 +73,7 @@ export function agentName(agents: AgentInfo[], id: string | null): string | null
 
 export type AgentAnswer = { agent: AgentInfo } | { error: string; code: string | null };
 
-async function agentCall(path: string, method: 'POST' | 'PATCH', body: Record<string, unknown>, fallback: string): Promise<AgentAnswer> {
+async function agentCall(path: string, method: 'POST', body: Record<string, unknown>, fallback: string): Promise<AgentAnswer> {
   try {
     const res = await fetch(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const answer = (await res.json().catch(() => null)) as { agent?: AgentInfo; error?: { code?: string } } | null;
@@ -89,14 +86,6 @@ async function agentCall(path: string, method: 'POST' | 'PATCH', body: Record<st
 
 /** A new agent with its own environment, on the usual subscriptions. */
 export const createAgent = (name: string) => agentCall('/api/agents', 'POST', { name }, 'Could not create the agent');
-
-export type AgentChange = {
-  skills: AgentSkills;
-};
-
-/** An agent's stored skill list. */
-export const updateAgent = (id: string, change: AgentChange) =>
-  agentCall(`/api/agents/${encodeURIComponent(id)}`, 'PATCH', change, 'Could not change the agent');
 
 // The agent Settings › Agents opens on next (the migration banner's "Sign in"); taken once.
 let requestedAgent: string | null = null;

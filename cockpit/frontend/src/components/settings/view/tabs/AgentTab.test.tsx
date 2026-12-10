@@ -8,8 +8,9 @@ import { showAgentInSettings, takeSpaceForSettings } from '../../hooks/useAgents
 import { SettingsNavProvider } from '../SettingsNav';
 import AgentTab from './AgentTab';
 
-// Settings › Agents: who the agent is (where it works, its persona, rules and people) and its stored skill list; a new
-// agent from the right of the tabs. What its sessions run on, start with and may do is each space's.
+// Settings › Agents: who the agent is (where it works, its persona, rules and people); its skills are switched per
+// space in Settings › Skills. A new agent from the right of the tabs. What its sessions run on, start with and may
+// do is each space's.
 
 const JUNO = {
   id: 'juno', name: 'Juno', brainId: 'b-juno', spaces: [{ id: 'main-id', name: 'Main' }],
@@ -46,14 +47,12 @@ type Call = { url: string; method: string; body: unknown };
 let calls: Call[];
 let agents: unknown[];
 let migration: Record<string, unknown>;
-let patchAnswer: { status: number; body: unknown } | null;
 let codexWide: Record<string, unknown>;
 
 beforeEach(async () => {
   calls = [];
   agents = [JUNO, NOVA, SACHI, OLD];
   migration = { state: 'none', agents: [], held: [], memoryNotes: 0, unmatched: [], problems: [] };
-  patchAnswer = null;
   codexWide = { sandboxNetwork: true, reasoningEffort: 'low', permissionMode: 'auto' };
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -91,10 +90,6 @@ beforeEach(async () => {
       const made = { ...JUNO, id: body.name.toLowerCase(), name: body.name, spaces: [] };
       agents = [...agents, made];
       return Response.json({ agent: made }, { status: 201 });
-    }
-    if (url.startsWith('/api/agents/') && method === 'PATCH') {
-      if (patchAnswer) return Response.json(patchAnswer.body, { status: patchAnswer.status });
-      return Response.json({ agent: JUNO });
     }
     if (url === '/api/agents') return Response.json({ handle: 'alex', name: 'Alex', agents });
     return Response.json({});
@@ -137,30 +132,18 @@ describe('Settings › Agents › Details', () => {
 });
 
 describe('Settings › Agents › Skills', () => {
-  it('keeps the skill list of an agent', async () => {
+  it('keeps no skill list of its own, and leads to Settings › Skills, where skills are switched per space', async () => {
     await renderTab();
-    fireEvent.click(await screen.findByRole('radio', { name: 'Chosen' }));
-    fireEvent.change(screen.getByRole('textbox', { name: 'Skills of Juno' }), { target: { value: 'review, deploy ,' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save skills' }));
-    await waitFor(() => expect(patches()[0]).toEqual({ url: '/api/agents/juno', method: 'PATCH', body: { skills: ['review', 'deploy'] } }));
+    const details = await screen.findByRole('region', { name: 'Details' });
+    expect(screen.queryByRole('textbox', { name: /Skills of/ })).toBeNull();
+    expect(screen.queryByRole('radio', { name: 'Chosen' })).toBeNull();
+    fireEvent.click(within(details).getByRole('button', { name: 'Manage in Skills' }));
+    expect(opened).toEqual(['skills']);
+    expect(patches()).toEqual([]);
   });
+});
 
-  it('shows the chosen skills of an agent that has a list, and goes back to all', async () => {
-    showAgentInSettings('nova');
-    await renderTab();
-    expect((await screen.findByRole('textbox', { name: 'Skills of Nova' }) as HTMLInputElement).value).toBe('review, deploy');
-    fireEvent.click(screen.getByRole('radio', { name: 'All' }));
-    await waitFor(() => expect(patches()[0]).toEqual({ url: '/api/agents/nova', method: 'PATCH', body: { skills: 'all' } }));
-  });
-
-  it('says why a change was refused, in the host\'s words', async () => {
-    patchAnswer = { status: 409, body: { error: { code: 'RECORD_V1', message: "This agent's record is from before version 2; the migration brings it up first." } } };
-    showAgentInSettings('nova');
-    await renderTab();
-    fireEvent.click(await screen.findByRole('radio', { name: 'All' }));
-    expect(await screen.findByText("This agent's record is from before version 2; the migration brings it up first.")).toBeTruthy();
-  });
-
+describe('Settings › Agents › Problems', () => {
   it('shows why an agent\'s sessions can\'t start, as the host says it', async () => {
     agents = [{ ...JUNO, problem: 'Its record cannot be read as JSON.' }];
     await renderTab();
