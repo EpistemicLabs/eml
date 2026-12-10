@@ -206,6 +206,39 @@ describe('project servers', () => {
     const catalogue = catalogueFor(input({ state, spaces, outside: {}, projects: { a: [docs], b: [docs] } }))
     expect(entry(catalogue, 'project:p1:docs').spaces).toEqual({ a: { on: true, state: 'on' }, b: { on: false, state: 'off' } })
   })
+
+  describe('sameNameIn: the other projects of a space that define a server of the same name', () => {
+    const docs2: FoundProjectServer = { project: 'p2', projectName: 'Blog', file: '/work/blog/.mcp.json', name: 'docs', url: 'https://docs.example.com/other', selfAllowed: false }
+    const docs3: FoundProjectServer = { project: 'p3', projectName: 'Atlas', file: '/work/atlas/.mcp.json', name: 'docs', command: 'docs-mcp', selfAllowed: false }
+    const sameName = (projects: Record<string, FoundProjectServer[]>, id: string) => {
+      const scope = entry(catalogueFor(input({ spaces, outside: {}, projects })), id).scope
+      if (scope.kind !== 'project') throw new Error('expected a project entry')
+      return scope.sameNameIn
+    }
+
+    it('names the other project in the space for each of two projects that both define docs', () => {
+      const projects = { a: [docs, docs2] }
+      expect(sameName(projects, 'project:p1:docs')).toEqual({ a: ['Blog'] })
+      expect(sameName(projects, 'project:p2:docs')).toEqual({ a: ['Shop'] })
+    })
+
+    it('lists the other projects sorted and without repeats', () => {
+      expect(sameName({ a: [docs, docs3, docs2, { ...docs2, file: '/work/blog/other.json' }] }, 'project:p1:docs')).toEqual({ a: ['Atlas', 'Blog'] })
+    })
+
+    it('has no key for a single project, or for a different name in another project', () => {
+      expect(sameName({ a: [docs] }, 'project:p1:docs')).toEqual({})
+      expect(sameName({ a: [docs, { ...docs2, name: 'other' }] }, 'project:p1:docs')).toEqual({})
+    })
+
+    it('does not count the same project in two spaces as a duplicate', () => {
+      expect(sameName({ a: [docs], b: [docs] }, 'project:p1:docs')).toEqual({})
+    })
+
+    it('keys only the space where the duplicate is', () => {
+      expect(sameName({ a: [docs, docs2], b: [docs] }, 'project:p1:docs')).toEqual({ a: ['Blog'] })
+    })
+  })
 })
 
 describe('the catalogue as a whole', () => {

@@ -45,7 +45,19 @@ export type ClaudeSide =
   | { kind: 'api' }
   | { kind: 'none' }
 
-export type EntryScope = { kind: 'space' } | { kind: 'project'; projectId: string; projectName: string; file: string }
+export type EntryScope =
+  | { kind: 'space' }
+  | {
+    kind: 'project'
+    projectId: string
+    projectName: string
+    file: string
+    /**
+     * Space id -> the names of the other projects of that space that define a server of this name (sorted, no repeats).
+     * A space switches a project's servers by name, so such a server loads while either is on. A space without one has no key.
+     */
+    sameNameIn: Record<string, string[]>
+  }
 
 /** A space's reading of the entry: its switch and state, or null when the entry is not in scope there (another project's server). */
 export type SpaceEntryState = { on: boolean; state: EntryState } | null
@@ -223,13 +235,15 @@ function outsideEntries(input: CatalogueInput): CatalogueEntry[] {
 }
 
 function projectEntries(input: CatalogueInput): CatalogueEntry[] {
-  const entries = new Map<string, { server: FoundProjectServer; spaces: Record<string, SpaceEntryState> }>()
+  const entries = new Map<string, { server: FoundProjectServer; spaces: Record<string, SpaceEntryState>; sameNameIn: Record<string, string[]> }>()
   for (const space of input.spaces) {
     const found = input.projects[space.id] ?? []
     const { on } = projectServersFor(space.id, input.state, found)
     for (const server of found) {
       const id = `project:${server.project}:${server.name}`
-      const entry = entries.get(id) ?? { server, spaces: Object.fromEntries(input.spaces.map((other) => [other.id, null])) }
+      const entry = entries.get(id) ?? { server, spaces: Object.fromEntries(input.spaces.map((other) => [other.id, null])), sameNameIn: {} }
+      const others = [...new Set(found.filter((other) => other.name === server.name && other.project !== server.project).map((other) => other.projectName))].sort((a, b) => a.localeCompare(b))
+      if (others.length > 0) entry.sameNameIn[space.id] = others
       const isOn = on.includes(server)
       entry.spaces[space.id] = { on: isOn, state: isOn ? 'on' : 'off' }
       entries.set(id, entry)
@@ -237,12 +251,12 @@ function projectEntries(input: CatalogueInput): CatalogueEntry[] {
   }
   return [...entries.entries()]
     .sort(([, a], [, b]) => a.server.projectName.localeCompare(b.server.projectName) || a.server.name.localeCompare(b.server.name))
-    .map(([id, { server, spaces }]) => ({
+    .map(([id, { server, spaces, sameNameIn }]) => ({
       id,
       name: server.name,
       origin: 'project' as const,
       parts: ['mcp' as const],
-      scope: { kind: 'project' as const, projectId: server.project, projectName: server.projectName, file: server.file },
+      scope: { kind: 'project' as const, projectId: server.project, projectName: server.projectName, file: server.file, sameNameIn },
       locked: false,
       imported: false,
       addedBy: null,

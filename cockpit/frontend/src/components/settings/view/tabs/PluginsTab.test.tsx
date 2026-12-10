@@ -33,7 +33,7 @@ const off: SpaceEntryState = { on: false, state: 'off' };
 const entry = (id: string, name: string, origin: Origin, spaces: Record<string, SpaceEntryState>, over: Partial<CatalogueEntry> = {}): CatalogueEntry => ({
   id, name, origin, parts: ['mcp'], scope: { kind: 'space' }, locked: false, imported: false, addedBy: null, removable: false, version: null, installedAt: null, target: '', spaces, ...over,
 });
-const PROJECT: EntryScope = { kind: 'project', projectId: 'voice', projectName: 'Voice', file: '.mcp.json' };
+const PROJECT: EntryScope = { kind: 'project', projectId: 'voice', projectName: 'Voice', file: '.mcp.json', sameNameIn: {} };
 
 /** What GET /api/v1/plugins/catalogue says: Main on a signed-in account, Other on a setup token. */
 const catalogueBody = (): Catalogue => ({

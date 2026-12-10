@@ -19,7 +19,7 @@ const off: SpaceEntryState = { on: false, state: 'off' };
 const entry = (id: string, name: string, origin: Origin, spaces: Record<string, SpaceEntryState>, over: Partial<CatalogueEntry> = {}): CatalogueEntry => ({
   id, name, origin, parts: ['mcp'], scope: { kind: 'space' }, locked: false, imported: false, addedBy: null, removable: false, version: null, installedAt: null, target: '', spaces, ...over,
 });
-const PROJECT: EntryScope = { kind: 'project', projectId: 'voice', projectName: 'Voice', file: '.mcp.json' };
+const PROJECT: EntryScope = { kind: 'project', projectId: 'voice', projectName: 'Voice', file: '.mcp.json', sameNameIn: {} };
 
 const plugin = (over: Partial<PluginView>): PluginView => ({
   id: 'x', name: 'X', description: '', tier: 'official', parts: ['mcp'], pane: null, channel: null, mcp: null, auth: null, enabled: true, spaces: {}, partsOff: [], imported: false, ...over,
@@ -106,6 +106,25 @@ describe('CatalogueDetail', () => {
     expect(within(spaces).queryByText('Other')).toBeNull();
     fireEvent.click(within(spaces).getByRole('switch', { name: 'firebase in Main' }));
     await waitFor(() => expect(patches()[0]?.body).toEqual({ space: 'main-id', entry: 'project:voice:firebase', enabled: false }));
+  });
+
+  describe('a project server whose name another project of a space also defines', () => {
+    const twin = (sameNameIn: Record<string, string[]>) => entry('project:voice:docs', 'docs', 'project', { 'main-id': on, 'other-id': on }, { scope: { ...PROJECT, sameNameIn } });
+
+    it('says in the listed space that the switch is by name and names the other project', () => {
+      show(twin({ 'main-id': ['Shop'] }));
+      const only = panel('Only in this project');
+      expect(within(only).getByText('Same name in Shop')).toBeTruthy();
+      expect(only.textContent).toContain('Shop also defines a server named docs. A space switches a project\'s servers by name: docs loads in Main while either is on.');
+    });
+
+    it('says nothing when the project\'s name is alone in the listed space, or when only another space has the duplicate', () => {
+      show(twin({}));
+      expect(panel('Only in this project').textContent).not.toContain('Same name');
+      cleanup();
+      show(twin({ 'other-id': ['Shop'] }));
+      expect(panel('Only in this project').textContent).not.toContain('Same name');
+    });
   });
 
   it('shows a cockpit plugin\'s parts with a switch each, its sign-ins, its spaces and what comes with the cockpit', async () => {

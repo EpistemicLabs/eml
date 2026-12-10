@@ -20,7 +20,7 @@ export type ClaudeSide =
   | { kind: 'api' }
   | { kind: 'none' };
 
-export type EntryScope = { kind: 'space' } | { kind: 'project'; projectId: string; projectName: string; file: string };
+export type EntryScope = { kind: 'space' } | { kind: 'project'; projectId: string; projectName: string; file: string; sameNameIn: Record<string, string[]> };
 
 /** A space's reading of an entry; null where the entry is not in scope (another project's server). */
 export type SpaceEntryState = { on: boolean; state: EntryState } | null;
