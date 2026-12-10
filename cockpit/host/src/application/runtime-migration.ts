@@ -4,7 +4,6 @@ import * as path from 'node:path'
 import type { ProviderId } from '../domain/agent-provider.js'
 import type { AgentRecordV2 } from '../domain/agent-runtime.js'
 import {
-  accountFolderOf,
   matchMemoryFiles,
   migrationReport,
   planRuntimeMigration,
@@ -47,7 +46,7 @@ import type { SessionTranscripts, SpaceSession } from './agents.js'
  * folders renamed back, the chats of the agent's spaces given back to the folder each space runs in after it, the
  * records' account entries it added taken out. Chats started since are kept and listed. An undo by the user
  * (`migrate-runtimes --undo`) stays undone until `migrate-runtimes` applies it again; one made for going back to an
- * older version is applied again at the next start of this version. Going back to alpha.1 undoes the layout run only.
+ * older version is applied again at the next start of this version.
  *
  * After every mark the home's state is written to one summary file (MigrationSummary), which the way back to an older
  * version and the installer read.
@@ -179,8 +178,6 @@ export interface MigrationEffects {
   chatsDir?(provider: ProviderId): string
   /** A chat file or folder of `fromDir` hard-linked to the same place under `toDir`; what is there stays. */
   linkChat?(file: string, fromDir: string, toDir: string): void
-  /** The kind of a subscription in the store; undefined when it is gone. */
-  subscriptionKind?(id: string): Subscription['kind'] | undefined
   /** A login in the book, with its folders; nothing when it is there. */
   addLogin(id: string, label: string): Promise<void>
   /** Out of the book, its folders moved aside. */
@@ -240,17 +237,12 @@ export interface RuntimeMigration {
   atStart(): Promise<MigrationReport>
   /** By hand: as at start, and the step again after an undo by the user. */
   apply(): Promise<MigrationReport>
-  /**
-   * The steps' undo, newest first. forRollback: for going back to an older version; the next start applies it again.
-   * only: the layout run alone (for going back to alpha.1, which knows the account folders).
-   */
-  undo(options?: { forRollback?: boolean; only?: 'subscription-folders' }): Promise<MigrationReport>
+  /** The steps' undo, newest first. forRollback: for going back to an older version; the next start applies it again. */
+  undo(options?: { forRollback?: boolean }): Promise<MigrationReport>
   /** For the way back to an older version (app-update.ts beforeRollback). */
   rollbackState(): 'clean' | 'applied' | 'unfinished'
   /** Whether a step (alpha.1's or the layout run) is in force or cut off. */
   hasSpaceSubscriptions?(): boolean
-  /** Whether the layout run is in force or cut off. */
-  hasSubscriptionFolders?(): boolean
   /** After the start, in the background: the Claude memory files of the migrated agents become notes. */
   importMemory(): Promise<void>
   /** The agents the applied run migrated. */
@@ -637,9 +629,8 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
   /**
    * Before a layout run is taken back: every chat of the ledger that is in the shared chat folders and in no old folder
    * the run shared (started since) is hard-linked into the folder its space ran in before the run (its space-use op's
-   * `before`), else into the folder alpha.1 runs the space's choice in: the account folder its agent's record names, or
-   * where alpha.1 makes it for a browser sign-in (accountFolderOf), else its main folder. So a version without the
-   * shared folders finds it. Returns those chats.
+   * `before`), else into the account folder its agent's record names for the space's choice (alpha.1's step undoes
+   * that next), else its main folder: where 0.27 finds it. Returns those chats.
    */
   async function giveBackChats(run: MigrationRun): Promise<string[]> {
     const ops = run.file.plan.ops
@@ -658,10 +649,8 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
       const space = home.spaces.find((item) => item.id === spaceId)
       const record = space?.agent ? effects.readRecord?.(space.agent) ?? null : null
       const chosen = space?.use?.[session.provider]
-      const signin = chosen !== undefined && chosen !== null && effects.subscriptionKind?.(chosen) === 'signin'
       const dest = before.get(spaceId ?? '')?.[session.provider]
         ?? (chosen ? record?.accounts?.[session.provider]?.[chosen]?.configDir : undefined)
-        ?? (signin && space?.agent ? accountFolderOf(home.agentsDir, space.agent, chosen, session.provider) : undefined)
         ?? record?.harnesses[session.provider]?.configDir
       if (!dest) continue
       for (const file of files) effects.linkChat(file, chats, dest)
@@ -671,12 +660,12 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
   }
 
   /**
-   * The steps' undo: their runs in force (the layout runs only, with `only`), newest first, each marked undoing before
-   * the first is touched; the base runs stay. Returns the chats started since that it moved or kept.
+   * The steps' undo: their runs in force, newest first, each marked undoing before the first is touched; the base runs
+   * stay. Returns the chats started since that it moved or kept.
    */
-  async function undoSteps(kind: 'user' | 'rollback', only?: RunFile['kind']): Promise<string[]> {
+  async function undoSteps(kind: 'user' | 'rollback'): Promise<string[]> {
     // A run with lines but no marks is taken back too, whatever its kind: the report sends the user here for it.
-    const steps = chain().filter((run) => (only ? run.file.kind === only : isStep(run)) || stageOf(run) === 'unknown')
+    const steps = chain().filter((run) => isStep(run) || stageOf(run) === 'unknown')
     for (const run of steps) if (stageOf(run) !== 'undoing') mark(run, { mark: 'undoing', for: kind })
     return finishUndoing()
   }
@@ -925,12 +914,11 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
 
     // The undo for going back to an older version waits a while for a change in flight rather than failing busy.
     undo: (options = {}) => alone(async () => {
-      const undoable = (run: MigrationRun) => (options.only ? run.file.kind === options.only : isStep(run)) || stageOf(run) === 'unknown'
-      if (!chain().some(undoable)) throw new MigrationError('NOTHING_TO_UNDO', 'There is no move to subscriptions per space to undo.')
+      if (!chain().some((run) => isStep(run) || stageOf(run) === 'unknown')) throw new MigrationError('NOTHING_TO_UNDO', 'There is no move to subscriptions per space to undo.')
       if (deps.running()) throw new MigrationError('SESSIONS_RUNNING', 'Sessions are running. Stop them first: the undo renames their folders.')
       // A run whose take-back failed is finished first, as a start would: alone, its partial op included.
       await finishFailing()
-      const kept = await undoSteps(options.forRollback ? 'rollback' : 'user', options.only)
+      const kept = await undoSteps(options.forRollback ? 'rollback' : 'user')
       unwritten = null
       return { ...report(), problems: kept.length > 0 ? [`Chats started since the migration are kept: ${kept.join(', ')}.`] : [] }
     }, options.forRollback ? ROLLBACK_WAIT_MS : 0),
@@ -938,7 +926,6 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
     importMemory: () => importMemory(),
 
     hasSpaceSubscriptions: () => chain().some(isStep),
-    hasSubscriptionFolders: () => chain().some((run) => run.file.kind === 'subscription-folders'),
 
     rollbackState() {
       const summary = runs.readSummary()

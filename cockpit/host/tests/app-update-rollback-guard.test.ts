@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll, afterEach, beforeEach } from 'vitest'
+import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -8,7 +8,7 @@ import { join, resolve } from 'node:path'
 //   below 0.26   always refused, no undo tried, also on a home set up on this version;
 //   0.26/0.27    the steps are undone first, the layout run before alpha.1's step to account folders; refused while a run
 //                is unfinished, and on a home set up on this version (mainUse, and no migration run ever: nothing to undo);
-//   0.28 up to alpha.1   the layout run (one folder per subscription) is undone first, alpha.1's step stays;
+//   0.28 below alpha.2   refused: alpha.1 was withdrawn;
 //   later        nothing to do.
 // The installers refuse to put such a version into such a home by the same rules, with the same script.
 
@@ -26,8 +26,6 @@ const writeRun = (dir: string) => {
 describe('the rollback guard', () => {
   let mods: typeof import('../src/app-update.js')
   beforeAll(async () => { mods = await import('../src/app-update.js') })
-  const afterTest: Array<() => void> = []
-  afterEach(() => { for (const done of afterTest.splice(0)) done() })
   beforeEach(() => {
     writeConfig({})
     rmSync(join(home, 'backups'), { recursive: true, force: true })
@@ -105,61 +103,20 @@ describe('the rollback guard', () => {
     })
   })
 
-  it('undoes the layout run first for alpha.1, and only that one, then goes', async () => {
-    let folders = true
-    const undone: string[] = []
-    await mods.beforeRollback('0.28.0-alpha.1', {
-      state: () => 'applied', hasSpaceSubscriptions: () => true, hasSubscriptionFolders: () => folders,
-      undo: NO_UNDO, undoFolders: async () => { undone.push('folders'); folders = false },
-    })
-    expect(undone).toEqual(['folders'])
-  })
-
-  it('refuses alpha.1 when the layout run stays in force, and while a run is unfinished', async () => {
-    await expect(mods.beforeRollback('0.28.0-alpha.1', { state: () => 'applied', hasSpaceSubscriptions: () => true, hasSubscriptionFolders: () => true, undo: NO_UNDO, undoFolders: async () => {} }))
-      .rejects.toThrow(/could not be undone completely/)
-    await expect(mods.beforeRollback('0.28.0-alpha.1', { state: () => 'unfinished', hasSpaceSubscriptions: () => true, hasSubscriptionFolders: () => true, undo: NO_UNDO, undoFolders: NO_UNDO }))
-      .rejects.toThrow(/in the middle of a run/)
-  })
-
-  it('goes back to alpha.1 on a home set up on alpha.1 whose layout run did not stay: its account folders are there', async () => {
-    const { fileSubscriptionStore } = await import('../src/infrastructure/subscription-store.js')
-    const store = fileSubscriptionStore(join(home, 'subscriptions.json'))
-    const sub = store.add({ cli: 'claude', kind: 'signin', name: 'Work', label: null, who: null }, {})
-    writeConfig({ agent: 'ada', mainUse: { claude: sub.id, codex: null, qwen: null } })
-    const guard = { state: () => 'clean' as const, hasSpaceSubscriptions: () => false, hasSubscriptionFolders: () => false, undo: NO_UNDO, undoFolders: NO_UNDO }
-    mkdirSync(join(home, 'agents', 'ada', 'accounts', sub.id, 'claude-config'), { recursive: true })
-    try {
-      expect(mods.rollbackRefusal('0.28.0-alpha.1', guard)).toBeNull()
-      rmSync(join(home, 'agents'), { recursive: true, force: true })
-      expect(mods.rollbackRefusal('0.28.0-alpha.1', guard)).toMatch(/nothing to undo/)
-    } finally {
-      store.remove(sub.id)
-      rmSync(join(home, 'agents'), { recursive: true, force: true })
+  it('refuses every 0.28 below alpha.2 (alpha.1 was withdrawn), on any home, without trying an undo', async () => {
+    const sentence = 'There is no way back to v0.28.0-alpha.1: it was withdrawn. Restore the home from a backup made before the update.'
+    for (const guard of [
+      { state: () => 'applied' as const, hasSpaceSubscriptions: () => true, undo: NO_UNDO },
+      { state: () => 'clean' as const, hasSpaceSubscriptions: () => false, undo: NO_UNDO },
+    ]) {
+      await expect(mods.beforeRollback('0.28.0-alpha.1', guard)).rejects.toThrow(sentence)
+      expect(mods.rollbackRefusal('0.28.0-alpha.1', guard)).toBe(sentence)
     }
   })
 
-  it('refuses alpha.1 on a home with choices and nothing to undo: alpha.1 finds no account folders for them', async () => {
-    const { fileSubscriptionStore } = await import('../src/infrastructure/subscription-store.js')
-    const store = fileSubscriptionStore(join(home, 'subscriptions.json'))
-    const sub = store.add({ cli: 'claude', kind: 'signin', name: 'Work', label: null, who: null }, {})
-    afterTest.push(() => store.remove(sub.id))
-    writeConfig({ agent: 'ada', mainUse: { claude: sub.id, codex: null, qwen: null } })
-    const guard = { state: () => 'clean' as const, hasSpaceSubscriptions: () => false, hasSubscriptionFolders: () => false, undo: NO_UNDO, undoFolders: NO_UNDO }
-    await expect(mods.beforeRollback('0.28.0-alpha.1', guard)).rejects.toThrow('v0.28.0-alpha.1 keeps each space\'s sign-in in account folders this home does not have, and there is nothing to undo; restore the home from a backup made before the update.')
-    expect(mods.rollbackRefusal('0.28.0-alpha.1', guard)).toMatch(/nothing to undo/)
-    // alpha.1's own step in force: its account folders are there.
-    expect(mods.rollbackRefusal('0.28.0-alpha.1', { ...guard, state: () => 'applied' as const, hasSpaceSubscriptions: () => true })).toBeNull()
-  })
-
-  it('refuses alpha.1 when the undo of the layout run fails, with why', async () => {
-    const guard = { state: () => 'applied' as const, hasSpaceSubscriptions: () => true, hasSubscriptionFolders: () => true, undo: NO_UNDO, undoFolders: async () => { throw new Error('sessions are running') } }
-    await expect(mods.beforeRollback('0.28.0-alpha.1', guard)).rejects.toThrow('v0.28.0-alpha.1 does not know one folder per subscription, and that move could not be undone: sessions are running')
-  })
-
   it('needs nothing for a version with the subscription folders, or a clean home', async () => {
-    await expect(mods.beforeRollback('0.28.0-alpha.2', { state: () => 'unfinished', hasSpaceSubscriptions: () => true, hasSubscriptionFolders: () => true, undo: NO_UNDO, undoFolders: NO_UNDO })).resolves.toBeUndefined()
-    await expect(mods.beforeRollback('0.28.0-alpha.1', { state: () => 'clean', hasSpaceSubscriptions: () => false, hasSubscriptionFolders: () => false, undo: NO_UNDO, undoFolders: NO_UNDO })).resolves.toBeUndefined()
+    await expect(mods.beforeRollback('0.28.0-alpha.2', { state: () => 'unfinished', hasSpaceSubscriptions: () => true, undo: NO_UNDO })).resolves.toBeUndefined()
+    await expect(mods.beforeRollback('0.27.1', { state: () => 'clean', hasSpaceSubscriptions: () => false, undo: NO_UNDO })).resolves.toBeUndefined()
     await expect(mods.beforeRollback('0.27.1', { state: () => 'clean', hasSpaceSubscriptions: () => false, undo: NO_UNDO })).resolves.toBeUndefined()
   })
 })

@@ -16,9 +16,9 @@ import type { Subscription } from '../src/domain/subscription.js'
 import { planSpaceSubscriptions } from './helpers/alpha1-step-plan.js'
 
 // The layout run as a use case (application/runtime-migration.ts) on a home in memory: applied op by op and journaled,
-// resumed after a cut to the same end, taken back alone when an op fails (the old folders as they were); its undo links
-// the chats started since back into the folder each space ran in before, comes before the undo of alpha.1's step, and
-// stays undone after the user's undo until it is applied by hand.
+// resumed after a cut to the same end, taken back alone when an op fails (the old folders as they were); its undo (the
+// way back to 0.27) links the chats started since back into the folder each space ran in before, comes before the undo
+// of alpha.1's step, and stays undone after the user's undo until it is applied by hand.
 
 const H = '/h'
 const A = `${H}/agents`
@@ -80,7 +80,6 @@ function world(options: { failShare?: boolean } = {}) {
     },
     chatsDir: (provider: ProviderId) => `${H}/chats/${provider}`,
     linkChat: (file, from, to) => { paths.add(to + file.slice(from.length)) },
-    subscriptionKind: (id) => subs.get(id)?.kind,
     addLogin: async () => {}, removeLogin: async () => {}, setRuntime: async () => {}, provision: async () => {}, forget: async () => {}, bind: async () => {},
     ledger: {
       sessions: () => [...ledger.values()].map((s) => ({ ...s })),
@@ -236,19 +235,6 @@ describe('the undo of the layout run', () => {
     expect(w.marks.at(-1)).toBe('subscription-folders undone')
   })
 
-  it('a chat of a space whose sign-in has no account folder of alpha.1 goes where alpha.1 signs it in: its account folder', async () => {
-    const w = world()
-    await w.service().atStart()
-    const later: Subscription = { id: 'sub-later00000001', cli: 'claude', kind: 'signin', name: 'Later', label: null, who: 'later@example.com', since: SINCE }
-    w.subs.set(later.id, later)
-    w.addSpace('later', { claude: later.id, codex: null, qwen: null })
-    w.ledger.set('n2', chat('n2', 'later'))
-    w.paths.add(`${H}/chats/claude/projects/p/n2.jsonl`)
-    await w.service().undo({ forRollback: true, only: 'subscription-folders' })
-    expect(w.paths.has(`${A}/ada/accounts/${later.id}/claude-config/projects/p/n2.jsonl`)).toBe(true)
-    expect(w.paths.has(`${MAIN}/projects/p/n2.jsonl`)).toBe(false)
-  })
-
   it("on an alpha.1 home it comes first, then alpha.1's step: a chat started since ends in the folder of before alpha.1", async () => {
     const w = world()
     w.alpha1()
@@ -263,20 +249,6 @@ describe('the undo of the layout run', () => {
     expect(w.paths.has(`${MAIN}/.credentials.json`)).toBe(true)
     expect(w.paths.has(account)).toBe(false)
     expect(w.record().accounts).toBeUndefined()
-  })
-
-  it('for going back to alpha.1 only the layout run is undone; the chats started since go into the account folders', async () => {
-    const w = world()
-    w.alpha1()
-    await w.service().atStart()
-    const account = Object.values(w.record().accounts?.claude ?? {})[0].configDir
-    w.ledger.set('n1', chat('n1', null))
-    w.paths.add(`${H}/chats/claude/projects/p/n1.jsonl`)
-    await w.service().undo({ forRollback: true, only: 'subscription-folders' })
-    expect(w.marks.filter((mark) => mark.endsWith('undone'))).toEqual(['subscription-folders undone'])
-    expect(w.paths.has(`${account}/projects/p/n1.jsonl`)).toBe(true)
-    expect(w.service().hasSubscriptionFolders?.()).toBe(false)
-    expect(w.service().hasSpaceSubscriptions?.()).toBe(true)
   })
 
   it("a user's undo stays undone at the next start; apply runs it again", async () => {

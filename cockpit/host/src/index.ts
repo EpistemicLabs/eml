@@ -490,8 +490,7 @@ async function main() {
   for (const space of spaces.list()) if (space.runtime.kind === 'unbound') log(`space ${space.name}: ${space.runtime.problem('claude')}`)
   // An agent's own runtime gets each CLI's shared files in each of its folders for that CLI
   // (3): Codex's config.toml and hooks, Qwen Code's settings.json (Claude Code's are written per space above).
-  // An agent's own (old) folders link the shared chats only while the layout run that shared their chats is in force.
-  const prepareRuntime = (space: BrainSpace) => prepareSpaceRuntime(space, providers.all(), log, { linkOldFolders: runtimeMigration.hasSubscriptionFolders?.() ?? false })
+  const prepareRuntime = (space: BrainSpace) => prepareSpaceRuntime(space, providers.all(), log)
   for (const space of spaces.list()) prepareRuntime(space)
   // Whether each space's agent is signed in to the browser sign-in it runs on: asked now, in the background; a start
   // is refused only once a CLI definitely said "not signed in" (brain-space.ts launchProblem).

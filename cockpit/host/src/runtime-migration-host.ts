@@ -164,7 +164,6 @@ export function hostRuntimeMigration(deps: HostMigrationDeps): RuntimeMigration 
   const effects: MigrationEffects = {
     ...files,
     putSubscription: (subscription) => subscriptionStore.put(subscription),
-    subscriptionKind: (id) => subscriptionStore.get(id)?.kind,
     async removeSubscription(id) {
       const config = await readCockpitConfig()
       if (!spacesOf(config).some((space) => Object.values(space.use ?? {}).includes(id))) subscriptionStore.remove(id)
