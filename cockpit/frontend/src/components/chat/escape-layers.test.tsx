@@ -32,7 +32,7 @@ function Panel({ onStop, onClose, search = false }: { onStop: () => void; onClos
       <section ref={root}>
         <div role="log"><p>The runner starts a step once its dependencies close.</p></div>
         <ExplainSelection root={root} onSend={() => true} hidden={searching} />
-        {searching && <ChatSearch items={[]} opened={new Set()} root={root} onReveal={() => {}} onUnpin={() => {}} onClose={() => setSearching(false)} />}
+        {searching && <ChatSearch items={[]} opened={new Set()} firstShown={0} root={root} onReveal={() => {}} onUnpin={() => {}} onClose={() => setSearching(false)} />}
         <Composer
           sessionId="s-esc" running={running} status={null} chat={EMPTY_CHAT} session={null}
           onUse={() => {}} onSend={() => true} onStop={stop} onSetMode={() => true} onStopAgent={() => {}} onSetModel={() => true}

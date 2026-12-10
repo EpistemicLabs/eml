@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { backgroundLabel, effortChoice, hasFeature, nextCycleMode, latestUserMessageId, wasAtBottom, workflowDetail, EMPTY_CHAT, currentModelOption, editDiff, foldSummary, groupItems, outputPreview, keysToReveal, latestToolId, matchCommands, reduceChat, searchItems, sentMessages, statusLine, stepHistory, takeBackTarget, withPaneCommands, type ChatEvent, type ChatState } from './chat-state';
+import { backgroundLabel, effortChoice, hasFeature, nextCycleMode, latestUserMessageId, wasAtBottom, workflowDetail, EMPTY_CHAT, currentModelOption, editDiff, foldEvents, foldSummary, groupItems, outputPreview, keysToReveal, latestToolId, matchCommands, reduceChat, searchItems, sentMessages, statusLine, stepHistory, takeBackTarget, withPaneCommands, type ChatEvent, type ChatState, type LoggedEvent } from './chat-state';
 
 const fold = (events: ChatEvent[], from: ChatState = EMPTY_CHAT): ChatState =>
   events.reduce((state, event, index) => reduceChat(state, event, index + 1), from);
@@ -516,5 +516,22 @@ describe('rewinding', () => {
   it('lists /rewind among the pane\'s commands only for a runtime that rewinds', () => {
     expect(withPaneCommands([], false).map((command) => command.name)).toEqual(['split']);
     expect(withPaneCommands([], true).map((command) => command.name)).toEqual(['split', 'rewind']);
+  });
+});
+
+describe('foldEvents', () => {
+  const turns = (events: number): LoggedEvent[] => {
+    const turn = (n: number): ChatEvent[] => [
+      { kind: 'user_message', id: `u${n}`, text: `message ${n}`, queued: false },
+      { kind: 'tool_call', toolId: `t${n}`, name: 'Read', toolKind: 'read', title: `Read ${n}`, input: {} },
+      { kind: 'tool_result', toolId: `t${n}`, status: 'completed', output: 'x' },
+      { kind: 'text', blockId: `a${n}`, text: `answer ${n}` },
+    ];
+    return Array.from({ length: events / 4 }, (_, n) => turn(n)).flat().map((event, index) => ({ seq: index + 1, event }));
+  };
+
+  it('is the same state as one event at a time', () => {
+    const log = turns(40);
+    expect(foldEvents(EMPTY_CHAT, log)).toEqual(log.reduce((state, { seq, event }) => reduceChat(state, event, seq), EMPTY_CHAT));
   });
 });

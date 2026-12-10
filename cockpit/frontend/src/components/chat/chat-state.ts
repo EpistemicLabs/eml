@@ -337,6 +337,14 @@ export function reduceChat(state: ChatState, event: ChatEvent, seq: number): Cha
   return next.process === 'starting' && SHOWS_IT_RUNS.has(event.kind) ? { ...next, process: 'ready' } : next;
 }
 
+/** An event with its number in the session's log. */
+export interface LoggedEvent { seq: number; event: ChatEvent }
+
+/** The events folded in one go, for what comes in a batch. */
+export function foldEvents(state: ChatState, events: readonly LoggedEvent[]): ChatState {
+  return events.reduce((chat, { seq, event }) => reduceChat(chat, event, seq), state);
+}
+
 function foldEvent(state: ChatState, event: ChatEvent, seq: number): ChatState {
   const { items } = state;
   switch (event.kind) {
@@ -737,17 +745,31 @@ export function wasAtBottom(view: { scrollHeight: number; scrollTop: number; cli
   return view.scrollHeight - view.scrollTop - previousHeight <= AT_BOTTOM_PX;
 }
 
+const lineHolds = (line: SystemMessage, itemId: string): boolean => line.id === itemId || line.read?.id === itemId;
+
+/** Whether the group shows the item, in itself or folded inside it. */
+export function groupHolds(group: RenderGroup, itemId: string): boolean {
+  switch (group.kind) {
+    case 'item': return group.item.id === itemId;
+    case 'system': return group.lines.some((line) => lineHolds(line, itemId));
+    case 'tools': return group.tools.some((tool) => tool.id === itemId);
+    case 'agent':
+    case 'tree': return group.tool.id === itemId;
+    default: return group.id === itemId;
+  }
+}
+
 /** What has to be open to see an item: its row, and the group it is folded into. */
 export function keysToReveal(items: ChatItem[], id: string): string[] {
-  for (const group of groupItems(items)) {
-    if ((group.kind === 'agent' || group.kind === 'tree') && group.tool.id === id) return [id];
-    if (group.kind === 'item' && group.item.type === 'steps_read' && group.item.id === id) return [id];
-    if (group.kind === 'system' && group.lines.some((line) => line.id === id || line.read?.id === id)) return [`group:${group.id}`, `system:${group.lines.find((line) => line.id === id || line.read?.id === id)!.id}`];
-    if (group.kind === 'tools' && group.tools.some((item) => item.id === id)) {
-      return group.tools.length > 1 ? [`group:${group.id}`, id] : [id];
-    }
+  const group = groupItems(items).find((one) => groupHolds(one, id));
+  switch (group?.kind) {
+    case 'agent':
+    case 'tree': return [id];
+    case 'item': return group.item.type === 'steps_read' ? [id] : [];
+    case 'system': return [`group:${group.id}`, `system:${group.lines.find((line) => lineHolds(line, id))!.id}`];
+    case 'tools': return group.tools.length > 1 ? [`group:${group.id}`, id] : [id];
+    default: return [];
   }
-  return [];
 }
 
 /** The tool call Ctrl+O acts on: the newest one that has a row. */
