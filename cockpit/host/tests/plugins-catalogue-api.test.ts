@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import type { CatalogueSpace, PluginsApiDeps } from '../src/plugins-api.js'
 import type { OutsideFolder, OutsideSignIn } from '../src/infrastructure/plugins/outside-servers.js'
 import type { FoundProjectServer } from '../src/domain/space-plugins.js'
+import type { ClaudePluginState } from '../src/domain/skill-catalogue.js'
 import { SpacePluginService } from '../src/application/space-plugins.js'
 import { PluginRegistry } from '../src/infrastructure/plugins/plugin-registry.js'
 import { PluginStore } from '../src/infrastructure/plugins/plugin-store.js'
@@ -57,7 +58,7 @@ let folderB: FakeFolder
 let found: FoundProjectServer[]
 let reads: number
 /** The Claude Code plugins the skills service says are installed in each space's folder, and whether each is on there. */
-let claudePlugins: Record<string, Record<string, boolean>>
+let claudePlugins: Record<string, Record<string, ClaudePluginState>>
 
 const listen = (server: http.Server) => new Promise<number>((resolve) => server.listen(0, '127.0.0.1', () => resolve((server.address() as AddressInfo).port)))
 
@@ -210,7 +211,7 @@ describe('PATCH /api/v1/plugins/catalogue', () => {
 
   it('shows a Claude Code plugin\'s server as plugin-off where the skills switched its plugin off, and refuses its switch there', async () => {
     expect((await patch({ space: 'a', entry: 'outside:plugin:stripe:stripe', enabled: true })).status).toBe(200)
-    claudePlugins = { a: { 'stripe@market': false } }
+    claudePlugins = { a: { 'stripe@market': 'switched-off' } }
     expect(entry(await get(), 'outside:plugin:stripe:stripe')?.spaces.a).toEqual({ on: true, state: 'plugin-off', claudePlugin: 'stripe@market' })
     for (const enabled of [false, true]) {
       const res = await patch({ space: 'a', entry: 'outside:plugin:stripe:stripe', enabled })
@@ -218,12 +219,23 @@ describe('PATCH /api/v1/plugins/catalogue', () => {
       expect((await res.json()).error).toMatchObject({ code: 'LOCKED', message: expect.stringContaining('Settings › Skills') })
     }
     expect((await store.spaces()).spaces.a?.on).toEqual([stripe])
-    claudePlugins = { a: { 'stripe@market': true } }
+    claudePlugins = { a: { 'stripe@market': 'on' } }
     expect(entry(await get(), 'outside:plugin:stripe:stripe')?.spaces.a).toEqual({ on: true, state: 'on' })
   })
 
+  it('says a server whose plugin its Claude folder leaves off is off in Claude Code, and refuses its switch with how to enable it', async () => {
+    expect((await patch({ space: 'a', entry: 'outside:plugin:stripe:stripe', enabled: true })).status).toBe(200)
+    claudePlugins = { a: { 'stripe@market': 'not-enabled' } }
+    expect(entry(await get(), 'outside:plugin:stripe:stripe')?.spaces.a).toEqual({ on: true, state: 'off-in-claude-code', claudePlugin: 'stripe@market' })
+    const res = await patch({ space: 'a', entry: 'outside:plugin:stripe:stripe', enabled: false })
+    expect(res.status).toBe(409)
+    const { error } = await res.json()
+    expect(error).toMatchObject({ code: 'LOCKED', message: expect.stringContaining('/plugin') })
+    expect(error.message).not.toContain('Switch the plugin in Settings › Skills')
+  })
+
   it('refuses a server of an off plugin it does not know as it refuses any unknown server, not as LOCKED', async () => {
-    claudePlugins = { a: { 'stripe@market': false } }
+    claudePlugins = { a: { 'stripe@market': 'switched-off' } }
     const off = await patch({ space: 'a', entry: 'outside:plugin:stripe:made-up', enabled: false })
     expect(off.status).toBe(404)
     expect((await off.json()).error).toMatchObject({ code: 'ENTRY_UNKNOWN' })

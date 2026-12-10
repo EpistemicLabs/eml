@@ -128,6 +128,21 @@ describe('Settings › Plugins', () => {
     expect(opened).toEqual([['skills', 'ccplugin:tools@market']]);
   });
 
+  it('says Off in Claude Code for a server whose plugin the Claude folder leaves off, without offering a switch', async () => {
+    catalogue.entries = catalogue.entries.map((one) => (one.id === 'outside:plugin:tools:docs' ? { ...one, spaces: { ...one.spaces, 'main-id': { on: true, state: 'off-in-claude-code', claudePlugin: 'tools@market' } } } : one));
+    const opened: Array<[SettingsMainTab, string | undefined]> = [];
+    renderInWindow(opened);
+    await screen.findByRole('button', { name: /^Gmail/ });
+    fireEvent.click(screen.getByRole('button', { name: 'Off' }));
+    const row = screen.getByRole('button', { name: /^plugin:tools:docs/ }).parentElement as HTMLElement;
+    expect(row.textContent).toContain('Off in Claude Code');
+    expect(row.textContent).not.toContain('Plugin off');
+    expect(within(row).queryByRole('switch')).toBeNull();
+    expect(within(row).queryByRole('button', { name: /^Switch/ })).toBeNull();
+    fireEvent.click(within(row).getByRole('button', { name: 'See it in Skills' }));
+    expect(opened).toEqual([['skills', 'ccplugin:tools@market']]);
+  });
+
   it('says Plugin off without a link where no window can open Skills', async () => {
     renderTab();
     await screen.findByRole('button', { name: /^Gmail/ });

@@ -74,9 +74,10 @@ describe('the Claude Code plugins of a space', () => {
       projectSkills: () => [],
     }
     const service = new SpaceSkillService(store, () => [], sources)
-    expect(await service.claudePluginsIn('space-a')).toEqual({ 'stripe@market': true, 'slack@market': false })
+    expect(await service.claudePluginsIn('space-a')).toEqual({ 'stripe@market': 'on', 'slack@market': 'not-enabled' })
     await service.set('space-a', 'ccplugin:stripe@market', false)
-    expect(await service.claudePluginsIn('space-a')).toEqual({ 'stripe@market': false, 'slack@market': false })
+    await service.set('space-a', 'ccplugin:slack@market', false)
+    expect(await service.claudePluginsIn('space-a')).toEqual({ 'stripe@market': 'switched-off', 'slack@market': 'not-enabled' })
     expect(await service.claudePluginsIn('space-b')).toEqual({})
     expect(await service.claudePluginsIn('gone')).toEqual({})
   })
@@ -90,7 +91,7 @@ describe('the Claude Code plugins of a space', () => {
       projectSkills: () => [],
     }
     const service = new SpaceSkillService(store, () => [], sources)
-    expect(await service.claudePluginsIn('space-a')).toEqual({ 'miro@market': true })
+    expect(await service.claudePluginsIn('space-a')).toEqual({ 'miro@market': 'on' })
     const entry = (await service.catalogue()).entries.find((one) => one.id === 'ccplugin:miro@market')
     expect(entry).toMatchObject({ onlyInProjects: ['Shop'], spaces: { 'space-a': 'on' } })
   })

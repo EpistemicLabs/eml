@@ -12,7 +12,7 @@ import type { SpaceInfo } from '@/stores/useSpaceStore';
 import SettingsPanel, { SettingsPanelLine } from '../SettingsPanel';
 import SettingsSign from '../SettingsSign';
 import { useSettingsSubPage } from '../SettingsSubPage';
-import { EntryIcon, NOT_LOADING, PLUGIN_OFF, problemWords, SwitchInSkills } from './CatalogueRows';
+import { EntryIcon, NOT_LOADING, pluginOffWords, problemWords, SwitchInSkills } from './CatalogueRows';
 import { SpaceName } from './CatalogueSpaces';
 import PartsPanel from './PluginParts';
 import { PART_LABEL, needsSignIn, trustNote } from './PluginShared';
@@ -131,7 +131,7 @@ export default function CatalogueDetail({ entry, plugin, spaceId, spaces, connec
                   {state?.state === 'missing-in-account' && <SettingsSign tone="stopped" label="Missing in this account">!</SettingsSign>}
                 </SpaceName>
               )}
-              note={state?.state === 'missing-in-account' ? 'Missing in this account' : onButNotLoading(entry, space.id) ? NOT_LOADING : pluginOff(entry, space.id) ? PLUGIN_OFF : `${space.agentName ?? space.agent ?? 'No agent'}${space.shared ? ' · shared' : ''}`}
+              note={state?.state === 'missing-in-account' ? 'Missing in this account' : onButNotLoading(entry, space.id) ? NOT_LOADING : pluginOffWords(entry, space.id) ?? `${space.agentName ?? space.agent ?? 'No agent'}${space.shared ? ' · shared' : ''}`}
             >
               {plugin && state?.on && needsSignIn(plugin) && <SignInPicker plugin={plugin} space={space} connections={connections} />}
               {entry.locked

@@ -1,5 +1,5 @@
 import { carryDisabled, offListFor, setNewSpaces, setSkill, spaceCreated, type FoundSkill, type SkillOffLists } from '../domain/space-skills.js'
-import { claudePluginsOn, skillCatalogue, type ClaudeFolderSkills, type LibrarySkill, type ProjectSkill, type SkillCatalogueEntry } from '../domain/skill-catalogue.js'
+import { claudePluginsOn, skillCatalogue, type ClaudeFolderSkills, type ClaudePluginState, type LibrarySkill, type ProjectSkill, type SkillCatalogueEntry } from '../domain/skill-catalogue.js'
 import type { SkillStore } from '../infrastructure/plugins/skill-store.js'
 
 /** A space as the catalogue reads it: the Claude folder its sessions run in (null: none) and its projects. */
@@ -95,7 +95,7 @@ export class SpaceSkillService {
    * there (domain/skill-catalogue.ts claudePluginsOn); none for a space without a Claude folder or not open. A broken
    * skills.json throws.
    */
-  async claudePluginsIn(spaceId: string): Promise<Record<string, boolean>> {
+  async claudePluginsIn(spaceId: string): Promise<Record<string, ClaudePluginState>> {
     const folder = this.sources.spaces().find((space) => space.id === spaceId)?.claudeFolder
     if (!folder) return {}
     return claudePluginsOn(await this.store.read(), this.folderSkills(folder), spaceId)

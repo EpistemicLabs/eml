@@ -10,9 +10,13 @@ export type Origin = 'official' | 'custom' | 'community' | 'dev' | 'connector' |
 /**
  * Why an entry is on, off or cannot load in a space: `needs-sign-in` and `missing-in-account` are switched on but cannot
  * work; `claude-signed-out` and `not-on-token`: the space's Claude Code cannot load connectors and Claude Code plugins at
- * all; `plugin-off`: a Claude Code plugin's server whose plugin is off in the space (switched in Settings › Skills).
+ * all; `plugin-off`: a Claude Code plugin's server whose plugin is switched off in the space (in Settings › Skills);
+ * `off-in-claude-code`: one whose plugin the space's Claude folder enables nowhere (only Claude Code's /plugin can).
  */
-export type EntryState = 'on' | 'off' | 'needs-sign-in' | 'missing-in-account' | 'claude-signed-out' | 'not-on-token' | 'plugin-off';
+export type EntryState = 'on' | 'off' | 'needs-sign-in' | 'missing-in-account' | 'claude-signed-out' | 'not-on-token' | 'plugin-off' | 'off-in-claude-code';
+
+/** The states of a Claude Code plugin's server that its plugin, not its own switch, keeps off. */
+export type PluginOffState = 'plugin-off' | 'off-in-claude-code';
 
 /** How a space's Claude Code signs in. */
 export type ClaudeSide =
@@ -24,12 +28,12 @@ export type ClaudeSide =
 export type EntryScope = { kind: 'space' } | { kind: 'project'; projectId: string; projectName: string; file: string };
 
 /**
- * A space's reading of an entry; null where the entry is not in scope (another project's server). A `plugin-off` server
- * names the Claude Code plugin that keeps it off in that space (name@marketplace, as Settings › Skills names it).
+ * A space's reading of an entry; null where the entry is not in scope (another project's server). A server its plugin
+ * keeps off names that Claude Code plugin in that space (name@marketplace, as Settings › Skills names it).
  */
 export type SpaceEntryState =
-  | { on: boolean; state: Exclude<EntryState, 'plugin-off'> }
-  | { on: boolean; state: 'plugin-off'; claudePlugin: string }
+  | { on: boolean; state: Exclude<EntryState, PluginOffState> }
+  | { on: boolean; state: PluginOffState; claudePlugin: string }
   | null;
 
 export interface CatalogueEntry {
@@ -138,10 +142,10 @@ export function onButNotLoading(entry: CatalogueEntry, spaceId: string): boolean
 /** Whether the entry is a Claude Code plugin's server whose plugin is off in the space: it has no switch there. */
 export const pluginOff = (entry: CatalogueEntry, spaceId: string): boolean => offWith(entry, spaceId) !== null;
 
-/** The Claude Code plugin that keeps the entry off in the space (name@marketplace); null where none does. */
-export function offWith(entry: CatalogueEntry, spaceId: string): string | null {
+/** The Claude Code plugin that keeps the entry off in the space (name@marketplace) and why; null where none does. */
+export function offWith(entry: CatalogueEntry, spaceId: string): { plugin: string; state: PluginOffState } | null {
   const state = stateIn(entry, spaceId);
-  return state?.state === 'plugin-off' ? state.claudePlugin : null;
+  return state?.state === 'plugin-off' || state?.state === 'off-in-claude-code' ? { plugin: state.claudePlugin, state: state.state } : null;
 }
 
 /** Whether the page shows the entry for the space: what it can load, and what is on there even if it cannot load it, so it can be switched off. */

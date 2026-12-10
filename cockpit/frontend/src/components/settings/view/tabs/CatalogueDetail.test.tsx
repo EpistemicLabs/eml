@@ -77,6 +77,25 @@ describe('a Claude Code plugin\'s server whose plugin is off in a space', () => 
     expect(opened).toEqual([['skills', 'ccplugin:tools@market']]);
   });
 
+  it('says Off in Claude Code where the space\'s Claude folder leaves the plugin off, with no switch to offer, only the way to see it', () => {
+    const opened: Array<[string, string | undefined]> = [];
+    const docs = entry('outside:plugin:tools:docs', 'plugin:tools:docs', 'claude-plugin', { 'main-id': { on: true, state: 'off-in-claude-code', claudePlugin: 'tools@market' }, 'other-id': on });
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <SettingsNavProvider value={{ open: (tab, item) => { opened.push([tab, item]); }, item: null }}>
+          <CatalogueDetail entry={docs} plugin={undefined} spaceId="main-id" spaces={SPACES} connections={CONNECTIONS} onBack={() => {}} />
+        </SettingsNavProvider>
+      </QueryClientProvider>,
+    );
+    const spaces = screen.getByRole('heading', { name: 'Spaces' }).closest('section') as HTMLElement;
+    expect(within(spaces).getByText('Off in Claude Code')).toBeTruthy();
+    expect(within(spaces).queryByText('Plugin off')).toBeNull();
+    expect(within(spaces).queryByRole('button', { name: /^Switch/ })).toBeNull();
+    expect(within(spaces).queryByRole('switch', { name: 'plugin:tools:docs in Main' })).toBeNull();
+    fireEvent.click(within(spaces).getByRole('button', { name: 'See it in Skills' }));
+    expect(opened).toEqual([['skills', 'ccplugin:tools@market']]);
+  });
+
   it('leads each space to the plugin that is off there, where two marketplaces have one of that name', () => {
     const opened: Array<[string, string | undefined]> = [];
     const docs = entry('outside:plugin:tools:docs', 'plugin:tools:docs', 'claude-plugin', {

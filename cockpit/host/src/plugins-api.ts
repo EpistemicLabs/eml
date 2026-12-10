@@ -15,7 +15,8 @@ import { PluginKeys } from './infrastructure/plugins/plugin-keys.js'
 import { CallerSigner } from './infrastructure/plugins/caller-assertion.js'
 import { asOutsideOn, kindOf as outsideKindOf, type OutsideFolder, type OutsideServer, type OutsideSignIn } from './infrastructure/plugins/outside-servers.js'
 import { SpacePluginService } from './application/space-plugins.js'
-import { isLockedPlugin, mcpTargetOf, pluginOffFor, type ClaudeSide, type OutsideReading } from './domain/plugin-catalogue.js'
+import { isLockedPlugin, mcpTargetOf, pluginOffFor, type ClaudeSide, type OutsideReading, type PluginOffState } from './domain/plugin-catalogue.js'
+import type { ClaudePluginState } from './domain/skill-catalogue.js'
 import { connectionHealth, connectionSchema, isOn, needsCockpitSignIn, PART_KINDS, partOn, pluginTargetId, spacesOf, type Connection, type SpacePlugins } from './domain/space-plugins.js'
 import { CUSTOM_PLUGINS_FILE, HOST_ROOT, OFFICIAL_PLUGINS_DIR, PLUGINS_HOME } from './paths.js'
 import { redactSecrets } from './diagnostics/redact.js'
@@ -60,7 +61,8 @@ export interface TimeNames {
  *   PATCH  /api/v1/plugins/catalogue  { space, entry, enabled, connections? } → the same answer. `entry` is an id of the
  *          catalogue: `plugin:<id>`, `outside:<name>`, `project:<projectId>:<name>`; `connections` (plugin entries only)
  *          are the sign-ins it uses there. Refusals carry a code: BAD_REQUEST 400, SPACE_UNKNOWN 404, ENTRY_UNKNOWN 404,
- *          LOCKED 409 (the brain off; a Claude Code plugin's server where its plugin is off, switched in Settings › Skills),
+ *          LOCKED 409 (the brain off; a Claude Code plugin's server where its plugin is off: switched off in Settings › Skills,
+ *          or enabled nowhere in the space's Claude folder),
  *          REFUSED 400 (the service said no), SERVER_UNKNOWN 422 (no address to name it by).
  *   POST   /api/v1/plugins/catalogue/check  { space } → 202: "Check again": what was read of the space's Claude folder is
  *          dropped and read again in the background, and the projects' .mcp.json files are looked at again
@@ -345,7 +347,7 @@ export interface PluginsApiDeps {
    * The Claude Code plugins installed in a space's Claude folder, by name@marketplace: whether each loads there
    * (application/space-skills.ts claudePluginsIn). Without it no plugin counts as off.
    */
-  claudePlugins?(spaceId: string): Promise<Record<string, boolean>>
+  claudePlugins?(spaceId: string): Promise<Record<string, ClaudePluginState>>
   /**
    * The outside servers of the Claude folder a given space's sessions run in: what `claude mcp list` reports there and
    * the local-scope servers of its projects; null for no such space.
@@ -406,12 +408,16 @@ function outsideToSwitchOn(listed: OutsideServer[], name: string): ReturnType<ty
   return server?.url || server?.stdio ? server : null
 }
 
-const PLUGIN_OFF = 'Its Claude Code plugin is off in this space, and with it its servers. Switch the plugin in Settings › Skills.'
+/** Why a Claude Code plugin's server cannot be switched where its plugin is off, by why the plugin is off. */
+const PLUGIN_OFF: Record<PluginOffState, string> = {
+  'plugin-off': 'Its Claude Code plugin is switched off in this space, and with it its servers. Switch the plugin on in Settings › Skills.',
+  'off-in-claude-code': 'Its Claude Code plugin is not enabled in this space\'s Claude folder, so its servers do not load. Enable the plugin with /plugin in a session of this space, then use Check again.',
+}
 
 const serverUnknown = (name: string) => `Claude Code reports no address for ${name} in this space's Claude folder; check it with \`claude mcp list\` there.`
 
 /** The Claude Code plugins of a space's folder and whether each loads there (PluginsApiDeps.claudePlugins). */
-type ClaudePluginsOf = (spaceId: string) => Promise<Record<string, boolean>>
+type ClaudePluginsOf = (spaceId: string) => Promise<Record<string, ClaudePluginState>>
 
 /**
  * Whether each Claude Code plugin loads in a space, as the skills say. When they cannot be read (a broken
@@ -614,7 +620,8 @@ export async function handlePluginsApi(
           const on = (await ctx.store.spaces()).spaces[target.id]?.on ?? []
           if (![...listed, ...on].some((known) => known.name === id)) return unknown()
         }
-        if (pluginOffFor(id, await claudePlugins(target.id))) return refuse(409, 'LOCKED', PLUGIN_OFF)
+        const offWith = pluginOffFor(id, await claudePlugins(target.id))
+        if (offWith) return refuse(409, 'LOCKED', PLUGIN_OFF[offWith.state])
         await service.setOutside(target.id, server ?? { name: id, kind: outsideKindOf(id) }, body.enabled)
       } else if (kind === 'project') {
         const [project, ...named] = rest

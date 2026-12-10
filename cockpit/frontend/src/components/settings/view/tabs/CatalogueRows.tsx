@@ -3,7 +3,8 @@
 import { ChevronDown, ChevronRight, Cloud, Download, Folder, Plug, SquareTerminal, type LucideIcon } from 'lucide-react';
 import { Fragment, type ReactNode } from 'react';
 
-import { offWith, onButNotLoading, ORIGIN_LABEL, pluginOff, stateIn, type CatalogueEntry, type CatalogueSpace } from '@/lib/plugin-catalogue';
+import { offWith, onButNotLoading, ORIGIN_LABEL, stateIn, type CatalogueEntry, type CatalogueSpace, type PluginOffState } from '@/lib/plugin-catalogue';
+import { OFF_IN_CLAUDE_CODE } from '@/lib/skill-catalogue';
 import type { PluginView } from '@/lib/plugins-admin';
 import { ageOf } from '@/lib/time';
 import { cn } from '@/lib/utils';
@@ -41,18 +42,32 @@ export function problemWords(entry: CatalogueEntry, spaceId: string): string | n
 /** The muted note of an entry that is on in a space whose Claude Code cannot load it. */
 export const NOT_LOADING = 'Does not load here';
 
-/** A Claude Code plugin's server where its plugin is off: it has no switch there. */
-export const PLUGIN_OFF = 'Plugin off';
+/**
+ * A Claude Code plugin's server its plugin keeps off, which has no switch there: switched off in Settings › Skills, or
+ * left off by the space's Claude folder (the words Settings › Skills uses for that plugin).
+ */
+export const PLUGIN_OFF_WORDS: Record<PluginOffState, string> = { 'plugin-off': 'Plugin off', 'off-in-claude-code': OFF_IN_CLAUDE_CODE };
+
+/** Why a Claude Code plugin's server has no switch in a space, in words; null where its plugin does not keep it off. */
+export function pluginOffWords(entry: CatalogueEntry, spaceId: string): string | null {
+  const off = offWith(entry, spaceId);
+  return off ? PLUGIN_OFF_WORDS[off.state] : null;
+}
 
 /**
- * The way to the page in Settings › Skills of the Claude Code plugin that keeps an entry off in a space, where its switch
- * is; none outside the window or where no plugin keeps it off.
+ * The way to the page in Settings › Skills of the Claude Code plugin that keeps an entry off in a space: to switch it
+ * there, or, where the space's Claude folder leaves it off and Skills has no switch either, to see why. None outside the
+ * window or where no plugin keeps it off.
  */
 export function SwitchInSkills({ entry, spaceId }: { entry: CatalogueEntry; spaceId: string }) {
   const nav = useSettingsNav();
-  const plugin = offWith(entry, spaceId);
-  if (!nav || !plugin) return null;
-  return <button type="button" className={LINK} onClick={() => nav('skills', `ccplugin:${plugin}`)}>Switch it in Skills</button>;
+  const off = offWith(entry, spaceId);
+  if (!nav || !off) return null;
+  return (
+    <button type="button" className={LINK} onClick={() => nav('skills', `ccplugin:${off.plugin}`)}>
+      {off.state === 'plugin-off' ? 'Switch it in Skills' : 'See it in Skills'}
+    </button>
+  );
 }
 
 /** Whether Claude Code was asked lately, as the line under the space picker says it. */
@@ -133,10 +148,10 @@ export function EntryRow({ entry, plugin, spaceId, spaceName, onOpen, onSwitch, 
 }) {
   const problem = problemWords(entry, spaceId);
   const first = entry.scope.kind === 'project' ? `Only in ${entry.scope.projectName}` : ORIGIN_LABEL[entry.origin];
-  const off = pluginOff(entry, spaceId);
+  const off = pluginOffWords(entry, spaceId);
   const pieces: ReactNode[] = [
     first, entryParts(entry, plugin), ...(problem ? [<span key="problem" className="text-stopped-ink">{problem}</span>] : []),
-    ...(onButNotLoading(entry, spaceId) ? [NOT_LOADING] : []), ...(off ? [PLUGIN_OFF] : []),
+    ...(onButNotLoading(entry, spaceId) ? [NOT_LOADING] : []), ...(off ? [off] : []),
   ];
   return (
     <CatalogueRow

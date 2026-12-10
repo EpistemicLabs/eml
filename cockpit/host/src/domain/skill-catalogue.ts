@@ -113,11 +113,17 @@ export interface SkillCatalogueEntry {
 }
 
 /**
- * The Claude Code plugins a space's Claude folder installed, by name@marketplace: whether each loads in the space, that
- * is the folder enables it and the space has it switched on.
+ * Whether a Claude Code plugin loads in a space: `on` it does; `switched-off` its switch in Settings › Skills is off
+ * there; `not-enabled` the space's Claude folder enables it nowhere, whatever its switch.
  */
-export function claudePluginsOn(state: SpaceSkills, folder: ClaudeFolderSkills, spaceId: string): Record<string, boolean> {
-  return Object.fromEntries(folder.plugins.map((plugin) => [plugin.id, enabledSomewhere(plugin) && isOnIn(state, `ccplugin:${plugin.id}`, spaceId)]))
+export type ClaudePluginState = 'on' | 'switched-off' | 'not-enabled'
+
+/** The Claude Code plugins a space's Claude folder installed, by name@marketplace, each with whether it loads there. */
+export function claudePluginsOn(state: SpaceSkills, folder: ClaudeFolderSkills, spaceId: string): Record<string, ClaudePluginState> {
+  return Object.fromEntries(folder.plugins.map((plugin): [string, ClaudePluginState] => {
+    if (!enabledSomewhere(plugin)) return [plugin.id, 'not-enabled']
+    return [plugin.id, isOnIn(state, `ccplugin:${plugin.id}`, spaceId) ? 'on' : 'switched-off']
+  }))
 }
 
 /** A project folder's name: the one its project has, else the folder's last part. */

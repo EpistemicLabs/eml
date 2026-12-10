@@ -1,4 +1,5 @@
 import { partsOf, secretsOf, type McpPart, type PluginManifest, type PluginPartKind, type PluginTier } from './plugin-manifest.js'
+import type { ClaudePluginState } from './skill-catalogue.js'
 import {
   connectionHealth,
   connectionsIn,
@@ -31,10 +32,14 @@ export type Origin = PluginTier | 'connector' | 'claude-plugin' | 'claude-server
  * `missing-in-account`: switched on, the Claude folder is signed in and its list does not name it any more;
  * `claude-signed-out`: the space's Claude folder is signed out, so no connector or Claude Code plugin server loads;
  * `not-on-token`: the space runs on a token or an API, where those servers never load (its switch is kept);
- * `plugin-off`: a Claude Code plugin's server whose plugin is off in the space (Settings › Skills, or its Claude folder
- * leaves it off): Claude Code does not load the plugin, so not its servers either, whatever their switch (it is kept).
+ * `plugin-off`: a Claude Code plugin's server whose plugin is switched off in the space (Settings › Skills);
+ * `off-in-claude-code`: one whose plugin the space's Claude folder enables nowhere (only Claude Code's /plugin enables
+ * it). Either way Claude Code does not load the plugin, so not its servers either, whatever their switch (it is kept).
  */
-export type EntryState = 'on' | 'off' | 'needs-sign-in' | 'missing-in-account' | 'claude-signed-out' | 'not-on-token' | 'plugin-off'
+export type EntryState = 'on' | 'off' | 'needs-sign-in' | 'missing-in-account' | 'claude-signed-out' | 'not-on-token' | 'plugin-off' | 'off-in-claude-code'
+
+/** The states of a Claude Code plugin's server that its plugin, not its own switch, keeps off. */
+export type PluginOffState = 'plugin-off' | 'off-in-claude-code'
 
 /**
  * How a space's Claude Code signs in: with the account of its Claude folder (signed in or not), with a subscription's
@@ -53,13 +58,12 @@ export type EntryScope = { kind: 'space' } | { kind: 'project'; projectId: strin
 export type SpaceEntryState = SpaceEntryReading | null
 
 /**
- * An entry in a space: whether it is switched on there and its state; a Claude Code plugin's server that is
- * `plugin-off` names the plugin that keeps it off there (name@marketplace, as Settings › Skills names it), read from
- * that space's Claude folder.
+ * An entry in a space: whether it is switched on there and its state; a Claude Code plugin's server its plugin keeps
+ * off names that plugin (name@marketplace, as Settings › Skills names it), read from that space's Claude folder.
  */
 export type SpaceEntryReading =
-  | { on: boolean; state: Exclude<EntryState, 'plugin-off'> }
-  | { on: boolean; state: 'plugin-off'; claudePlugin: string }
+  | { on: boolean; state: Exclude<EntryState, PluginOffState> }
+  | { on: boolean; state: PluginOffState; claudePlugin: string }
 
 export interface CatalogueEntry {
   /** `plugin:<id>`, `outside:<name>` (as Claude Code names it) or `project:<projectId>:<name>`. */
@@ -102,7 +106,7 @@ export interface OutsideReading {
   /** The Claude Code plugins the folder installed, by plugin name (the part before the `@` of its key). */
   installed: Record<string, { version: string | null; installedAt: string | null }>
   /** The same plugins by name@marketplace: whether each loads in this space (application/space-skills.ts claudePluginsIn). */
-  plugins: Record<string, boolean>
+  plugins: Record<string, ClaudePluginState>
 }
 
 export interface CatalogueInput {
@@ -179,16 +183,19 @@ function pluginEntries(input: CatalogueInput): CatalogueEntry[] {
 const pluginNameOf = (serverName: string): string | null => /^plugin:([^:]+):/.exec(serverName)?.[1] ?? null
 
 /**
- * The Claude Code plugin (name@marketplace) whose being off keeps a server from loading in a space (`plugins`: that
- * space's, by name@marketplace, whether each loads there); null where it loads. Claude Code names the server by the
- * plugin's name only: it is off when every plugin of that name is off; a server of a plugin not named there is not one
- * this rule knows.
+ * The Claude Code plugin (name@marketplace) whose being off keeps a server from loading in a space, and why (`plugins`:
+ * that space's, by name@marketplace, whether each loads there); null where it loads. Claude Code names the server by
+ * the plugin's name only: it is off when every plugin of that name is off, and one switched off in Settings › Skills is
+ * named before one the folder leaves off, as it has a switch; a server of a plugin not named there is not one this rule
+ * knows.
  */
-export function pluginOffFor(serverName: string, plugins: Record<string, boolean>): string | null {
+export function pluginOffFor(serverName: string, plugins: Record<string, ClaudePluginState>): { plugin: string; state: PluginOffState } | null {
   const plugin = pluginNameOf(serverName)
   if (!plugin) return null
   const named = Object.entries(plugins).filter(([id]) => id.split('@')[0] === plugin).sort(([a], [b]) => a.localeCompare(b))
-  return named.length > 0 && named.every(([, loads]) => !loads) ? named[0][0] : null
+  if (named.length === 0 || named.some(([, state]) => state === 'on')) return null
+  const switched = named.find(([, state]) => state === 'switched-off')
+  return switched ? { plugin: switched[0], state: 'plugin-off' } : { plugin: named[0][0], state: 'off-in-claude-code' }
 }
 
 function outsideState(
@@ -205,7 +212,7 @@ function outsideState(
     if (space.claude.kind === 'account' && !space.claude.signedIn) return { on, state: 'claude-signed-out' }
   }
   const offWith = kind === 'claude-plugin' && reading ? pluginOffFor(name, reading.plugins) : null
-  if (offWith) return { on, state: 'plugin-off', claudePlugin: offWith }
+  if (offWith) return { on, state: offWith.state, claudePlugin: offWith.plugin }
   if (!on) return { on, state: 'off' }
   const listed = reading?.listed
   if (space.claude.kind === 'account' || kind === 'claude-server') {
