@@ -47,6 +47,10 @@ async function postAccount(path: string, body: unknown): Promise<Sent> {
 /** Mails the invite link; `opId` makes Send again after a lost answer the same send. */
 export const sendInvite = (email: string, opId: string): Promise<Sent> => postAccount('/api/account/referral/send', { email, opId });
 
+/** A help request from Settings › Help, as feedback to the makers of EML; `diagnostics` the versions, when the user adds them. */
+export const sendHelp = (text: string, diagnostics: string | null, opId: string): Promise<Sent> =>
+  postAccount('/api/account/feedback', { kind: 'feedback', text, ...(diagnostics ? { diagnostics } : {}), opId });
+
 /** The like prompt's answer, as feedback to the makers of EML. */
 export const sendLike = (kind: 'like' | 'dislike', opId: string = newOpId()): Promise<Sent> => postAccount('/api/account/feedback', { kind, opId });
 

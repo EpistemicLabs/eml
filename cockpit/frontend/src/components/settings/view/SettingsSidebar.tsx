@@ -18,7 +18,7 @@ type SettingsSidebarProps = {
   className?: string;
 };
 
-const GROUPS = [1, 2, 3, 4] as const;
+const GROUPS = [1, 2, 3, 4, 5] as const;
 
 export default function SettingsSidebar({ activeTab, onChange, onClose, className }: SettingsSidebarProps) {
   const markers = useSettingsMarkers();
@@ -33,9 +33,10 @@ export default function SettingsSidebar({ activeTab, onChange, onClose, classNam
       <div className="flex flex-shrink-0 items-center px-4 pt-4 pb-2 max-md:h-(--target-touch) max-md:py-0">
         <DialogTitle id="settings-title" className="not-sr-only text-title font-semibold text-foreground">Settings</DialogTitle>
       </div>
-      <nav aria-label="Settings sections" className="flex flex-col gap-3 px-2 pb-3 max-md:gap-4 max-md:px-0">
+      <nav aria-label="Settings sections" className="flex flex-1 flex-col gap-3 px-2 pb-3 max-md:gap-4 max-md:px-0">
         {GROUPS.map((group) => (
-          <div key={group} className="flex flex-col gap-px max-md:gap-0 max-md:divide-y max-md:divide-border">
+          // Help sits at the nav's foot, apart from the settings themselves.
+          <div key={group} className={cn('flex flex-col gap-px max-md:gap-0 max-md:divide-y max-md:divide-border', group === 5 && 'md:mt-auto')}>
             {SETTINGS_MAIN_TABS.filter((tab) => tab.group === group).map((tab) => (
               <SidebarItemRow key={tab.id} tab={tab} marker={markers[tab.id]} isActive={activeTab === tab.id} onClick={() => onChange(tab.id)} />
             ))}

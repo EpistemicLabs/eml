@@ -8,6 +8,7 @@ import {
   Database,
   Info,
   KeyRound,
+  LifeBuoy,
   Puzzle,
   SlidersHorizontal,
   UserRound,
@@ -30,8 +31,9 @@ export type SettingsMainTabMeta = {
   keywords: string;
   icon: ComponentType<{ className?: string }>;
   blurb: string;
-  /** The nav's group: [Account, Agents] [Subscriptions & APIs, Spaces, EML Plugins] [Preferences] [Data, Advanced, About]. */
-  group: 1 | 2 | 3 | 4;
+  /** The nav's group: [Account, Agents] [Subscriptions & APIs, Spaces, EML Plugins] [Preferences] [Data, Advanced, About],
+   * and Help on its own at the nav's foot (5). */
+  group: 1 | 2 | 3 | 4 | 5;
 };
 
 export const SETTINGS_MAIN_TABS: SettingsMainTabMeta[] = [
@@ -106,6 +108,14 @@ export const SETTINGS_MAIN_TABS: SettingsMainTabMeta[] = [
     icon: Info,
     blurb: 'Versions and updates, of the cockpit and of the agent CLIs it runs.',
     group: 4,
+  },
+  {
+    id: 'help',
+    label: 'Help',
+    keywords: 'help support question problem contact ask makers feedback bug',
+    icon: LifeBuoy,
+    blurb: 'Ask the makers of EML for help.',
+    group: 5,
   },
 ];
 

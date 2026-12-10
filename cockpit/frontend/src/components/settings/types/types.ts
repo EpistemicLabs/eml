@@ -9,7 +9,8 @@ export type SettingsMainTab =
   | 'plugins'
   | 'data'
   | 'advanced'
-  | 'about';
+  | 'about'
+  | 'help';
 
 export type ProjectSortOrder = 'name' | 'date';
 /** The Preferences settings that show "Saved" next to themselves. */
