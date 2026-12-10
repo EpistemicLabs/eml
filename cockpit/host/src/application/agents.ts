@@ -1,7 +1,5 @@
 import { AGENT_ID, newAgentRecord, type AgentRecord, type AgentRecordV2 } from '../domain/agent-runtime.js'
 import type { ProviderId } from '../domain/agent-provider.js'
-import { usualChoices } from '../domain/subscription.js'
-import type { SubscriptionStore } from './subscriptions.js'
 
 /**
  * The agents of a home (Settings › Agents, the new-space dialog, `eml-cockpit agent create`): a new agent with its
@@ -118,8 +116,6 @@ export interface AgentsDeps {
   brains: AgentBrainStore
   live: LiveAgents
   spaces: AgentSpaces
-  /** The subscriptions agents run on (Settings › Subscriptions & APIs). */
-  subscriptions: Pick<SubscriptionStore, 'list' | 'get'>
   /** The agent's id from its name (core slugifyIdentityName, as the first-run setup makes it). */
   slugify: (name: string) => string
 }
@@ -166,17 +162,6 @@ function v2Record(deps: Pick<AgentsDeps, 'records' | 'brains'>, agentId: string)
 export function createAgents(deps: AgentsDeps): Agents {
   const agentOf = (agentId: string) => deps.brains.list().find((a) => a.id === agentId)
 
-  /** The agents' choices now, for the usual ones of a new agent. */
-  const choicesNow = () => deps.brains.list().flatMap((a) => {
-    if (!a.ownRuntime) return []
-    try {
-      const record = deps.records.read(a.id)
-      return record.version === 2 ? [{ use: record.use, start: record.start }] : []
-    } catch {
-      return []
-    }
-  })
-
   return {
     async details(agentId) {
       const agent = agentOf(agentId)
@@ -198,9 +183,8 @@ export function createAgents(deps: AgentsDeps): Agents {
       const id = deps.slugify(name)
       if (!id || !AGENT_ID.test(id)) throw new AgentError('INVALID_NAME', 'An agent\'s name needs at least one Latin letter or digit.')
       if ((await deps.brains.taken()).includes(id) || deps.records.exists(id)) throw new AgentError('AGENT_EXISTS', `There is already an agent or a person named "${id}".`)
-      // It runs on the usual subscriptions and starts with the usual CLI, asking before risky actions.
-      const usual = usualChoices(deps.subscriptions.list(), choicesNow())
-      const record = newAgentRecord({ agentId: id, folder: deps.records.folderOf(id), skills: input.skills ?? 'all', use: usual.use, start: usual.start, ask: true })
+      // What its sessions run on, start with and may do is each space's: its record keeps the defaults, unread.
+      const record = newAgentRecord({ agentId: id, folder: deps.records.folderOf(id), skills: input.skills ?? 'all' })
       try {
         deps.records.create(record)
       } catch (err) {

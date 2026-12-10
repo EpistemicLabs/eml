@@ -7,7 +7,6 @@ import type { AgentProvider } from './domain/agent-provider.js'
 import { readBrainInfo } from './brain-info.js'
 import { readCockpitConfig } from './config.js'
 import { diskAgentRecords } from './infrastructure/agent-records.js'
-import { subscriptionStore } from './infrastructure/subscription-store.js'
 import { CORE_INDEX } from './paths.js'
 import { bundledCore, forgetAgent, homeHuman, provisionAgent, type Core } from './provision.js'
 import type { SessionLedger } from './session-ledger.js'
@@ -104,7 +103,6 @@ export function hostAgents(deps: HostAgentsDeps, ports: HostAgentPorts): Agents 
   }
   return createAgents({
     records: diskAgentRecords,
-    subscriptions: subscriptionStore,
     brains: ports.brains,
     live: ports.live,
     spaces,

@@ -182,7 +182,6 @@ async function createHere(opts: CreateOptions, definitions: Record<string, unkno
 
   const agents = createAgents({
     records: diskAgentRecords,
-    subscriptions: subscriptionStore,
     brains: {
       taken: async () => [...known.map((a) => a.id), ...(config.handle ? [config.handle] : [])],
       provision: async (agent) => {

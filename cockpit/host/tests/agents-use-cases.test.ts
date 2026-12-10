@@ -1,7 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import { AgentError, createAgents, type AgentBrainStore, type AgentRecords, type AgentSpace, type LiveAgents } from '../src/application/agents.js'
 import { DEFAULT_CODEX, type AgentRecord, type AgentRecordV1 } from '../src/domain/agent-runtime.js'
-import type { Subscription } from '../src/domain/subscription.js'
 
 // The agents of a home as use cases (application/agents.ts): a new agent with its brain, its own folders, its v2
 // record and its config entry, opened live; its switches and choices; a space moved to another agent (no file moves).
@@ -59,13 +58,7 @@ function fakes() {
   const running = new Set<string>()
   const bound: Array<[string, string]> = []
   let failBind = false
-  // The home's subscriptions: a Claude Code one and a Qwen Code API.
-  const subs: Subscription[] = [
-    { id: 'sub-claude', cli: 'claude', kind: 'token', name: 'Claude Max', label: 'Claude Max', who: 'a@example.test', since: '1' },
-    { id: 'sub-qwen01', cli: 'qwen', kind: 'api', name: 'qwen3', label: 'qwen3', who: 'h.example', endpoint: { baseUrl: 'https://h.example/v1', model: 'qwen3' }, since: '2' },
-  ]
   const uses = createAgents({
-    subscriptions: { list: () => subs, get: (id) => subs.find((s) => s.id === id) },
     records: store,
     brains,
     live,
@@ -83,7 +76,7 @@ function fakes() {
   })
   records.set('juno', { version: 2, agentId: 'juno', login: 'home', use: { claude: 'own', codex: 'own', qwen: 'sub-qwen01' }, start: 'claude', ask: true, codex: { sandboxNetwork: false, reasoningEffort: 'default' }, skills: 'all', chrome: true, tempDir: '/home/agents/juno/tmp', harnesses: { claude: { configDir: '/home/agents/juno/claude-config' } } })
   return {
-    uses, subs, records, removed, log, brains, live, spaces, running, bound,
+    uses, records, removed, log, brains, live, spaces, running, bound,
     failCreate: () => { failCreate = true }, failProvision: () => { failProvision = true }, failOpen: () => { failOpen = true }, failBind: () => { failBind = true },
   }
 }
@@ -101,9 +94,8 @@ describe('creating an agent', () => {
     expect(await f.uses.createAgent({ name: ' Kira ' })).toEqual({ id: 'kira', name: 'Kira' })
     expect(f.records.get('kira')).toEqual({
       version: 2, agentId: 'kira', login: 'home', skills: 'all', chrome: true, codex: { sandboxNetwork: false, reasoningEffort: 'default' }, tempDir: '/home/agents/kira/tmp',
-      // The usual subscriptions: Claude Code's own sign-in (Juno's, over a subscription no agent uses), Codex's own
-      // sign-in, the API Juno runs on.
-      use: { claude: 'own', codex: 'own', qwen: 'sub-qwen01' }, start: 'claude', ask: true,
+      // What its sessions run on, start with and may do is each space's: the record keeps the defaults, unread.
+      use: { claude: 'own', codex: 'own', qwen: null }, start: 'claude', ask: true,
       harnesses: { claude: { configDir: '/home/agents/kira/claude-config' }, codex: { configDir: '/home/agents/kira/codex-config' }, qwen: { configDir: '/home/agents/kira/qwen-config' } },
     })
     // Folders and record first: what can be undone on the disk comes before the brain.

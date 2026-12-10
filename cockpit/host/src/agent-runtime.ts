@@ -208,8 +208,8 @@ export function agentSignInTarget(agentId: string, account: { provider: Provider
     id: agentId,
     configDirs,
     tempDir: record?.tempDir ?? '',
-    chrome: record?.chrome ?? false,
-    ...(record?.version === 2 ? { ask: record.ask, start: record.start, codex: record.codex } : {}),
+    // A sign-in runs no session: nothing of what a session may do applies.
+    chrome: false,
     credential: (provider) => (provider === account.provider && accountFolder ? { kind: 'own' } : null),
     setProblem(why) { problem = why },
     problem(provider) {
