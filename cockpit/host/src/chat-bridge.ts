@@ -240,6 +240,8 @@ interface ChatEntry {
   reading?: TakenPrompt | null
   /** The prompt the agent took up last. */
   taken?: TakenPrompt | null
+  /** A hand-over in this turn was refused for the news of its task's journal: once a turn (application/record-end-turn.ts). */
+  newsRefused?: boolean
   /** What was stopped before the agent read it, oldest first: it goes with its next prompt. */
   unread: Unread[]
   /** The memory ceiling its process started with, and the kills at it already reported; null: none. */
@@ -1296,6 +1298,20 @@ export class ChatBridge {
     entry.ceiling = memory.place(entry.sessionId, pid, session) ? { limits: session, kills: memory.oomKills(entry.sessionId) } : null
   }
 
+  /**
+   * The news of the task's journal a hand-over in this turn has not read (application/record-end-turn.ts): seen once
+   * the call is refused for it, and refused for once a turn.
+   */
+  private unseenNews(entry: ChatEntry, turn: SessionTurn): string[] | null {
+    const journalNews = this.ctx.journalNews
+    if (entry.newsRefused || !journalNews || !turn.task || !turn.journal) return null
+    const news = journalNews.unseen(entry.sessionId, turn.task.id, turn.journal)
+    if (!news) return null
+    journalNews.seen(entry.sessionId, turn.task.id, news.ids)
+    entry.newsRefused = true
+    return news.lines
+  }
+
   /** A message's turn starts: nothing said yet, and what the message makes of the turn. */
   private startTurn(entry: ChatEntry, turn: TurnStart): void {
     entry.nextTurn = undefined
@@ -1321,6 +1337,7 @@ export class ChatBridge {
     entry.replyText = ''
     entry.reminded = false
     entry.alone = null
+    entry.newsRefused = false
   }
 
   /** Whom the session's call is read against. Without the host's word on it: the space's agent, and nobody else known. */
@@ -1395,6 +1412,7 @@ export class ChatBridge {
         ...(this.ctx.callTime ? { callTime: () => this.ctx.callTime!() } : {}),
         keep: (sessionId, said) => { this.said(sessionId, said) },
         ...(this.ctx.turnWake ? { turnWake: this.ctx.turnWake } : {}),
+        unseenNews: (_sessionId, turn) => this.unseenNews(entry, turn),
       }, entry.sessionId, call),
       onTurnEnding: async () => {
         // Read now: its task may have been switched to autonomous or with you during the turn. The turn's end reads it from here.

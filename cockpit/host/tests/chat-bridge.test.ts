@@ -1218,6 +1218,25 @@ describe('ChatBridge', () => {
       expect(recorded.derived.status).toBe(expected.kind)
     })
 
+    it('a hand-over while the task\'s journal has news is refused once a turn, and the news is seen then', async () => {
+      const note = (id: string): JournalEntry => ({ id, kind: 'note', at: '2026-11-25T07:00:00.000Z', author: 'kim', agent: null, session_id: 'other', text: `Note ${id}.` })
+      const stored = new Map<string, JournalSeen>()
+      const news = createJournalNews({ seenOf: (id) => stored.get(id), setSeen: (id, seen) => { stored.set(id, seen) }, zoned: (at) => at })
+      const journal: JournalEntry[] = []
+      news.unseen('s1', 't1', journal)
+      const { worker, bridge } = started({ turnContext: async () => ({ ctx, task: { id: 't1', name: 'Refund', open: true }, journal: [...journal] }), journalNews: news })
+      const call: EndTurn = { result: 'Draft ready', ask: { who: 'user', what: 'read the draft' } }
+      journal.push(note('e1'))
+      await expect(worker.endTurn(call)).rejects.toThrow('note e1: Note e1.')
+      expect(news.unseen('s1', 't1', journal)).toBeNull()
+      journal.push(note('e2'))
+      expect((await worker.endTurn(call)).derived.status).toBe('review')
+      // The next turn is checked again.
+      void bridge.deliver('s1', 'go on', { origin: 'session' })
+      await worker.onPrompt?.('go on')
+      await expect(worker.endTurn(call)).rejects.toThrow('note e2: Note e2.')
+    })
+
     it('keeps the call and its context in the ledger until the router wrote it into the task', async () => {
       const { worker, ledgerEntries } = started()
       const call: EndTurn = { result: 'Draft ready', questions: ['Send it today?'] }

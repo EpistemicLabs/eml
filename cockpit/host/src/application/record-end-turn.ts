@@ -1,3 +1,4 @@
+import { newsRefusal } from '../domain/journal-news.js'
 import type { EndTurnRecorded } from '../domain/session-runtime.js'
 import { stateEcho } from '../domain/turn-state-echo.js'
 import { deriveTurn, missingOf, passedWhen, storedDue, userOf, type DerivedTurn, type EndTurn, type TurnContext, type WakeEdit } from '../domain/turn-end.js'
@@ -8,7 +9,8 @@ import type { WakeSettled } from './turn-wake.js'
  * Records one end_turn call of a session (domain/turn-end.ts): reads it
  * against the session's turn context, refuses a time that has passed, keeps
  * it where the chat keeps what a session said (on its entry and in the ledger,
- * chat-bridge.ts; a terminal fallback session's is not kept), brings the wake-up of the session's task in line with
+ * chat-bridge.ts; a terminal fallback session's is not kept), refuses a hand-over once while the task's journal has news
+ * the session has not read (application/journal-news.ts), brings the wake-up of the session's task in line with
  * the call (application/turn-wake.ts) and says what the tool's answer has to name, ending with what the task holds
  * after the call (domain/turn-state-echo.ts).
  */
@@ -36,6 +38,11 @@ export interface RecordEndTurnDeps {
    * next run from its schedule.
    */
   turnWake?: (sessionId: string, wake: { edit: WakeEdit; call: EndTurn; turn: SessionTurn }) => Promise<WakeSettled>
+  /**
+   * The lines of the news in the task's journal (turn.journal) the session has not read, now counted as read; null:
+   * none, or it was refused for them in this turn already. Absent: a hand-over is not checked.
+   */
+  unseenNews?: (sessionId: string, turn: SessionTurn) => string[] | null
 }
 
 /** What the lists show under the session: the question it waits on, why it failed, else where the task stands. */
@@ -57,6 +64,11 @@ export async function recordEndTurn(deps: RecordEndTurnDeps, sessionId: string, 
   // A check at a time that has passed wakes nobody: the call is refused whole, so the agent names another.
   const passed = derived.wake.kind === 'set' ? passedWhen(call, time, turn.ctx) : null
   if (passed) throw new Error(passed)
+  // A hand-over (a review, or a turn that failed) is checked against what others wrote on the task meanwhile, last, so
+  // another refusal leaves the news for the next call. A task that could not be read is not held up.
+  const handsOver = derived.wait?.kind === 'review' || call.failed !== undefined
+  const news = handsOver && turn.task && !turn.unread ? deps.unseenNews?.(sessionId, turn) ?? null : null
+  if (news) throw new Error(newsRefusal(news))
   deps.keep(sessionId, { call, ctx: turn.ctx, derived })
   const wake = await deps.turnWake?.(sessionId, { edit: derived.wake, call, turn }) ?? null
   const taskOpen = turn.task?.open ?? false

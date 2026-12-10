@@ -33,6 +33,13 @@ describe('turn context', () => {
     })
   })
 
+  it('carries the task\'s journal from the same read of the task', async () => {
+    const entries = [{ id: 'e1', kind: 'note', at: '2026-12-10T10:00:00.000Z', author: 'sam', agent: null, session_id: null, text: 'Hold on.' }]
+    const { contexts, gets } = setup({ task: { id: 't1', status: 'active', title: 'refund', entries } })
+    expect((await contexts.of('s1')).journal).toEqual(entries)
+    expect(gets.filter((path) => path.startsWith('/engram/'))).toHaveLength(1)
+  })
+
   it('reads no checkpoint while the task is with its owner: a question there is a question, not a go', async () => {
     const { contexts } = setup({ task: { id: 't1', status: 'active', title: 'refund', properties: { checkpoint: 'before', mode: 'with_you' } } })
     expect((await contexts.of('s1')).ctx).not.toHaveProperty('checkpoint')
