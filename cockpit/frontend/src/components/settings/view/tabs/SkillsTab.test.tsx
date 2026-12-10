@@ -400,7 +400,7 @@ describe('Settings › Skills', () => {
   it('opens at a skill\'s page when a link elsewhere in Settings opened it there, and goes back to the list', async () => {
     render(
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-        <SettingsNavProvider value={{ open: () => {}, place: { item: 'ccplugin:tools@market' } }}>
+        <SettingsNavProvider value={{ open: () => {}, place: { item: 'ccplugin:tools@market' }, back: null, here: () => {} }}>
           <SettingsSubPageProvider value={(page) => { subPage = page; }}><SkillsTab /></SettingsSubPageProvider>
         </SettingsNavProvider>
       </QueryClientProvider>,
@@ -409,6 +409,28 @@ describe('Settings › Skills', () => {
     expect(subPage?.title).toBe('tools@market');
     goBack();
     expect(await screen.findByRole('searchbox', { name: 'Search the skills' })).toBeTruthy();
+  });
+
+  it('goes back to the section whose link opened it at a page, by that section\'s name, until it leaves that page', async () => {
+    const backs: string[] = [];
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <SettingsNavProvider value={{ open: () => {}, place: { item: 'ccplugin:tools@market' }, back: { label: 'EML Plugins', go: () => backs.push('EML Plugins') }, here: () => {} }}>
+          <SettingsSubPageProvider value={(page) => { subPage = page; }}><SkillsTab /></SettingsSubPageProvider>
+        </SettingsNavProvider>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByRole('switch', { name: 'tools@market in new spaces' })).toBeTruthy();
+    await waitFor(() => expect(subPage?.back).toBe('EML Plugins'));
+    goBack();
+    expect(backs).toEqual(['EML Plugins']);
+    // A skill of the plugin, and back from there, is inside Skills.
+    fireEvent.click(within(screen.getByRole('heading', { name: 'Skills' }).closest('section') as HTMLElement).getByRole('button', { name: /lint/ }));
+    await waitFor(() => expect(subPage?.title).toBe('lint'));
+    expect(subPage?.back).toBe('Skills');
+    goBack();
+    expect(await screen.findByRole('searchbox', { name: 'Search the skills' })).toBeTruthy();
+    expect(backs).toEqual(['EML Plugins']);
   });
 
   it('opens a skill\'s page from its row', async () => {

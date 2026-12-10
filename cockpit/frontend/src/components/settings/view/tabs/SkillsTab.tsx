@@ -10,7 +10,7 @@ import { Empty } from '@/shared/view/ui';
 import { useSpaces, type SpaceInfo } from '@/stores/useSpaceStore';
 
 import { useBrainInfo } from '../../hooks/useBrainInfo';
-import { useSettingsPlace } from '../SettingsNav';
+import { useSettingsBack, useSettingsPlace } from '../SettingsNav';
 import SettingsTabs from '../SettingsTabs';
 import SkillDetail from './SkillDetail';
 import SkillsList from './SkillsList';
@@ -23,8 +23,13 @@ const TABS: Array<{ id: View; label: string }> = [{ id: 'skills', label: 'Skills
 export default function SkillsTab() {
   const [view, setView] = useState<View>('skills');
   const [picked, setPicked] = useState<string | null>(null);
-  // A link elsewhere in Settings may open the tab at a skill's page ("Switch it in Skills" for a plugin's server).
-  const [open, setOpen] = useState<string | null>(useSettingsPlace()?.item ?? null);
+  // A link elsewhere in Settings may open the tab at a skill's page ("Switch it in Skills" for a plugin's server); that
+  // page goes back where the link was ("‹ EML Plugins") where the link asked for it, until another page opens.
+  const at = useSettingsPlace()?.item ?? null;
+  const back = useSettingsBack();
+  const [open, setOpenPage] = useState<string | null>(at);
+  const [arrived, setArrived] = useState(at !== null && back !== null);
+  const setOpen = (id: string | null) => { setArrived(false); setOpenPage(id); };
   // The list's search and its EML fold live here, so a skill's page and back finds them as they were.
   const [query, setQuery] = useState('');
   const [emlOpen, setEmlOpen] = useState(false);
@@ -42,7 +47,10 @@ export default function SkillsTab() {
   const entries = data?.entries ?? [];
 
   const opened = open ? entries.find((entry) => entry.id === open) : undefined;
-  if (opened) return <SkillDetail entry={opened} entries={entries} spaces={spaces} onBack={() => setOpen(null)} onOpen={setOpen} />;
+  if (opened) {
+    const away = arrived && back ? back : null;
+    return <SkillDetail entry={opened} entries={entries} spaces={spaces} back={away?.label ?? 'Skills'} onBack={away ? away.go : () => setOpen(null)} onOpen={setOpen} />;
+  }
 
   const busy = (spaceId: string, skillId: string) => setSkill.isPending && setSkill.variables?.space === spaceId && setSkill.variables.skill === skillId;
   const onSwitch = (spaceId: string, skillId: string, enabled: boolean) => setSkill.mutate({ space: spaceId, skill: skillId, enabled });

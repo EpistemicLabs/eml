@@ -15,6 +15,7 @@ import {
 import { Button } from '@/shared/view/ui';
 import { useSpaces, type SpaceInfo } from '@/stores/useSpaceStore';
 
+import { useSettingsHere, useSettingsPlace } from '../SettingsNav';
 import SettingsTabs from '../SettingsTabs';
 import AddPlugin from './AddPlugin';
 import CataloguePlugins from './CataloguePlugins';
@@ -26,9 +27,11 @@ type View = 'plugins' | 'spaces';
 const TABS: Array<{ id: View; label: string }> = [{ id: 'plugins', label: 'Plugins' }, { id: 'spaces', label: 'Spaces' }];
 
 export default function PluginsTab() {
-  const [view, setView] = useState<View>('plugins');
-  const [picked, setPicked] = useState<string | null>(null);
-  const [open, setOpen] = useState<string | null>(null);
+  // Where the window opened the tab (coming back from Skills, "‹ EML Plugins"): its view, space and entry page.
+  const at = useSettingsPlace();
+  const [view, setView] = useState<View>(at?.view === 'spaces' ? 'spaces' : 'plugins');
+  const [picked, setPicked] = useState<string | null>(at?.space ?? null);
+  const [open, setOpen] = useState<string | null>(at?.item ?? null);
   const [adding, setAdding] = useState(false);
   const [onlyImported, setOnlyImported] = useState(false);
   const catalogue = useCatalogue();
@@ -42,6 +45,8 @@ export default function PluginsTab() {
   const plugins = list.data?.plugins ?? [];
   const entries = data?.entries ?? [];
   const shown = onlyImported ? entries.filter((entry) => entry.imported) : entries;
+  // The window keeps where the tab is, so a link to Skills ("Switch it in Skills") comes back here.
+  useSettingsHere({ view, space: space?.id, item: open ?? undefined });
 
   const opened = open ? entries.find((entry) => entry.id === open) : undefined;
   if (opened && space) {

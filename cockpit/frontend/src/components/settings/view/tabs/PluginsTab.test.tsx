@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Catalogue, CatalogueEntry, EntryScope, Origin, SpaceEntryState } from '@/lib/plugin-catalogue';
 import { loadSpaces } from '@/stores/useSpaceStore';
 import type { SettingsMainTab } from '../../types/types';
-import { SettingsNavProvider } from '../SettingsNav';
+import { SettingsNavProvider, type SettingsPlace } from '../SettingsNav';
+import { SettingsSubPageProvider, type SettingsSubPage } from '../SettingsSubPage';
 import PluginsTab from './PluginsTab';
 import { splitCommand } from './AddCustomMcp';
 
@@ -71,6 +72,7 @@ let catalogue: Catalogue;
 
 beforeEach(async () => {
   calls = [];
+  comesBack = [];
   repairNotice = null;
   catalogue = catalogueBody();
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -107,11 +109,13 @@ afterEach(() => {
 
 const renderTab = () => render(<QueryClientProvider client={new QueryClient()}><PluginsTab /></QueryClientProvider>);
 /** The tab inside the window, which opens another section (at a page inside it) for a link. */
-const renderInWindow = (opened: Array<[SettingsMainTab, string | undefined]>) => render(
+const renderInWindow = (opened: Array<[SettingsMainTab, string | undefined]>, at: SettingsPlace | null = null, here: (place: SettingsPlace) => void = () => {}) => render(
   <QueryClientProvider client={new QueryClient()}>
-    <SettingsNavProvider value={{ open: (tab, place) => { opened.push([tab, place?.item]); }, place: null }}><PluginsTab /></SettingsNavProvider>
+    <SettingsNavProvider value={{ open: (tab, place, options) => { opened.push([tab, place?.item]); comesBack.push(options?.back === true); }, place: at, back: null, here }}><PluginsTab /></SettingsNavProvider>
   </QueryClientProvider>,
 );
+/** Whether each section a link opened was asked to offer the way back here. */
+let comesBack: boolean[] = [];
 const patches = () => calls.filter((c) => c.url === '/api/v1/plugins/catalogue' && c.method === 'PATCH');
 
 describe('Settings › Plugins', () => {
@@ -141,6 +145,36 @@ describe('Settings › Plugins', () => {
     expect(within(row).queryByRole('button', { name: /^Switch/ })).toBeNull();
     fireEvent.click(within(row).getByRole('button', { name: 'See it in Skills: tools@market' }));
     expect(opened).toEqual([['skills', 'ccplugin:tools@market']]);
+  });
+
+  it('asks Skills to offer the way back, and tells the window the view, space and entry page it is at', async () => {
+    const places: SettingsPlace[] = [];
+    const opened: Array<[SettingsMainTab, string | undefined]> = [];
+    renderInWindow(opened, null, (place) => places.push(place));
+    await screen.findByRole('button', { name: /^Gmail/ });
+    fireEvent.click(screen.getByRole('button', { name: 'Off' }));
+    fireEvent.click(screen.getByRole('button', { name: /^plugin:tools:docs/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Switch it in Skills: tools@market in Main' }));
+    expect(opened).toEqual([['skills', 'ccplugin:tools@market']]);
+    expect(comesBack).toEqual([true]);
+    await waitFor(() => expect(places.at(-1)).toEqual({ view: 'plugins', space: 'main-id', item: 'outside:plugin:tools:docs' }));
+  });
+
+  it('opens at the view, space and entry page the window says it was at', async () => {
+    let page: SettingsSubPage | null = null;
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <SettingsNavProvider value={{ open: () => {}, place: { view: 'spaces', space: 'other-id', item: 'outside:plugin:tools:docs' }, back: null, here: () => {} }}>
+          <SettingsSubPageProvider value={(shown) => { page = shown; }}><PluginsTab /></SettingsSubPageProvider>
+        </SettingsNavProvider>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByRole('heading', { name: 'Where it comes from' })).toBeTruthy();
+    await waitFor(() => expect(page?.title).toBe('plugin:tools:docs'));
+    act(() => { page?.onBack(); });
+    expect((await screen.findByRole('tab', { name: 'Spaces' })).getAttribute('aria-selected')).toBe('true');
+    fireEvent.click(screen.getByRole('tab', { name: 'Plugins' }));
+    expect(await screen.findByRole('heading', { name: /in Other/ })).toBeTruthy();
   });
 
   it('says Plugin off without a link where no window can open Skills', async () => {

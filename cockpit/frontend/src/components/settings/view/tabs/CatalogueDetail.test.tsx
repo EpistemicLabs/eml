@@ -64,7 +64,7 @@ describe('a Claude Code plugin\'s server whose plugin is off in a space', () => 
     const docs = entry('outside:plugin:tools:docs', 'plugin:tools:docs', 'claude-plugin', { 'main-id': { on: true, state: 'plugin-off', claudePlugin: 'tools@market' }, 'other-id': on });
     render(
       <QueryClientProvider client={new QueryClient()}>
-        <SettingsNavProvider value={{ open: (tab, place) => { opened.push([tab, place?.item]); }, place: null }}>
+        <SettingsNavProvider value={{ open: (tab, place) => { opened.push([tab, place?.item]); }, place: null, back: null, here: () => {} }}>
           <CatalogueDetail entry={docs} plugin={undefined} spaceId="main-id" spaces={SPACES} connections={CONNECTIONS} onBack={() => {}} />
         </SettingsNavProvider>
       </QueryClientProvider>,
@@ -82,7 +82,7 @@ describe('a Claude Code plugin\'s server whose plugin is off in a space', () => 
     const docs = entry('outside:plugin:tools:docs', 'plugin:tools:docs', 'claude-plugin', { 'main-id': { on: true, state: 'off-in-claude-code', claudePlugin: 'tools@market' }, 'other-id': on });
     render(
       <QueryClientProvider client={new QueryClient()}>
-        <SettingsNavProvider value={{ open: (tab, place) => { opened.push([tab, place?.item]); }, place: null }}>
+        <SettingsNavProvider value={{ open: (tab, place) => { opened.push([tab, place?.item]); }, place: null, back: null, here: () => {} }}>
           <CatalogueDetail entry={docs} plugin={undefined} spaceId="main-id" spaces={SPACES} connections={CONNECTIONS} onBack={() => {}} />
         </SettingsNavProvider>
       </QueryClientProvider>,
@@ -104,7 +104,7 @@ describe('a Claude Code plugin\'s server whose plugin is off in a space', () => 
     });
     render(
       <QueryClientProvider client={new QueryClient()}>
-        <SettingsNavProvider value={{ open: (tab, place) => { opened.push([tab, place?.item]); }, place: null }}>
+        <SettingsNavProvider value={{ open: (tab, place) => { opened.push([tab, place?.item]); }, place: null, back: null, here: () => {} }}>
           <CatalogueDetail entry={docs} plugin={undefined} spaceId="main-id" spaces={SPACES} connections={CONNECTIONS} onBack={() => {}} />
         </SettingsNavProvider>
       </QueryClientProvider>,

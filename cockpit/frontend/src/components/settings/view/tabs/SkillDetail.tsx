@@ -11,24 +11,27 @@ import { useSettingsSubPage } from '../SettingsSubPage';
 import { SpaceName } from './CatalogueSpaces';
 import { APPLIES_TO_NEW_SESSIONS, SkillControl, SkillIcon, sourceWords, switchName } from './SkillShared';
 
-export default function SkillDetail({ entry, entries, spaces, onBack, onOpen }: {
+export default function SkillDetail({ entry, entries, spaces, back = 'Skills', onBack, onOpen }: {
   entry: SkillEntry;
   /** Every skill: a twin's and a plugin's names, a plugin's skills. */
   entries: SkillEntry[];
   spaces: SpaceInfo[];
+  /** Where its back control leads: Skills, or the section whose link opened the page. */
+  back?: string;
   onBack: () => void;
   onOpen: (skillId: string) => void;
 }) {
   const setSkill = useSetSkill();
   const setNewSpaces = useSetNewSpaces();
   const { info } = useBrainInfo();
-  // Its own page: "‹ Skills" and its name with its tile head it; where it comes from under the name.
+  // Its own page: "‹ Skills" (or the section whose link opened it) and its name with its tile head it; where it comes
+  // from under the name.
   useSettingsSubPage({
     key: entry.id,
     title: entry.name,
     lead: <SkillIcon entry={entry} small />,
     blurb: sourceWords(entry, entries),
-    back: 'Skills',
+    back,
     onBack,
   });
   const twin = entry.sameNameAs ? entries.find((e) => e.id === entry.sameNameAs) : undefined;

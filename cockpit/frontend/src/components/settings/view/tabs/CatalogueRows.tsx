@@ -62,8 +62,8 @@ export function pluginOffWords(entry: CatalogueEntry, spaceId: string): string |
 
 /**
  * The way to the page in Settings › Skills of the Claude Code plugin that keeps an entry off in a space: to switch it
- * there, or, where the space's Claude folder leaves it off and Skills has no switch either, to see why. None outside the
- * window or where no plugin keeps it off.
+ * there, or, where the space's Claude folder leaves it off and Skills has no switch either, to see why; that page goes
+ * back here ("‹ EML Plugins"). None outside the window or where no plugin keeps it off.
  */
 export function SwitchInSkills({ entry, spaceId, spaceName }: {
   entry: CatalogueEntry;
@@ -77,7 +77,7 @@ export function SwitchInSkills({ entry, spaceId, spaceName }: {
   const label = off.state === 'plugin-off' ? 'Switch it in Skills' : 'See it in Skills';
   // Its name starts with what it shows, then says which plugin (and space) "it" is.
   return (
-    <button type="button" className={LINK} aria-label={`${label}: ${off.plugin}${spaceName ? ` in ${spaceName}` : ''}`} onClick={() => nav('skills', { item: `ccplugin:${off.plugin}` })}>
+    <button type="button" className={LINK} aria-label={`${label}: ${off.plugin}${spaceName ? ` in ${spaceName}` : ''}`} onClick={() => nav('skills', { item: `ccplugin:${off.plugin}` }, { back: true })}>
       {label}
     </button>
   );
