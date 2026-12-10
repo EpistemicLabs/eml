@@ -613,6 +613,7 @@ function pluginsDeps(deps: HostDeps, space: BrainSpace): PluginsApiDeps {
     },
     timeNames: (refs) => timeNames(deps, refs),
     ...(deps.deviceLinks ? { deviceLinks: deps.deviceLinks } : {}),
+    ...(deps.spaceSkills ? { claudePlugins: deps.spaceSkills.claudePluginsIn.bind(deps.spaceSkills) } : {}),
   }
 }
 

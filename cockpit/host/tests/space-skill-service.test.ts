@@ -61,6 +61,27 @@ describe('a Claude Code plugin', () => {
   })
 })
 
+describe('the Claude Code plugins of a space', () => {
+  it('are those installed in its Claude folder, each on where it is switched on and the folder enables it', async () => {
+    const store = new SkillStore(join(home, 'plugins-in', 'skills.json'))
+    const sources: SkillSources = {
+      spaces: () => [
+        { id: 'space-a', name: 'A', claudeFolder: '/subs/one', projects: [] },
+        { id: 'space-b', name: 'B', claudeFolder: null, projects: [] },
+      ],
+      library: () => [],
+      claudeFolder: () => ({ synced: [], plugins: [{ id: 'stripe@market', skills: [], enabled: true }, { id: 'slack@market', skills: [], enabled: false }] }),
+      projectSkills: () => [],
+    }
+    const service = new SpaceSkillService(store, () => [], sources)
+    expect(await service.claudePluginsIn('space-a')).toEqual({ 'stripe@market': true, 'slack@market': false })
+    await service.set('space-a', 'ccplugin:stripe@market', false)
+    expect(await service.claudePluginsIn('space-a')).toEqual({ 'stripe@market': false, 'slack@market': false })
+    expect(await service.claudePluginsIn('space-b')).toEqual({})
+    expect(await service.claudePluginsIn('gone')).toEqual({})
+  })
+})
+
 describe('a space made while the cockpit runs', () => {
   it('opens with the off list it has after a restart, for skills on in new spaces and not', async () => {
     const file = join(home, 'created', 'skills.json')

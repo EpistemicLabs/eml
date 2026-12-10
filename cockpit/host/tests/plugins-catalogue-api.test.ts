@@ -56,6 +56,8 @@ let folderA: FakeFolder
 let folderB: FakeFolder
 let found: FoundProjectServer[]
 let reads: number
+/** The Claude Code plugins the skills service says are installed in each space's folder, and whether each is on there. */
+let claudePlugins: Record<string, Record<string, boolean>>
 
 const listen = (server: http.Server) => new Promise<number>((resolve) => server.listen(0, '127.0.0.1', () => resolve((server.address() as AddressInfo).port)))
 
@@ -80,6 +82,7 @@ beforeAll(async () => {
     projectFolder: () => null,
     spaceIds: () => ['a', 'b'],
     catalogue: { spaces: async () => spaces },
+    claudePlugins: async (spaceId) => claudePlugins[spaceId] ?? {},
   }
   host = http.createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1')
@@ -97,6 +100,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   found = [docs]
   reads = 0
+  claudePlugins = {}
   for (const folder of [folderA, folderB]) folder.reset()
   await store.updateSpaces(() => ({ version: 1, spaces: {}, partsOff: {}, done: [], imported: [], importNoticeDone: false, repaired: {}, addedBy: {} }))
 })
@@ -202,6 +206,20 @@ describe('PATCH /api/v1/plugins/catalogue', () => {
     const res = await patch({ space: 'b', entry: 'outside:claude.ai Slack', enabled: true })
     expect(res.status).toBe(422)
     expect((await res.json()).error).toMatchObject({ code: 'SERVER_UNKNOWN' })
+  })
+
+  it('shows a Claude Code plugin\'s server as plugin-off where the skills switched its plugin off, and refuses its switch there', async () => {
+    expect((await patch({ space: 'a', entry: 'outside:plugin:stripe:stripe', enabled: true })).status).toBe(200)
+    claudePlugins = { a: { 'stripe@market': false } }
+    expect(entry(await get(), 'outside:plugin:stripe:stripe')?.spaces.a).toEqual({ on: true, state: 'plugin-off' })
+    for (const enabled of [false, true]) {
+      const res = await patch({ space: 'a', entry: 'outside:plugin:stripe:stripe', enabled })
+      expect(res.status).toBe(409)
+      expect((await res.json()).error).toMatchObject({ code: 'LOCKED', message: expect.stringContaining('Settings › Skills') })
+    }
+    expect((await store.spaces()).spaces.a?.on).toEqual([stripe])
+    claudePlugins = { a: { 'stripe@market': true } }
+    expect(entry(await get(), 'outside:plugin:stripe:stripe')?.spaces.a).toEqual({ on: true, state: 'on' })
   })
 
   it('switches a project server in one space only', async () => {

@@ -94,6 +94,14 @@ export interface SkillCatalogueEntry {
   spaces: Record<string, CellState>
 }
 
+/**
+ * The Claude Code plugins a space's Claude folder installed, by name@marketplace: whether each loads in the space, that
+ * is the folder enables it and the space has it switched on.
+ */
+export function claudePluginsOn(state: SpaceSkills, folder: ClaudeFolderSkills, spaceId: string): Record<string, boolean> {
+  return Object.fromEntries(folder.plugins.map((plugin) => [plugin.id, plugin.enabled && isOnIn(state, `ccplugin:${plugin.id}`, spaceId)]))
+}
+
 /** A plugin's skill's row id. */
 export const pluginSkillId = (plugin: string, skill: string): string => `ccplugin:${plugin}:${skill}`
 
