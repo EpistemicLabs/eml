@@ -199,17 +199,28 @@ function prune(dir: string, ours: (link: string) => boolean, report: SkillLinkRe
   }
 }
 
+/** One plain value of a SKILL.md's front matter (`key: value` on one line), or null. */
+function frontValue(front: string, key: string): string | null {
+  const line = new RegExp(`^${key}:\\s*(.+?)\\s*$`, 'm').exec(front)
+  if (!line) return null
+  // A quoted value ends at its closing quote; a plain one at a comment (" #"), as YAML reads it.
+  const quoted = /^(["'])(.*?)\1(?:\s+#.*)?$/.exec(line[1])
+  const value = quoted ? quoted[2] : line[1].replace(/\s+#.*$/, '')
+  return value || null
+}
+
+/** The `name` and `description` a SKILL.md's front matter gives, each null when it gives none on one line. */
+export function skillFrontMatter(text: string): { name: string | null; description: string | null } {
+  const front = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)
+  if (!front) return { name: null, description: null }
+  return { name: frontValue(front[1], 'name'), description: frontValue(front[1], 'description') }
+}
+
 /** The `name` a SKILL.md's front matter gives, or null. */
 function skillMdName(dir: string): string | null {
   let text: string
   try { text = fs.readFileSync(path.join(dir, 'SKILL.md'), 'utf8') } catch { return null }
-  const front = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)
-  const line = front ? /^name:\s*(.+?)\s*$/m.exec(front[1]) : null
-  if (!line) return null
-  // A quoted name ends at its closing quote; a plain one at a comment (" #"), as YAML reads it.
-  const quoted = /^(["'])(.*?)\1(?:\s+#.*)?$/.exec(line[1])
-  const name = quoted ? quoted[2] : line[1].replace(/\s+#.*$/, '')
-  return name || null
+  return skillFrontMatter(text).name
 }
 
 /**
