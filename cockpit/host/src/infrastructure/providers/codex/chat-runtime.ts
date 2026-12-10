@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import * as fs from 'node:fs'
 import * as path from 'node:path'
 import type {
   ImageInput, ModelOption, ModeOption, PermissionAnswer, RuntimeEvent, RuntimeFeature, SessionRuntime, SessionRuntimeFactory, SessionRuntimeStart, ToolServer,
@@ -8,6 +9,7 @@ import type { SessionRef } from '../../../domain/agent-provider.js'
 import type { FileRestore } from '../../../domain/rewind.js'
 import { AppServerClient, AppServerError, type AppServerProcess } from './app-server-client.js'
 import { hooksSourcePath } from './hook-trust.js'
+import { tableHeaders, tableKey, tomlString } from './toml.js'
 import { folderFor } from '../../../domain/folder-set.js'
 import { CodexEventMapper, HIDDEN_INPUT_CLOSE, HIDDEN_INPUT_OPEN, historyEvents } from './event-mapper.js'
 import {
@@ -679,6 +681,21 @@ export const threadReads = {
 }
 
 /**
+ * Overrides that switch off every MCP server the home's config.toml names: opening a thread starts them (codex-cli
+ * 0.175.0), and a read needs none, nor runs without the session's environment they expect.
+ */
+function serversOff(codexHome: string): string[] {
+  let config = ''
+  try { config = fs.readFileSync(path.join(codexHome, 'config.toml'), 'utf8') } catch { return [] }
+  return tableHeaders(config).flatMap((header) => {
+    const key = tableKey(header)
+    if (!key || key.length !== 2 || key[0] !== 'mcp_servers') return []
+    const name = /^[A-Za-z0-9_-]+$/.test(key[1]) ? key[1] : tomlString(key[1])
+    return ['--config', `mcp_servers.${name}.enabled=false`]
+  })
+}
+
+/**
  * The stored thread's turns, oldest first, read by a process of its own: the thread need not be loaded for it. It is
  * opened first: a home lists the turns its own database knows, which is stale or empty for a thread another home ran
  * on since (the shared sessions folder). Opening writes nothing to the rollout; the thread is let go as the process
@@ -689,7 +706,7 @@ function readTurns(spawnProcess: SpawnAppServer, codexHome: string, threadId: st
   return threadReads.during(codexHome, threadId, async () => {
     const client = new AppServerClient(() => spawnProcess({
       bin: codexRuntime.bin,
-      args: APP_SERVER_ARGS,
+      args: [...APP_SERVER_ARGS, ...serversOff(codexHome)],
       cwd: codexHome,
       // Reads files only: no session, so none of a session's environment.
       env: { CODEX_HOME: codexHome, PATH: [codexRuntime.binDir, process.env.PATH].filter(Boolean).join(path.delimiter), ...(process.env.HOME ? { HOME: process.env.HOME } : {}) },

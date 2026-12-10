@@ -83,4 +83,38 @@ describe.runIf(Boolean(runtime && auth))('Codex resumes a thread of another subs
     expect(resumedA.thread.id).toBe(threadId)
     await again.close()
   }, 300_000)
+
+  it('a history read opens the thread without running the home\'s hooks or starting its MCP servers', async () => {
+    const { subscriptionFolders } = await import('../src/infrastructure/subscription-folders.js')
+    const { createCodexChatRuntimes } = await import('../src/infrastructure/providers/codex/chat-runtime.js')
+    const { hooksSourcePath, trustOwnHooks } = await import('../src/infrastructure/providers/codex/hook-trust.js')
+    const folders = subscriptionFolders(home)
+    const a = folders.ensureSubscriptionFolder('sub-probeaaaaaaa', 'codex')
+    const b = folders.ensureSubscriptionFolder('sub-probebbbbbbb', 'codex')
+    for (const dir of [a, b]) { fs.copyFileSync(auth!, join(dir, 'auth.json')); fs.chmodSync(join(dir, 'auth.json'), 0o600) }
+    const inA = await opened(server(a))
+    const started = await inA.request('thread/start', { cwd: home, approvalPolicy: 'never', sandbox: 'read-only' }) as { thread: { id: string } }
+    await turn(inA, started.thread.id, 'Reply with the single word: pong')
+    await inA.close()
+
+    // B as the cockpit sets a home up: an MCP server in config.toml, a SessionStart hook in hooks.json, trusted.
+    const mcpMarker = join(home, 'mcp-started')
+    const hookMarker = join(home, 'hook-ran')
+    const hooks = { SessionStart: [{ hooks: [{ type: 'command', command: `touch ${hookMarker}` }] }] }
+    fs.writeFileSync(join(b, 'hooks.json'), JSON.stringify({ hooks }, null, 2))
+    const config = `[mcp_servers.probe]\ncommand = "sh"\nargs = ["-c", "touch ${mcpMarker}; sleep 30"]\n`
+    fs.writeFileSync(join(b, 'config.toml'), trustOwnHooks(config, hooksSourcePath(b), hooks))
+
+    const runtimeOn = (dir: string) => ({ id: 'ada', configDirs: { codex: dir }, tempDir: '', chrome: false, problem: () => null, setProblem: () => {} })
+    const history = await createCodexChatRuntimes().history({ sessionId: 's', providerSessionId: started.thread.id, projectPath: null, greeted: null, runtime: runtimeOn(b) })
+    expect(history.filter((event) => event.kind === 'user_message')).toHaveLength(1)
+    await new Promise((resolve) => setTimeout(resolve, 2000))
+    expect({ mcp: fs.existsSync(mcpMarker), hook: fs.existsSync(hookMarker) }).toEqual({ mcp: false, hook: false })
+    // The probe sees them: a session there runs the hook and starts the server.
+    const inB = await opened(server(b))
+    const own = await inB.request('thread/start', { cwd: home, approvalPolicy: 'never', sandbox: 'read-only' }) as { thread: { id: string } }
+    await turn(inB, own.thread.id, 'Reply with the single word: pong')
+    await inB.close()
+    expect({ mcp: fs.existsSync(mcpMarker), hook: fs.existsSync(hookMarker) }).toEqual({ mcp: true, hook: true })
+  }, 300_000)
 })

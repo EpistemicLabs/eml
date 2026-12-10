@@ -1032,6 +1032,22 @@ describe('the Codex chat runtime, a stored conversation', () => {
     expect(await createCodexChatRuntimes(held.spawn).history(ref)).toEqual(historyEvents(turns))
   })
 
+  it('reads with every MCP server of the home switched off: opening the thread would start them (codex-cli 0.175.0)', async () => {
+    const { mkdtempSync, rmSync, writeFileSync } = await import('node:fs')
+    const { tmpdir } = await import('node:os')
+    const codexHome = mkdtempSync(join(tmpdir(), 'cockpit-codex-read-'))
+    try {
+      writeFileSync(join(codexHome, 'config.toml'), 'model = "x"\n\n[mcp_servers.eml_brain]\nurl = "u"\n\n[mcp_servers."my server"]\ncommand = "c"\n\n[mcp_servers.eml_brain.env_http_headers]\nA = "B"\n')
+      const { spawn, servers } = fakeSpawn((server) => {
+        server.answer('thread/turns/list', () => ({ data: turns, nextCursor: null, backwardsCursor: null }))
+      })
+      await createCodexChatRuntimes(spawn).history({ ...ref, runtime: fakeOwnRuntime({ id: 'atlas', configDirs: { codex: codexHome } }) })
+      expect(servers[0].spawned?.args).toEqual(['app-server', '--config', 'mcp_servers.eml_brain.enabled=false', '--config', 'mcp_servers."my server".enabled=false'])
+    } finally {
+      rmSync(codexHome, { recursive: true, force: true })
+    }
+  })
+
   it('reports a history it could not read instead of showing an empty conversation', async () => {
     const { spawn, servers } = fakeSpawn((server) => {
       server.answer('thread/turns/list', () => { throw new RefusedRequest(-32603, 'database is locked') })
