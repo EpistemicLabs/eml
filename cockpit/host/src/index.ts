@@ -758,6 +758,9 @@ async function main() {
     const agent = boundAgent({ agents }, space)
     return 'refused' in agent ? null : sessionClient(space, agent)
   }
+  // The brain as a session writes to it: what the cockpit writes for a session carries its id, so it is no news to it
+  // (domain/journal-news.ts).
+  const sessionBrain = (space: BrainSpace, sessionId: string) => sessionWriter({ agents, spaces, ledger, providers }, space, sessionId)
   const owner = config?.handle ?? 'user'
   // Whether a session has the end_turn tool is its provider's to say (domain/agent-provider.ts): built in for a chat
   // session, from the cockpit MCP endpoint for a terminal session of a provider with terminalTools.
@@ -765,7 +768,7 @@ async function main() {
   // A task the cockpit creates for a spawned worker is the agent's alone; the runner is held off it until the worker is on it.
   const workerHolds = createWorkerTaskHolds(Date.now, () => spawns.list())
   const sessionTask = createSessionTask({
-    ledger, spaces, brain: taskBrain, jobTask: (jobId) => jobStore.get(jobId)?.taskId ?? null, me: owner, endTurnTool,
+    ledger, spaces, brain: taskBrain, writer: sessionBrain, jobTask: (jobId) => jobStore.get(jobId)?.taskId ?? null, me: owner, endTurnTool,
     spaceAgent: (spaceId) => spaces.resolve(spaceId).agent ?? null, workerHolds, zone: () => zoneLabel(userTimeZone()),
   })
   /** The task's newest open session, a helper's too. */
@@ -839,8 +842,7 @@ async function main() {
   })
   const taskRouter = createTaskRouter({
     ledger, spaces, owner, log, follow: followReplacement,
-    // What it writes for a session carries the session's id: its own handoff is no news to it (domain/journal-news.ts).
-    brain: (space, sessionId) => (sessionId ? sessionWriter({ agents, spaces, ledger, providers }, space, sessionId) : taskBrain(space)),
+    brain: (space, sessionId) => (sessionId ? sessionBrain(space, sessionId) : taskBrain(space)),
     handles: (space) => turnContexts.handles(space),
     // A worker that closed its step leaves the lists; one the user started or pinned stays where they put it.
     finished: (sessionId) => {
@@ -934,7 +936,7 @@ async function main() {
   const signInGate = createSignInGate({ snapshot: () => spacePlugins.snapshot(), connections: () => spacePlugins.connections() })
   const needsOf = (taskId: string) => jobStore.get(taskId)?.needs
   const taskRunner = createTaskRunner({
-    spaces, brain: taskBrain, me: owner, log,
+    spaces, brain: taskBrain, writer: sessionBrain, me: owner, log,
     signIn: {
       gaps: (space, taskId) => signInGate.gaps(space.id, needsOf(taskId)),
       ask: (brain, taskId, gaps, fallback) => signInGate.ask(brain, taskId, gaps, fallback),

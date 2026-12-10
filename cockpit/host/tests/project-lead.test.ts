@@ -33,6 +33,7 @@ describe('project lead', () => {
     const tasks = createSessionTask({
       ledger, spaces: { resolve: () => ({ shared: false }) as never }, me: 'kim', endTurnTool: () => true,
       brain: () => ({ get: async () => ({}), post: async (...a: unknown[]) => { posts.push(a); return { id: 'x' } } }),
+      writer: () => ({ post: async (...a: unknown[]) => { posts.push(a); return { id: 'x' } } }),
     })
     expect(await tasks.context('lead-1')).toBe('')
     expect(posts).toEqual([])
