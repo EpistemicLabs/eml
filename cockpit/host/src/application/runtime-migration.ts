@@ -265,6 +265,8 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
   const at = () => deps.now().toISOString()
   /** The last word of a run that wrote nothing (a refusal, a wait). */
   let unwritten: MigrationReport | null = null
+  /** Why the preflight refused the layout run's last sharing of chats; tried again at the next start. */
+  let shareRefused: string[] = []
   /** One change at a time: a start, an apply. */
   let busy = false
   const alone = async <T>(change: () => Promise<T>): Promise<T> => {
@@ -559,8 +561,10 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
     if (all.some((run) => stageOf(run) === 'unknown')) return migrationReport({ state: 'planned', plan: all.at(-1)!.file.plan, problems: [UNKNOWN_RUN] })
     if (now) {
       const memory = runsInForce.map((run) => memoryOf(run) ?? { notes: run.journal.filter((line) => 'note' in line).length, unmatched: [] })
-      // A failure after the newest run in force: an extension or a step that was taken back.
-      const failedSince = lastFailed && all.indexOf(lastFailed) > all.indexOf(now) ? failedWhy : []
+      // A failure after the newest run in force: an extension or a step that was taken back; or sharing refused.
+      const placeOf = (run: MigrationRun) => all.findIndex((item) => item.dir === run.dir)
+      const failedSince = lastFailed && placeOf(lastFailed) > placeOf(now) ? failedWhy : []
+      const notShared = shareRefused.length > 0 ? [`The chats of the old folders are not shared yet: ${shareRefused.join(' ')} The next start tries again.`] : []
       return migrationReport({
         state: 'applied',
         at: runsInForce[0].file.at,
@@ -572,7 +576,7 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
           subscriptions: runsInForce.flatMap((run) => run.file.plan.subscriptions ?? []),
         },
         memory: { notes: memory.reduce((n, m) => n + m.notes, 0), unmatched: memory.flatMap((m) => m.unmatched) },
-        problems: failedSince,
+        problems: [...failedSince, ...notShared],
       })
     }
     const summary = summarize()
@@ -657,8 +661,10 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
   const sharedFolders = (): string[] => layoutOps().flatMap((op) => (op.op === 'share-chats' ? [sharedKey(op.provider, op.from)] : []))
 
   /**
-   * The layout run (planSubscriptionFolders). At the boot no session runs (they end with the host, and the bridges
-   * that would say so are not up yet); asked from Settings, it waits while one runs.
+   * The layout run (planSubscriptionFolders), in two runs: the spaces' subscriptions and their folders, then the old
+   * folders' chats shared. Sharing that the preflight refuses or that fails leaves the spaces on their subscriptions;
+   * the report says why, and the next start plans it again (it is not in `shared`). At the boot no session runs (they
+   * end with the host, and the bridges that would say so are not up yet); asked from Settings, it waits while one runs.
    */
   async function migrateSubscriptions(atBoot: boolean): Promise<void> {
     if (!deps.subscriptionFolders) return
@@ -666,10 +672,18 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
     const plan = await deps.subscriptionFolders({ held: previousHeld, stepped: await steppedAgents(), fromLogin: fromLogin(), shared: sharedFolders() })
     if (plan.ops.length === 0 && sameHeld(previousHeld, plan.held)) return
     if (plan.ops.length > 0 && !atBoot && deps.running()) return
-    const refused = effects.preflight(plan.ops)
-    if (refused.length) { deps.log(`runtime migration: ${refused.join(' ')}`); return }
     const started = Date.now()
-    await runPlan(plan, 'subscription-folders')
+    const choose: MigrationPlan = { ...plan, ops: plan.ops.filter((op) => op.op !== 'share-chats') }
+    const share: MigrationPlan = { agents: [], held: plan.held, ops: plan.ops.filter((op) => op.op === 'share-chats'), orphans: [], problems: [], waits: [], notes: [] }
+    if (choose.ops.length > 0 || !sameHeld(previousHeld, plan.held)) {
+      const refused = effects.preflight(choose.ops)
+      if (refused.length) { deps.log(`runtime migration: ${refused.join(' ')}`); return }
+      // Taken back: the spaces are as they were, so nothing is shared for them now either.
+      if (stageOf(await runPlan(choose, 'subscription-folders')) === 'failed') return
+    }
+    shareRefused = share.ops.length > 0 ? effects.preflight(share.ops) : []
+    if (shareRefused.length) deps.log(`runtime migration: ${shareRefused.join(' ')}`)
+    else if (share.ops.length > 0) await runPlan(share, 'subscription-folders')
     deps.log(`runtime migration: one folder per subscription, ${plan.ops.length} op(s) in ${Date.now() - started} ms`)
   }
 

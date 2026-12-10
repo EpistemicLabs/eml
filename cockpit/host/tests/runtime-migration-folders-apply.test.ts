@@ -14,10 +14,10 @@ import type { SpaceUse } from '../src/domain/space-use.js'
 import type { Subscription } from '../src/domain/subscription.js'
 import { planSpaceSubscriptions } from './helpers/alpha1-step-plan.js'
 
-// The layout run as a use case (application/runtime-migration.ts) on a home in memory: applied op by op and journaled,
-// resumed after a cut to the same end, taken back alone when an op fails (the old folders as they were); its undo (the
-// way back to 0.27) links the chats started since back into the folder each space ran in before, comes before the undo
-// of alpha.1's step, and stays undone after the user's undo until it is applied by hand.
+// The layout run as a use case (application/runtime-migration.ts) on a home in memory: the spaces' subscriptions and
+// their folders in one run, the old folders' chats shared in a run after it; each applied op by op and journaled,
+// resumed after a cut to the same end, taken back alone when an op fails. Sharing that is refused or fails leaves the
+// spaces on their subscriptions, says why in the report, and is tried again at the next start.
 
 const H = '/h'
 const A = `${H}/agents`
@@ -30,7 +30,7 @@ const space = (id: string, extra: Partial<HomeSpace> = {}): HomeSpace => ({ id, 
 const chat = (sessionId: string, spaceId: string | null): HomeSession => ({ sessionId, spaceId, provider: 'claude', providerSessionId: sessionId, loginId: null })
 
 /** A 0.27 home in memory: ada on her own Claude Code sign-in in her main folder, with one chat, in the main space. */
-function world(options: { failShare?: boolean } = {}) {
+function world(options: { failShare?: boolean; refuseShare?: boolean } = {}) {
   const paths = new Set<string>([`${MAIN}/.credentials.json`, `${MAIN}/projects/p/c1.jsonl`, `${MAIN}/settings.json`])
   const record: AgentRecordV2 = newAgentRecord({ agentId: 'ada', folder: `${A}/ada`, skills: 'all', use: { claude: 'own', codex: null, qwen: null } })
   const records = new Map([['ada', JSON.stringify({ ...record, harnesses: { claude: record.harnesses.claude } })]])
@@ -47,7 +47,7 @@ function world(options: { failShare?: boolean } = {}) {
   }
 
   const effects: MigrationEffects = {
-    preflight: () => [],
+    preflight: (ops) => (options.refuseShare && ops.some((op) => op.op === 'share-chats') ? ['The move to one folder per subscription copies 9 bytes, and /h has 1 free.'] : []),
     exists: (p) => paths.has(p) || under(p).length > 0,
     mkdir: (dir) => { paths.add(dir) },
     rename: (from, to) => moveTree(from, to),
@@ -140,6 +140,8 @@ function world(options: { failShare?: boolean } = {}) {
   return {
     service, paths, uses, subs, stored, marks, ledger,
     crashAfterOp: (op: number) => { crashAt = op },
+    /** Sharing goes through from now on. */
+    allowShare: () => { options.failShare = false; options.refuseShare = false },
     /** The run alpha.1 wrote for its step to account folders, before it applied anything: the next start applies it. */
     alpha1: () => {
       runs.create({ version: 1, stamp: '20261209T090000Z', appVersion: '0.28.0-alpha.1', at: SINCE, mainSpace: 'm', plan: planSpaceSubscriptions(homeNow(), [...subs.values()], probe, SINCE), decisions: {}, kind: 'space-subscriptions' })
@@ -160,9 +162,12 @@ describe('the layout run', () => {
     const before = w.oldFolder()
     const report = await w.service().atStart()
     expect(report.state).toBe('applied')
-    const run = w.stored[0]
-    expect(run.file.kind).toBe('subscription-folders')
-    expect(run.journal.filter((line) => 'step' in line).map((line) => (line as { step: number }).step)).toEqual(run.file.plan.ops.map((_op, i) => i))
+    expect(report.problems).toEqual([])
+    // The choices and the folders first, the chats shared in a run of their own after it.
+    expect(w.stored.map((run) => run.file.kind)).toEqual(['subscription-folders', 'subscription-folders'])
+    expect(w.stored[0].file.plan.ops.some((op) => op.op === 'share-chats')).toBe(false)
+    expect(w.stored[1].file.plan.ops.map((op) => op.op)).toEqual(['share-chats'])
+    for (const run of w.stored) expect(run.journal.filter((line) => 'step' in line).map((line) => (line as { step: number }).step)).toEqual(run.file.plan.ops.map((_op, i) => i))
     const sub = subOf(w)
     const dir = `${H}/subscriptions/${sub}/claude-config`
     expect(w.paths.has(dir)).toBe(true)
@@ -174,7 +179,7 @@ describe('the layout run', () => {
     expect(w.oldFolder()).toEqual(before)
     // A second start plans nothing more.
     await w.service().atStart()
-    expect(w.stored).toHaveLength(1)
+    expect(w.stored).toHaveLength(2)
   })
 
   it('reports the subscription folders of every run in force: a later run without one keeps them in the report', async () => {
@@ -182,8 +187,8 @@ describe('the layout run', () => {
     await w.service().atStart()
     w.addSpace('later', undefined)
     const report = await w.service().atStart()
-    expect(w.stored).toHaveLength(2)
-    expect(w.stored[1].file.plan.subscriptions ?? []).toEqual([])
+    expect(w.stored).toHaveLength(3)
+    expect(w.stored[2].file.plan.subscriptions ?? []).toEqual([])
     expect(report.subscriptions.map((s) => s.subscription)).toEqual([subOf(w)])
   })
 
@@ -198,18 +203,39 @@ describe('the layout run', () => {
       await expect(w.service().atStart(), `cut after op ${op}`).rejects.toBeInstanceOf(Crash)
       await w.service().atStart()
       expect(w.state(), `cut after op ${op}`).toEqual(whole.state())
-      expect(w.stored).toHaveLength(1)
+      expect(w.stored).toHaveLength(2)
     }
   })
 
-  it('an op that fails takes the run back alone: the old folders as they were, no choice, no subscription', async () => {
+  it('sharing that fails is taken back alone: the space keeps its subscription and folder, the report says why, the next start shares again', async () => {
     const w = world({ failShare: true })
     const before = w.oldFolder()
-    await w.service().atStart()
-    const marks = w.stored[0].journal.filter((line): line is Extract<JournalLine, { mark: string }> => 'mark' in line)
+    const report = await w.service().atStart()
+    const marks = w.stored[1].journal.filter((line): line is Extract<JournalLine, { mark: string }> => 'mark' in line)
     expect(marks.at(-1)).toMatchObject({ mark: 'failed', why: expect.stringMatching(/^sharing the chats of .*: disk full$/) })
     expect(w.oldFolder()).toEqual(before)
-    expect(w.uses.get('m')).toBeUndefined()
-    expect(w.subs.size).toBe(0)
+    const sub = subOf(w)
+    expect(w.uses.get('m')).toEqual({ claude: sub, codex: null, qwen: null })
+    expect(w.paths.has(`${H}/subscriptions/${sub}/claude-config`)).toBe(true)
+    expect(report.state).toBe('applied')
+    expect(report.problems.join(' ')).toMatch(/disk full/)
+    w.allowShare()
+    const again = await w.service().atStart()
+    expect(w.paths.has(`${H}/chats/claude/projects/p/c1.jsonl`)).toBe(true)
+    expect(again.problems).toEqual([])
+  })
+
+  it('sharing the preflight refuses: the space runs on its subscription all the same, the report says why, the next start shares', async () => {
+    const w = world({ refuseShare: true })
+    const report = await w.service().atStart()
+    expect(w.stored).toHaveLength(1)
+    expect(w.uses.get('m')).toEqual({ claude: subOf(w), codex: null, qwen: null })
+    expect(report.state).toBe('applied')
+    expect(report.problems.join(' ')).toContain('copies 9 bytes')
+    w.allowShare()
+    const again = await w.service().atStart()
+    expect(w.stored).toHaveLength(2)
+    expect(w.paths.has(`${H}/chats/claude/projects/p/c1.jsonl`)).toBe(true)
+    expect(again.problems).toEqual([])
   })
 })

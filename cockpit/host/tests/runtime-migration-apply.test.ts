@@ -555,7 +555,8 @@ describe('the layout run', () => {
     const { w, base, step } = await stepped()
     expect(step).not.toEqual(base)
     expect(step.paths).toEqual(base.paths)
-    expect(w.stored.map((r) => r.file.kind)).toEqual(['migration', 'subscription-folders'])
+    // The choices and folders, then the chats shared in a run of their own.
+    expect(w.stored.map((r) => r.file.kind)).toEqual(['migration', 'subscription-folders', 'subscription-folders'])
     // Its folder, signed in to nothing: no sign-in is carried.
     expect(w.paths.has(SUBDIR)).toBe(true)
     expect(w.paths.has(`${SUBDIR}/.credentials.json`)).toBe(false)
@@ -685,8 +686,9 @@ describe('an interrupted or failed run', () => {
     expect(lastMark(failed)).toMatchObject({ mark: 'failed' })
     // The base stayed in force all along, so the start ran the step again.
     expect(lastMark(w.stored[0])).toMatchObject({ mark: 'applied' })
-    expect(w.stored).toHaveLength(3)
+    expect(w.stored).toHaveLength(4)
     expect(lastMark(w.stored[2])).toMatchObject({ mark: 'applied' })
+    expect(lastMark(w.stored[3])).toMatchObject({ mark: 'applied' })
     expect(w.paths.has(SUBDIR)).toBe(true)
     expect(w.summary()).toMatchObject({ inProgress: false })
   })
@@ -720,7 +722,7 @@ describe('an interrupted or failed run', () => {
     const report = await w.service().atStart()
     expect(report.problems.join(' ')).toContain('Restore the home from a backup made before the update')
     expect(w.calls).toEqual([])
-    expect(w.stored).toHaveLength(2)
+    expect(w.stored).toHaveLength(3)
     expect(w.summary()).toMatchObject({ inProgress: true })
     expect(w.state()).toEqual(step)
   })
