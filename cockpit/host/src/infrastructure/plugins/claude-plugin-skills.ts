@@ -9,7 +9,8 @@ import { asObject } from './json-object.js'
  *
  *   plugins  the Claude Code plugins installed there, from plugins/installed_plugins.json (version 2:
  *            `plugins["<name>@<marketplace>"]` lists the installs, each with its `installPath`), each with the skills
- *            in <installPath>/skills/<skill>/SKILL.md of its installs
+ *            in <installPath>/skills/<skill>/SKILL.md of its installs, and whether the folder enables it: Claude Code
+ *            loads an installed plugin only where its settings.json says `enabledPlugins["<name>@<marketplace>"]: true`
  *   synced   the skills claude.ai synced into skills/synced/<account>/ (its manifest.json lists them), by the full name
  *            Claude Code knows them by: anthropic-skills:<name>
  *
@@ -42,13 +43,14 @@ function installedPlugins(configDir: string): ClaudeFolderSkills['plugins'] {
   const root = asObject(readJson(path.join(configDir, 'plugins', 'installed_plugins.json')))
   const plugins = root?.version === 2 ? asObject(root.plugins) : null
   if (!plugins) return []
+  const enabled = asObject(asObject(readJson(path.join(configDir, 'settings.json')))?.enabledPlugins) ?? {}
   return Object.entries(plugins).slice(0, MAX_ENTRIES).flatMap(([id, installs]) => {
     if (!parseSkillId(`ccplugin:${id}`) || !Array.isArray(installs)) return []
     const paths = installs.flatMap((install) => {
       const where = asObject(install)?.installPath
       return typeof where === 'string' && where ? [where] : []
     })
-    return [{ id, skills: [...new Set(paths.flatMap(installSkills))].sort() }]
+    return [{ id, skills: [...new Set(paths.flatMap(installSkills))].sort(), enabled: enabled[id] === true }]
   }).sort((a, b) => a.id.localeCompare(b.id))
 }
 

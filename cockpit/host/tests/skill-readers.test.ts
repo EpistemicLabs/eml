@@ -31,10 +31,11 @@ describe('a Claude folder\'s plugins and synced skills', () => {
         'slack@market': [{ scope: 'user', installPath: join(root, 'cache', 'gone') }],
       },
     }))
+    write(join(folder, 'settings.json'), JSON.stringify({ enabledPlugins: { 'stripe@market': true, 'slack@market': false } }))
     write(join(folder, 'skills', 'synced', 'acct_org', 'manifest.json'), JSON.stringify({ skills: [{ skillId: 'pdf', name: 'pdf' }, { skillId: 'xlsx', name: 'xlsx' }, { name: 7 }] }))
     expect(readClaudeFolderSkills(folder)).toEqual({
       synced: ['anthropic-skills:pdf', 'anthropic-skills:xlsx'],
-      plugins: [{ id: 'slack@market', skills: [] }, { id: 'stripe@market', skills: ['charges', 'refunds'] }],
+      plugins: [{ id: 'slack@market', skills: [], enabled: false }, { id: 'stripe@market', skills: ['charges', 'refunds'], enabled: true }],
     })
   })
 
@@ -49,7 +50,7 @@ describe('a Claude folder\'s plugins and synced skills', () => {
   it('leaves out a plugin of another shape or a name that is no plugin id', () => {
     const folder = join(root, 'odd')
     write(join(folder, 'plugins', 'installed_plugins.json'), JSON.stringify({ version: 2, plugins: { 'no-market': [{}], 'a@b': 'x', 'c@d': [{ installPath: 7 }] } }))
-    expect(readClaudeFolderSkills(folder).plugins).toEqual([{ id: 'c@d', skills: [] }])
+    expect(readClaudeFolderSkills(folder).plugins).toEqual([{ id: 'c@d', skills: [], enabled: false }])
   })
 })
 

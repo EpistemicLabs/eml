@@ -21,7 +21,7 @@ const input = (skills: SpaceSkills['skills'] = {}): CatalogueInput => ({
     { id: 'c', claudeFolder: null, projects: [] },
   ],
   folders: {
-    '/subs/one/claude-config': { synced: ['anthropic-skills:pdf'], plugins: [{ id: 'stripe@market', skills: ['refunds'] }] },
+    '/subs/one/claude-config': { synced: ['anthropic-skills:pdf'], plugins: [{ id: 'stripe@market', skills: ['refunds'], enabled: true }] },
     '/subs/two/claude-config': { synced: [], plugins: [] },
   },
   projects: [
@@ -78,6 +78,14 @@ describe('the state per space', () => {
   it('a plugin\'s skill follows the plugin', () => {
     expect(row('ccplugin:stripe@market:refunds')).toMatchObject({ parent: 'ccplugin:stripe@market', locked: 'follows-plugin', spaces: { a: 'with-plugin', b: 'not-installed', c: 'claude-only' } })
     expect(row('ccplugin:stripe@market:refunds', { 'ccplugin:stripe@market': { on: [], newSpaces: false } }).spaces.a).toBe('plugin-off')
+  })
+
+  it('a plugin its Claude folder does not enable is off there with its skills, whatever its switch', () => {
+    const disabled = input()
+    disabled.folders['/subs/one/claude-config'] = { synced: [], plugins: [{ id: 'stripe@market', skills: ['refunds'], enabled: false }] }
+    const rows = skillCatalogue(disabled)
+    expect(rows.find((entry) => entry.id === 'ccplugin:stripe@market')?.spaces.a).toBe('plugin-off')
+    expect(rows.find((entry) => entry.id === 'ccplugin:stripe@market:refunds')?.spaces.a).toBe('plugin-off')
   })
 
   it('a project\'s skill is in the spaces the project is registered in only', () => {
