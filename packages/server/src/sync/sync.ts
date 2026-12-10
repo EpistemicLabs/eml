@@ -66,7 +66,8 @@ export type SyncState =
   | { kind: 'joining', waiting: 'relay' | 'accept' | 'membership' | 'key' }
   /** `relay`: what the relay answered, when it stopped the brain (a creation it refused) */
   | { kind: 'stopped', why: string, relay?: { code: string, message: string } }
-  | { kind: 'update_needed', why: string }
+  /** `schema`: the brain schema the log moved to, when a newer one stopped it */
+  | { kind: 'update_needed', why: string, schema?: number }
 
 /** A device writes a checkpoint by itself once the log grew by this many entries since the last one. */
 export const CHECKPOINT_EVERY = 200
@@ -394,6 +395,42 @@ export class Sync {
   }
 
   /**
+   * The crossing before an update to brain schema `schema` (decision
+   * shared-brain-crossing-before-update): a sealed `brain.crossing` stamped
+   * with that schema, appended while the brain is live. Every device of an
+   * older schema stops at it — this one too, its replica takes everything up
+   * to it first — and stays read-only until it runs that schema; a replica
+   * that does refuses every older-schema op after it. So no member writes
+   * into the brain between this device's migration and its first checkpoint
+   * of the new schema. Resolves once this brain stopped at a crossing to
+   * `schema` or newer (this one or another member's); throws the read-only
+   * refusal when the brain is not live, or what the relay or the brain said.
+   */
+  async cross(schema: number): Promise<{ schema: number }> {
+    if (!Number.isInteger(schema) || schema <= CURRENT_BRAIN_SCHEMA_VERSION) {
+      throw new CommandError('INVALID', `Invalid command: a crossing moves to a brain schema newer than ${CURRENT_BRAIN_SCHEMA_VERSION}.`)
+    }
+    const crossed = (): { schema: number } | null => {
+      const state = this.state
+      return state.kind === 'update_needed' && state.schema !== undefined && state.schema >= schema ? { schema: state.schema } : null
+    }
+    const already = crossed()
+    if (already) return already
+    const refusal = this.readOnlyFor(this.state)
+    if (refusal) throw refusal
+    try {
+      await this.submit('brain.crossing', {}, { ...NO_ACTOR, handle: this.replica.ownHandle() as string }, crypto.randomUUID(), this.deadlineMs, schema)
+    } catch (err) {
+      // its own entry stops this replica, which fails the write as pending: done when the stop is a crossing far enough
+      const done = crossed()
+      if (done) return done
+      throw err
+    }
+    // applied here means this code knows the schema — the caller asked for one it does not
+    throw new CommandError('INVALID', `Invalid command: the crossing to brain schema ${schema} was applied, not stopped at.`)
+  }
+
+  /**
    * The policy: a checkpoint by this device once the log grew by
    * checkpointEvery entries, or after a schema bump until the log has the
    * checkpoint of the new schema, while live and none of its own on the way. Asked
@@ -418,13 +455,13 @@ export class Sync {
    * current key and appended; resolves once the replica took its entry, with
    * the result and the seq, or throws what the brain or the relay said.
    */
-  private submit(call: string, args: unknown, provenance: Provenance, opId: string, deadlineMs = this.deadlineMs): Promise<Landed> {
+  private submit(call: string, args: unknown, provenance: Provenance, opId: string, deadlineMs = this.deadlineMs, schema = CURRENT_BRAIN_SCHEMA_VERSION): Promise<Landed> {
     const key = this.replica.currentKey()
     if (!key) throw readOnly('this device has no key for it yet')
     const head = this.replica.head()
     const op: TeamOp = {
       op_id: opId,
-      schema: CURRENT_BRAIN_SCHEMA_VERSION,
+      schema,
       call,
       args: args as never,
       provenance,

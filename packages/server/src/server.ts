@@ -49,6 +49,7 @@
  *   POST /team/invites      { role?, name? }                                → An invite link into this team brain, by an owner, for a member or an owner (v0.21; host-facing)
  *   POST /team/invites/:id/accept                                    → Confirm the join waiting on an invite: add the member with the invite's role, wrap the key, answer (v0.21; host-facing)
  *   POST /team/invites/:id/cancel                                    → Cancel an open invite; a waiting invitee is told (v0.21; host-facing)
+ *   POST /team/cross        { schema }                               → Before an update to that brain schema: move the shared brain to it, older devices stop (host-facing)
  *   POST /move/plan         { target, project }                      → What moving a project into another brain of this server would do (v0.21; host-facing)
  *   POST /move              { target, project, plan_hash, target_name? } → Move the project as planned: one import op in the target, one move_out here (v0.21; host-facing)
  *
@@ -725,6 +726,17 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       res.writeHead(204)
       res.end()
       return
+    }
+
+    // POST /team/cross {schema} — the host is about to install an update to
+    // that brain schema (decision shared-brain-crossing-before-update): the
+    // crossing goes into the log, and this brain stops at it until the new
+    // version runs, as every other device of an older schema does.
+    if (url === '/team/cross' && method === 'POST') {
+      if (!(sync instanceof Sync)) return json(res, 409, { error: 'This brain is not a shared brain.', code: 'NOT_SHARED' })
+      const body = await readBody(req)
+      if (typeof body.schema !== 'number') return json(res, 400, { error: 'schema is a brain schema number', code: 'INVALID_SCHEMA' })
+      return json(res, 200, await sync.cross(body.schema))
     }
 
     // POST /team/invites {role?} — an owner invites into this team brain (v0.21,

@@ -431,8 +431,20 @@ export function changesBrainSchema(version: unknown): boolean {
   return isAppVersion(version) && minorOf(version) !== minorOf(ownVersion())
 }
 
-/** Install release v<version> and restart into it. */
-export async function applyUpdate(version: unknown): Promise<{ restarting: boolean; status: AppUpdateStatus }> {
+/** The brain schema release v<version> runs (brain schema N ↔ release v0.N), or null for a version outside that line. */
+export function brainSchemaOf(version: unknown): number | null {
+  if (!isAppVersion(version)) return null
+  const [major, minor] = version.split('.').map(Number)
+  return major === 0 && Number.isInteger(minor) ? minor : null
+}
+
+/**
+ * Install release v<version> and restart into it. `beforeSwitch` runs once the
+ * release is downloaded, checked and unpacked, right before the cockpit switches
+ * to it: what has to happen only when the update will run (the crossing of the
+ * shared brains); when it throws, nothing is switched.
+ */
+export async function applyUpdate(version: unknown, beforeSwitch?: () => Promise<void>): Promise<{ restarting: boolean; status: AppUpdateStatus }> {
   if (!isManaged()) throw new Error('This cockpit runs from source — update it with git, not the updater.')
   if (!isAppVersion(version)) throw new Error('version must be X.Y.Z or X.Y.Z-pre')
   const current = ownVersion()
@@ -440,6 +452,7 @@ export async function applyUpdate(version: unknown): Promise<{ restarting: boole
   await withLock(async () => {
     try {
       await installRelease(await releaseFor(version))
+      await beforeSwitch?.()
       switchCurrent(version)
       writeState({ previous: current, skipVersion: null, lastError: null, lastResult: { at: new Date().toISOString(), outcome: 'updated', from: current, to: version } })
       prune([version, current])
