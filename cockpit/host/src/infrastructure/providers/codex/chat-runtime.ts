@@ -306,7 +306,7 @@ class CodexChatRuntime implements SessionRuntime {
           // A history read of this thread in this home holds it for a moment: the session waits for it, once.
           const reading = error instanceof AppServerError && ACTIVE_WRITER.test(error.message) ? threadReads.pending(this.request.env.CODEX_HOME, conversationId) : undefined
           if (!reading) throw error
-          await reading.catch(() => undefined)
+          await reading
           return resumeThread()
         })
       } catch (error) {
@@ -649,18 +649,33 @@ class CodexChatRuntime implements SessionRuntime {
  * session of the same home that finds the thread held meanwhile waits for the read, then opens it (openThread).
  */
 export const threadReads = {
-  inFlight: new Map<string, Promise<unknown>>(),
+  inFlight: new Map<string, Set<Promise<unknown>>>(),
   key: (codexHome: string | undefined, threadId: string) => `${codexHome ?? ''}\0${threadId}`,
-  /** Runs `read` as the read of that thread in that home. */
+  /** Runs `read` as a read of that thread in that home; several may run at once. */
   during<T>(codexHome: string, threadId: string, read: () => Promise<T>): Promise<T> {
     const key = threadReads.key(codexHome, threadId)
     const running = read()
-    threadReads.inFlight.set(key, running)
-    const forget = () => { if (threadReads.inFlight.get(key) === running) threadReads.inFlight.delete(key) }
+    const reads = threadReads.inFlight.get(key) ?? new Set<Promise<unknown>>()
+    reads.add(running)
+    threadReads.inFlight.set(key, reads)
+    const forget = () => {
+      reads.delete(running)
+      if (reads.size === 0 && threadReads.inFlight.get(key) === reads) threadReads.inFlight.delete(key)
+    }
     running.then(forget, forget)
     return running
   },
-  pending: (codexHome: string | undefined, threadId: string): Promise<unknown> | undefined => threadReads.inFlight.get(threadReads.key(codexHome, threadId)),
+  /** Settles once no read of that thread in that home is running any more; undefined when none runs now. */
+  pending(codexHome: string | undefined, threadId: string): Promise<void> | undefined {
+    const key = threadReads.key(codexHome, threadId)
+    if (!threadReads.inFlight.get(key)?.size) return undefined
+    const drain = async (): Promise<void> => {
+      for (let reads = threadReads.inFlight.get(key); reads?.size; reads = threadReads.inFlight.get(key)) {
+        await Promise.allSettled([...reads])
+      }
+    }
+    return drain()
+  },
 }
 
 /**

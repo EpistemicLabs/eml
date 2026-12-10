@@ -141,6 +141,32 @@ describe('the Codex chat runtime, a start', () => {
     await waited.runtime.close()
   })
 
+  it('waits until every history read of its thread in its home is done, two at once too', async () => {
+    const { threadReads } = await import('../src/infrastructure/providers/codex/chat-runtime.js')
+    const releases: Array<() => void> = []
+    const reads = [0, 1].map(() => threadReads.during(ENV.CODEX_HOME, 'thread-9', () => new Promise<void>((resolve) => { releases.push(resolve) })))
+    let refused = false
+    const waited = start({ resume: true, conversationId: 'thread-9' }, (server) => {
+      server.answer('thread/resume', () => {
+        if (!refused) { refused = true; throw new RefusedRequest(-32600, 'thread thread-9 already has an active writer') }
+        return { thread: { id: 'thread-9' }, model: null, reasoningEffort: null }
+      })
+    })
+    await flush()
+    // The later read ends first: the earlier one still holds the thread.
+    releases[1]()
+    await reads[1]
+    await flush()
+    expect(waited.events).toEqual([])
+    expect(waited.server.requestsOf('thread/resume')).toHaveLength(1)
+    releases[0]()
+    await reads[0]
+    await flush()
+    expect(waited.server.requestsOf('thread/resume')).toHaveLength(2)
+    expect(waited.events[0]).toEqual({ kind: 'conversation', conversationId: 'thread-9' })
+    await waited.runtime.close()
+  })
+
   it('does not fork a conversation another process still writes to, and reports any other refused resume', async () => {
     const busy = start({ resume: true, conversationId: 'thread-9' }, (server) => {
       server.answer('thread/resume', () => { throw new RefusedRequest(-32600, 'thread thread-9 already has an active writer') })
