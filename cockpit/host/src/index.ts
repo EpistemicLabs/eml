@@ -606,6 +606,9 @@ async function main() {
     space.rewriteSkills(off)
     return true
   })
+  // The spaces' projects' skills are read now, so their off lists name a project skill by its SKILL.md name too before
+  // any session starts; a skills.json that cannot be read leaves the files as they were written.
+  await spaceSkills.spacesOpened().catch((err: Error) => { log(`skills: the projects' skills not read — ${err.message}`) })
   // The servers the projects of a space define in their own .mcp.json: on in the space until it switches them off. Its
   // files are made again when a project's file changed since (rediscover), also once now: they were first written
   // before the spaces were open, so without the projects' servers.

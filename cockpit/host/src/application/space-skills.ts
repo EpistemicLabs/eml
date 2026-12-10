@@ -140,10 +140,22 @@ export class SpaceSkillService {
     await this.store.update((current) => setNewSpaces(current, id, on, spaceIds))
   }
 
+  /**
+   * The spaces opened at boot: their projects' skills are read, so an off list names a project skill by the name its
+   * SKILL.md gives too, and every open space's files are written again with it before its first session.
+   */
+  async spacesOpened(): Promise<void> {
+    await this.readAndRewrite()
+  }
+
   /** "Check again": what the Claude folders and the projects bring is read anew, and every open space's files rewritten. */
   async checkAgain(): Promise<void> {
     this.folders.clear()
     this.projects.clear()
+    await this.readAndRewrite()
+  }
+
+  private async readAndRewrite(): Promise<void> {
     const spaces = this.sources.spaces()
     for (const space of spaces) {
       if (space.claudeFolder) this.folderSkills(space.claudeFolder)

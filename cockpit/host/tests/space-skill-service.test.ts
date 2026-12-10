@@ -142,3 +142,23 @@ describe('the catalogue of the skill service', () => {
     expect((await service.catalogue()).entries.map((entry) => entry.id)).not.toContain('synced:anthropic-skills:pdf')
   })
 })
+
+describe('the spaces opening at boot', () => {
+  it('read their projects\' skills, so a project skill is off by both its names before the first session', async () => {
+    const store = new SkillStore(join(home, 'opened', 'skills.json'))
+    await store.update(() => ({ version: 1, skills: { 'project:shop:lint': { on: [], newSpaces: true } }, done: [] }))
+    const sources: SkillSources = {
+      spaces: () => [{ id: 'space-a', name: 'A', claudeFolder: null, projects: [{ projectId: 'shop', name: 'Shop', path: '/work/shop' }] }],
+      library: () => [],
+      claudeFolder: () => ({ synced: [], plugins: [] }),
+      projectSkills: (project) => [{ projectId: project.projectId, projectName: project.name, name: 'lint', skillName: 'shop-lint', description: null }],
+    }
+    const service = new SpaceSkillService(store, () => [], sources)
+    expect((await service.filesFor('space-a')).claude.skillOverrides).toEqual({ lint: 'off' })
+    const rewritten: Array<[string, SkillOffLists]> = []
+    service.onRewrite((spaceId, off) => { rewritten.push([spaceId, off]); return true })
+    await service.spacesOpened()
+    expect(rewritten.map(([spaceId, off]) => [spaceId, off.claude.skillOverrides])).toEqual([['space-a', { lint: 'off', 'shop-lint': 'off' }]])
+    expect((await service.filesFor('space-a')).claude.skillOverrides).toEqual({ lint: 'off', 'shop-lint': 'off' })
+  })
+})
