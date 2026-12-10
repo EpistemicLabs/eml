@@ -60,7 +60,7 @@
 
   /* Status hues. Text in a hue always uses its -ink token, never the hue itself. "you" (waits for you) is jungle
      green; "warn" (a warning: runs with your rights, needs a sign-in, paused by the cockpit) keeps the orange. */
-  --color-status-you: #1f5c43;
+  --color-status-you: #168a50;
   --color-status-stopped: #c4281c;
   --color-status-warn: #b35200;
   --color-status-review: #2c2c2e;
@@ -475,7 +475,7 @@ html.dark {
   --color-border: #38383a;
   --color-border-strong: #757579;
   --color-ring: #f5f5f7;
-  --color-status-you: #3f9a72;
+  --color-status-you: #2ca765;
   --color-status-stopped: #ff6961;
   --color-status-warn: #ffb340;
   --color-status-review: #f2f2f7;
@@ -552,7 +552,7 @@ html.ui-v2 {
   --color-border: #ebebef;
   --color-border-strong: #808089;
   --color-ring: #1c1c1f;
-  --color-status-you: #1f5c43;
+  --color-status-you: #168a50;
   --color-status-stopped: #d92d20;
   --color-status-warn: #e8590c;
   --color-v2-faint: #6b6b74;
@@ -625,7 +625,7 @@ html.ui-v2.dark {
   --color-border: #38383a;
   --color-border-strong: #757579;
   --color-ring: #f5f5f7;
-  --color-status-you: #3f9a72;
+  --color-status-you: #2ca765;
   --color-status-stopped: #ff6961;
   --color-status-warn: #ffb340;
   --color-v2-faint: #98989d;

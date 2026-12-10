@@ -134,10 +134,10 @@ describe('tokens v2 contrast', () => {
 
 describe('new interface tokens (html.ui-v2)', () => {
   it('keeps the agreed accents: green #1f5c43 / #3f9a72, red #d92d20 / #ff6961, warning orange #e8590c / #ffb340', () => {
-    expect(UI_V2.get('--color-status-you')).toBe('#1f5c43');
+    expect(UI_V2.get('--color-status-you')).toBe('#168a50');
     expect(UI_V2.get('--color-status-stopped')).toBe('#d92d20');
     expect(UI_V2.get('--color-status-warn')).toBe('#e8590c');
-    expect(UI_V2_DARK.get('--color-status-you')).toBe('#3f9a72');
+    expect(UI_V2_DARK.get('--color-status-you')).toBe('#2ca765');
     expect(UI_V2_DARK.get('--color-status-stopped')).toBe('#ff6961');
     expect(UI_V2_DARK.get('--color-status-warn')).toBe('#ffb340');
   });
