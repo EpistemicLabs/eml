@@ -11,7 +11,7 @@ import { FOCUS } from './styles';
  * sits in toolbars and rows; destructive only for what deletes or stops. Every size keeps the
  * 24px minimum target; icon buttons take an aria-label.
  */
-const OUTLINE = 'border border-border bg-card text-foreground hover:bg-muted';
+const OUTLINE = 'border border-border bg-card text-foreground hover:bg-(--color-v2-hover)';
 
 export const buttonVariants = cva(
   [
@@ -28,7 +28,7 @@ export const buttonVariants = cva(
         destructive: 'border border-destructive bg-destructive text-destructive-foreground hover:opacity-90',
         outline: OUTLINE,
         secondary: OUTLINE,
-        ghost: 'text-muted-foreground hover:bg-muted hover:text-foreground',
+        ghost: 'text-muted-foreground hover:bg-(--color-v2-hover) hover:text-foreground',
         link: 'text-foreground underline underline-offset-2 hover:no-underline',
         glass: 'glass text-foreground hover:bg-card',
       },
@@ -47,6 +47,8 @@ export const buttonVariants = cva(
 /** The button classes for elements that are not a <Button> (links, a form's own submit). */
 export const BUTTON = buttonVariants({ variant: 'outline' });
 export const PRIMARY = buttonVariants();
+/** A small secondary action beside others in a section (Pause, Run now, Cancel, a removable pick). */
+export const BUTTON_SM = buttonVariants({ variant: 'outline', size: 'sm' });
 
 type ButtonProps = React.ButtonHTMLAttributes<HTMLButtonElement> &
   VariantProps<typeof buttonVariants> & {

@@ -89,7 +89,7 @@ describe('what a session reads about its task', () => {
   it('says every step starts once its depends_on are done, and what each autonomy level means', async () => {
     const { taskContext } = await import('../src/application/session-task.js')
     const text = taskContext({ id: 't1', title: 'x', content: 'X.', status: 'active', properties: {} } as never, false, WHO)
-    expect(text).toContain('The runner starts every step once the steps in its depends_on are done; a step with autonomy level 3 (checkpoint none) also runs to its end without anyone')
+    expect(text).toContain('The runner starts every sub-task once the sub-tasks in its depends_on are done; a sub-task with autonomy level 3 (checkpoint none) also runs to its end without anyone')
     expect(text).toContain('level 1 = before: plan first, ask before acting (it prepares, asks for the go as a question and stops until it has it) · level 2 = after: act, then ask for review · level 3 = none: run on its own.')
     expect(text).not.toContain('OK first')
     expect(text).not.toContain('starts on its own')
@@ -124,8 +124,8 @@ describe('what a session reads about its task', () => {
       expect(text).toContain('## Splitting work')
       expect(text).toContain('One session does this task from start to end.')
       expect(text).toContain('only for truly separate work')
-      expect(text).toContain('do not run in parallel: chain them (depends_on) or make them one step')
-      expect(text).toContain(`At most ${MAX_RUNNING} steps of one task run at the same time, and ${MAX_STANDALONE} tasks without a parent per space`)
+      expect(text).toContain('do not run in parallel: chain them (depends_on) or make them one sub-task')
+      expect(text).toContain(`At most ${MAX_RUNNING} sub-tasks of one task run at the same time, and ${MAX_STANDALONE} tasks without a parent per space`)
     }
   })
 
@@ -144,7 +144,7 @@ describe('what a session reads about its task', () => {
     const { taskContext } = await import('../src/application/session-task.js')
     const task = { id: 's1', title: 'acme-step', content: 'Do a part.', status: 'planned', properties: {} } as never
     const parent = { id: 'p1', title: 'acme-rescue', properties: { display_title: 'Keep Acme as a customer', goal: 'Acme renewed.' } }
-    expect(taskContext(task, false, WHO, true, parent)).toContain('Step of **Keep Acme as a customer** (p1). Parent goal: Acme renewed.')
+    expect(taskContext(task, false, WHO, true, parent)).toContain('Sub-task of **Keep Acme as a customer** (p1). Parent goal: Acme renewed.')
     expect(taskContext(task, false, WHO, true)).not.toContain('Step of')
   })
 })

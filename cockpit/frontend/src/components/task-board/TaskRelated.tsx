@@ -63,7 +63,7 @@ export function TaskRelated({ task, board, onOpen, onAddStep }: {
         ) : null}
       </div>
       {root && <Tree label="Task tree">{row(root, true)}</Tree>}
-      {onAddStep && <button type="button" className={cn(LINK, 'self-start')} onClick={onAddStep}>+ Add step</button>}
+      {onAddStep && <button type="button" className={cn(LINK, 'self-start')} onClick={onAddStep}>+ Add task</button>}
     </section>
   );
 }

@@ -82,7 +82,7 @@ describe('the steps read for a message', () => {
   };
 
   it.each([
-    [{}, 'Read 4 steps · 13:10'], [{ count: 1 }, 'Read 1 step · 13:10'], [{ same: true }, 'Read 4 steps, nothing new · 13:10'],
+    [{}, 'Read 4 sub-tasks · 13:10'], [{ count: 1 }, 'Read 1 sub-task · 13:10'], [{ same: true }, 'Read 4 sub-tasks, nothing new · 13:10'],
   ] as const)('%j reads as %s and opens', (patch, label) => {
     const onToggle = show(patch);
     const button = screen.getByRole('button', { name: label });
@@ -106,7 +106,7 @@ describe('the steps read for a message', () => {
   it('says when they could not be read, looks failed and does not open', () => {
     show({ count: 0, lines: [] });
     expect(document.querySelector('.text-stopped-ink svg')).toBeTruthy();
-    expect(screen.getByText('The steps could not be read · 13:10')).toBeTruthy();
+    expect(screen.getByText('The sub-tasks could not be read · 13:10')).toBeTruthy();
     expect(screen.queryByRole('button')).toBeNull();
   });
 
@@ -128,9 +128,9 @@ describe('the steps read for a message', () => {
     const origin = { kind: 'hand_back', at };
     // The host's own words: a rewording there must reach the label.
     const goal = /const GOAL = '([^']+)'/.exec(readFileSync('../host/src/domain/hand-back.ts', 'utf8'))![1];
-    expect(systemLabel({ origin, text: `x\n\n${goal}` })).toBe('All steps done');
+    expect(systemLabel({ origin, text: `x\n\n${goal}` })).toBe('All sub-tasks done');
     expect(systemLabel({ origin: { kind: 'session', at }, text: goal })).toBe('Message from another session');
-    expect(systemLabel({ origin, text: 'an update' })).toBe('Hand-back from a step');
+    expect(systemLabel({ origin, text: 'an update' })).toBe('Hand-back from a sub-task');
   });
 });
 
@@ -157,7 +157,7 @@ describe('a read for what the cockpit wrote', () => {
     const { rerender } = render(<SystemLines lines={lines} opened={new Set()} onToggle={() => {}} />);
     expect(screen.getAllByRole('button')).toHaveLength(1);
     rerender(<SystemLines lines={lines} opened={new Set(['group:a', 'system:a'])} onToggle={() => {}} />);
-    for (const words of [/another session · read 4 steps · /, /another session · read 4 steps, nothing new · /, /another session · steps could not be read · /]) expect(screen.getByRole('button', { name: words })).toBeTruthy();
+    for (const words of [/another session · read 4 sub-tasks · /, /another session · read 4 sub-tasks, nothing new · /, /another session · sub-tasks could not be read · /]) expect(screen.getByRole('button', { name: words })).toBeTruthy();
     expect(document.querySelector('[data-chat-item="steps:a"]')!.textContent).toContain('Build the hearing');
   });
   it('but only that of its own message, and not across what the agent did', () => {

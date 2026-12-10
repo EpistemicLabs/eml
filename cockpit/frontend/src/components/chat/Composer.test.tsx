@@ -40,10 +40,10 @@ describe('the draft the host is told of', () => {
   it('is told at once when an earlier one is still in the box, and the note shows under it', () => {
     localStorage.setItem('cockpit-chat-draft:s-draft', 'kept');
     const told = vi.fn();
-    render(composer(told, 'The agent reads 4 steps before it answers'));
+    render(composer(told, 'The agent reads 4 sub-tasks before it answers'));
     expect(told).toHaveBeenLastCalledWith(true);
-    expect(screen.getByText('The agent reads 4 steps before it answers')).toBeTruthy();
-    expect(screen.getByLabelText('Message').getAttribute('aria-describedby')).toBe(screen.getByText('The agent reads 4 steps before it answers').id);
+    expect(screen.getByText('The agent reads 4 sub-tasks before it answers')).toBeTruthy();
+    expect(screen.getByLabelText('Message').getAttribute('aria-describedby')).toBe(screen.getByText('The agent reads 4 sub-tasks before it answers').id);
   });
 });
 
@@ -53,7 +53,7 @@ it('takes for a command what the host does', () => {
 });
 
 it('what goes along shows only beside a message it goes with: not for an empty box, not for a command', () => {
-  const note = 'The agent reads 4 steps before it answers';
+  const note = 'The agent reads 4 sub-tasks before it answers';
   render(<Composer sessionId="s-along" running={false} status={null} chat={EMPTY_CHAT} session={null} onUse={() => {}} onSend={() => true} onStop={() => {}} onSetMode={() => true} onStopAgent={() => {}} onSetModel={() => true} note={note} />);
   const box = screen.getByLabelText('Message');
   for (const [value, shows] of [['', false], ['send it', true], ['/compact', false], ['/home/x is ready', true]] as const) {
@@ -205,7 +205,7 @@ describe('a collected reply', () => {
 
   it('shows what goes along with the reply under an empty box, as the box\'s description', () => {
     const sessionId = freshSession();
-    const note = 'The agent reads 2 steps before it answers';
+    const note = 'The agent reads 2 sub-tasks before it answers';
     render(composer(sessionId, { note }));
     const box = screen.getByLabelText('Message');
     expect(screen.queryByText(note)).toBeNull();

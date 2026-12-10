@@ -76,7 +76,7 @@ export function MissionDetail({ board, now, row, rows, onBack, onOpenMission }: 
       <div className="flex h-11 shrink-0 items-center gap-3 border-b border-border px-5">
         <span className="flex min-w-0 items-center gap-1.5">
           <button type="button" aria-label="Back to Missions" title="Back to Missions" onClick={onBack}
-            className={cn('-ml-1.5 grid h-5.5 w-4.5 place-items-center rounded-md text-heading text-muted-foreground hover:bg-muted hover:text-foreground', FOCUS)}>‹</button>
+            className={cn('-ml-1.5 grid h-5.5 w-4.5 place-items-center rounded-md text-heading text-muted-foreground hover:bg-(--color-v2-hover) hover:text-foreground', FOCUS)}>‹</button>
           <h1 className="m-0 text-heading font-semibold text-foreground">Missions</h1>
         </span>
         <span className="truncate text-ui text-muted-foreground">{m.spaceName}</span>

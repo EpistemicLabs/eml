@@ -6,7 +6,7 @@ import { Plus } from 'lucide-react';
 
 import { useAllSessions } from '@/components/sidebar/useAllSessions';
 import { sessionDisplayName } from '@/components/sidebar/utils';
-import { Chip, FOCUS, LABEL } from '@/shared/view/ui';
+import { Chip, FOCUS, LABEL, PRIMARY } from '@/shared/view/ui';
 import { openNewTask } from '@/lib/new-task';
 import { readable, when } from '@/lib/task-board';
 import { cn } from '@/lib/utils';
@@ -39,9 +39,8 @@ export function SessionLauncher({ paneId }: { paneId: string }) {
       <div className="flex w-full max-w-(--container-measure) flex-col gap-5">
         <div className="flex flex-col items-start gap-3">
           <p className="m-0 text-body text-muted-foreground">This pane is empty. Start a task here, or continue a session.</p>
-          <button type="button" autoFocus onClick={newTask}
-            className={cn('inline-flex h-(--target-comfortable) items-center gap-2 rounded-full bg-primary px-3.5 text-body font-semibold text-primary-foreground hover:opacity-90', FOCUS)}>
-            <Plus aria-hidden className="size-4" /> New task
+          <button type="button" autoFocus onClick={newTask} className={PRIMARY}>
+            <Plus aria-hidden /> New task
           </button>
         </div>
 
@@ -52,7 +51,7 @@ export function SessionLauncher({ paneId }: { paneId: string }) {
               {continueList.map((s) => (
                 <button key={s.id} type="button"
                   onClick={() => resumeSessionInPane(paneId, { projectId: s.__projectId ?? '', sessionId: s.id })}
-                  className={cn('grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 border-t border-border bg-card px-3 py-2 text-left first:border-t-0 hover:bg-muted', FOCUS)}>
+                  className={cn('grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 border-t border-border bg-card px-3 py-2 text-left first:border-t-0 hover:bg-(--color-v2-hover)', FOCUS)}>
                   <span className="flex min-w-0 items-center gap-2 text-body font-medium">
                     <span className="truncate">{readable(sessionDisplayName(s) || 'Untitled session')}</span>
                     {asksYou(s) && <Chip hue="you">waits for you</Chip>}

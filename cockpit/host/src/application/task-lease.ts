@@ -170,7 +170,7 @@ export async function routeToTaskHolder(deps: RouteDeps, input: { taskId: string
   if (!holder) return { kind: 'free', replaced: null }
   const name = holderName(holder)
   if (holder.sessionId === input.fromSessionId) {
-    return { kind: 'refused', refusal: { code: 'TASK_HELD_BY_YOU', retry: false, message: `This session already works on task ${input.taskId}, and a task has one session at a time. Make the work a step of your task, or a task of its own (eml_create_task with mode autonomous, a goal and a checkpoint), instead.` } }
+    return { kind: 'refused', refusal: { code: 'TASK_HELD_BY_YOU', retry: false, message: `This session already works on task ${input.taskId}, and a task has one session at a time. Make the work a sub-task of your task, or a task of its own (eml_create_task with mode autonomous, a goal and a checkpoint), instead.` } }
   }
   if (routeToHolder(deps.contextTokensOf?.(holder.sessionId) ?? null) === 'replace' && deps.putAway) {
     const problem = await deps.putAway(holder.sessionId)

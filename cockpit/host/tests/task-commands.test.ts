@@ -567,7 +567,7 @@ describe('reopen', () => {
     await w.commands.submit({ opId: 'op-p', kind: 'reopen', spaceId: 'main', taskId: 'p1' })
     w.later(UNDO_WINDOW_MS + 1)
     await w.commands.tick()
-    expect(w.posts[0].body.text).toBe('Reopened on the task board by the owner. 2 closed steps stay closed.')
+    expect(w.posts[0].body.text).toBe('Reopened on the task board by the owner. 2 closed sub-tasks stay closed.')
     expect(w.posts[1].body.text).toContain('decision use-postgres (d1)')
     expect(w.byId.get('s1')!.status).toBe('resolved')
     expect(w.commands.reopenedWith('p1')).toEqual([{ id: 'd1', type: 'decision', title: 'use-postgres' }])
@@ -2057,8 +2057,8 @@ describe('create (the New task window)', () => {
     await w.commands.submit(create('op-step', { partOf: { taskId: 't-root', relation: 'sub' } }))
     expect(w.posts[0].body).toMatchObject({ parent_id: 't-root' })
     expect(w.posts.slice(1)).toEqual([
-      { path: '/task/new-1/track', body: { text: 'Made by lara in the New task window. A step of Invoice export.' } },
-      { path: '/task/t-root/track', body: { text: 'Check the invoice export was added here as a step; this task can\'t close before it. (new-1)' } },
+      { path: '/task/new-1/track', body: { text: 'Made by lara in the New task window. A sub-task of Invoice export.' } },
+      { path: '/task/t-root/track', body: { text: 'Check the invoice export was added here as a sub-task; this task can\'t close before it. (new-1)' } },
     ])
     w.posts.length = 0
     await w.commands.submit(create('op-follow', { partOf: { taskId: 't-root', relation: 'spun' }, derivedFrom: 'e-review' }))

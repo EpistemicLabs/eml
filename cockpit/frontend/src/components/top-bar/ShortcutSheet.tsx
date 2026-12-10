@@ -23,7 +23,7 @@ export function ShortcutSheet() {
         <div className="flex items-center justify-between">
           <DialogTitle className="m-0 text-title font-semibold">Keyboard shortcuts</DialogTitle>
           <button type="button" aria-label="Close" onClick={() => setShortcutSheet(false)}
-            className={`flex size-(--target-comfortable) items-center justify-center rounded-lg text-title text-muted-foreground hover:bg-muted hover:text-foreground ${FOCUS}`}>×</button>
+            className={`flex size-(--target-comfortable) items-center justify-center rounded-lg text-title text-muted-foreground hover:bg-(--color-v2-hover) hover:text-foreground ${FOCUS}`}>×</button>
         </div>
         <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2.5 text-body">
           {GROUPS.map((group) => [

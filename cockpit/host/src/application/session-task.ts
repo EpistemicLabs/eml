@@ -70,10 +70,10 @@ interface Task extends OwnedTask {
 export const SPLIT_RULES = [
   '## Splitting work',
   '- One session does this task from start to end. Work with several parts stays here and you do them in order: sequential work, and work that touches the same files as yours or needs your results along the way.',
-  '- Make a sub-task (eml_create_task with parent_id) only for truly separate work: it has its own goal, its own result that can be checked without the rest, and ideally files that no other open step touches. If that does not hold, keep the work here.',
-  '- Two steps that would change the same files do not run in parallel: chain them (depends_on) or make them one step.',
+  '- Make a sub-task (eml_create_task with parent_id) only for truly separate work: it has its own goal, its own result that can be checked without the rest, and ideally files that no other open sub-task touches. If that does not hold, keep the work here.',
+  '- Two sub-tasks that would change the same files do not run in parallel: chain them (depends_on) or make them one sub-task.',
   '- A sub-task stands on its own, because a fresh session reads only the sub-task: a goal (one checkable sentence), and content in the brief shape (Came up in · Decided so far · Open questions · Files, links, ids · Not to redo), plus depends_on, mode autonomous and a checkpoint.',
-  `- At most ${MAX_RUNNING} steps of one task run at the same time, and ${MAX_STANDALONE} tasks without a parent per space; further ones wait. Plan a few steps that are each worth a session, not many small ones.`,
+  `- At most ${MAX_RUNNING} sub-tasks of one task run at the same time, and ${MAX_STANDALONE} tasks without a parent per space; further ones wait. Plan a few sub-tasks that are each worth a session, not many small ones.`,
 ]
 
 /** A worker has nobody to offer a split to: it names new work when its turn ends. */
@@ -81,7 +81,7 @@ export const SPLIT_RULES = [
  * How an agent hands out work (decision agents-start-tasks-not-sessions): never as a session of its own, always as a
  * task the runner starts. A session that already works on the task gets a message instead.
  */
-export const HAND_OUT_WORK_RULE = 'Handing out work: you never start a session; work for an agent is a task the runner starts. Part of this task\'s own work: a step (eml_create_task with parent_id). Otherwise find the open task it belongs to (eml_list, eml_recall) and start its agent on it (eml_track_task with mode autonomous — it needs a goal and keeps or gets a checkpoint — or start=true when it is autonomous already, and in text what is new and what needs doing: the agent starts from the task and its journal); when there is none, create it in the customer\'s or topic\'s project (eml_create_task with mode autonomous, a goal, a checkpoint and a content that stands on its own). A session already works on that task: send it a message (SendMessage) instead.'
+export const HAND_OUT_WORK_RULE = 'Handing out work: you never start a session; work for an agent is a task the runner starts. Part of this task\'s own work: a sub-task (eml_create_task with parent_id). Otherwise find the open task it belongs to (eml_list, eml_recall) and start its agent on it (eml_track_task with mode autonomous — it needs a goal and keeps or gets a checkpoint — or start=true when it is autonomous already, and in text what is new and what needs doing: the agent starts from the task and its journal); when there is none, create it in the customer\'s or topic\'s project (eml_create_task with mode autonomous, a goal, a checkpoint and a content that stands on its own). A session already works on that task: send it a message (SendMessage) instead.'
 
 export const WORKER_NEW_WORK_RULE = `- New work that is not part of this task: do not start it and do not create a task for it. ${NEW_WORK_AT_STOP}`
 
@@ -115,7 +115,7 @@ export function stepsContext(steps: readonly Task[], chat = true): string[] {
   const sorted = [...steps].sort((a, b) => rank(a) - rank(b))
   return [
     '',
-    '## Steps',
+    '## Sub-tasks',
     chat
       ? 'The cockpit reads where they stand, at every level, with each message you get. Their updates wake nobody; you are woken when the last one is done.'
       : 'Their updates wake nobody. Read where they stand (eml_get) before you act on an answer or send, change or publish anything.',
@@ -152,7 +152,7 @@ export function taskContext(task: Task, placeholder: boolean, turn: TurnParty, u
     task.properties?.goal
       ? `Goal: ${task.properties.goal}`
       : 'Goal: not set yet. Propose one checkable sentence for when this task is done and set it (eml_track_task goal).',
-    ...(parent ? [`Step of **${parent.properties?.display_title ?? parent.title ?? parent.id}** (${parent.id}).${parent.properties?.goal ? ` Parent goal: ${parent.properties.goal}` : ''}`] : []),
+    ...(parent ? [`Sub-task of **${parent.properties?.display_title ?? parent.title ?? parent.id}** (${parent.id}).${parent.properties?.goal ? ` Parent goal: ${parent.properties.goal}` : ''}`] : []),
     ...steps,
     ...(task.properties?.display_title && !placeholder ? [] : [
       'Name: as soon as the goal is clear, give the task the name people read in their lists with eml_track_task display_title: verb + object + scope, about 60 characters, the customer or product named, the distinguishing words first (e.g. "Fix missing stock answers in Acme\'s chat assistant", not "acme-stock" or "Session 23 Nov").',
@@ -169,18 +169,18 @@ export function taskContext(task: Task, placeholder: boolean, turn: TurnParty, u
     `- ${HAND_OUT_WORK_RULE}`,
     '- A task has an owner and an agent: assignee_ids names the person who owns it, agent the one of their agents that works on it, and mode says how — autonomous (the agent works on its own; the runner starts it) or with_you (with its owner in the chat). Only the owner, or their agent, sets autonomous. Never put an agent into assignee_ids.',
     '- The autonomy level (the field checkpoint) says how much an autonomous agent does on its own before it stops for its owner: level 1 = before: plan first, ask before acting (it prepares, asks for the go as a question and stops until it has it) · level 2 = after: act, then ask for review · level 3 = none: run on its own. It counts only while the task is autonomous.',
-    '- Planned steps of this task: eml_create_task with parent_id, depends_on, mode autonomous, a goal and a checkpoint (before · after · none); the runner starts them.',
+    '- Planned sub-tasks of this task: eml_create_task with parent_id, depends_on, mode autonomous, a goal and a checkpoint (before · after · none); the runner starts them.',
     '- A task you create that an agent can do gets mode autonomous, a goal and a checkpoint (default after; before when the owner should see the plan before anything is done): the runner starts it at once, also as a standalone task. Leave it with_you only when the person does it themselves or the user says so. Name the mode and autonomy level you set in your reply.',
-    '- A step is done when it is closed: eml_track_task with status resolved and the outcome. The runner starts every step once the steps in its depends_on are done; a step with autonomy level 3 (checkpoint none) also runs to its end without anyone, so plan with care.',
+    '- A sub-task is done when it is closed: eml_track_task with status resolved and the outcome. The runner starts every sub-task once the sub-tasks in its depends_on are done; a sub-task with autonomy level 3 (checkpoint none) also runs to its end without anyone, so plan with care.',
     `- ${STEPS_HOLD_REVIEW}. A turn needs no check when it ${STEPS_COVER}.`,
-    '- Never suggest closing a step that has a wake-up or a schedule: its check-back is still to come.',
+    '- Never suggest closing a task that has a wake-up or a schedule: its check-back is still to come.',
     `- Closing: a task with autonomy level 1 or 2 (checkpoint before or after) you never close on your own. ${FOR_REVIEW[0].toUpperCase()}${FOR_REVIEW.slice(1)}; its owner closes it, or tells you explicitly in the chat to close it, and only then you do. Code work is ready for review only once it runs in the user's cockpit (merged, released and installed), not when its PR is open or merged. A task with autonomy level 3 (checkpoint none) you close yourself when it is done. A task with repeating times (a routine) no run closes, whatever its autonomy level: once its goal is reached, ${END_SCHEDULE_FIRST}; its owner closes it. A wake-up (a check-back) keeps no task open: it ends when the task closes.`,
     '- Outputs (texts, drafts, results) go into the brain only when the task asks for it.',
     `- ${COCKPIT_ROUTES}`,
     '- When the work drifts from the task\'s name (the scope changed), rename it: eml_track_task display_title, with text saying why. The journal keeps the old name; the kebab title stays.',
     ...(unattended ? [] : [
       '- New work the user brings up that is not part of this task: offer to split it off before you start on it, once per topic; do not create a task for it yourself. Call offer_split (name the open task it belongs to, if one exists); without it (the terminal fallback) ask in one line whether to split it off (the user does it from the chat). If they keep it here, carry on and do not offer it again.',
-      '- Steps of this task\'s own work, and a task the user explicitly asks you to note, you create yourself; the chat shows each new task to the user with Undo.',
+      '- Sub-tasks of this task\'s own work, and a task the user explicitly asks you to note, you create yourself; the chat shows each new task to the user with Undo.',
     ]),
     ...(unattended ? [WORKER_NEW_WORK_RULE] : []),
     '',

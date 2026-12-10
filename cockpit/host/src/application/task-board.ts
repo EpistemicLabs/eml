@@ -1234,7 +1234,7 @@ export function startHoldOf(task: Pick<BoardTask, 'requested' | 'turn' | 'group'
   if (task.turn === 'parked') return 'it is parked'
   const block = task.runner
   if (block?.kind === 'no_project' || task.reason === 'no_project') return 'it is in no project'
-  if (task.reason === 'step_dropped') return 'a step it depends on was dropped'
+  if (task.reason === 'step_dropped') return 'a sub-task it depends on was dropped'
   // Next in line, or waiting on a step it depends on: the runner starts it after that step, with the words.
   if (task.turn === 'agent_scheduled' || task.turn === 'agent_working' || task.group === 'depends') return null
   if (task.waitingOn?.who) return `it waits on ${task.waitingOn.who} first`

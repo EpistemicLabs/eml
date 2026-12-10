@@ -15,7 +15,12 @@ import { KpiCell, TasksCell, UpdateBy } from './MissionParts';
 
 export interface MissionRowData { node: MissionNode; counts: MissionCounts; activity: number }
 
-const grid = (owner: boolean) => (owner ? 'grid-cols-(--grid-missions-row)' : 'grid-cols-(--grid-missions-row-solo)');
+// The KPI column shows only where the table is wide enough for every column (--container-missions-kpi); narrower, it goes and the
+// latest update keeps its room.
+const grid = (owner: boolean) => (owner
+  ? 'grid-cols-(--grid-missions-row-narrow) @missions-kpi/missions:grid-cols-(--grid-missions-row)'
+  : 'grid-cols-(--grid-missions-row-solo-narrow) @missions-kpi/missions:grid-cols-(--grid-missions-row-solo)');
+const KPI_COLUMN = 'hidden @missions-kpi/missions:block';
 
 const HEAD = 'text-caption font-semibold uppercase tracking-wide text-muted-foreground';
 
@@ -27,9 +32,9 @@ export function MissionsTable({ rows, now, onOpen, showSpace, showOwner }: {
   const collapsed = useMissionsCollapsed();
   const { shown, hidden } = useMemo(() => visibleTree(rows, collapsed), [rows, collapsed]);
   return (
-    <div role="table" aria-label="Missions" className="w-full max-w-(--container-missions)">
+    <div role="table" aria-label="Missions" className="@container/missions w-full max-w-(--container-missions)">
       <div role="row" className={cn('grid gap-5 border-b border-border bg-(--color-v2-band) px-5 py-2 max-md:hidden', grid(showOwner))}>
-        {['Mission', 'KPI', 'Latest update', 'Tasks', ...(showOwner ? ['Owner'] : []), 'Updated'].map((h) => <span key={h} role="columnheader" className={HEAD}>{h}</span>)}
+        {['Mission', 'KPI', 'Latest update', 'Tasks', ...(showOwner ? ['Owner'] : []), 'Updated'].map((h) => <span key={h} role="columnheader" className={cn(HEAD, h === 'KPI' && KPI_COLUMN)}>{h}</span>)}
       </div>
       {shown.map((row) => (
         <MissionRow key={row.node.key} row={row} now={now} onOpen={onOpen}
@@ -67,12 +72,12 @@ function MissionRow({ row, now, onOpen, folded, hidden, showSpace, showOwner }: 
     // A click anywhere on the row opens the mission; the name is its button for the keyboard, the fold toggle stops
     // its click from reaching the row.
     <div role="row" data-mission={node.key} onClick={() => onOpen(node.key)}
-      className={cn('grid w-full cursor-pointer items-start gap-5 border-b border-border px-5 py-3 text-left hover:bg-muted/60 max-md:grid-cols-1 max-md:gap-2', grid(showOwner))}>
+      className={cn('grid w-full cursor-pointer items-start gap-5 border-b border-border px-5 py-3 text-left hover:bg-(--color-v2-hover) max-md:grid-cols-1 max-md:gap-2', grid(showOwner))}>
       <span role="cell" className="flex min-w-0 gap-0.5" style={{ paddingLeft: `calc(${node.depth} * var(--space-mission-indent))` }}>
         {toggle ? (
           <button type="button" aria-expanded={!folded} aria-label={`${folded ? 'Show' : 'Hide'} the sub-missions of ${m.name}`}
             onClick={(e) => { e.stopPropagation(); toggleMissionCollapsed(node.key); }}
-            className={cn('flex h-5 w-4.5 flex-none items-center justify-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground', FOCUS)}>
+            className={cn('flex h-5 w-4.5 flex-none items-center justify-center rounded-sm text-muted-foreground hover:bg-(--color-v2-hover) hover:text-foreground', FOCUS)}>
             <ChevronRight aria-hidden className={cn('size-3.5 transition-transform duration-(--duration-fast)', !folded && 'rotate-90')} />
           </button>
         ) : <span aria-hidden className="w-4.5 flex-none" />}
@@ -90,7 +95,7 @@ function MissionRow({ row, now, onOpen, folded, hidden, showSpace, showOwner }: 
           {folded && hidden > 0 && <span className="pt-0.5 text-caption text-muted-foreground">{hidden} sub-mission{hidden === 1 ? '' : 's'} hidden</span>}
         </span>
       </span>
-      <span role="cell" className="min-w-0"><KpiCell kpi={kpi} /></span>
+      <span role="cell" className={cn('min-w-0', KPI_COLUMN, 'max-md:block')}><KpiCell kpi={kpi} /></span>
       <span role="cell" className="min-w-0"><UpdateCell row={row} now={now} /></span>
       <span role="cell" className="min-w-0"><TasksCell counts={counts} /></span>
       {showOwner && (

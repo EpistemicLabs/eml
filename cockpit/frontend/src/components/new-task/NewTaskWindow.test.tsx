@@ -98,7 +98,7 @@ describe('the New task window', () => {
 
   it('Add step: Part of is fixed and shown, not offered as a choice; it is sent', async () => {
     open({ mode: 'only', projectId: 'bp-eml', partOf: { taskId: 'parent', name: 'Redesign v2', relation: 'sub', fixed: true } });
-    expect(screen.getByText('a step of Redesign v2')).toBeTruthy();
+    expect(screen.getByText('a sub-task of Redesign v2')).toBeTruthy();
     expect(screen.queryByRole('combobox', { name: 'Part of' })).toBeNull();
     fireEvent.change(screen.getByRole('textbox', { name: 'Task' }), { target: { value: 'Get the signature' } });
     await enabled('Create');

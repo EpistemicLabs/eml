@@ -237,7 +237,7 @@ export function NavFooter({ onShowSettings }: { onShowSettings: (tab?: string) =
   );
 }
 
-const CELL = cn('relative grid h-(--size-v2-row) w-full flex-shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-(--color-v2-sidebar-hover) hover:text-foreground aria-[current=page]:bg-card aria-[current=page]:text-foreground aria-[current=page]:shadow-card', FOCUS);
+const CELL = cn('relative grid h-(--size-v2-row) w-full flex-shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-(--color-v2-hover) hover:text-foreground aria-[current=page]:bg-card aria-[current=page]:text-foreground aria-[current=page]:shadow-card', FOCUS);
 
 /**
  * The collapsed sidebar: the open sidebar's rows at the same heights — EML in black type, New task,
@@ -313,7 +313,7 @@ export function NavRail({ desks, onOpen, onNewTask, onShowSettings, onOpenInvite
         </button>
       )}
       <div className="mt-auto flex h-12 flex-shrink-0 items-center justify-center">
-        <button type="button" onClick={() => onShowSettings()} aria-label="Settings" title="Settings" className={cn('grid h-(--size-v2-row) w-9 place-items-center rounded-md text-muted-foreground hover:bg-(--color-v2-sidebar-hover) hover:text-foreground', FOCUS)}>
+        <button type="button" onClick={() => onShowSettings()} aria-label="Settings" title="Settings" className={cn('grid h-(--size-v2-row) w-9 place-items-center rounded-md text-muted-foreground hover:bg-(--color-v2-hover) hover:text-foreground', FOCUS)}>
           <Settings aria-hidden className="size-4" />
         </button>
       </div>

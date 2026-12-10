@@ -33,7 +33,7 @@ export function RoutinesView({ board, now, onOpen }: { board: Board; now: number
         {rows.length === 0 && <div className="px-5 py-4"><Empty>No routines.</Empty></div>}
         {rows.map((r) => (
           <button key={`${r.task.spaceId}/${r.task.id}`} type="button" role="row" data-task={r.task.id} onClick={() => onOpen(r.task)}
-            className={cn(ROW, 'h-10 w-full border-b border-border text-left hover:bg-muted/60', FOCUS)}>
+            className={cn(ROW, 'h-10 w-full border-b border-border text-left hover:bg-(--color-v2-hover)', FOCUS)}>
             <span role="cell" className={cn('flex items-center gap-1.5 whitespace-nowrap text-ui tabular-nums max-md:order-2', r.running ? 'font-semibold text-foreground' : 'text-muted-foreground')}>
               {r.running && <StateIcon kind="working" />}
               {r.next}

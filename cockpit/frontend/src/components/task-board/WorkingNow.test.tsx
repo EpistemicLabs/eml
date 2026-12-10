@@ -29,14 +29,15 @@ describe('Running', () => {
     expect(screen.queryByRole('button', { name: /^(Hide|Show) running$/ })).toBeNull();
   });
 
-  it('lays a row out on one line: the agent working, the task, the space; agent, where and kind in its tooltip', () => {
+  it('lays a row out on one line: the agent (no working dot), the task, the space; agent, where and kind in its tooltip', () => {
     show([row({ task: { spaceName: 'Main' } as never })]);
     const r = screen.getByText('Grade the batches').closest('button')!;
     expect(r.className).toContain('grid-cols-(--grid-inbox-run)');
     expect(r.className).toContain('h-(--size-v2-run-row)');
     const [tile, name, space] = Array.from(r.children);
     expect(tile.getAttribute('aria-label')).toBe('Atlas, working');
-    expect(tile.getAttribute('data-working')).toBe('true');
+    // Every row under Running works: no pulsing dot on its tile.
+    expect(tile.getAttribute('data-working')).toBeNull();
     expect(tile.textContent).toBe('A');
     expect(name.textContent).toBe('Grade the batches');
     expect(space.textContent).toBe('Main');

@@ -166,7 +166,7 @@ function Tree({ where, git, changed, file, onSelect }: {
             title={showIgnored ? 'Hide what git ignores' : 'Show what git ignores (node_modules, builds …)'}
             className={cn(
               'flex min-h-(--target-min) flex-shrink-0 items-center rounded-md px-1.5 text-caption font-medium transition-colors duration-(--duration-fast)',
-              showIgnored ? 'bg-muted text-foreground' : 'text-muted-foreground hover:bg-muted hover:text-foreground',
+              showIgnored ? 'bg-(--color-v2-selected) text-foreground' : 'text-muted-foreground hover:bg-(--color-v2-hover) hover:text-foreground',
               FOCUS,
             )}
           >
@@ -187,7 +187,7 @@ function Tree({ where, git, changed, file, onSelect }: {
               key={path}
               type="button"
               onClick={() => onSelect(path)}
-              className={cn('flex min-h-(--target-min) w-full min-w-0 flex-col justify-center px-3 py-1 text-left transition-colors duration-(--duration-fast) hover:bg-muted', FOCUS, path === file && 'bg-muted')}
+              className={cn('flex min-h-(--target-min) w-full min-w-0 flex-col justify-center px-3 py-1 text-left transition-colors duration-(--duration-fast) hover:bg-(--color-v2-hover)', FOCUS, path === file && 'bg-muted')}
             >
               <span className="truncate text-ui text-foreground" style={{ color: statusColor(changed.get(path)) }}>{path.split('/').pop()}</span>
               <span className="truncate font-code text-caption text-muted-foreground">{path}</span>
@@ -227,9 +227,9 @@ function TreeNode({ node, depth, ...row }: RowProps & { node: Node; depth: numbe
         aria-expanded={node.dir ? isOpen : undefined}
         style={{ paddingLeft: indent(depth) }}
         className={cn(
-          'flex min-h-(--target-min) w-full min-w-0 items-center gap-1 pr-2 text-left text-ui transition-colors duration-(--duration-fast) hover:bg-muted',
+          'flex min-h-(--target-min) w-full min-w-0 items-center gap-1 pr-2 text-left text-ui transition-colors duration-(--duration-fast) hover:bg-(--color-v2-hover)',
           FOCUS,
-          node.path === row.file && 'bg-muted',
+          node.path === row.file && 'bg-(--color-v2-selected)',
           // What git ignores reads grey (not faded: the row stays a control at full contrast).
           node.ignored ? 'text-muted-foreground' : 'text-foreground',
         )}
@@ -290,7 +290,7 @@ function FileView({ where, path, status, onBack }: { where: Where; path: string;
           onClick={onBack}
           aria-label="Back to the files"
           title="Back to the files"
-          className={cn('flex size-(--target-min) flex-shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors duration-(--duration-fast) hover:bg-muted hover:text-foreground @2xl:hidden', FOCUS)}
+          className={cn('flex size-(--target-min) flex-shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors duration-(--duration-fast) hover:bg-(--color-v2-hover) hover:text-foreground @2xl:hidden', FOCUS)}
         >
           <ArrowLeft className="size-3.5" />
         </button>

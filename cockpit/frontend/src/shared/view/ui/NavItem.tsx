@@ -7,7 +7,7 @@ import { FOCUS } from './styles';
 /** A navigation row's look: the open one is a raised card, the others sit flat on the panel. */
 export const NAV_ROW = cn(
   'flex min-h-(--target-comfortable) w-full min-w-0 items-center gap-3 rounded-lg px-2.5 text-left text-body text-foreground',
-  'transition-colors duration-(--duration-fast) hover:bg-foreground/8',
+  'transition-colors duration-(--duration-fast) hover:bg-(--color-v2-hover)',
   'aria-[current=page]:bg-card aria-[current=page]:font-semibold aria-[current=page]:shadow-card aria-[current=page]:hover:bg-card',
   FOCUS,
 );

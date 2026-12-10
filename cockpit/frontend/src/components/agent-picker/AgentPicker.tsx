@@ -44,7 +44,7 @@ export function AgentPicker({ groups, choice, onChoose, className }: {
       title={entryOf(groups, choice)?.description}
       onChange={(event) => { const next = parseChoice(event.target.value); if (next) onChoose(next); }}
       // The launcher's quiet select by default; a place with its own field style passes that instead.
-      className={className ?? cn('h-(--size-tab) max-w-64 truncate rounded-(--radius-tab) bg-transparent px-2 text-ui text-muted-foreground hover:bg-muted hover:text-foreground', FOCUS)}
+      className={className ?? cn('h-(--size-tab) max-w-64 truncate rounded-(--radius-tab) bg-transparent px-2 text-ui text-muted-foreground hover:bg-(--color-v2-hover) hover:text-foreground', FOCUS)}
     >
       {groups.map((group) => (
         <optgroup key={group.provider} label={group.label}>

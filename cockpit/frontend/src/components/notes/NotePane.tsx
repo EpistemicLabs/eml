@@ -252,7 +252,7 @@ function NoteEditor({ paneId, noteId }: { paneId: string; noteId: string }) {
         <button
           type="button"
           title="All notes of this project"
-          className={cn("-ml-1 flex min-h-(--target-min) items-center gap-0.5 rounded-md px-1 hover:bg-muted hover:text-foreground", FOCUS)}
+          className={cn("-ml-1 flex min-h-(--target-min) items-center gap-0.5 rounded-md px-1 hover:bg-(--color-v2-hover) hover:text-foreground", FOCUS)}
           onClick={() => updatePane(paneId, { noteId: undefined })}
         >
           <ChevronLeft aria-hidden className="size-3.5" />
@@ -269,7 +269,7 @@ function NoteEditor({ paneId, noteId }: { paneId: string; noteId: string }) {
           title={brain.reason ?? 'Archive this note'}
           disabled={!brain.writable}
           aria-label="Archive this note"
-          className={cn("ml-auto grid size-(--target-min) place-items-center rounded-md hover:bg-muted hover:text-foreground disabled:opacity-60", FOCUS)}
+          className={cn("ml-auto grid size-(--target-min) place-items-center rounded-md hover:bg-(--color-v2-hover) hover:text-foreground disabled:opacity-60", FOCUS)}
           onClick={() => {
             if (timerRef.current) clearTimeout(timerRef.current);
             dirtyRef.current = false;
@@ -339,8 +339,8 @@ function NoteToolbar({ editor }: { editor: Editor | null }) {
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => tool.run(editor)}
                 className={cn(
-                  'flex size-(--target-comfortable) items-center justify-center rounded-md text-muted-foreground transition-colors duration-(--duration-fast) hover:bg-muted hover:text-foreground',
-                  on && 'bg-muted text-foreground',
+                  'flex size-(--target-comfortable) items-center justify-center rounded-md text-muted-foreground transition-colors duration-(--duration-fast) hover:bg-(--color-v2-hover) hover:text-foreground',
+                  on && 'bg-(--color-v2-selected) text-foreground',
                   FOCUS,
                 )}
               >

@@ -141,7 +141,7 @@ const MESSAGES: Record<CommandRefusal, string> = {
   schedule_invalid: `That time cannot be added to its schedule: a task holds at most ${SCHEDULE_LIMITS.crons} repeating times.`,
   schedule_zone: 'The task\'s repeating times are read in another time zone: give the new one in theirs.',
   bound_items: 'Decisions or notes are bound to this task: close it in the chat, which asks which of them stay.',
-  open_steps: 'This task still has open steps: close or move them first.',
+  open_steps: 'This task still has open sub-tasks: close or move them first.',
   task_open: 'The task is open already.',
   not_owner: 'Only the task\'s owner can reopen it.',
   superseded: 'Another task replaced this one: go on there.',

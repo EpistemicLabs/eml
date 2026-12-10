@@ -302,7 +302,7 @@ describe('the task panel', () => {
     it('closes nothing the host would refuse: open steps, and a routine someone else owns', () => {
       show(task({ id: 'p', turn: 'agent_scheduled', group: 'steps', steps: { covered: true, open: [{ id: 'a', name: 'A', how: 'working', who: 'atlas' }] } }));
       expect(entries()).toEqual(['Park', 'Close as done (off)', 'Not needed (off)']);
-      expect(screen.getByText('It has open steps: close or move them first.')).toBeTruthy();
+      expect(screen.getByText('It has open sub-tasks: close or move them first.')).toBeTruthy();
       cleanup();
       show(task({ id: 'r', owner: 'kai', hasSchedule: true, schedule: { crons: ['0 8 * * *'] } }));
       expect(entries()).toEqual(['Close as done (off)', 'Not needed (off)']);

@@ -167,7 +167,7 @@ session).
   agent work on it (`eml_track_task` with `mode: "autonomous"` — it needs a
   goal and keeps its checkpoint, after when it has none — or `start: true` when
   it is autonomous already); otherwise create it (`eml_create_task` in the
-  mission, a step with `parent_id` when it belongs to this session's task, with
+  mission, a sub-task with `parent_id` when it belongs to this session's task, with
   `mode: "autonomous"`, a `goal` and a `checkpoint`). Name the session log you just wrote in its text (track) or
   content (create), so the new session starts with `eml_get` on it. The cockpit
   starts the session.

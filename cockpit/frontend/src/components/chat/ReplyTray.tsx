@@ -72,7 +72,7 @@ export function ReplyTray({
                   type="button"
                   title="Show in the message"
                   onClick={() => onJump(item)}
-                  className={cn('flex min-w-0 flex-1 items-start gap-2 rounded-md px-1.5 py-1 text-left text-ui hover:bg-muted', FOCUS, TARGET)}
+                  className={cn('flex min-w-0 flex-1 items-start gap-2 rounded-md px-1.5 py-1 text-left text-ui hover:bg-(--color-v2-hover)', FOCUS, TARGET)}
                 >
                   <Icon aria-hidden className="mt-0.5 size-3.5 flex-shrink-0 text-muted-foreground" strokeWidth={1.8} />
                   <span className="flex min-w-0 flex-col">

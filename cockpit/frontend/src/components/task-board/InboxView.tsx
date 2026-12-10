@@ -146,8 +146,8 @@ export function InboxView({ board, rows, spaceId, onSpace, now, compact, openTas
   }
   return (
     <nav aria-label="Inbox list" className="flex min-h-0 w-(--container-window-list) shrink-0 flex-col border-r border-border bg-card">
-      <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border pr-2 pl-3">
-        <h1 className="m-0 text-body font-semibold">Inbox</h1>
+      <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border pr-2 pl-4">
+        <h1 className="m-0 text-heading font-semibold">Inbox</h1>
         <span className="flex-1" />
         <SpaceFilter spaceId={spaceId} spaces={board.spaces} onChange={onSpace} />
       </div>

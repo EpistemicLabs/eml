@@ -40,7 +40,7 @@ function isUuid(v: unknown): v is string {
 function EngramRef({ id, relationHref }: { id: string; relationHref: (otherId: string) => string }) {
   const { data } = useEngram(id);
   return (
-    <Link to={relationHref(id)} className={cn("inline-flex min-h-(--target-min) min-w-0 items-center gap-1.5 rounded-md px-1.5 transition-colors duration-(--duration-fast) hover:bg-muted", FOCUS)}>
+    <Link to={relationHref(id)} className={cn("inline-flex min-h-(--target-min) min-w-0 items-center gap-1.5 rounded-md px-1.5 transition-colors duration-(--duration-fast) hover:bg-(--color-v2-hover)", FOCUS)}>
       {data && (
         <span className="shrink-0">
           <TypeBadge type={data.type} />
@@ -84,7 +84,7 @@ function RelationItem({
   const { data } = useEngram(other);
 
   return (
-    <Link to={relationHref(other)} className={cn("flex min-h-(--target-min) items-center gap-2 rounded-md px-2 py-1.5 transition-colors duration-(--duration-fast) hover:bg-muted", FOCUS)}>
+    <Link to={relationHref(other)} className={cn("flex min-h-(--target-min) items-center gap-2 rounded-md px-2 py-1.5 transition-colors duration-(--duration-fast) hover:bg-(--color-v2-hover)", FOCUS)}>
       <span className="w-3 shrink-0 text-center text-muted-foreground">{outgoing ? "→" : "←"}</span>
       <span className="shrink-0 text-caption text-muted-foreground">{relation.relation}</span>
       {data && (
@@ -113,7 +113,7 @@ function SubjectChip({ id, subject, open, onClick }: { id: string; subject?: Sub
       className={cn(
         "inline-flex min-h-(--target-min) items-center gap-1.5 rounded-md border px-2 text-caption transition-colors duration-(--duration-fast)",
         closed ? "border-border text-muted-foreground" : "border-border-strong text-foreground",
-        open ? "bg-muted" : "bg-card hover:bg-muted",
+        open ? "bg-(--color-v2-selected)" : "bg-card hover:bg-(--color-v2-hover)",
         FOCUS,
       )}
     >
@@ -148,7 +148,7 @@ function SubjectMembers({ subject, id, engramId, relationHref }: {
       ) : (
         <div className="flex flex-col gap-0.5">
           {others.map((e) => (
-            <Link key={e.id} to={relationHref(e.id)} className={cn("flex min-h-(--target-min) items-center gap-2 rounded-md px-2 py-1.5 transition-colors duration-(--duration-fast) hover:bg-muted", FOCUS)}>
+            <Link key={e.id} to={relationHref(e.id)} className={cn("flex min-h-(--target-min) items-center gap-2 rounded-md px-2 py-1.5 transition-colors duration-(--duration-fast) hover:bg-(--color-v2-hover)", FOCUS)}>
               <span className="shrink-0">
                 <TypeBadge type={e.type} />
               </span>

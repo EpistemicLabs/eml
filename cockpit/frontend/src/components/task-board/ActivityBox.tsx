@@ -21,7 +21,7 @@ const ASKS: Record<InboxItem['kind'], string> = {
   review: 'Waiting for your review',
   do: 'Your move',
   stopped: 'Stopped',
-  stalled: 'A step is stalled',
+  stalled: 'A sub-task is stalled',
   // A contact has no task, so no task's box shows it.
   contact: 'A new contact on WhatsApp',
 };

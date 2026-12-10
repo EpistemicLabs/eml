@@ -10,7 +10,7 @@ import { cn } from '@/lib/utils';
 import { FOCUS } from './styles';
 
 /** A phone header's icon button: a full touch target, quiet until pressed. */
-export const PHONE_ICON = cn('flex size-(--target-touch) shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted active:bg-muted', FOCUS);
+export const PHONE_ICON = cn('flex size-(--target-touch) shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-(--color-v2-hover) active:bg-muted', FOCUS);
 
 /** Under the status bar, unless a banner above already keeps clear of it (the shell's banners are the `.peer`). */
 const PHONE_TOP = '[.peer:empty~*_&]:pt-[env(safe-area-inset-top)]';
@@ -63,7 +63,7 @@ export function PhoneHeader({ leading, children, trailing }: {
 export function PhoneBack({ label, ariaLabel, onClick }: { label?: string; ariaLabel?: string; onClick: () => void }) {
   return (
     <button type="button" onClick={onClick} aria-label={label ? undefined : ariaLabel}
-      className={cn(label ? 'inline-flex h-(--target-touch) shrink-0 items-center gap-0.5 rounded-lg pr-2 pl-1 text-body font-medium text-foreground hover:bg-muted' : PHONE_ICON, FOCUS)}>
+      className={cn(label ? 'inline-flex h-(--target-touch) shrink-0 items-center gap-0.5 rounded-lg pr-2 pl-1 text-body font-medium text-foreground hover:bg-(--color-v2-hover)' : PHONE_ICON, FOCUS)}>
       <ChevronLeft aria-hidden className="size-5" strokeWidth={1.8} />
       {label}
     </button>

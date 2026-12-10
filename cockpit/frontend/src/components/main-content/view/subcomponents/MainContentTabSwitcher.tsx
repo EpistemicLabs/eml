@@ -159,7 +159,7 @@ export default function MainContentTabSwitcher({
             aria-label={addLabel}
             aria-haspopup="menu"
             aria-expanded={addOpen}
-            className={cn(TOOL, addOpen && 'bg-muted text-foreground')}
+            className={cn(TOOL, addOpen && 'bg-(--color-v2-selected) text-foreground')}
           >
             <Plus aria-hidden className="size-4" strokeWidth={1.8} />
           </button>

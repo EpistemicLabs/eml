@@ -3,7 +3,7 @@ import { createRequire } from 'node:module'
 import { createStepsDone } from '../src/application/steps-done.js'
 import type { ScheduleFacts } from '../src/domain/task-schedule.js'
 
-// All steps done against a real core brain: the journal lines it reads are the ones core writes, and core takes its waits.
+// All sub-tasks done against a real core brain: the journal lines it reads are the ones core writes, and core takes its waits.
 
 const core = createRequire(import.meta.url)('@engramprotocol/core')
 const open: Array<{ close(): void }> = []
@@ -55,7 +55,7 @@ function world() {
   let steps = fresh()
   const p = task('main-task')
   const waits = () => (read(p).properties.waits ?? []) as Array<Record<string, string>>
-  const came = () => read(p).entries.filter((e) => e.kind === 'note' && e.text.startsWith('All steps done: its last step closed, so the task comes back to ')).length
+  const came = () => read(p).entries.filter((e) => e.kind === 'note' && e.text.startsWith('All sub-tasks done: its last sub-task closed, so the task comes back to ')).length
   const check = async (shared = false) => { gets.length = 0; await steps.check({ id: 'm', shared } as never, brain as never) }
   return { eml, run, task, track, close, read, p, clock, state, logs, gets, hooks, waits, came, check, restart: () => { steps = fresh() } }
 }
@@ -88,7 +88,7 @@ describe('all steps done on a real brain', () => {
     w.track(a, { status: 'active', text: 'not done yet' }); await w.check()
     w.close(a); await w.check()
     expect(w.came()).toBe(2)
-    expect(w.waits().map((x) => x.why)).toEqual(['All steps done: review the result.'])
+    expect(w.waits().map((x) => x.why)).toEqual(['All sub-tasks done: review the result.'])
   })
 
   it('takes a step replaced by a task elsewhere as closed', async () => {
@@ -175,13 +175,13 @@ describe('all steps done on a real brain', () => {
     w.track(w.p, { waits: [review], text: 'asked' }); w.close(a)
     w.track(w.p, { waits: [review, { id: 's2', who: 'lara', kind: 'question', why: 'Which list?' }], text: 'asked more' })
     await w.check()
-    expect(w.waits().map((x) => [x.id, x.why])).toEqual([['s2', 'Which list?'], ['steps-done', 'All steps done: it runs. Review the result.']])
+    expect(w.waits().map((x) => [x.id, x.why])).toEqual([['s2', 'Which list?'], ['steps-done', 'All sub-tasks done: it runs. Review the result.']])
   })
 
   it('leaves a review on another person as it is', async () => {
     const w = closedStep(); const kims = { id: 'k', who: 'kim', kind: 'review', why: 'Review: for Kim' }
     w.track(w.p, { waits: [kims], text: 'asked' }); await w.check()
-    expect(w.waits().map((x) => [x.id, x.who, x.why])).toEqual([['k', 'kim', 'Review: for Kim'], ['steps-done', 'lara', 'All steps done: review the result.']])
+    expect(w.waits().map((x) => [x.id, x.who, x.why])).toEqual([['k', 'kim', 'Review: for Kim'], ['steps-done', 'lara', 'All sub-tasks done: review the result.']])
   })
 
   it.each(['resolved', 'invalidated'])('a %s step edited late brings nothing back, and an old close stays old', async (status) => {

@@ -45,10 +45,10 @@ export const saidReason = (call: EndTurn): string => call.failed ?? call.questio
 export async function recordEndTurn(deps: RecordEndTurnDeps, sessionId: string, written: EndTurn): Promise<EndTurnRecorded> {
   const turn = await deps.turnOf(sessionId)
   if (written.for_parent && turn.unread) throw new Error('the task could not be read just now, so for_parent could not be taken; nothing was recorded, send the same call')
-  if (written.for_parent && !turn.ctx.step) throw new Error('for_parent is only for a step of a main task, and this task is none: say it in result, or leave it out')
+  if (written.for_parent && !turn.ctx.step) throw new Error('for_parent is only for a sub-task of a main task, and this task is none: say it in result, or leave it out')
   // A closed task holds no wait, so nobody would be asked.
   if (turn.ctx.step && turn.task && !turn.task.open && (written.failed || written.questions?.length)) {
-    throw new Error('this step is closed, so nobody would see what you ask; reopen it (eml_track_task with status active and a text) and send the same call, or leave the question out')
+    throw new Error('this task is closed, so nobody would see what you ask; reopen it (eml_track_task with status active and a text) and send the same call, or leave the question out')
   }
   // The moment the call is read, and the zone its check.when and a due with a time are read in.
   const time = deps.callTime?.() ?? { now: Date.now(), zone: Intl.DateTimeFormat().resolvedOptions().timeZone }

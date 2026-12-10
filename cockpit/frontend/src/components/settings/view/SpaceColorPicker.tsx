@@ -25,7 +25,7 @@ export function SpaceColorPicker({ space, onError }: { space: SpaceInfo; onError
           aria-label={color}
           title={color}
           onClick={() => void pick(color)}
-          className={cn('grid size-(--target-min) place-items-center rounded-full hover:bg-muted', FOCUS)}
+          className={cn('grid size-(--target-min) place-items-center rounded-full hover:bg-(--color-v2-hover)', FOCUS)}
         >
           {/* The swatch stays small; the button around it keeps the 24px target. The picked one is ringed. */}
           <span

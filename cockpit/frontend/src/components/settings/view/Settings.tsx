@@ -13,6 +13,7 @@ import SettingsSidebar from './SettingsSidebar';
 import { SettingsSubPageProvider, type SettingsSubPage } from './SettingsSubPage';
 import PreferencesTab from './tabs/PreferencesTab';
 import AboutTab from './tabs/AboutTab';
+import HelpTab from './tabs/HelpTab';
 import AccountTab from './tabs/AccountTab';
 import AgentTab from './tabs/AgentTab';
 import SubscriptionsTab from './tabs/SubscriptionsTab';
@@ -109,7 +110,7 @@ function Settings({ isOpen, onClose, initialTab }: SettingsProps) {
             type="button"
             onClick={onClose}
             aria-label="Close settings"
-            className={cn('absolute top-3 right-3 z-(--z-sticky) grid size-(--target-comfortable) place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground max-md:hidden', FOCUS)}
+            className={cn('absolute top-3 right-3 z-(--z-sticky) grid size-(--target-comfortable) place-items-center rounded-md text-muted-foreground hover:bg-(--color-v2-hover) hover:text-foreground max-md:hidden', FOCUS)}
           >
             <X aria-hidden className="size-4" />
           </button>
@@ -153,6 +154,8 @@ function Settings({ isOpen, onClose, initialTab }: SettingsProps) {
                 )}
 
                 {activeTab === 'about' && <AboutTab />}
+
+                {activeTab === 'help' && <HelpTab />}
 
                 {activeTab === 'data' && <DataTab />}
 

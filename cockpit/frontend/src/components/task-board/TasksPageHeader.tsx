@@ -24,7 +24,7 @@ export function TasksTabs({ view, onPick = openTasks }: { view: string; onPick?:
     <div role="tablist" aria-label="Tasks view" className="flex h-full gap-4.5">
       {TASKS_TABS.map(([tab, label]) => (
         <button key={tab} type="button" role="tab" aria-selected={view === tab} onClick={() => onPick(tab)}
-          className={cn('flex h-full items-center border-b-2 border-transparent text-body text-muted-foreground hover:text-foreground aria-selected:border-foreground aria-selected:font-medium aria-selected:text-foreground', FOCUS)}>
+          className={cn('flex h-full items-center border-b-2 border-transparent text-body text-muted-foreground hover:text-foreground aria-selected:border-foreground aria-selected:text-foreground', FOCUS)}>
           {label}
         </button>
       ))}
