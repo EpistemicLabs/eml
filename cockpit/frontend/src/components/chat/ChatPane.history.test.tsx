@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // A long chat in the pane: its history lands in one commit with the view at the bottom, only the last groups are
 // rendered, older ones come on demand, and whatever points at a hidden message brings it back first.
-import { Profiler } from 'react';
+import { Profiler, useRef, useState } from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -25,7 +25,8 @@ vi.mock('./useChatSocket', () => {
 import { NEW_TASK_EVENT } from '@/lib/new-task';
 
 import { ChatPane } from './ChatPane';
-import type { ChatEvent } from './chat-state';
+import { ChatSearch } from './ChatSearch';
+import type { ChatEvent, ChatItem } from './chat-state';
 import { receiveEvent, receiveHistory, resetChat } from './chat-store';
 import { dispatchReply } from './reply-draft';
 import { formatReply } from './reply-format';
@@ -170,6 +171,24 @@ describe('history in the pane', () => {
     fireEvent.keyDown(document.body, { key: 'f', ctrlKey: true });
     fireEvent.change(screen.getByLabelText('Search the conversation'), { target: { value: 'invoice from march' } });
     await waitFor(() => expect(item('m3')?.hasAttribute('data-chat-current')).toBe(true));
+  });
+
+  it('search goes to a match that takes longer than a frame to render', async () => {
+    const items: ChatItem[] = [{ type: 'user', id: 'm1', text: 'the invoice', queued: false, images: [] }];
+    function Slow() {
+      const root = useRef<HTMLDivElement>(null);
+      const [firstShown, setFirstShown] = useState(1);
+      return (
+        <div ref={root}>
+          <div role="log">{firstShown === 0 && <div data-chat-item="m1">the invoice</div>}</div>
+          <ChatSearch items={items} opened={new Set()} firstShown={firstShown} root={root} onReveal={() => { setTimeout(() => setFirstShown(0), 100); }} onUnpin={() => {}} onClose={() => {}} />
+        </div>
+      );
+    }
+    render(<Slow />);
+    fireEvent.change(screen.getByLabelText('Search the conversation'), { target: { value: 'invoice' } });
+    await waitFor(() => expect(item('m1')?.hasAttribute('data-chat-current')).toBe(true));
+    expect(scrolled).toHaveBeenCalledWith({ block: 'nearest' });
   });
 
   it('a quote in a sent reply jumps to its passage among the hidden messages', () => {

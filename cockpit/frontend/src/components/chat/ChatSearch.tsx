@@ -66,22 +66,31 @@ export function ChatSearch({
 
   useEffect(() => { setPosition(0); }, [query]);
 
-  // Going to a match: open it, then scroll once it is on the page.
+  // The match the view still has to go to.
+  const pending = useRef<string | null>(null);
+  // Going to a match: bring it onto the page and open it.
   useEffect(() => {
-    if (!currentId) { root.current?.querySelector('[data-chat-current]')?.removeAttribute('data-chat-current'); return undefined; }
-    onReveal(keysToReveal(items, currentId), currentId);
+    root.current?.querySelector('[data-chat-current]')?.removeAttribute('data-chat-current');
+    pending.current = currentId;
+    if (currentId) onReveal(keysToReveal(items, currentId), currentId);
+    // Only a new match moves the view; new events during a turn must not.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentId]);
+
+  // Then scroll once it is there: bringing back and opening it can take more than a frame.
+  useEffect(() => {
     const frame = requestAnimationFrame(() => {
-      const element = root.current?.querySelector(`[data-chat-item="${CSS.escape(currentId)}"]`);
-      root.current?.querySelector('[data-chat-current]')?.removeAttribute('data-chat-current');
+      const id = pending.current;
+      const element = id ? root.current?.querySelector(`[data-chat-item="${CSS.escape(id)}"]`) : null;
       if (!element) return;
+      pending.current = null;
       element.setAttribute('data-chat-current', '');
       onUnpin();
       element.scrollIntoView({ block: 'nearest' });
     });
     return () => cancelAnimationFrame(frame);
-    // Only a new match moves the view; new events during a turn must not.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentId]);
+    // Run again when the chat shows more of itself; a match gone to is not gone to twice.
+  }, [currentId, firstShown, opened]);
 
   // Marks follow what is on the page: what opens, closes or streams in.
   useEffect(() => {
