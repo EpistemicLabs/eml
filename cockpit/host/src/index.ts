@@ -33,6 +33,9 @@ import { callerSigner, mcpRelay, onSignInRefused, pluginKeys, pluginRegistry, pl
 import { importBridgeAccounts, ownsBridgeAccounts, writeBridgeAccounts } from './infrastructure/plugins/bridge-accounts.js'
 import { bridgeAccountsFor, localServersOf } from './domain/space-plugins.js'
 import { whenSignedIn, type ClaudeSignIn } from './application/space-plugins.js'
+import { SpaceSkillService } from './application/space-skills.js'
+import { SkillStore } from './infrastructure/plugins/skill-store.js'
+import { foundInLibrary } from './infrastructure/plugins/skill-library.js'
 import { readAgentMcpDefinitions, readAgentRuntime } from './infrastructure/agent-records.js'
 import { writeCodexPluginServers } from './infrastructure/providers/codex/index.js'
 import { writeQwenPluginServers } from './infrastructure/providers/qwen/index.js'
@@ -97,7 +100,7 @@ import { hostRuntimeMigration } from './runtime-migration-host.js'
 import { carrySpaceRuns } from './space-run-host.js'
 import { unboundReasonOf } from './application/runtime-migration.js'
 import { runMigrateRuntimesCommand } from './runtime-migration-cli.js'
-import { WAITING_STARTS_FILE, BACKUPS_DIR, CHANNEL_BRIDGE_ACCOUNTS_FILE, CHAT_MODELS_FILE, CONFIG_DIR, DATA_DIR, JOBS_MIGRATION_REPORT_FILE, PLUGINS_HOME } from './paths.js'
+import { WAITING_STARTS_FILE, BACKUPS_DIR, CHANNEL_BRIDGE_ACCOUNTS_FILE, CHAT_MODELS_FILE, CONFIG_DIR, DATA_DIR, JOBS_MIGRATION_REPORT_FILE, LIBRARY_DIR, PLUGINS_HOME, SKILLS_FILE } from './paths.js'
 import type { UpgradeState } from './brain-space.js'
 import { loadSharedFlags, sweepOrphanBrains } from './team-space.js'
 import { SpawnQueue } from './spawn-queue.js'
@@ -455,6 +458,11 @@ async function main() {
     for (const problem of files?.problems ?? []) log(`plugins: space ${spaceId} — ${problem}`)
     return files
   }
+  // The skills per space (application/space-skills.ts): each space opens with the skills off in it. A skills.json
+  // that cannot be read stays as it is, and the spaces start with every skill on until it can.
+  const spaceSkills = new SpaceSkillService(new SkillStore(SKILLS_FILE), () => foundInLibrary(LIBRARY_DIR))
+  const skillsOf = (spaceId: string) => spaceSkills.filesFor(spaceId)
+    .catch((err: Error) => { log(`skills: space ${spaceId} — ${err.message}; its sessions start with every skill on`); return undefined })
   const main = openBrainSpace({
     use: config?.mainUse,
     run: config?.mainRun,
@@ -472,6 +480,7 @@ async function main() {
     mcpUrl,
     hooksUrl,
     plugins: pluginFiles(row?.id ?? 'main'),
+    skills: await skillsOf(row?.id ?? 'main'),
   })
   const spaces = new BrainSpaces(main, config?.spaceOrder)
   spacesOpen = spaces
@@ -485,6 +494,7 @@ async function main() {
       id: extraRow.id, name: extra.name ?? extraRow.name, agent: extra.agent ?? null, upgrade: upgradeStateOf(extraRow.id, extra.agent), ...(unboundReason && extra.agent ? { unboundReason } : {}), main: false, color: extra.color,
       url: server.baseUrl, token: extra.token, turnHookConfig: CLAUDE_TURN_HOOK_CONFIG, mcpUrl, hooksUrl, ownRuntime: agents.expectsRuntime(extra.agent),
       plugins: pluginFiles(extraRow.id),
+      skills: await skillsOf(extraRow.id),
     }))
     const added = spaces.get(extraRow.id)
     const runtime = added ? ownRuntimeOf(added) : null
@@ -565,6 +575,13 @@ async function main() {
     for (const problem of files.problems) log(`plugins: space ${space.name} — ${problem}`)
     void writeCodexServers().catch((err: Error) => log(`plugins: Codex and Qwen config — ${err.message}`))
     channelsChanged()
+    return true
+  })
+  // A skill switched later rewrites that space's session files (its next session starts with it).
+  spaceSkills.onRewrite((spaceId, off) => {
+    const space = spaces.get(spaceId)
+    if (!space?.rewriteSkills) return false
+    space.rewriteSkills(off)
     return true
   })
   // The servers the projects of a space define in their own .mcp.json: on in the space until it switches them off. Its
