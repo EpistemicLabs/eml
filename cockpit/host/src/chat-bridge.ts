@@ -10,7 +10,7 @@ import type { FeedbackDraft, FeedbackOutcome, LinkFolderRequest, TaskHoldRequest
 import type { SessionHandoff } from './application/session-handoff.js'
 import type { SessionTemp } from './application/session-temp.js'
 import type { ProviderRegistry } from './infrastructure/providers/registry.js'
-import { launchProblem, ownRuntimeOf, resumeRefusal, sessionSpaceOf, type BrainSpace, type BrainSpaces } from './brain-space.js'
+import { launchProblem, ownRuntimeOf, sessionSpaceOf, type BrainSpace, type BrainSpaces } from './brain-space.js'
 import type { ProjectEntry } from './project-registry.js'
 import type { SessionLedger } from './session-ledger.js'
 import { brainIdFromProjectId } from './project-registry.js'
@@ -289,6 +289,8 @@ export interface ChatContext {
   sessionEnv: Record<string, string>
   /** A session's own temp folder, as its process starts (application/session-temp.ts); absent: the system temp. */
   sessionTemp?: SessionTemp
+  /** A session starts in a space: its projects' own .mcp.json servers are looked at again, so its files follow (application/space-plugins.ts rediscover). */
+  rediscoverProjectServers?: (spaceId: string) => void
   events: EventStore
   /** Which messages the cockpit wrote: theirs show as system lines, also when the chat is read back. */
   cockpitMessages: CockpitMessageStore
@@ -321,6 +323,8 @@ export interface ChatContext {
   taskHold?: (sessionId: string, request: TaskHoldRequest) => Promise<string | null>
   /** The link_folder tool for a session (index.ts linkFolderFor); absent: no tool. */
   linkFolder?: (sessionId: string, request: LinkFolderRequest) => Promise<string | null>
+  /** The add_mcp_server tool, as the calling session's add for its own space (index.ts addMcpFor); absent: no tool. */
+  addMcp?: (sessionId: string, input: Record<string, unknown>) => Promise<{ text: string; isError: boolean }>
   /** Keeps the line of each read, for a conversation that is read back. */
   stepsRead: Pick<StepsReadStore, 'add' | 'insert'>
   /** A turn finished with this text: the task router reads its end_turn call, else its handoff (application/task-router.ts). */
@@ -932,8 +936,6 @@ export class ChatBridge {
     opts.onSwitch()
     const fromTerminal = this.ctx.ledger.get(sessionId)?.runtime === 'terminal'
     const resume = this.ctx.ledger.has(sessionId) && provider.canResume(this.ctx.ledger.ref(sessionId, null, ownRuntimeOf(space)))
-    // Started on another login than its space runs on now: its conversation shows, it does not go on.
-    const refused = resumeRefusal(space, this.ctx.ledger.get(sessionId))
     const entry: ChatEntry = {
       sessionId, provider: provider.id, spaceId: space.id, projectId, projectPath, runtime: null, clients: new Set([ws]), active: false,
       openRequests: new Set(), turnEnded: null, backgroundTasks: new Set(), runningAgents: new Set(), runningWorkflows: new Map(), runningCommands: new Map(), held: false, parked: false, lastActivity: Date.now(), closing: false, closed: null, declared: false, status: null, call: null, callCtx: null, asks: false, replyText: '', reminded: false, alone: null, turnText: '', worked: false, stopAfterTurn: false, aboutStop: false, keepAsk: false, prompts: [], unread: [], ceiling: null, ceilingNote: null, pid: null,
@@ -952,8 +954,7 @@ export class ChatBridge {
       }
       this.startEntry(entry, provider, space, paneId, false, first === opts.greeting)
       this.sendMessage(entry, first, { origin: !opts.firstPrompt ? 'notice' : opts.promptByCockpit ? 'brief' : 'user' })
-    } else if (opts.readOnly || refused) {
-      if (refused) this.emit(entry, { kind: 'error', message: refused })
+    } else if (opts.readOnly) {
       if (!entry.runtime) this.emit(entry, { kind: 'process', state: 'stopped' })
     } else this.startEntry(entry, provider, space, paneId, resume)
     send(ws, { type: 'limits', ...this.limitsOf(entry.sessionId) })
@@ -966,6 +967,7 @@ export class ChatBridge {
     if (entry.runtime) return
     const { sessionId, projectId, projectPath } = entry
     provider.trustProject(projectPath, sessionSpaceOf(space))
+    this.ctx.rediscoverProjectServers?.(space.id)
     // greeted: the title and summary logic skip the greeting as a first prompt, as in the terminal.
     this.ctx.ledger.recordSpawn(sessionId, paneId, projectId, provider.id, false, entry.taskId ?? null, space.ledgerKey, greeted)
     this.ctx.ledger.setRuntime(sessionId, 'sdk')
@@ -1046,8 +1048,9 @@ export class ChatBridge {
     const known = this.ctx.ledger.has(sessionId)
     const provider = known ? this.ctx.providers.forSession(sessionId) : this.ctx.providers.get(entry.provider)
     if (!provider) throw new Error('This session\'s agent is gone')
-    const refused = resumeRefusal(space, this.ctx.ledger.get(sessionId))
-    if (refused) throw new Error(refused)
+    // As at every start: a space switching, without its runtime, or not signed in to what it runs on starts nothing.
+    const problem = launchProblem(space, provider.id)
+    if (problem) throw new Error(problem)
     this.startEntry(entry, provider, space, this.ctx.ledger.get(sessionId)?.paneId ?? null, known && provider.canResume(this.ctx.ledger.ref(sessionId, null, ownRuntimeOf(space))))
   }
 
@@ -1077,6 +1080,7 @@ export class ChatBridge {
       this.ctx.events.reset(sessionId)
       try {
         provider.trustProject(path, sessionSpaceOf(space))
+        this.ctx.rediscoverProjectServers?.(space.id)
         // Started by hand it is the user's own session, in the mode they use: only a session's worker runs unattended.
         const worker = unattended(request)
         this.ctx.ledger.recordSpawn(sessionId, null, projectId, provider.id, worker, request.taskId ?? null, space.ledgerKey)
@@ -1114,9 +1118,6 @@ export class ChatBridge {
     const running = this.entries.get(sessionId)
     if (running) {
       if (running.closing || running.rewinding) return 'busy'
-      // Open in a view without a process: it would have to resume, on the login it started on only.
-      const space = this.ctx.spaces.get(running.spaceId)
-      if (!running.runtime && space && resumeRefusal(space, this.ctx.ledger.get(sessionId))) return 'refused'
       this.sendMessage(running, text, opts)
       return 'delivered'
     }
@@ -1126,7 +1127,7 @@ export class ChatBridge {
     const space = this.ctx.spaces.resolve(stored.spaceId)
     const path = this.projectFor(space, projectId)?.path
     const provider = this.ctx.providers.forSession(sessionId)
-    if (!path || provider.runtime.problem() || launchProblem(space, provider.id) || resumeRefusal(space, stored)) return 'refused'
+    if (!path || provider.runtime.problem() || launchProblem(space, provider.id)) return 'refused'
     await this.handoff().enter('sdk', sessionId, async () => {
       const entry: ChatEntry = {
         sessionId, provider: provider.id, spaceId: space.id, projectId, projectPath: path, runtime: null, clients: new Set(), active: false,
@@ -1136,6 +1137,7 @@ export class ChatBridge {
       const resume = provider.canResume(this.ctx.ledger.ref(sessionId, null, ownRuntimeOf(space)))
       await this.replay(entry, provider, space, resume)
       provider.trustProject(path, sessionSpaceOf(space))
+      this.ctx.rediscoverProjectServers?.(space.id)
       this.ctx.ledger.recordSpawn(sessionId, stored.paneId, projectId, provider.id, false, null, space.ledgerKey)
       this.ctx.ledger.setRuntime(sessionId, 'sdk')
       if (stored.worker && !stored.chatMode) this.ctx.ledger.setChatSettings(sessionId, { mode: this.runtimeOf(provider).workerMode })
@@ -1259,6 +1261,7 @@ export class ChatBridge {
       ...(this.ctx.sendFeedback ? { sendFeedback: (draft: FeedbackDraft) => this.ctx.sendFeedback!(entry.sessionId, draft) } : {}),
       ...(this.ctx.taskHold ? { taskHold: (request: TaskHoldRequest) => this.ctx.taskHold!(entry.sessionId, request) } : {}),
       ...(this.ctx.linkFolder ? { linkFolder: (request: LinkFolderRequest) => this.ctx.linkFolder!(entry.sessionId, request) } : {}),
+      ...(this.ctx.addMcp ? { addMcpServer: (input: Record<string, unknown>) => this.ctx.addMcp!(entry.sessionId, input) } : {}),
       ...(this.ctx.readThread ? { readThread: () => this.ctx.readThread!(entry.sessionId) } : {}),
       ...(this.ctx.callTime ? { timeZone: zoneLabel(this.ctx.callTime().zone) } : {}),
       onEvent: (event) => this.onRuntimeEvent(entry, event),

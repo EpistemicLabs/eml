@@ -75,22 +75,11 @@ and a service restart. The service is pinned to the port + home you install it w
 absolute `node` path at install time, so re-run `service install` if you move the repo or reinstall
 node.
 
-Going back to a version older than 0.26 from source takes one step more. Since 0.26 each agent runs in
-an environment of its own; the app's "go back" undoes that move by itself before it switches
-(`app-update.ts` `beforeRollback`), a source checkout does not, and an older version would run its
-agents on folders that are gone. So:
-
-```bash
-# 1. stop the cockpit (and its login service, if it runs as one)
-# 2. on the current, built checkout, with the same home and port the cockpit runs with:
-EML_COCKPIT_HOME=~/.eml-cockpit COCKPIT_PORT=4317 pnpm -F eml-cockpit start migrate-runtimes --undo
-# 3. then check out the older version
-git checkout <older version> && pnpm install && pnpm run cockpit:build
-```
-
-`migrate-runtimes --undo` refuses while the host answers on that port, and puts the home back as the
-snapshot taken before the move had it. A version with an older brain schema also needs the brain
-backup from before the update.
+There is no way back below 0.28.0-alpha.4, from source or in the app (`app-update.ts` `rollbackRefusal`, and the
+installers): it lays every space out on the folders of its subscriptions, and nothing takes them back. Restore the home
+from the backup made before the update, the snapshot of this version's first run in `backups/agent-runtime/`: the steps
+are in `docs/release-notes/v0.28.0-alpha.4.md`. A version with an older brain schema also needs the brain backup from before the
+update.
 
 **Known limits:**
 
@@ -156,7 +145,7 @@ For the real cockpit (built host, `node dist/index.js`):
 | Host (`cockpit/host/src`) | `pnpm -F eml-cockpit build` | yes |
 | Brain server / core (`packages/server`, `packages/core`) | build those packages, then `pnpm -F eml-cockpit build` (the server is bundled into `dist/server.cjs`) | yes |
 | mcp-server tools + hooks (`packages/mcp-server/src`) | `pnpm -F @engramprotocol/mcp-server build` | no — every new session starts its own MCP server and hooks; running sessions keep the old code until they restart |
-| mcp-server skills (`packages/mcp-server/templates/skills`) | — | yes — the host copies them into its config on boot |
+| mcp-server skills (`packages/mcp-server/templates/skills`) | — | yes — on boot the host copies them into its skill library (`~/.eml-cockpit/library/skills`) and links each into every agent CLI's config folder |
 | Brain content (engrams) | — | no |
 
 `pnpm run cockpit:build` builds everything at once; restart afterwards and everything is current.
@@ -212,7 +201,7 @@ cross-brain reference. The first-run setup creates the main space and the first 
 brains' tokens are the host's alone.
 
 Host side: `brain-space.ts` (one `BrainSpace` per brain: token, bound agent, session files under
-`claude-config/spaces/<brain id>/`, project list, local registry, notes), `agents.ts` (the agent
+`hooks/spaces/<brain id>/`, project list, local registry, notes), `agents.ts` (the agent
 brains), `brain-mcp.ts` (the routing); the frontend names the active space in the `x-cockpit-space`
 header of every host request (missing = main).
 
@@ -265,16 +254,35 @@ skill list. A space without one behaves as described above; the main space keeps
 ```
 <home>/agents/<id>/agent.json         agent id, brain id, allowed MCP servers and skills, temp folder, config folder per agent CLI
 <home>/agents/<id>/mcp-servers.json   definitions of the allowed servers (chmod 600)
-<home>/agents/<id>/claude-config/     generated files, transcripts, and the login Claude Code keeps there
+<home>/agents/<id>/<cli>-config/      an old folder of before: its chats were shared once, nothing runs there
+<home>/subscriptions/<sub>/<cli>-config/   one per subscription and CLI: its sign-in, the CLI's own state, the
+                                           cockpit's files for that CLI, a link to each library skill; used by every
+                                           agent and space on it
+<home>/library/skills/                one folder per skill, linked into every CLI folder; plugins/skills.json says
+                                      which are on in which space
+<home>/backups/skills/<stamp>/        the one-time restore of the agents' own skills into the library: run.json
+                                      (its marker), snapshot/ (plugins/skills.json as it was, files.json) and
+                                      journal.jsonl
+<home>/chats/<cli>/…                  the chats of every subscription folder of a CLI: claude projects and file-history,
+                                      codex sessions, qwen projects, each a link (a junction on Windows) from every
+                                      subscription folder; chats/<cli>/conflicts/ keeps two copies that went apart
+<home>/hooks/spaces/<brain id>/       a space's Claude Code mcp.json and settings.json, outside every CLI folder
 ```
 
-Stop the cockpit, then set one up. Start it again and sign the agent in once (Settings › Agents › its Claude Code row):
+Every space runs each CLI in the folder of the subscription it names (`agent-runtime.ts`); a CLI it names none for
+doesn't run. A switch or a move to another agent moves no file, since every subscription folder of a CLI links the same
+chats (`infrastructure/subscription-folders.ts`). Skills are switched per space (`domain/space-skills.ts`,
+`/api/v1/skills`, `skills-api.ts`); the record's skill list is kept as it is, read once by the restore of the agents'
+skills into the library (`domain/skill-restore.ts`). A new space gets a subscription for Claude Code and Codex (the usual ones, else a browser sign-in to sign
+in to).
+
+Stop the cockpit, then set one up. Start it again; its spaces run on their subscriptions (Settings › Subscriptions & APIs):
 
 ```bash
 eml-cockpit agent create <id> --space <name|brain id> \
-  [--mcp a,b --mcp-from <json with mcpServers>] [--skills x,y] [--skills-from <folder>]
-eml-cockpit agent status [<id>]        # reads the files only; never starts `claude`
-eml-cockpit agent sync-skills <id>     # copy the listed skills in again
+  [--mcp a,b --mcp-from <json with mcpServers>] [--skills x,y]   # --skills: exactly those library skills on in the space
+eml-cockpit agent status [<id>]        # reads the files only; never starts `claude`; the skills off per space
+eml-cockpit agent sync-skills <id>     # says skills are switched per space; copies nothing
 ```
 
 - **Sessions** run with `CLAUDE_CONFIG_DIR` set to the agent's folder and its own `CLAUDE_CODE_TMPDIR`. Resume, trust,
@@ -459,46 +467,37 @@ What each agent's sessions run on, per agent CLI (`domain/subscription.ts`, deci
   folders (its refresh tokens are single-use). The page lists each ChatGPT account with the agents signed in to it.
 - **An agent's own sign-in** ('own'): the sign-in in its own folder, as before; shown as that agent's own.
 - **Kept** in `<home>/subscriptions.json` (0600) with their tokens and keys; no answer to the page carries one.
-  One is removed only when no agent runs on it.
-- **Per agent** (agent.json v2): `use` (per CLI a subscription's id, `own` or null), `start` (the CLI its new
-  sessions start with), `ask` (Ask before risky actions: Claude Code auto/bypassPermissions, Codex and Qwen Code
-  auto/off; workers always auto) and `codex` (its network in the sandbox and the reasoning effort a chat starts with,
-  Settings › Agents › How it works). A CLI that names nothing, or a subscription that is gone, starts no session and
-  says why. The boot, the migration and the first run fill them from the settings of before (the default CLI, the
-  permission mode, Codex's network and effort, the home login's setup-token, each login's Qwen Code endpoint), once.
-- **An agent without its own environment** (the move not applied, held or undone) runs on the sign-ins of its spaces'
-  folders and on the cockpit-wide start, permission modes and Codex settings. Settings › Agents shows them for it:
-  Sign in per CLI into those folders, Qwen Code's endpoint, and How it works, which holds for every such agent.
+  One is removed only when no space runs on it; its folder goes into `<home>/backups/subscriptions/` with its sign-in.
+- **Per space** (cockpit config `mainUse`/`mainRun`, `spaces[].use`/`spaces[].run`): `use` (per CLI a subscription's
+  id or null) and `run`: `start` (the CLI its new sessions start with), `ask` (Ask before risky actions: Claude Code
+  auto/bypassPermissions, Codex and Qwen Code auto/off; workers always auto), `chrome`, and `codex` (its network in the
+  sandbox and the reasoning effort a chat starts with), set on the space's page in Settings › Spaces. A CLI that names
+  nothing, or a subscription that is gone, starts no session and says why. An agent's record still holds `use`, `start`,
+  `ask`, `chrome` and `codex` from before: read once, when each space took its agent's values (0.28.0-alpha.4), and
+  no more.
+- **An agent without its own environment** (the move not applied or held) starts nothing: its spaces' sessions are
+  refused with the reason until the move gives it one.
 - **Routes:** `GET`/`POST /api/subscriptions`, `PATCH`/`DELETE /api/subscriptions/:id`,
-  `/api/subscriptions/claude/sign-in…` (the setup-token attempt), and `PATCH /api/agents/:id {use, start, ask, codex}`.
+  `/api/subscriptions/claude/sign-in…` (the setup-token attempt), and `PATCH /api/spaces/:id {use}` or `{run}`.
 
-## Logins
+## Logins (gone)
 
-Internal since Subscriptions & APIs: the screens show no login; an agent's record keeps the one it was made on for
-the migration and its undo, and a space whose agent has no runtime of its own still runs on its login's folders.
+The login model of 0.26/0.27 is gone: a space runs on the subscription picked for it per agent CLI (Settings ›
+Spaces), in its agent's own folders, and a space without an agent of its own runtime starts nothing, with the reason.
+There is no fallback to the home's folders.
 
-A login is one config folder per agent CLI, each holding that CLI's own sign-in: one Claude Code
-subscription, one ChatGPT account for Codex, one Qwen Code endpoint (`domain/login.ts`).
-
-- **The home login** runs on the home's existing folders (`claude-config/`, `codex-config/`, `qwen-config/`,
-  `qwen-api-key`). It is the default until another login is made the default, and it can't be removed.
-- **Added logins** live under `<home>/logins/<id>/`, owner-only: one folder per CLI (`claude-config/`,
-  `codex-config/`, `qwen-config/`) plus the Qwen key (`qwen-api-key`). Removing one deletes its folders with
-  every sign-in and conversation in them; the home login, the default and a login a space uses stay (the login
-  view says why in `removalProblem`).
-- **One login per space**, chosen in Settings › Spaces (or with the new space); the logins themselves are
-  managed in Settings › Models › Logins. A space never falls back to another login: an agent not signed in on
-  the space's login is not offered or started there, and a space whose login is gone starts nothing until the
-  user picks one.
-- **A session resumes only on the login it started on** (the ledger keeps its `loginId`); after the space
-  switches logins its conversation stays readable, and a new chat continues on the new login.
-- **The setup-token** (Settings › Models › Advanced) is kept with the home login only.
-- **An agent's own runtime** keeps its own folders and sign-ins, whatever login its space names.
-- **Routes:** `GET`/`POST /api/logins`, `PATCH`/`DELETE /api/logins/:id` (label, `default: true`; an unknown id
-  is 404), a space's login with `PATCH /api/spaces/:id {login}` or `POST /api/spaces {login}`, and `?login=<id>`
-  on the Settings › Models routes (`/api/providers…`, `/api/agents/login`) to read or set up a login other than the
-  request's space's (Qwen Code's endpoint, the setup-token); `?agent=<id>` signs an agent in, into its own folders
-  (Settings › Agents, the only place the UI signs in).
+- **What stays on disk, unread by the cockpit:** the login keys in `config` (`logins`, `homeLoginLabel`, the default
+  and each space's login), the folders under `<home>/logins/<id>/`, `login` in each agent record (`'home'` for one
+  this version makes) and `loginId` in old ledger entries. The config writer keeps keys it does not know.
+- **Only the runtime migration reads them**, through `host/src/infrastructure/runtime-migration-legacy.ts`; only
+  files named `runtime-migration*` import it (`tests/login-model-gone.test.ts`).
+- **Every home migrates at start**, also one whose base run 0.26/0.27 undid. Then one layout run gives every space a
+  subscription per CLI it runs and makes their folders, from whatever layout the home has (the login model, 0.27's main
+  folders, alpha.1's account folders): journaled and resumable, the old folders' chats shared, nothing carried (each
+  browser subscription signs in once), old folders not rearranged: their chats are shared by hard link where possible,
+  so an old chat continued here also grows in its old folder. A run that fails is taken back alone, leaving the old
+  folders where they were. Nothing else takes it back: there is no way back below 0.28.0-alpha.4, only the backup made
+  before the update.
 
 ## Projects and sessions
 

@@ -3,6 +3,7 @@
 // sections into the nav's groups (a gap between two groups).
 import type { ComponentType } from 'react';
 import {
+  BookOpen,
   Bot,
   Brain,
   Database,
@@ -31,7 +32,7 @@ export type SettingsMainTabMeta = {
   keywords: string;
   icon: ComponentType<{ className?: string }>;
   blurb: string;
-  /** The nav's group: [Account, Agents] [Subscriptions & APIs, Spaces, EML Plugins] [Preferences] [Data, Advanced, About],
+  /** The nav's group: [Account] [Spaces, Subscriptions & APIs, Agents, EML Plugins, Skills] [Preferences] [Data, Advanced, About],
    * and Help on its own at the nav's foot (5). */
   group: 1 | 2 | 3 | 4 | 5;
 };
@@ -46,27 +47,27 @@ export const SETTINGS_MAIN_TABS: SettingsMainTabMeta[] = [
     group: 1,
   },
   {
-    id: 'agents',
-    label: 'Agents',
-    keywords: 'agent agents identity persona profile rules always on people subscription starts with default cli permissions ask risky actions chrome skills',
-    icon: Bot,
-    blurb: 'Each agent has its own brain with its persona, rules and learnings. To change any of this, ask your agent in a session.',
-    group: 1,
+    id: 'spaces',
+    label: 'Spaces',
+    keywords: 'brain spaces local token backup stats paths home folder config directory permissions ask risky actions chrome codex network reasoning effort starts with default cli',
+    icon: Brain,
+    blurb: 'Where your work lives. Each space has its own brain, one agent, what it runs on and what its sessions may do.',
+    group: 2,
   },
   {
     id: 'subscriptions',
     label: 'Subscriptions & APIs',
     keywords: 'subscriptions apis models claude codex qwen chatgpt openrouter endpoint api key login sign in subscription setup-token token',
     icon: KeyRound,
-    blurb: "What your agents' sessions run on. A Claude Code subscription or a Qwen Code API is added once, and any number of agents can use it; pick it per agent in Agents.",
+    blurb: 'What your spaces run on: one Claude Code, one Codex and one Qwen Code subscription each. Sign in once per subscription; a space that switches keeps its chats.',
     group: 2,
   },
   {
-    id: 'spaces',
-    label: 'Spaces',
-    keywords: 'brain spaces local token backup stats paths home folder config directory',
-    icon: Brain,
-    blurb: 'Each space has its own brain and never sees another space\'s brain.',
+    id: 'agents',
+    label: 'Agents',
+    keywords: 'agent agents identity persona profile rules always on people',
+    icon: Bot,
+    blurb: 'Who works in your spaces: each agent\'s persona, rules and what it knows about people, from its own brain. To change them, ask the agent in a session.',
     group: 2,
   },
   {
@@ -75,6 +76,14 @@ export const SETTINGS_MAIN_TABS: SettingsMainTabMeta[] = [
     keywords: 'plugins extensions notes worktrees worktree branch git ports localhost repository repo changes diff code files commits shell terminal console time tracking clock hours',
     icon: Puzzle,
     blurb: 'Views a pane can show, services such as Gmail, and your own MCP servers, switched on per space.',
+    group: 2,
+  },
+  {
+    id: 'skills',
+    label: 'Skills',
+    keywords: 'skills skill library slash commands claude.ai synced claude code plugins project skills switch per space new spaces check again',
+    icon: BookOpen,
+    blurb: 'What your agents know how to do: the library\'s skills, claude.ai\'s, the Claude Code plugins\' and the projects\', switched on per space.',
     group: 2,
   },
   {

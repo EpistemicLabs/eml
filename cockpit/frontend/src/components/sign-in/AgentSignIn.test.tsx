@@ -124,4 +124,24 @@ describe('AgentSignIn', () => {
     expect(screen.getByRole('link', { name: /Open the sign-in page/ })).toBeTruthy();
     expect(screen.queryByText(ENDED)).toBeNull();
   });
+
+  it('ends an open sign-in when it goes away (Back or Cancel of the view around it)', async () => {
+    const calls = await startWaiting({})
+    cleanup();
+    expect(calls).toContain('DELETE /api/providers/claude/sign-in/a1');
+  });
+
+  it('hands a refusal to the view around it when it asks, and shows none beside the button', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => json({ error: { code: 'SIGN_IN_FAILED', message: 'Claude Code could not start the sign-in.' } }, 400)));
+    const problems: Array<string | null> = [];
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <AgentSignIn provider="claude" onDone={vi.fn()} onProblem={(problem) => problems.push(problem)} />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+    await waitFor(() => expect(problems).toContain('Claude Code could not start the sign-in.'));
+    expect(screen.queryByText('Claude Code could not start the sign-in.')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Sign in' })).toBeTruthy();
+  });
 });

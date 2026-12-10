@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { SessionRef } from '../src/domain/agent-provider.js'
 import type { RuntimeEvent, SessionRuntime, SessionRuntimeStart } from '../src/domain/session-runtime.js'
-import { TEST_LOGIN } from './helpers/login.js'
+import { fakeOwnRuntime } from './helpers/space-runtime.js'
 
 // Rewinding a Claude chat session (sdk-runtime.ts, rewind-point.ts) against a fake of the SDK's Query: the options a
 // start at a rewind point gets, the files' restore as rewindFiles answers it, taking back a queued message
@@ -72,7 +72,7 @@ function start(over: Partial<SessionRuntimeStart> = {}): { runtime: SessionRunti
   const runtime = createClaudeSdkRuntimes().start({
     sessionId: 's1', resume: false, conversationId: null, mode: null, model: null, cwd: '/work', env: {}, address: 'test', attachmentsDir: null,
     launch: { bin: 'claude', args: [], env: {} },
-    space: { id: 'space', mcpToken: 't', login: TEST_LOGIN, files: { mcpConfig: '/m', settings: '/s', emlConfig: '/e' } },
+    space: { id: 'space', mcpToken: 't', runtime: fakeOwnRuntime(), files: { mcpConfig: '/m', settings: '/s', emlConfig: '/e' } },
     onEvent: (event) => events.push(event),
     ...over,
   })
@@ -137,7 +137,7 @@ describe('a start, as the CLI gets it', () => {
     const runtime = createClaudeSdkRuntimes(({ locate }) => { located.push(locate); return { stop: () => {} } }).start({
       sessionId: 's1', resume: true, conversationId: 'c1', rewind: { at: null }, mode: null, model: null, cwd: '/work', env: { CLAUDE_CONFIG_DIR: '/cfg' }, address: 'test', attachmentsDir: null,
       launch: { bin: 'claude', args: [], env: {} },
-      space: { id: 'space', mcpToken: 't', login: TEST_LOGIN, files: { mcpConfig: '/m', settings: '/s', emlConfig: '/e' } },
+      space: { id: 'space', mcpToken: 't', runtime: fakeOwnRuntime(), files: { mcpConfig: '/m', settings: '/s', emlConfig: '/e' } },
       onEvent: () => {},
     })
     runtimes.push(runtime)
@@ -242,7 +242,7 @@ describe('where a conversation goes on from after a rewind', () => {
   const configDir = mkdtempSync(join(tmpdir(), 'claude-config-'))
   const session = (providerSessionId: string | null): SessionRef => ({
     sessionId: 's1', providerSessionId, projectPath: '/work/project', greeted: null,
-    login: { ...TEST_LOGIN, configDirs: { ...TEST_LOGIN.configDirs, claude: configDir } },
+    runtime: fakeOwnRuntime({ configDirs: { claude: configDir } }),
   })
   const write = (id: string, entries: object[]) => {
     const file = transcriptPathFor('/work/project', id, configDir)

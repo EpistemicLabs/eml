@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import type { AgentSignIn, LoginTarget, SignInAttempt } from '../../../domain/agent-provider.js'
+import type { AgentSignIn, SignInTarget, SignInAttempt } from '../../../domain/agent-provider.js'
 import { platform } from '../../platform/index.js'
 import { defaultSignInLog, expiredText, signInLine, signInTargetName, type SignInLog, type SignInOutcome } from '../sign-in-log.js'
 import { CLAUDE_BIN } from './runtime.js'
@@ -39,7 +39,7 @@ export type SpawnLogin = (bin: string, args: string[], env: Record<string, strin
 
 export interface ClaudeSignInDeps {
   /** The config folder of the target's sessions; throws with a message for the UI when it has none. */
-  configDirFor(target: LoginTarget): string
+  configDirFor(target: SignInTarget): string
   /** A login was stored in this folder: cached answers about it are stale. */
   signedIn(configDir: string): void
   spawn?: SpawnLogin
@@ -116,7 +116,7 @@ export class ClaudeSignIn implements AgentSignIn {
     this.log = deps.log ?? defaultSignInLog
   }
 
-  async start(target: LoginTarget): Promise<SignInAttempt> {
+  async start(target: SignInTarget): Promise<SignInAttempt> {
     const configDir = this.deps.configDirFor(target)
     const before = this.open.get(configDir)
     if (before) await this.stop(before, 'replaced')
@@ -155,7 +155,7 @@ export class ClaudeSignIn implements AgentSignIn {
     return { ...attempt }
   }
 
-  read(id: string, target: LoginTarget): SignInAttempt | null {
+  read(id: string, target: SignInTarget): SignInAttempt | null {
     const running = this.openAttempt(id, target)
     if (running) return { ...running.attempt }
     const configDir = this.folderOf(target)
@@ -163,7 +163,7 @@ export class ClaudeSignIn implements AgentSignIn {
     return over?.id === id ? { ...over } : null
   }
 
-  async submitCode(id: string, raw: string, target: LoginTarget): Promise<SignInAttempt> {
+  async submitCode(id: string, raw: string, target: SignInTarget): Promise<SignInAttempt> {
     const running = this.openAttempt(id, target)
     if (!running) {
       const over = this.read(id, target)
@@ -182,14 +182,14 @@ export class ClaudeSignIn implements AgentSignIn {
     return this.read(id, target) ?? { ...running.attempt }
   }
 
-  async cancel(id: string, target: LoginTarget): Promise<SignInAttempt | null> {
+  async cancel(id: string, target: SignInTarget): Promise<SignInAttempt | null> {
     const running = this.openAttempt(id, target)
     if (!running) return this.read(id, target)
     return this.stop(running, 'cancelled')
   }
 
   /** The target's config folder; null when it has none (it then has no attempt either). */
-  private folderOf(target: LoginTarget): string | null {
+  private folderOf(target: SignInTarget): string | null {
     try {
       return this.deps.configDirFor(target)
     } catch {
@@ -198,7 +198,7 @@ export class ClaudeSignIn implements AgentSignIn {
   }
 
   /** The attempt open in the target's folder, when it is this one. */
-  private openAttempt(id: string, target: LoginTarget): Running | null {
+  private openAttempt(id: string, target: SignInTarget): Running | null {
     const configDir = this.folderOf(target)
     const running = configDir === null ? undefined : this.open.get(configDir)
     return running?.attempt.id === id ? running : null

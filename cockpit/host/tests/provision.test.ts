@@ -38,11 +38,13 @@ describe('provisioning a home', () => {
       version: 2, use: { claude: 'own', codex: 'own', qwen: null }, start: 'claude', ask: true, codex: { sandboxNetwork: false, reasoningEffort: 'default' }, agentId: 'juno', login: 'home', skills: 'all', chrome: true, tempDir: join(agentFolder, 'tmp'),
       harnesses: { claude: { configDir: join(agentFolder, 'claude-config') }, codex: { configDir: join(agentFolder, 'codex-config') }, qwen: { configDir: join(agentFolder, 'qwen-config') } },
     })
-    for (const folder of ['claude-config', 'codex-config', 'qwen-config', 'tmp']) {
+    // Its folder and its temp folder; no CLI folder of its own: its spaces run on their subscriptions' folders.
+    for (const folder of ['', 'tmp']) {
       expect(existsSync(join(agentFolder, folder))).toBe(true)
       // Windows has no owner-only mode bits.
       if (process.platform !== 'win32') expect(statSync(join(agentFolder, folder)).mode & 0o777).toBe(0o700)
     }
+    for (const folder of ['claude-config', 'codex-config', 'qwen-config']) expect(existsSync(join(agentFolder, folder))).toBe(false)
     // No shared config folders at the home root for its sessions.
     for (const shared of ['claude-config', 'codex-config', 'qwen-config']) expect(existsSync(join(home, shared))).toBe(false)
 

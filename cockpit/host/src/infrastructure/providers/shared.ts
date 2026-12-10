@@ -1,11 +1,12 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { HOOK_LIST_AGENTS_JS, HOOK_MCP_CLI_JS, HOOK_NODE, HOOK_SEND_MESSAGE_JS, HOOK_TASK_JS, HOOK_TURN_JS } from '../../paths.js'
+import { COCKPIT_SKILLS_DIR, HOOK_LIST_AGENTS_JS, HOOK_MCP_CLI_JS, HOOK_NODE, HOOK_SEND_MESSAGE_JS, HOOK_TASK_JS, HOOK_TURN_JS, LIBRARY_DIR, MCP_SKILLS_DIR } from '../../paths.js'
 import { makeTempDir } from '../agent-folders.js'
 import type { PlatformOs } from '../../domain/platform.js'
 import type { ProviderCapabilities, ProviderId, SessionSpace } from '../../domain/agent-provider.js'
 import type { FolderSet } from '../../domain/folder-set.js'
 import { platform } from '../platform/index.js'
+import { MANAGED_SKILL_MARKER, reportLines, syncLinks } from '../plugins/skill-library.js'
 
 /**
  * What every provider's isolated config is built from: the brain MCP server,
@@ -229,8 +230,6 @@ export function writeEmlHookConfig(file: string, hooksUrl: string, mcpToken: str
   fs.chmodSync(file, 0o600)
 }
 
-const SKILL_MARKER = 'managed-by: engramprotocol-setup'
-
 /**
  * Skills the cockpit shipped once and no longer does. Their installed copy goes on boot, but only while it still
  * carries the managed marker: one the user took over is theirs. spawn-session: sessions do not start sessions any
@@ -238,34 +237,49 @@ const SKILL_MARKER = 'managed-by: engramprotocol-setup'
  */
 export const RETIRED_SKILLS = ['spawn-session'] as const
 
-/**
- * Copy the skills of `sourceDirs` (<dir>/<name>/SKILL.md) into a provider's
- * config dir (<configDir>/skills/<name>/SKILL.md — the layout Claude Code and
- * Codex share), refreshed on every boot. A skill of the same name without the
- * managed marker is the user's own and is left alone. Retired skills
- * (RETIRED_SKILLS) with the marker are removed.
- */
-export function installManagedSkills(sourceDirs: string[], configDir: string): void {
+/** Removes the retired skills (RETIRED_SKILLS) from a skills folder, each only while it carries the managed marker. */
+export function removeRetiredSkills(skillsDir: string): void {
   for (const name of RETIRED_SKILLS) {
-    const targetDir = path.join(configDir, 'skills', name)
-    const target = path.join(targetDir, 'SKILL.md')
+    const targetDir = path.join(skillsDir, name)
     try {
-      if (fs.lstatSync(targetDir).isDirectory() && fs.readFileSync(target, 'utf8').includes(SKILL_MARKER)) fs.rmSync(targetDir, { recursive: true, force: true })
+      if (fs.lstatSync(targetDir).isDirectory() && fs.readFileSync(path.join(targetDir, 'SKILL.md'), 'utf8').includes(MANAGED_SKILL_MARKER)) fs.rmSync(targetDir, { recursive: true, force: true })
     } catch { /* not installed */ }
   }
+}
+
+/**
+ * Copy the skills of `sourceDirs` (<dir>/<name>/SKILL.md) into a skills folder (<skillsDir>/<name>/SKILL.md, the
+ * layout every agent CLI shares), refreshed on every boot. A skill of the same name without the managed marker is the
+ * user's own and is left alone. Retired skills (RETIRED_SKILLS) with the marker are removed.
+ */
+export function installManagedSkills(sourceDirs: string[], skillsDir: string): void {
+  removeRetiredSkills(skillsDir)
   for (const dir of sourceDirs) {
     let names: string[] = []
     try { names = fs.readdirSync(dir) } catch { continue }
     for (const name of names) {
       const source = path.join(dir, name, 'SKILL.md')
       if (!fs.existsSync(source)) continue
-      const targetDir = path.join(configDir, 'skills', name)
+      const targetDir = path.join(skillsDir, name)
       const target = path.join(targetDir, 'SKILL.md')
-      if (fs.existsSync(target) && !fs.readFileSync(target, 'utf8').includes(SKILL_MARKER)) continue
+      if (fs.existsSync(target) && !fs.readFileSync(target, 'utf8').includes(MANAGED_SKILL_MARKER)) continue
       fs.mkdirSync(targetDir, { recursive: true })
       fs.copyFileSync(source, target)
     }
   }
+}
+
+/**
+ * The skills of a CLI folder: the EML skills (consolidate, checkpoint, getting-started, from the bundled mcp-server)
+ * and the cockpit's own (schedule, task-run, …) installed into the skill library (LIBRARY_DIR), and every library
+ * skill linked into <configDir>/skills (plugins/skill-library.ts syncLinks): a copy an older cockpit made there gives
+ * way to its link, a skill of the user's own stays. What is in the way goes to the log.
+ */
+export function linkManagedSkills(configDir: string): void {
+  installManagedSkills([MCP_SKILLS_DIR, COCKPIT_SKILLS_DIR], LIBRARY_DIR)
+  const skillsDir = path.join(configDir, 'skills')
+  removeRetiredSkills(skillsDir)
+  for (const line of reportLines(syncLinks(LIBRARY_DIR, [skillsDir]))) process.stderr.write(`[skills] ${line}\n`)
 }
 
 /** Why a session of a provider whose sessions get no message in a terminal cannot be sent one. */
@@ -301,13 +315,8 @@ export function agentTempEnv(space: Pick<SessionSpace, 'tempDir'>): Record<strin
 
 /**
  * The spaces whose plugin servers one home of an agent CLI holds: those whose own runtime's folder for the CLI it is,
- * never another agent's. A login's home (`loginHome`) also holds those of every space that runs on a login, since
- * such a space may move to another login at any time; an agent's own folder that is a login's home gets both.
- * `ownRuntimes`: the runtime of each space that has one of its own.
+ * never another agent's. `ownRuntimes`: the runtime of each space that has one of its own.
  */
-export function spacesOfHome(spaceIds: string[], ownRuntimes: Record<string, FolderSet>, provider: ProviderId, home: string, loginHome: boolean): string[] {
-  return spaceIds.filter((spaceId) => {
-    const own = ownRuntimes[spaceId]
-    return own ? own.configDirs[provider] === home : loginHome
-  })
+export function spacesOfHome(spaceIds: string[], ownRuntimes: Record<string, FolderSet>, provider: ProviderId, home: string): string[] {
+  return spaceIds.filter((spaceId) => ownRuntimes[spaceId]?.configDirs[provider] === home)
 }

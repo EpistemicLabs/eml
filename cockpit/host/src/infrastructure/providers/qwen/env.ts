@@ -47,6 +47,8 @@ export const QWEN_SYSTEM_ENV: Readonly<Record<string, string>> = {
  */
 export const QWEN_SESSION_ENV: Readonly<Record<string, string>> = {
   QWEN_HOME: 'its config folder: settings.json, the chats, its own state (the login\'s or the agent\'s own)',
+  QWEN_CODE_SYSTEM_SETTINGS_PATH: 'the space\'s system settings file, with the skills switched off in the space (system-settings.ts)',
+  QWEN_CODE_SYSTEM_DEFAULTS_PATH: 'the machine\'s system defaults, which Qwen Code would look for beside the space\'s settings file otherwise (system-settings.ts)',
   OPENAI_BASE_URL: 'the model endpoint of the login (settings.ts)',
   OPENAI_MODEL: 'the model set for it',
   OPENAI_API_KEY: 'the endpoint\'s key, when it has one',

@@ -3,8 +3,8 @@ import * as path from 'node:path'
 import type { SessionTranscripts, SpaceSession } from '../application/agents.js'
 
 /**
- * Where each agent CLI keeps a session's conversation in its config folder, for moving it to another folder set
- * (application/agents.ts moveSpaceSessions):
+ * Where each agent CLI keeps a session's conversation in its config folder, for finding and moving it (the runtime
+ * migration of before, its take-back, and the shared chat folders):
  *
  *   Claude Code  projects/<project>/<id>.jsonl and the folder projects/<project>/<id>/ (subagents, tool results);
  *                <id> is the provider's id, else the cockpit's (it starts under the cockpit's id)
