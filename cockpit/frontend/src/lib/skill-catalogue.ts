@@ -135,6 +135,34 @@ export function cellWords(entry: SkillEntry, state: CellState): string | null {
   }
 }
 
+/**
+ * A cell without a switch as the Spaces table marks it: On or Off where it is set elsewhere (an EML skill, a plugin's
+ * skill, a plugin switched in a later release), – where the space cannot load it; null where it has a switch.
+ */
+export function cellMark(entry: SkillEntry, state: CellState | undefined): 'On' | 'Off' | '–' | null {
+  if (state === undefined) return '–';
+  if (switchable(entry, state)) return null;
+  switch (state) {
+    case 'always-on':
+    case 'with-plugin':
+    case 'on':
+      return 'On';
+    case 'plugin-off':
+    case 'off':
+      return 'Off';
+    case 'claude-only':
+    case 'not-in-account':
+    case 'not-installed':
+      return '–';
+  }
+}
+
+/** Why a cell has no switch, in full words; a project's skill outside its project's spaces says where it is. */
+export function cellReason(entry: SkillEntry, state: CellState | undefined): string {
+  if (state === undefined) return entry.project ? `Only in ${entry.project.name}` : 'Not in this space';
+  return cellWords(entry, state) ?? '';
+}
+
 /** The skills of one group, in the catalogue's order. */
 export interface SkillGroupRows {
   group: SkillGroup;

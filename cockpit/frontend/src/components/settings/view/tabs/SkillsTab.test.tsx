@@ -292,12 +292,16 @@ describe('Settings › Skills', () => {
     fireEvent.click(await screen.findByRole('tab', { name: 'Spaces' }));
     const table = await screen.findByRole('table');
     const row = (name: RegExp) => within(table).getAllByRole('row').find((r) => name.test(within(r).queryByRole('rowheader')?.textContent ?? '')) as HTMLElement;
+    // A cell without a switch shows a short mark; its full reason is its accessible name and its title.
+    const mark = (r: HTMLElement, reason: string) => within(r).getAllByTitle(reason);
+    expect(mark(row(/^consolidate/), 'Always on').map((cell) => cell.textContent)).toEqual(['OnAlways on', 'OnAlways on']);
     expect(within(row(/^consolidate/)).getAllByText('Always on')).toHaveLength(2);
-    expect(within(row(/^pdf/)).getByText('Claude Code only')).toBeTruthy();
-    expect(within(row(/^xlsx/)).getByText('Not in this account')).toBeTruthy();
-    expect(within(row(/^tools@market/)).getByText('On · switchable soon')).toBeTruthy();
-    expect(within(row(/^lint/)).getByText('Follows its plugin')).toBeTruthy();
-    expect(within(row(/^review · Only in Voice/)).getByText('–')).toBeTruthy();
+    expect(mark(row(/^pdf/), 'Claude Code only')[0].textContent).toBe('–Claude Code only');
+    expect(mark(row(/^xlsx/), 'Not in this account')[0].textContent).toBe('–Not in this account');
+    expect(mark(row(/^tools@market/), 'On · switchable soon')[0].textContent).toBe('OnOn · switchable soon');
+    expect(mark(row(/^lint/), 'Follows its plugin')[0].textContent).toBe('OnFollows its plugin');
+    expect(mark(row(/^review · Only in Voice/), 'Only in Voice')[0].textContent).toBe('–Only in Voice');
+    expect(screen.getByText(/^On and Off without a switch: set elsewhere/)).toBeTruthy();
     expect(within(row(/^review · Only in Voice/)).getByRole('switch', { name: 'review of Voice in Main' })).toBeTruthy();
     fireEvent.click(within(table).getByRole('switch', { name: 'review in Other' }));
     await waitFor(() => expect(patches()[0]?.body).toEqual({ space: 'other-id', skill: 'lib:review', enabled: true }));

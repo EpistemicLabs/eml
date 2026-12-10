@@ -26,19 +26,24 @@ export function SpaceName({ space, children }: { space: SpaceInfo; children?: Re
   );
 }
 
-/** Every item by space: the items' column (`label`), then one column per space with its agent. */
-export function SpacesTable({ title, description, label, spaces, children }: {
+/**
+ * Every item by space: the items' column (`label`), then one column per space with its agent. `fit`: the table is as
+ * wide as its content needs, no wider than the page, and a long name wraps; `legend`: a quiet line under it.
+ */
+export function SpacesTable({ title, description, label, spaces, children, fit, legend }: {
   title: string;
   description: ReactNode;
   label: string;
   spaces: SpaceInfo[];
   children: ReactNode;
+  fit?: boolean;
+  legend?: ReactNode;
 }) {
   const head = 'border-b border-border py-2 pr-2.5 text-center align-bottom text-ui font-semibold text-(--color-v2-faint)';
   return (
     <SettingsSection title={title} description={description}>
       <div className="overflow-x-auto">
-        <table className="w-full min-w-measure border-collapse text-body">
+        <table className={cn('w-full border-collapse text-body', !fit && 'min-w-measure', fit && '[&_th[scope=row]]:max-w-56 [&_th[scope=row]]:min-w-28 [&_th[scope=row]]:wrap-anywhere')}>
           <thead>
             <tr>
               <th scope="col" className={cn(head, 'text-left')}>{label}</th>
@@ -56,6 +61,7 @@ export function SpacesTable({ title, description, label, spaces, children }: {
           <tbody>{children}</tbody>
         </table>
       </div>
+      {legend && <p className="mt-2 max-w-measure text-ui leading-4.5 text-(--color-v2-faint)">{legend}</p>}
     </SettingsSection>
   );
 }
