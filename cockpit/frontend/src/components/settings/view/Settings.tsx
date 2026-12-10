@@ -52,9 +52,13 @@ function Settings({ isOpen, onClose, initialTab }: SettingsProps) {
   } = useSettingsController({ isOpen, initialTab: initialTab ?? 'account' });
   // On a phone: the list of sections, or one section. Opened for a named tab, it shows that tab.
   const [showSection, setShowSection] = useState(initialTab !== undefined);
-  useEffect(() => { if (isOpen) setShowSection(initialTab !== undefined); }, [isOpen, initialTab]);
-  // The page inside the section a link opened it at; opening a section from the sidebar starts it at its start.
+  // The page inside the section a link opened it at; opening a section from the sidebar starts it at its start, and so
+  // does opening the window (or opening it at another section), and closing it forgets it.
   const [navItem, setNavItem] = useState<string | null>(null);
+  useEffect(() => {
+    setNavItem(null);
+    if (isOpen) setShowSection(initialTab !== undefined);
+  }, [isOpen, initialTab]);
   const openSection = (tab: typeof activeTab, item?: string) => { setActiveTab(tab); setNavItem(item ?? null); setShowSection(true); };
   // A page open inside the section (a space, a plugin), as its tab reports it.
   const [subPage, setSubPage] = useState<SettingsSubPage | null>(null);
@@ -137,7 +141,8 @@ function Settings({ isOpen, onClose, initialTab }: SettingsProps) {
 
             <SettingsNavProvider value={{ open: openSection, item: navItem }}>
               <SettingsSubPageProvider value={reportSubPage}>
-                <div key={activeTab} className={cn('flex max-w-measure animate-fade-in flex-col gap-7 px-7 pt-3 pb-8 has-[[data-wide]]:max-w-none max-md:px-4 max-md:pb-6', PHONE_TARGETS)}>
+                {/* A section starts anew where it is opened at another page inside it. */}
+                <div key={`${activeTab}\n${navItem ?? ''}`} className={cn('flex max-w-measure animate-fade-in flex-col gap-7 px-7 pt-3 pb-8 has-[[data-wide]]:max-w-none max-md:px-4 max-md:pb-6', PHONE_TARGETS)}>
                   {activeTab === 'account' && <AccountTab />}
 
                   {activeTab === 'agents' && <AgentTab />}
