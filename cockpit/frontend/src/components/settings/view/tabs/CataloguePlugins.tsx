@@ -86,7 +86,7 @@ export default function CataloguePlugins({ entries, plugins, space, spaces, cata
               <Rows>
                 <SettingsPanelLine
                   label={`Not available on ${groups.claudeSide === 'token' ? 'a setup token' : 'an API endpoint'}`}
-                  note={`${space.name} runs Claude Code on ${groups.claudeSide === 'token' ? 'a setup token' : 'an API endpoint'}. claude.ai connectors and Claude Code plugins do not load there. Servers added with claude mcp add still do, and so do cockpit plugins. To use connectors, give ${space.name} a browser sign-in under Settings › Spaces.`}
+                  note={`${space.name} runs Claude Code on ${groups.claudeSide === 'token' ? 'a setup token' : 'an API endpoint'}. claude.ai connectors and Claude Code plugins do not load there. Servers added with claude mcp add still do, and so do cockpit plugins. To use connectors, give ${space.name} a browser sign-in under Settings › Subscriptions & APIs.`}
                 />
               </Rows>
             </SettingsSection>
@@ -97,7 +97,7 @@ export default function CataloguePlugins({ entries, plugins, space, spaces, cata
                 {groups.claudeSignedOut && (
                   <SettingsPanelLine
                     label={<span className="flex items-center gap-2"><SettingsSign tone="stopped" label="Claude Code signed out">!</SettingsSign>Claude Code is signed out for {space.name}</span>}
-                    note={`${space.name}'s connectors and Claude Code plugins cannot be read until it is signed in. Sign in under Settings › Spaces. Nothing you switched on is lost.`}
+                    note={`${space.name}'s connectors and Claude Code plugins cannot be read until it is signed in. Sign in under Settings › Subscriptions & APIs. Nothing you switched on is lost.`}
                   />
                 )}
                 {groups.needs.map(row)}

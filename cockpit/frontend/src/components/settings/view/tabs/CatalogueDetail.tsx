@@ -90,7 +90,7 @@ export default function CatalogueDetail({ entry, plugin, spaceId, spaces, connec
             label={<span className="flex items-center gap-2"><SettingsSign tone="stopped" label={problem}>!</SettingsSign>{problem === 'Needs sign-in' ? 'Needs sign-in' : `Missing in ${here}'s account`}</span>}
             note={problem === 'Needs sign-in'
               ? entry.id.startsWith('plugin:') ? `${entry.name} asks for a sign-in before agents can use it in ${here}. Add one under Sign-ins below.` : SERVER_SIGN_IN(entry)
-              : `${here}'s Claude account does not have ${entry.name}. Its tools fail in ${here} until you sign in to the account that has it under Settings › Spaces, or switch it off below.`}
+              : `${here}'s Claude account does not have ${entry.name}. Its tools fail in ${here} until you sign in to the account that has it under Settings › Subscriptions & APIs, or switch it off below.`}
           />
         </SettingsPanel>
       )}

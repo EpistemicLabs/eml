@@ -201,14 +201,15 @@ describe('Settings › Plugins', () => {
     expect(await screen.findByText("Claude Code reports no address for lookup in this space's Claude folder.")).toBeTruthy();
   });
 
-  it('points a space whose Claude Code is signed out to Settings › Spaces, and counts it as needing the user', async () => {
+  it('points a space whose Claude Code is signed out to Settings › Subscriptions & APIs, and counts it as needing the user', async () => {
     catalogue.spaces[0].claude = { kind: 'account', signedIn: false, label: null };
     for (const e of catalogue.entries) if (e.origin === 'connector' || e.origin === 'claude-plugin') e.spaces['main-id'] = { on: e.spaces['main-id']?.on ?? false, state: 'claude-signed-out' as const };
     renderTab();
     const needs = await screen.findByRole('heading', { name: /Needs you/ });
     expect(within(needs).getByRole('img', { name: '2 need you' })).toBeTruthy();
     const line = screen.getByText(/Claude Code is signed out for Main/);
-    expect(line.closest('section')?.textContent).toContain('Settings › Spaces');
+    expect(line.closest('section')?.textContent).toContain('Sign in under Settings › Subscriptions & APIs.');
+    expect(line.closest('section')?.textContent).not.toContain('Settings › Spaces');
     const slack = screen.getByRole('button', { name: /claude\.ai Slack/ });
     expect(slack.textContent).toContain('Does not load here');
     expect(screen.getByRole('switch', { name: 'claude.ai Slack in Main' }).getAttribute('aria-checked')).toBe('true');
