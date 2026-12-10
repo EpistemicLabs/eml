@@ -104,8 +104,8 @@ export default function CatalogueDetail({ entry, plugin, spaceId, spaces, connec
           />
           {sameNameHere.length > 0 && (
             <SettingsPanelLine
-              label={`Same name in ${sameNameHere.join(', ')}`}
-              note={`${sameNameHere.join(', ')} also ${sameNameHere.length > 1 ? 'define' : 'defines'} a server named ${entry.name}. A space switches a project's servers by name: ${entry.name} loads in ${here} while either is on.`}
+              label="Same name elsewhere"
+              note={`${sameNameHere.join(', ')} also ${sameNameHere.length > 1 ? 'define' : 'defines'} a server named ${entry.name}. A space switches a project's servers by name: ${entry.name} loads in ${here} while ${sameNameHere.length > 1 ? 'this one or any of them is' : 'either is'} on.`}
             />
           )}
         </SettingsPanel>

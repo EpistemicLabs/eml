@@ -114,8 +114,16 @@ describe('CatalogueDetail', () => {
     it('says in the listed space that the switch is by name and names the other project', () => {
       show(twin({ 'main-id': ['Shop'] }));
       const only = panel('Only in this project');
-      expect(within(only).getByText('Same name in Shop')).toBeTruthy();
+      expect(within(only).getByText('Same name elsewhere')).toBeTruthy();
       expect(only.textContent).toContain('Shop also defines a server named docs. A space switches a project\'s servers by name: docs loads in Main while either is on.');
+    });
+
+    it('says "this one or any of them" when more than one other project defines the name', () => {
+      show(twin({ 'main-id': ['Shop', 'Blog'] }));
+      const note = panel('Only in this project').textContent;
+      expect(note).toContain('Shop, Blog also define a server named docs.');
+      expect(note).toContain('docs loads in Main while this one or any of them is on.');
+      expect(note).not.toContain('while either is on');
     });
 
     it('says nothing when the project\'s name is alone in the listed space, or when only another space has the duplicate', () => {
