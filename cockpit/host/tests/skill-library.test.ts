@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import * as fs from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { MANAGED_SKILL_MARKER, foundInLibrary, plainLinkTarget, syncLinks } from '../src/infrastructure/plugins/skill-library.js'
+import { MANAGED_SKILL_MARKER, MAX_SKILL_DESCRIPTION, foundInLibrary, librarySkills, plainLinkTarget, syncLinks } from '../src/infrastructure/plugins/skill-library.js'
 import { subscriptionFolders } from '../src/infrastructure/subscription-folders.js'
 import { libraryDirOf } from '../src/domain/space-skills.js'
 
@@ -214,6 +214,22 @@ describe('what the library holds', () => {
       { id: 'lib:review', name: 'code-review' },
     ])
     expect(foundInLibrary(join(home, 'none'))).toEqual([])
+  })
+})
+
+describe('the library as the catalogue lists it', () => {
+  it('gives each skill its id, name and description; none without a description, a long one cut', () => {
+    skill(library, 'review', '---\nname: code-review\ndescription: Reviews a diff.\n---\nbody')
+    skill(library, 'plain')
+    skill(library, 'long', `---\nname: long\ndescription: ${'x'.repeat(MAX_SKILL_DESCRIPTION + 10)}\n---\n`)
+    skill(library, 'consolidate', `---\nname: consolidate\ndescription: Writes the session down.\n---\n<!-- ${MANAGED_SKILL_MARKER} -->\n`)
+    expect(librarySkills(library).sort((a, b) => a.id.localeCompare(b.id))).toEqual([
+      { id: 'eml:consolidate', name: 'consolidate', description: 'Writes the session down.' },
+      { id: 'lib:long', name: 'long', description: 'x'.repeat(MAX_SKILL_DESCRIPTION) },
+      { id: 'lib:plain', name: 'plain', description: null },
+      { id: 'lib:review', name: 'code-review', description: 'Reviews a diff.' },
+    ])
+    expect(librarySkills(join(home, 'none'))).toEqual([])
   })
 })
 
