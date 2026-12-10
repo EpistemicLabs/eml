@@ -155,9 +155,9 @@ const BEFORE_LINK = '.before-link'
 /**
  * Puts the link (`link`) in place of a copy the cockpit made in a CLI skills folder. The copy is moved aside first:
  * when the link cannot be made it is put back as it was; once the link is there it goes, or, holding more than its
- * SKILL.md (something the user added), stays in .before-link/ and is reported.
+ * SKILL.md (something the user added) or `keep`, stays in .before-link/ and is reported.
  */
-function replaceCopy(dir: string, name: string, link: () => void, report: SkillLinkReport): void {
+function replaceCopy(dir: string, name: string, link: () => void, report: SkillLinkReport, keep = false): void {
   const holding = path.join(dir, BEFORE_LINK)
   fs.mkdirSync(holding, { recursive: true })
   let aside = path.join(holding, name)
@@ -173,12 +173,25 @@ function replaceCopy(dir: string, name: string, link: () => void, report: SkillL
     throw err
   }
   const held = fs.readdirSync(aside)
-  if (held.length === 1 && held[0] === 'SKILL.md') {
+  if (!keep && held.length === 1 && held[0] === 'SKILL.md') {
     fs.rmSync(aside, { recursive: true, force: true })
     removeEmptyHolding()
   } else {
     report.setAside.push(aside)
   }
+}
+
+/**
+ * Puts the link to the library's entry `name` in place of a folder of the user's in a CLI skills folder, one the library
+ * holds a copy of now (infrastructure/plugins/skill-restore.ts): the folder is kept in .before-link/; when the link
+ * cannot be made it is put back as it was, and this throws. Where it was set aside.
+ */
+export function linkInPlace(libraryDir: string, dir: string, name: string, options: SkillLinkOptions = {}): string {
+  const os = options.os ?? platform.os
+  const symlink = options.symlink ?? ((target, file, type) => fs.symlinkSync(target, file, type))
+  const report: SkillLinkReport = { made: [], replaced: [], setAside: [], pruned: [], leftAlone: [], skipped: [], problems: [] }
+  replaceCopy(dir, name, () => symlink(path.join(libraryDir, name), path.join(dir, name), os === 'win32' ? 'junction' : 'dir'), report, true)
+  return report.setAside[0]
 }
 
 /** Removes the links of a CLI skills folder that point into the library (`ours`) at an entry that is gone. */

@@ -98,6 +98,7 @@ import { upgradeAtStart } from './agent-upgrade.js'
 import { runUpgradeAgentsCommand } from './agent-upgrade-cli.js'
 import { hostRuntimeMigration } from './runtime-migration-host.js'
 import { carrySpaceRuns } from './space-run-host.js'
+import { restoreSkillsAtBoot } from './skill-restore-host.js'
 import { unboundReasonOf } from './application/runtime-migration.js'
 import { runMigrateRuntimesCommand } from './runtime-migration-cli.js'
 import { WAITING_STARTS_FILE, BACKUPS_DIR, CHANNEL_BRIDGE_ACCOUNTS_FILE, CHAT_MODELS_FILE, CONFIG_DIR, DATA_DIR, JOBS_MIGRATION_REPORT_FILE, LIBRARY_DIR, PLUGINS_HOME, SKILLS_FILE } from './paths.js'
@@ -360,6 +361,11 @@ async function main() {
   // What each space's sessions start with and may do was its agent's until 0.28.0-alpha.4: a space without its own
   // takes its agent's values, once the runtime migration is done, before the spaces open (space-run-host.ts).
   await carrySpaceRuns(log, migrated).catch((err: Error) => { log(`spaces: session settings not carried — ${err.message}`) })
+  // The skills an older cockpit kept in the agents' old folders and in copies in subscription folders go into the
+  // library once, with their switches per space, before the folders are linked (3) and the spaces open (4)
+  // (skill-restore-host.ts). One that stops is taken up again at the next start.
+  const skillStore = new SkillStore(SKILLS_FILE)
+  await restoreSkillsAtBoot(log, migrated, skillStore).catch((err: Error) => { log(`skills: not restored yet, again at the next start — ${err.message}`) })
   // The config as (1) and (2) left it.
   const config = (await readCockpitConfig()) ?? upgradedConfig
 
@@ -379,7 +385,7 @@ async function main() {
   // The skills per space (application/space-skills.ts): each space opens with the skills off in it (below). The
   // skills.disabled a Qwen home kept for every space on it is carried in as skills off everywhere before it leaves
   // the home's settings.json; at boot before the spaces open, so they open with it.
-  const spaceSkills = new SpaceSkillService(new SkillStore(SKILLS_FILE), () => foundInLibrary(LIBRARY_DIR))
+  const spaceSkills = new SpaceSkillService(skillStore, () => foundInLibrary(LIBRARY_DIR))
   onQwenDisabledSkills((qwenHome, names) => spaceSkills.carryQwenDisabled(qwenHome, names, openSpaces?.list().map((space) => space.id) ?? []))
   for (const provider of providers.all()) {
     provider.prepare({ hookUrl, hookToken, mcpUrl, cockpitMcpUrl, writableDirs: [SPAWN_INBOX_DIR, TASKS_DIR] }, subscriptionSets)
