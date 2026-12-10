@@ -5,6 +5,7 @@ import { directoryQueryOf, endTurn, listSessions, schedule, sendFeedback, sendMe
 import type { MessageRequest } from '../src/application/deliver-message.js'
 import { searchResult, searchSessions, type DirectoryEntry } from '../src/domain/session-directory.js'
 import type { DeliveryOutcome } from '../src/domain/session-delivery.js'
+import { ADD_MCP_REFUSALS } from '../src/application/add-mcp-for-session.js'
 import { LIST_SESSIONS_WORDING, SESSION_TOOLS } from '../src/domain/session-tools.js'
 import { deriveTurn, endTurnAnswer, endTurnDescription, type EndTurn } from '../src/domain/turn-end.js'
 
@@ -264,6 +265,14 @@ describe('add_mcp_server', () => {
     const text = SESSION_TOOLS.addMcpServer.description()
     expect(text).toContain('with a code that tells whether calling again can help')
     expect(text).toContain('same call again from this session is safe')
+  })
+
+  it('names every refusal code of the add in its description, and says which ones to call again after', () => {
+    const text = SESSION_TOOLS.addMcpServer.description()
+    expect(Object.keys(ADD_MCP_REFUSALS)).toEqual(['BAD_INPUT', 'ID_TAKEN', 'REFUSED', 'WRITE_FAILED', 'CLEANUP_INCOMPLETE'])
+    for (const code of Object.keys(ADD_MCP_REFUSALS)) expect(text).toContain(code)
+    expect(text).toContain('ID_TAKEN: pick a different name')
+    expect(text).toContain('REFUSED and CLEANUP_INCOMPLETE: do not call again')
   })
 
   it('takes no space: the call cannot name where the server goes', () => {

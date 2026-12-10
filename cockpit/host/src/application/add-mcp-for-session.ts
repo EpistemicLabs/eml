@@ -30,9 +30,10 @@ export interface AddMcpPorts {
 /** Why an add was refused, with what the agent does next: a code it can branch on and a hint for it. */
 export const ADD_MCP_REFUSALS = {
   BAD_INPUT: 'fix the input and call again',
-  ID_TAKEN: 'do not call again with this name; it names another plugin',
+  ID_TAKEN: 'pick a different name; this one names another plugin',
   REFUSED: 'do not call again; tell the user',
   WRITE_FAILED: 'nothing was kept; calling again with the same input may help',
+  CLEANUP_INCOMPLETE: 'do not call again; tell the user the plugin id so it can be removed under Settings › EML Plugins',
 } as const
 
 export type AddMcpRefusal = keyof typeof ADD_MCP_REFUSALS
@@ -121,7 +122,7 @@ export async function addMcpForSession(ports: AddMcpPorts, caller: AddMcpCaller,
     // A plugin of this id exists: the same session adding the same definition again is a retry of its own call, which converges and writes nothing.
     const answerForStored = async (stored: PluginManifest): Promise<ToolAnswer> => {
       const mine = (await ports.service.addedBy(id))?.sessionId === caller.sessionId && sameMcpDefinition(stored, valid.manifest)
-      if (!mine) return refusedAdd('ID_TAKEN', `the id ${id} is taken; add it under another name`)
+      if (!mine) return refusedAdd('ID_TAKEN', `the id ${id} is taken`)
       if (!(await ports.service.enabled(caller.spaceId, id))) return refusedAdd('REFUSED', `${name} was added by this session but is off in ${where}: the user may have switched it off, so ask them to switch it on under Settings › EML Plugins if they want it`)
       const already = `Already added by this session and on in ${where}: nothing was changed. ${loads}`
       return { text: stored.auth?.kind === 'mcp-oauth' ? `${already} ${signInSentence}` : already, isError: false }
@@ -168,7 +169,7 @@ export async function addMcpForSession(ports: AddMcpPorts, caller: AddMcpCaller,
     } catch (error: unknown) {
       const why = error instanceof Error ? error.message : 'the cockpit could not keep it'
       if (await takeBack(ports, id)) return error instanceof Refusal ? refusedAdd(error.code, why) : refusedAdd('WRITE_FAILED', why)
-      return refusedAdd('WRITE_FAILED', `${why.replace(/[.\s]+$/, '')}; the cleanup is incomplete, so ${id} may be left half added: the user can remove it under Settings › EML Plugins`)
+      return refusedAdd('CLEANUP_INCOMPLETE', `${why.replace(/[.\s]+$/, '')}; the cleanup is incomplete, so ${id} may be left half added`)
     }
   })
 }

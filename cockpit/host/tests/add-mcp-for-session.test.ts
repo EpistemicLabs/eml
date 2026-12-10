@@ -225,32 +225,32 @@ describe('addMcpForSession', () => {
       const lost = async (): Promise<never> => { throw new Error('custom.json is locked') }
       const failingSetPlugin = async () => ({ ok: false as const, reason: 'no room in this space' })
       const tryAdd = (ports: Parameters<typeof addMcpForSession>[0]) => addMcpForSession(ports, caller, { name: 'Lookup', command: 'lookup-mcp' }, () => new Date('2026-12-09T10:00:00Z'))
-      const incomplete = /^Not added: no room in this space; the cleanup is incomplete, so lookup may be left half added: the user can remove it under Settings › EML Plugins\. WRITE_FAILED: /
+      const incomplete = 'Not added: no room in this space; the cleanup is incomplete, so lookup may be left half added. CLEANUP_INCOMPLETE: do not call again; tell the user the plugin id so it can be removed under Settings › EML Plugins.'
 
       it('still forgets the plugin in the spaces when removing it from the registry fails, and says what is left', async () => {
         const answer = await tryAdd({ registry: withRegistry(lost), service: withService({ setPlugin: failingSetPlugin, forget: async (id) => { ran.push('forget'); await service.forget(id) } }) })
         expect(ran).toEqual(['removeCustom', 'forget'])
         expect(answer.isError).toBe(true)
-        expect(answer.text).toMatch(incomplete)
+        expect(answer.text).toBe(incomplete)
         expect((await store.spaces()).addedBy).toEqual({})
       })
 
       it('still removes the plugin from the registry when forgetting it fails', async () => {
         const answer = await tryAdd({ registry: withRegistry((id) => registry.removeCustom(id)), service: withService({ setPlugin: failingSetPlugin, forget: async () => { ran.push('forget'); throw new Error('spaces.json is locked') } }) })
         expect(ran).toEqual(['removeCustom', 'forget'])
-        expect(answer.text).toMatch(incomplete)
+        expect(answer.text).toBe(incomplete)
         expect(await registry.get('lookup')).toBeNull()
       })
 
       it('runs both steps and names the plugin when both fail', async () => {
         const answer = await tryAdd({ registry: withRegistry(lost), service: withService({ setPlugin: failingSetPlugin, forget: async () => { ran.push('forget'); throw new Error('spaces.json is locked') } }) })
         expect(ran).toEqual(['removeCustom', 'forget'])
-        expect(answer.text).toMatch(incomplete)
+        expect(answer.text).toBe(incomplete)
       })
 
       it('says the cleanup is incomplete also for a failure that is not the space refusing', async () => {
         const answer = await tryAdd({ registry: withRegistry(lost), service: withService({ recordAddedBy: async () => { throw new Error('store closed') } }) })
-        expect(answer.text).toMatch(/^Not added: store closed; the cleanup is incomplete, so lookup may be left half added: .* WRITE_FAILED: /)
+        expect(answer.text).toBe('Not added: store closed; the cleanup is incomplete, so lookup may be left half added. CLEANUP_INCOMPLETE: do not call again; tell the user the plugin id so it can be removed under Settings › EML Plugins.')
       })
 
       it('does not put a secret in the answer', async () => {
@@ -274,7 +274,7 @@ describe('addMcpForSession', () => {
           { registry: { get: registry.get.bind(registry), addCustom: registry.addCustom.bind(registry), signInThroughCockpit: registry.signInThroughCockpit.bind(registry), removeCustom: crash }, service: withService({ setPlugin: crash, forget: crash }) },
           caller, { name: 'Lookup', command: 'lookup-mcp' }, () => new Date('2026-12-09T10:00:00Z'),
         )
-        expect(answer.text).toContain('the cleanup is incomplete')
+        expect(answer.text).toContain(' CLEANUP_INCOMPLETE: ')
       }
 
       it('leaves the plugin with its addedBy, never without', async () => {
@@ -323,7 +323,7 @@ describe('addMcpForSession', () => {
   })
 
   it('answers every refusal as "Not added: <why>. <CODE>: <hint>."', async () => {
-    const shape = /^Not added: .+\. (BAD_INPUT|ID_TAKEN|REFUSED|WRITE_FAILED): .+\.$/
+    const shape = /^Not added: .+\. (BAD_INPUT|ID_TAKEN|REFUSED|WRITE_FAILED|CLEANUP_INCOMPLETE): .+\.$/
     await add({ name: 'Taken', command: 'x-mcp' })
     const answers = [
       await add({ command: 'x-mcp' }),
