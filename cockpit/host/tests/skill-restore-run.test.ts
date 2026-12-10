@@ -175,33 +175,85 @@ describe('the restore', () => {
     expect(fs.readFileSync(join(library, 'invoice', 'SKILL.md'), 'utf8')).toContain('Atlas\'s')
   })
 
-  it.runIf(posix)('resumes after a crash in the same run, and a failed step leaves the old folders as they were', async () => {
+  it.runIf(posix)('restores the other skills when one cannot be copied: that one is skipped, gets no record, and its copies stay', async () => {
     olderHome()
     const before = { atlas: tree(join(home, 'agents', 'atlas')), sachi: tree(join(home, 'agents', 'sachi')), sub: tree(subSkills('sub-a')) }
-    let copies = 0
-    const crashing = input({
+    const report = await restoreSkills(input({
       copy: (from, to) => {
-        copies += 1
-        if (copies === 3) {
+        if (from === join(agentSkills('atlas'), 'deploy')) {
           fs.mkdirSync(to, { recursive: true })
           fs.writeFileSync(join(to, 'half'), 'cut off')
-          throw new Error('disk gone')
+          throw new Error('disk full')
         }
         fs.cpSync(from, to, { recursive: true, verbatimSymlinks: true })
       },
-    })
-    await expect(restoreSkills(crashing)).rejects.toThrow('disk gone')
-    expect((await store.read()).done).not.toContain(RESTORE_STEP)
-    expect({ atlas: tree(join(home, 'agents', 'atlas')), sachi: tree(join(home, 'agents', 'sachi')), sub: tree(subSkills('sub-a')) }).toEqual(before)
-    expect(fs.readdirSync(library).filter((name) => !name.startsWith('.')).sort()).toEqual(['deploy', 'invoice', 'linked'])
+    }))
+    expect(report?.skipped).toEqual([{ path: join(agentSkills('atlas'), 'deploy'), why: 'it could not be copied into the library — disk full' }])
+    expect(report?.adopted.map((one) => one.name)).toEqual(['linked', 'invoice', 'account-only', 'mine', 'handy'])
+    expect(fs.readdirSync(library).sort()).toEqual(['account-only', 'handy', 'invoice', 'linked', 'mine'])
+    const state = await store.read()
+    expect(state.skills['lib:deploy']).toBeUndefined()
+    expect(state.skills['lib:invoice']).toEqual({ on: ['life'], newSpaces: false })
+    expect(state.done).toContain(RESTORE_STEP)
+    // The subscription folder's copy of the skill that was not copied stays a folder: there is no library entry to link.
+    expect(fs.lstatSync(join(subSkills('sub-a'), 'deploy')).isDirectory()).toBe(true)
+    expect(fs.lstatSync(join(subSkills('sub-a'), 'mine')).isSymbolicLink()).toBe(true)
+    expect({ atlas: tree(join(home, 'agents', 'atlas')), sachi: tree(join(home, 'agents', 'sachi')) }).toEqual({ atlas: before.atlas, sachi: before.sachi })
+    const journal = fs.readFileSync(join(report?.snapshot ?? '', 'journal.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line) as Record<string, unknown>)
+    expect(journal.at(-1)).toEqual({ mark: 'done' })
+    expect(restoreLines(report ?? { snapshot: null, adopted: [], relinked: [], clashes: [], skipped: [] }))
+      .toContain(`skills: ${join(agentSkills('atlas'), 'deploy')} not restored: it could not be copied into the library — disk full`)
+  })
 
-    const report = await restoreSkills(input({ now: () => new Date('2026-12-10T09:00:00.000Z') }))
+  it.runIf(posix && process.getuid?.() !== 0)('restores the other skills when one holds a folder it cannot read', async () => {
+    skill(agentSkills('atlas'), 'deploy')
+    fs.mkdirSync(join(agentSkills('atlas'), 'deploy', 'private'))
+    fs.chmodSync(join(agentSkills('atlas'), 'deploy', 'private'), 0o000)
+    skill(agentSkills('atlas'), 'review')
+    skill(agentSkills('sachi'), 'invoice')
+    try {
+      const report = await restoreSkills(input())
+      expect(report?.skipped.map((one) => one.path)).toEqual([join(agentSkills('atlas'), 'deploy')])
+      expect(report?.skipped[0].why).toMatch(/^it cannot be read — /)
+      expect(fs.readdirSync(library).sort()).toEqual(['invoice', 'review'])
+      const state = await store.read()
+      expect(state.skills).toEqual({ 'lib:review': { on: ['main'], newSpaces: false }, 'lib:invoice': { on: ['life'], newSpaces: false } })
+      expect(state.done).toContain(RESTORE_STEP)
+    } finally {
+      fs.chmodSync(join(agentSkills('atlas'), 'deploy', 'private'), 0o700)
+    }
+  })
+
+  it.runIf(posix)('resumes after a crash in the same run: a skill copied before it gets its record, and nothing is copied twice', async () => {
+    olderHome()
+    let updates = 0
+    class CrashingStore extends SkillStore {
+      override update(change: Parameters<SkillStore['update']>[0]) {
+        updates += 1
+        if (updates === 3) return Promise.reject(new Error('disk gone'))
+        return super.update(change)
+      }
+    }
+    await expect(restoreSkills(input({ store: new CrashingStore(store.file) }))).rejects.toThrow('disk gone')
+    expect((await store.read()).done).not.toContain(RESTORE_STEP)
+    // deploy and linked have their records; invoice was copied, its record not written.
+    expect(fs.readdirSync(library).filter((name) => !name.startsWith('.')).sort()).toEqual(['deploy', 'invoice', 'linked'])
+    expect((await store.read()).skills['lib:invoice']).toBeUndefined()
+
+    let copies = 0
+    const report = await restoreSkills(input({
+      now: () => new Date('2026-12-10T09:00:00.000Z'),
+      copy: (from, to) => { copies += 1; fs.cpSync(from, to, { recursive: true, verbatimSymlinks: true }) },
+    }))
     expect(report?.snapshot).toBe(join(home, 'backups', 'skills', '20261210T080000000Z'))
     expect(fs.readdirSync(join(home, 'backups', 'skills'))).toEqual(['20261210T080000000Z'])
+    expect(copies).toBe(3)
     expect(fs.readdirSync(library).sort()).toEqual(['account-only', 'deploy', 'handy', 'invoice', 'linked', 'mine'])
     expect(report?.clashes).toEqual([])
-    expect((await store.read()).skills['lib:deploy']).toEqual({ on: ['main'], newSpaces: false })
-    expect((await store.read()).done).toContain(RESTORE_STEP)
+    const state = await store.read()
+    expect(state.skills['lib:invoice']).toEqual({ on: ['life'], newSpaces: false })
+    expect(state.skills['lib:deploy']).toEqual({ on: ['main'], newSpaces: false })
+    expect(state.done).toContain(RESTORE_STEP)
   })
 
   it.runIf(posix)('puts a subscription folder\'s skill back when its link cannot be made, and tries again on the next boot', async () => {

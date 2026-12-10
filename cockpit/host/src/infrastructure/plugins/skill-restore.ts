@@ -16,12 +16,14 @@ import type { SkillStore } from './skill-store.js'
  *   <backups>/<stamp>/snapshot/files.json   the files kept there
  *   <backups>/<stamp>/journal.jsonl  the plan, each step done, and { mark: 'done' } at the end
  *
- * In order: the snapshot; the records of the skills it adopts (a record there is already stays); each skill copied into
- * the library (a link stays a link to the same target), by way of a hidden folder renamed into place, so a crash leaves
- * no half copy under its name; each real folder in a subscription folder that the library now has a copy of set aside
- * in .before-link/ for its link; then RESTORE_STEP in skills.json. A run that stops (a crash, a step that fails) is
- * taken up again by the next start in the same folder: what it did is found done. The agents' old folders and the old
- * home folders are only read.
+ * In order: the snapshot; each skill copied into the library (a link stays a link to the same target), by way of a
+ * hidden folder renamed into place, so a crash leaves no half copy under its name, and then its record (a record there
+ * is already stays); each real folder in a subscription folder that the library now has a copy of set aside in
+ * .before-link/ for its link; then RESTORE_STEP in skills.json. Each skill is read and copied on its own: one that
+ * cannot be is skipped and named in the report, gets no record, its copies in subscription folders stay, and the
+ * others go on. A run that stops (a crash, a step that fails) is taken up again by the next start in the same folder:
+ * what it did is found done, and a skill it copied without writing its record gets the record then. The agents' old
+ * folders and the old home folders are only read.
  */
 
 export interface RestoreInput {
@@ -47,14 +49,21 @@ export interface RestoreReport {
   /** Real folders in a subscription folder that gave way to their link. */
   relinked: string[]
   clashes: RestoreClash[]
-  /** Skills whose name breaks the rule: not restored. */
-  skipped: string[]
+  /** Skills not restored: a name that breaks the rule, a folder that cannot be read or copied; `why` in words. */
+  skipped: RestoreSkipped[]
+}
+
+export interface RestoreSkipped {
+  path: string
+  why: string
 }
 
 type JournalLine =
   | { plan: { adopt: string[]; relink: string[]; clashes: RestoreClash[] } }
-  | { records: string[] }
+  | { adopting: string; from: string }
   | { adopted: string; from: string }
+  | { records: string[] }
+  | { skipped: string; why: string }
   | { linked: string; aside: string }
   | { failed: string }
   | { mark: 'done' }
@@ -85,15 +94,17 @@ function digestOf(dir: string): string {
   return `dir:${hash.digest('hex')}`
 }
 
-/** What an entry holds: a link's target, or the digest of a folder. */
+/** What an entry holds: a link's target, or the digest of a folder. Throws when the folder cannot be read. */
 const contentOf = (entry: string, stat: fs.Stats) => (stat.isSymbolicLink() ? `link:${linkTarget(entry)}` : digestOf(entry))
+
+const NAME_RULE = 'a skill\'s folder name is a letter or digit and up to 63 of letters, digits, . _ -'
 
 /**
  * The skills of one skills folder the restore may adopt: real folders with a SKILL.md, and (`links`) links to one,
  * none of them the cockpit's (the managed marker) or the library's; never synced/, .trash, .before-link or a copy on its
- * way. In name order.
+ * way. In name order; one whose folder cannot be read goes to `unreadable`.
  */
-function skillsIn(dir: string, source: RestoreSource, libraryDir: string, links: boolean): RestoreCandidate[] {
+function skillsIn(dir: string, source: RestoreSource, libraryDir: string, links: boolean, unreadable: RestoreSkipped[]): RestoreCandidate[] {
   let names: string[]
   try { names = fs.readdirSync(dir).sort() } catch { return [] }
   const realLibrary = (() => { try { return fs.realpathSync(libraryDir) } catch { return path.resolve(libraryDir) } })()
@@ -108,7 +119,12 @@ function skillsIn(dir: string, source: RestoreSource, libraryDir: string, links:
       if (within(libraryDir, target) || within(realLibrary, target)) return []
     } else if (!stat.isDirectory()) return []
     if (!statOf(path.join(entry, 'SKILL.md'))?.isFile() || managed(entry)) return []
-    return [{ name, path: entry, source, content: contentOf(entry, stat) }]
+    try {
+      return [{ name, path: entry, source, content: contentOf(entry, stat) }]
+    } catch (err) {
+      unreadable.push({ path: entry, why: `it cannot be read — ${(err as Error).message}` })
+      return []
+    }
   })
 }
 
@@ -116,27 +132,33 @@ const folderEntries = (dir: string): string[] => { try { return fs.readdirSync(d
 
 /**
  * Every skill the restore may adopt, in its order: the agents' own folders, their account folders, the subscription
- * folders, the old home's. On a clash of a name the agent's own version wins.
+ * folders, the old home's. On a clash of a name the agent's own version wins. A skill whose folder cannot be read is
+ * in `unreadable` instead.
  */
-export function restoreCandidates(input: Pick<RestoreInput, 'home' | 'libraryDir' | 'subscriptions' | 'agents'>): RestoreCandidate[] {
+export function restoreCandidates(input: Pick<RestoreInput, 'home' | 'libraryDir' | 'subscriptions' | 'agents'>): { found: RestoreCandidate[]; unreadable: RestoreSkipped[] } {
   const agentsDir = path.join(input.home, 'agents')
-  return [
-    ...input.agents.flatMap((agent) => skillsIn(path.join(agentsDir, agent.id, 'claude-config', 'skills'), { kind: 'agent', agent: agent.id }, input.libraryDir, true)),
+  const unreadable: RestoreSkipped[] = []
+  const found = [
+    ...input.agents.flatMap((agent) => skillsIn(path.join(agentsDir, agent.id, 'claude-config', 'skills'), { kind: 'agent', agent: agent.id }, input.libraryDir, true, unreadable)),
     ...input.agents.flatMap((agent) => folderEntries(path.join(agentsDir, agent.id, 'accounts'))
-      .flatMap((account) => skillsIn(path.join(account, 'claude-config', 'skills'), { kind: 'agent', agent: agent.id }, input.libraryDir, true))),
-    ...input.subscriptions.flatMap((sub) => skillsIn(path.join(subscriptionFolderOf(input.home, sub.id, sub.cli), 'skills'), { kind: 'subscription', subscription: sub.id }, input.libraryDir, false)),
-    ...PROVIDER_IDS.flatMap((cli) => skillsIn(path.join(input.home, `${cli}-config`, 'skills'), { kind: 'home' }, input.libraryDir, true)),
+      .flatMap((account) => skillsIn(path.join(account, 'claude-config', 'skills'), { kind: 'agent', agent: agent.id }, input.libraryDir, true, unreadable))),
+    ...input.subscriptions.flatMap((sub) => skillsIn(path.join(subscriptionFolderOf(input.home, sub.id, sub.cli), 'skills'), { kind: 'subscription', subscription: sub.id }, input.libraryDir, false, unreadable)),
+    ...PROVIDER_IDS.flatMap((cli) => skillsIn(path.join(input.home, `${cli}-config`, 'skills'), { kind: 'home' }, input.libraryDir, true, unreadable)),
   ]
+  return { found, unreadable }
 }
 
-/** What the library holds, by name: each entry's content. */
-function libraryContents(libraryDir: string): Record<string, string> {
+/**
+ * What the library holds, by name: each entry's content (one that cannot be read matches nothing). `ours`: entries the
+ * open run copied in itself, left out so the run takes them up again.
+ */
+function libraryContents(libraryDir: string, ours: Set<string>): Record<string, string> {
   const out: Record<string, string> = {}
   for (const entry of folderEntries(libraryDir)) {
     const name = path.basename(entry)
     const stat = lstatOf(entry)
-    if (name.startsWith('.') || NOT_SKILLS.has(name) || !stat) continue
-    out[name] = contentOf(entry, stat)
+    if (name.startsWith('.') || NOT_SKILLS.has(name) || ours.has(name) || !stat) continue
+    try { out[name] = contentOf(entry, stat) } catch { out[name] = `unreadable:${entry}` }
   }
   return out
 }
@@ -159,51 +181,85 @@ function newRun(input: RestoreInput): string {
 
 const defaultCopy = (from: string, to: string) => fs.cpSync(from, to, { recursive: true, verbatimSymlinks: true })
 
-/** Copies a skill into the library under a hidden name, then renames it into place. */
+/**
+ * Copies a skill into the library under a hidden name, then renames it into place; an entry of its name there is the
+ * open run's copy and stays. A copy that fails leaves no hidden folder behind.
+ */
 function adopt(input: RestoreInput, candidate: RestoreCandidate): string {
   const symlink = input.symlink ?? ((target, file, type) => fs.symlinkSync(target, file, type))
   fs.mkdirSync(input.libraryDir, { recursive: true })
   const into = path.join(input.libraryDir, candidate.name)
+  if (lstatOf(into)) return into
   const temp = path.join(input.libraryDir, `${RESTORING}${candidate.name}`)
   fs.rmSync(temp, { recursive: true, force: true })
-  if (lstatOf(candidate.path)?.isSymbolicLink()) symlink(linkTarget(candidate.path), temp, platform.os === 'win32' ? 'junction' : 'dir')
-  else (input.copy ?? defaultCopy)(candidate.path, temp)
-  fs.renameSync(temp, into)
+  try {
+    if (lstatOf(candidate.path)?.isSymbolicLink()) symlink(linkTarget(candidate.path), temp, platform.os === 'win32' ? 'junction' : 'dir')
+    else (input.copy ?? defaultCopy)(candidate.path, temp)
+    fs.renameSync(temp, into)
+  } catch (err) {
+    fs.rmSync(temp, { recursive: true, force: true })
+    throw err
+  }
   return into
 }
 
 /**
- * The restore, once (RESTORE_STEP): null when it was done before. Throws when a step fails or skills.json cannot be
- * read: the step is not marked done, and the next start takes the run up again.
+ * The restore, once (RESTORE_STEP): null when it was done before. A skill that cannot be read or copied is skipped and
+ * the others go on. Throws when skills.json cannot be read or written, or a subscription folder's skill cannot give way
+ * to its link: the step is not marked done, and the next start takes the run up again.
  */
 export async function restoreSkills(input: RestoreInput): Promise<RestoreReport | null> {
   const state = await input.store.read()
   if (state.done.includes(RESTORE_STEP)) return null
   for (const leftover of folderEntries(input.libraryDir)) if (path.basename(leftover).startsWith(RESTORING)) fs.rmSync(leftover, { recursive: true, force: true })
-  const plan = restorePlan(restoreCandidates(input), input.agents, input.spaces, libraryContents(input.libraryDir), state)
+  const open = openRun(input.backupsDir)
+  const ours = new Set(open ? readJournal<JournalLine>(path.join(open, 'journal.jsonl')).flatMap((line) => ('adopting' in line ? [line.adopting] : [])) : [])
+  const candidates = restoreCandidates(input)
+  const plan = restorePlan(candidates.found, input.agents, input.spaces, libraryContents(input.libraryDir, ours), state)
   const report: RestoreReport = {
-    snapshot: openRun(input.backupsDir),
-    adopted: plan.adopt.map((one) => ({ name: one.name, from: one.path })),
-    relinked: plan.relink.map((one) => one.path),
+    snapshot: open,
+    adopted: [],
+    relinked: [],
     clashes: plan.clashes,
-    skipped: plan.skipped,
+    skipped: [...plan.skipped.map((entry) => ({ path: entry, why: NAME_RULE })), ...candidates.unreadable],
   }
-  if (plan.adopt.length === 0 && plan.relink.length === 0 && !report.snapshot) {
+  if (plan.adopt.length === 0 && plan.relink.length === 0 && !open) {
     await input.store.update(restoreDone)
     return report
   }
-  const run = report.snapshot ?? newRun(input)
+  const run = open ?? newRun(input)
   report.snapshot = run
   const journal = (line: JournalLine) => appendJournal(path.join(run, 'journal.jsonl'), line)
-  journal({ plan: { adopt: plan.adopt.map((one) => one.path), relink: report.relinked, clashes: plan.clashes } })
+  journal({ plan: { adopt: plan.adopt.map((one) => one.path), relink: plan.relink.map((one) => one.path), clashes: plan.clashes } })
+  for (const { path: entry, why } of report.skipped) journal({ skipped: entry, why })
+  const notCopied = new Set<string>()
   try {
-    const records = Object.fromEntries(Object.entries(plan.state.skills).filter(([id]) => !state.skills[id]))
-    await input.store.update((current) => ({ ...current, skills: { ...records, ...current.skills } }))
-    journal({ records: Object.keys(records) })
-    for (const candidate of plan.adopt) journal({ adopted: adopt(input, candidate), from: candidate.path })
+    for (const candidate of plan.adopt) {
+      journal({ adopting: candidate.name, from: candidate.path })
+      let into: string
+      try {
+        into = adopt(input, candidate)
+      } catch (err) {
+        const why = `it could not be copied into the library — ${(err as Error).message}`
+        notCopied.add(candidate.name)
+        report.skipped.push({ path: candidate.path, why })
+        journal({ skipped: candidate.path, why })
+        continue
+      }
+      journal({ adopted: into, from: candidate.path })
+      report.adopted.push({ name: candidate.name, from: candidate.path })
+      const id = `lib:${candidate.name}`
+      const record = plan.state.skills[id]
+      if (record && !state.skills[id]) {
+        await input.store.update((current) => (current.skills[id] ? current : { ...current, skills: { ...current.skills, [id]: record } }))
+        journal({ records: [id] })
+      }
+    }
     for (const candidate of plan.relink) {
+      if (notCopied.has(candidate.name)) continue
       const aside = linkInPlace(input.libraryDir, path.dirname(candidate.path), candidate.name, input.symlink ? { symlink: input.symlink } : {})
       journal({ linked: candidate.path, aside })
+      report.relinked.push(candidate.path)
     }
   } catch (err) {
     journal({ failed: (err as Error).message })
@@ -227,7 +283,7 @@ export function restoreLines(report: RestoreReport): string[] {
     ...[...byFolder(report.adopted.map((one) => one.from))].map(([dir, names]) => `skills: restored into the library from ${dir}: ${names.join(', ')}`),
     ...[...byFolder(report.relinked)].map(([dir, names]) => `skills: in ${dir}, ${names.length} ${names.length === 1 ? 'folder gave' : 'folders gave'} way to the library's links, kept in .before-link/ there: ${names.join(', ')}`),
     ...report.clashes.map((clash) => `skills: ${clash.left} not restored: the library keeps ${clash.name} from ${clash.kept}, which differs`),
-    ...report.skipped.map((entry) => `skills: ${entry} not restored: a skill's folder name is a letter or digit and up to 63 of letters, digits, . _ -`),
+    ...report.skipped.map((entry) => `skills: ${entry.path} not restored: ${entry.why}`),
     ...(report.snapshot ? [`skills: the restore's snapshot and journal are in ${report.snapshot}`] : []),
   ]
 }
