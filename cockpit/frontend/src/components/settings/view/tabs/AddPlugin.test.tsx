@@ -19,7 +19,7 @@ const off: SpaceEntryState = { on: false, state: 'off' };
 const entry = (id: string, name: string, origin: Origin, spaces: Record<string, SpaceEntryState>, over: Partial<CatalogueEntry> = {}): CatalogueEntry => ({
   id, name, origin, parts: ['mcp'], scope: { kind: 'space' }, locked: false, imported: false, addedBy: null, removable: false, version: null, installedAt: null, target: '', spaces, ...over,
 });
-const PROJECT: EntryScope = { kind: 'project', projectId: 'voice', projectName: 'Voice', file: '.mcp.json' };
+const PROJECT: EntryScope = { kind: 'project', projectId: 'voice', projectName: 'Voice', file: '.mcp.json', sameNameIn: {} };
 
 const ENTRIES = [
   entry('plugin:time', 'Time', 'official', { 'main-id': on, 'other-id': off }),

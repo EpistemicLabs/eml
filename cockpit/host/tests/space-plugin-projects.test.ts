@@ -130,6 +130,6 @@ describe('catalogue', () => {
     expect(project.map((e) => e.id)).toEqual(['project:p1:docs', 'project:p1:tool'])
     expect(project[0]?.spaces).toEqual({ a: { on: true, state: 'on' }, b: null })
     expect(project[1]?.spaces).toEqual({ a: { on: false, state: 'off' }, b: null })
-    expect(project[0]?.scope).toEqual({ kind: 'project', projectId: 'p1', projectName: 'Shop', file: '/work/shop/.mcp.json' })
+    expect(project[0]?.scope).toEqual({ kind: 'project', projectId: 'p1', projectName: 'Shop', file: '/work/shop/.mcp.json', sameNameIn: {} })
   })
 })

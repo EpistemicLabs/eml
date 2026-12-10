@@ -52,7 +52,7 @@ describe('groupEntries', () => {
   });
 
   it('lists project servers apart, on or off, only where the space has them', () => {
-    const project = { kind: 'project' as const, projectId: 'p', projectName: 'Voice', file: '.mcp.json' };
+    const project = { kind: 'project' as const, projectId: 'p', projectName: 'Voice', file: '.mcp.json', sameNameIn: {} };
     const entries = [
       entry('project:p:fb', 'project', { a: on, b: null }, { scope: project }),
       entry('project:q:gsc', 'project', { a: null, b: on }, { scope: { ...project, projectId: 'q' } }),

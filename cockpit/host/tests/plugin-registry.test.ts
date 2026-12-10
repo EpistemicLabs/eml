@@ -1,8 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { readManifest, secretsOf } from '../src/domain/plugin-manifest.js'
+import { readManifest, sameMcpDefinition, secretsOf } from '../src/domain/plugin-manifest.js'
 import { PluginRegistry } from '../src/infrastructure/plugins/plugin-registry.js'
 import { OFFICIAL_PLUGINS_DIR } from '../src/paths.js'
 
@@ -34,6 +34,41 @@ describe('readManifest', () => {
   })
 })
 
+describe('sameMcpDefinition', () => {
+  const manifest = (over: Record<string, unknown> = {}, part: Record<string, unknown> = {}) => {
+    const result = readManifest({ id: 'x', name: 'X', description: 'Looks things up', tier: 'custom', parts: { mcp: { transport: 'stdio', command: 'x-mcp', args: ['--a', '--b'], env: { A: '1', B: { secret: 'B' } }, ...part } }, ...over }, 'custom')
+    if (!result.ok) throw new Error(result.reason)
+    return result.manifest
+  }
+
+  it('is the same when only the key order of env or headers differs', () => {
+    expect(sameMcpDefinition(manifest(), manifest({}, { env: { B: { secret: 'B' }, A: '1' } }))).toBe(true)
+    const remote = (headers: Record<string, string>) => manifest({ parts: { mcp: { transport: 'http', url: 'https://x.example.com/mcp', headers } } })
+    expect(sameMcpDefinition(remote({ P: '1', Q: '2' }), remote({ Q: '2', P: '1' }))).toBe(true)
+  })
+
+  it.each([
+    ['the order of args', { parts: { mcp: { transport: 'stdio', command: 'x-mcp', args: ['--b', '--a'], env: { A: '1', B: { secret: 'B' } } } } }],
+    ['the command', { parts: { mcp: { transport: 'stdio', command: 'y-mcp', args: ['--a', '--b'], env: { A: '1', B: { secret: 'B' } } } } }],
+    ['the transport and url', { parts: { mcp: { transport: 'http', url: 'https://x.example.com/mcp', headers: {} } } }],
+    ['the name', { name: 'Y' }],
+    ['the description', { description: 'Other' }],
+  ])('differs in %s', (_what, over) => {
+    expect(sameMcpDefinition(manifest(), manifest(over))).toBe(false)
+  })
+
+  it('differs when the url or the transport of a remote server differs', () => {
+    const remote = (part: Record<string, unknown>) => manifest({ parts: { mcp: { headers: {}, ...part } } })
+    expect(sameMcpDefinition(remote({ transport: 'http', url: 'https://x.example.com/a' }), remote({ transport: 'http', url: 'https://x.example.com/b' }))).toBe(false)
+    expect(sameMcpDefinition(remote({ transport: 'http', url: 'https://x.example.com/a' }), remote({ transport: 'sse', url: 'https://x.example.com/a' }))).toBe(false)
+  })
+
+  it('ignores the sign-in, the tier and the default', () => {
+    const signedIn = { ...manifest(), auth: { kind: 'mcp-oauth' as const, scopes: [] }, defaultEnabled: true, tier: 'dev' as const }
+    expect(sameMcpDefinition(manifest(), signedIn)).toBe(true)
+  })
+})
+
 describe('PluginRegistry', () => {
   let dir: string
   beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'cockpit-plugin-registry-')) })
@@ -60,6 +95,49 @@ describe('PluginRegistry', () => {
     const results = await Promise.all(['a', 'b'].map((id) => registry.addCustom({ id, name: id, parts: { mcp } })))
     expect(results.every((r) => r.ok)).toBe(true)
     expect((await registry.custom()).map((m) => m.id)).toEqual(['a', 'b'])
+  })
+
+  describe('signInThroughCockpit', () => {
+    const customFile = () => join(dir, 'home', 'custom.json')
+    const registryWith = (input: Record<string, unknown>) => {
+      const registry = new PluginRegistry({ officialDir: join(dir, 'none'), customFile: customFile() })
+      return { registry, added: registry.addCustom({ id: 'x', name: 'X', parts: { mcp: input } }) }
+    }
+
+    it('gives a remote http server without a key of its own the cockpit sign-in, in the answer and in custom.json', async () => {
+      const { registry, added } = registryWith({ transport: 'http', url: 'https://docs.example.com/mcp', headers: {} })
+      const result = await added
+      if (!result.ok) throw new Error('expected a manifest')
+      const answer = await registry.signInThroughCockpit(result.manifest)
+      expect(answer.signIn).toBe('set')
+      expect(answer.manifest.auth).toEqual({ kind: 'mcp-oauth', scopes: [] })
+      expect(JSON.parse(readFileSync(customFile(), 'utf8')).plugins[0].auth).toEqual({ kind: 'mcp-oauth', scopes: [] })
+    })
+
+    it.each([
+      ['a keyed server', { transport: 'http', url: 'https://keyed.example.com/mcp', headers: { Authorization: { secret: 'token' } } }],
+      ['a server on this machine', { transport: 'http', url: 'http://localhost:9000/mcp', headers: {} }],
+      ['an sse server', { transport: 'sse', url: 'https://events.example.com/sse', headers: {} }],
+      ['a stdio server', { transport: 'stdio', command: 'x-mcp' }],
+    ])('leaves %s as it is', async (_label, part) => {
+      const { registry, added } = registryWith(part)
+      const result = await added
+      if (!result.ok) throw new Error('expected a manifest')
+      const before = readFileSync(customFile(), 'utf8')
+      const answer = await registry.signInThroughCockpit(result.manifest)
+      expect(answer.signIn).toBe('not-needed')
+      expect(answer.manifest).toEqual(result.manifest)
+      expect(readFileSync(customFile(), 'utf8')).toBe(before)
+    })
+
+    it('says failed when the server needs it but the registry has no custom plugin with that id', async () => {
+      const { registry, added } = registryWith({ transport: 'http', url: 'https://docs.example.com/mcp', headers: {} })
+      const result = await added
+      if (!result.ok) throw new Error('expected a manifest')
+      const answer = await registry.signInThroughCockpit({ ...result.manifest, id: 'unknown' })
+      expect(answer.signIn).toBe('failed')
+      expect(answer.manifest.auth).toBeUndefined()
+    })
   })
 
   it('reads every official plugin the repository ships', async () => {

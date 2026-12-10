@@ -28,7 +28,7 @@ import { readTerminalFallback } from './terminal-fallback.js'
 import { ReportedModels } from './reported-models.js'
 import { PtyBridge } from './pty-bridge.js'
 import { chatCaller, pluginCaller } from './plugin-caller.js'
-import { addMcpForSession } from './application/add-mcp-for-session.js'
+import { addMcpForSession, refusedAdd } from './application/add-mcp-for-session.js'
 import { callerSigner, mcpRelay, onSignInRefused, pluginKeys, pluginRegistry, pluginStates, pluginStore, spacePlugins } from './plugins-api.js'
 import { importBridgeAccounts, ownsBridgeAccounts, writeBridgeAccounts } from './infrastructure/plugins/bridge-accounts.js'
 import { bridgeAccountsFor, localServersOf } from './domain/space-plugins.js'
@@ -1094,7 +1094,7 @@ async function main() {
   // the ledger, the agent from the session's turn context; nothing the call says picks either.
   const addMcpFor = async (sessionId: string, input: Record<string, unknown>) => {
     const entry = ledger.get(sessionId)
-    if (!entry) return { text: 'Not added: this session is not known to the cockpit.', isError: true }
+    if (!entry) return refusedAdd('REFUSED', 'this session is not known to the cockpit')
     const space = spaces.resolve(entry.spaceId ?? null)
     const agent = (await turnContexts.of(sessionId).catch(() => null))?.ctx.agent ?? space.agent ?? 'an agent'
     return addMcpForSession({ registry: pluginRegistry, service: spacePlugins }, { spaceId: space.id, spaceName: space.name, agent, sessionId }, input)

@@ -200,7 +200,7 @@ const ADD_MCP_SERVER_DESCRIPTION = 'Add an MCP server for this session\'s space,
   + 'secrets: the names in env or headers whose value is a secret (an API key, a token): the cockpit keeps those values in the user\'s sign-ins, never in the plugin\'s file, and puts them back when a session starts. Never put a secret anywhere else. '
   + 'A remote server without a key of its own signs in through the cockpit: the answer then says the user signs in under Settings › EML Plugins, which only they can do. '
   + 'It runs a command with the user\'s rights, as a command you run yourself would: add only a server you know, from a source the user trusts. '
-  + 'The answer says whether it was added; when it was not, it says why.'
+  + 'The answer says whether it was added; when it was not, it says why, with a code that tells whether calling again can help (BAD_INPUT: fix the input; ID_TAKEN: pick a different name; REFUSED and CLEANUP_INCOMPLETE: do not call again; WRITE_FAILED: nothing was kept, try again). The same call again from this session is safe: it answers that nothing changed.'
 const ADD_MCP_SERVER_INPUT = {
   name: z.string().describe('A short name for the server, e.g. "Billing lookup".'),
   description: z.string().optional().describe('One line: what the server is for.'),

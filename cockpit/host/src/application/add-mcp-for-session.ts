@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
+import { readManifest, sameMcpDefinition } from '../domain/plugin-manifest.js'
+import type { PluginManifest } from '../domain/plugin-manifest.js'
 import type { PluginRegistry } from '../infrastructure/plugins/plugin-registry.js'
-import { needsCockpitSignIn } from '../domain/space-plugins.js'
 import type { SpacePluginService } from './space-plugins.js'
 import type { ToolAnswer } from './session-tools.js'
 
@@ -22,11 +23,32 @@ export interface AddMcpCaller {
 }
 
 export interface AddMcpPorts {
-  registry: Pick<PluginRegistry, 'get' | 'addCustom' | 'setCustomAuth' | 'removeCustom'>
-  service: Pick<SpacePluginService, 'saveConnection' | 'setPlugin' | 'recordAddedBy' | 'forget'>
+  registry: Pick<PluginRegistry, 'get' | 'addCustom' | 'signInThroughCockpit' | 'removeCustom'>
+  service: Pick<SpacePluginService, 'saveConnection' | 'setPlugin' | 'recordAddedBy' | 'forget' | 'enabled' | 'addedBy'>
 }
 
-const refused = (why: string): ToolAnswer => ({ text: `Not added: ${why.replace(/[.\s]+$/, '')}.`, isError: true })
+/** Why an add was refused, with what the agent does next: a code it can branch on and a hint for it. */
+export const ADD_MCP_REFUSALS = {
+  BAD_INPUT: 'fix the input and call again',
+  ID_TAKEN: 'pick a different name; this one names another plugin',
+  REFUSED: 'do not call again; tell the user',
+  WRITE_FAILED: 'nothing was kept; calling again with the same input may help',
+  CLEANUP_INCOMPLETE: 'do not call again; tell the user the plugin id so it can be removed under Settings › EML Plugins',
+} as const
+
+export type AddMcpRefusal = keyof typeof ADD_MCP_REFUSALS
+
+export const refusedAdd = (code: AddMcpRefusal, why: string): ToolAnswer => ({
+  text: `Not added: ${why.replace(/\s+/g, ' ').replace(/[.\s]+$/, '')}. ${code}: ${ADD_MCP_REFUSALS[code]}.`,
+  isError: true,
+})
+
+/** A refusal the add decided on itself, as opposed to a write that failed. */
+class Refusal extends Error {
+  constructor(readonly code: AddMcpRefusal, why: string) { super(why) }
+}
+
+const refused = (why: string): ToolAnswer => refusedAdd('BAD_INPUT', why)
 
 const isStrings = (value: unknown): value is string[] => Array.isArray(value) && value.every((item) => typeof item === 'string')
 const isStringMap = (value: unknown): value is Record<string, string> =>
@@ -36,6 +58,33 @@ const isStringMap = (value: unknown): value is Record<string, string> =>
 function idOf(name: string): string | null {
   const id = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40).replace(/-+$/, '')
   return /^[a-z]/.test(id) ? id : null
+}
+
+const inFlight = new Map<string, Promise<void>>()
+
+/** Runs one add at a time per plugin id in this process: a second call for the id waits for the first to settle, then runs on what is stored by then. */
+async function exclusive<T>(id: string, run: () => Promise<T>): Promise<T> {
+  const mine = (inFlight.get(id) ?? Promise.resolve()).then(run)
+  const settled = mine.then(() => undefined, () => undefined)
+  inFlight.set(id, settled)
+  try {
+    return await mine
+  } finally {
+    if (inFlight.get(id) === settled) inFlight.delete(id)
+  }
+}
+
+/** Undoes an add: every step runs even when an earlier one throws. False when a step failed, so something may be left. */
+async function takeBack(ports: AddMcpPorts, id: string): Promise<boolean> {
+  let complete = true
+  for (const step of [() => ports.registry.removeCustom(id), () => ports.service.forget(id)]) {
+    try {
+      await step()
+    } catch {
+      complete = false
+    }
+  }
+  return complete
 }
 
 export async function addMcpForSession(ports: AddMcpPorts, caller: AddMcpCaller, input: Record<string, unknown>, now: () => Date = () => new Date()): Promise<ToolAnswer> {
@@ -62,27 +111,65 @@ export async function addMcpForSession(ports: AddMcpPorts, caller: AddMcpCaller,
   const part = command !== null
     ? { transport: 'stdio', command, args: (input.args as string[] | undefined) ?? [], env: configOf(values) }
     : { transport: input.transport === 'sse' ? 'sse' : 'http', url, headers: configOf(values) }
-  if ((await ports.registry.get(id)) !== null) return refused(`the id ${id} is taken; add it under another name`)
-  const added = await ports.registry.addCustom({ id, name, ...(typeof input.description === 'string' ? { description: input.description.slice(0, 400) } : {}), parts: { mcp: part } })
-  if (!added.ok) return refused(added.reason)
-  try {
-    // A remote server without a key of its own signs in through the cockpit, once for every model and space.
-    const remoteSignIn = needsCockpitSignIn(added.manifest)
-    if (remoteSignIn && !(await ports.registry.setCustomAuth(id, { kind: 'mcp-oauth', scopes: [] }))) throw new Error('the cockpit could not set up its sign-in for this server')
-    const picked: string[] = []
-    if (secrets.length > 0) {
-      const connection = `${id}-${randomUUID().slice(0, 8)}`
-      await ports.service.saveConnection({ id: connection, plugin: id, label: name, values: Object.fromEntries(secrets.map((secret) => [secret, values[secret] as string])) }, now())
-      picked.push(connection)
+  const description = typeof input.description === 'string' ? input.description.slice(0, 400) : undefined
+  const manifest = { id, name, ...(description !== undefined ? { description } : {}), parts: { mcp: part } }
+  const valid = readManifest({ ...manifest, tier: 'custom' }, 'custom')
+  if (!valid.ok) return refused(valid.reason)
+  return exclusive(id, async () => {
+    const where = caller.spaceName ?? caller.spaceId
+    const loads = 'It loads in sessions started from now on.'
+    const signInSentence = 'It is a remote server: the user signs in under Settings › EML Plugins.'
+    // A plugin of this id exists: the same session adding the same definition again is a retry of its own call, which converges and writes nothing.
+    const answerForStored = async (stored: PluginManifest): Promise<ToolAnswer> => {
+      const mine = (await ports.service.addedBy(id))?.sessionId === caller.sessionId && sameMcpDefinition(stored, valid.manifest)
+      if (!mine) return refusedAdd('ID_TAKEN', `the id ${id} is taken`)
+      if (!(await ports.service.enabled(caller.spaceId, id))) return refusedAdd('REFUSED', `${name} was added by this session but is off in ${where}: the user may have switched it off, so ask them to switch it on under Settings › EML Plugins if they want it`)
+      const already = `Already added by this session and on in ${where}: nothing was changed. ${loads}`
+      return { text: stored.auth?.kind === 'mcp-oauth' ? `${already} ${signInSentence}` : already, isError: false }
     }
-    const on = await ports.service.setPlugin(caller.spaceId, id, true, picked.length > 0 ? picked : undefined)
-    if (!on.ok) throw new Error(on.reason)
-    await ports.service.recordAddedBy(id, { agent: caller.agent, sessionId: caller.sessionId, at: now().toISOString() })
-    const where = `Added and on in ${caller.spaceName ?? caller.spaceId}. It loads in sessions started from now on.`
-    return { text: remoteSignIn ? `${where} It is a remote server: the user signs in under Settings › EML Plugins.` : where, isError: false }
-  } catch (error: unknown) {
-    await ports.registry.removeCustom(id)
-    await ports.service.forget(id)
-    return refused(error instanceof Error ? error.message : 'the cockpit could not keep it')
-  }
+    try {
+      const stored = await ports.registry.get(id)
+      if (stored !== null) return await answerForStored(stored)
+    } catch (error: unknown) {
+      return refusedAdd('WRITE_FAILED', error instanceof Error ? error.message : 'the cockpit could not read it')
+    }
+    let added: Awaited<ReturnType<PluginRegistry['addCustom']>>
+    try {
+      added = await ports.registry.addCustom(manifest)
+    } catch (error: unknown) {
+      return refusedAdd('WRITE_FAILED', error instanceof Error ? error.message : 'the cockpit could not keep it')
+    }
+    if (!added.ok) {
+      // Taken between the read and the write: look at what is stored now before answering.
+      try {
+        const now = await ports.registry.get(id)
+        if (now !== null) return await answerForStored(now)
+      } catch (error: unknown) {
+        return refusedAdd('WRITE_FAILED', error instanceof Error ? error.message : 'the cockpit could not read it')
+      }
+      return refusedAdd('ID_TAKEN', added.reason)
+    }
+    try {
+      // Who added it is kept with the plugin, so a plugin of an agent never exists without it.
+      await ports.service.recordAddedBy(id, { agent: caller.agent, sessionId: caller.sessionId, at: now().toISOString() })
+      // A remote server without a key of its own signs in through the cockpit, once for every model and space.
+      const { signIn } = await ports.registry.signInThroughCockpit(added.manifest)
+      if (signIn === 'failed') throw new Error('the cockpit could not set up its sign-in for this server')
+      const remoteSignIn = signIn !== 'not-needed'
+      const picked: string[] = []
+      if (secrets.length > 0) {
+        const connection = `${id}-${randomUUID().slice(0, 8)}`
+        await ports.service.saveConnection({ id: connection, plugin: id, label: name, values: Object.fromEntries(secrets.map((secret) => [secret, values[secret] as string])) }, now())
+        picked.push(connection)
+      }
+      const on = await ports.service.setPlugin(caller.spaceId, id, true, picked.length > 0 ? picked : undefined)
+      if (!on.ok) throw new Refusal('REFUSED', on.reason)
+      const done = `Added and on in ${where}. ${loads}`
+      return { text: remoteSignIn ? `${done} ${signInSentence}` : done, isError: false }
+    } catch (error: unknown) {
+      const why = error instanceof Error ? error.message : 'the cockpit could not keep it'
+      if (await takeBack(ports, id)) return error instanceof Refusal ? refusedAdd(error.code, why) : refusedAdd('WRITE_FAILED', why)
+      return refusedAdd('CLEANUP_INCOMPLETE', `${why.replace(/[.\s]+$/, '')}; the cleanup is incomplete, so ${id} may be left half added`)
+    }
+  })
 }

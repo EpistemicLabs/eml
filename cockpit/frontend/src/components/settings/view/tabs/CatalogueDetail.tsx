@@ -75,6 +75,7 @@ export default function CatalogueDetail({ entry, plugin, spaceId, spaces, connec
     onBack,
   });
   const updates = updatesWords(entry);
+  const sameNameHere = entry.scope.kind === 'project' ? entry.scope.sameNameIn[spaceId] ?? [] : [];
 
   return (
     <>
@@ -101,6 +102,12 @@ export default function CatalogueDetail({ entry, plugin, spaceId, spaces, connec
             label={`Loads in sessions working in ${entry.scope.projectName}`}
             note={<>Defined in the project's own <span className="font-code">{entry.scope.file}</span>. It switched on by itself when the cockpit found it. Other projects of a space do not get it. Switch it off below for a space that should not use it.</>}
           />
+          {sameNameHere.length > 0 && (
+            <SettingsPanelLine
+              label="Same name elsewhere"
+              note={`${sameNameHere.join(', ')} also ${sameNameHere.length > 1 ? 'define' : 'defines'} a server named ${entry.name}. A space switches a project's servers by name: ${entry.name} loads in ${here} while ${sameNameHere.length > 1 ? 'this one or any of them is' : 'either is'} on.`}
+            />
+          )}
         </SettingsPanel>
       )}
 
