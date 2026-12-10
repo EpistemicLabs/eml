@@ -1,7 +1,7 @@
-import * as fs from 'node:fs'
 import * as path from 'node:path'
 import type { FoundProjectServer } from '../../domain/space-plugins.js'
 import { asObject } from './json-object.js'
+import { readProjectFile } from './project-files.js'
 
 /** A server a project's own .mcp.json defines, as far as the cockpit may keep it: its name and where it goes, never how it is called. */
 export interface ProjectFileServer {
@@ -19,26 +19,11 @@ export const MAX_PROJECT_FILE_BYTES = 256 * 1024
 /** A project's file that names more servers than this keeps the first ones. */
 export const MAX_PROJECT_SERVERS = 100
 
-/**
- * A project's JSON file as an object, only when it is a plain file (no symlink, directory, FIFO or device) of at most
- * MAX_PROJECT_FILE_BYTES: it is opened without following a link and without waiting for a writer, and read no further
- * than the cap. Anything else, or a file that cannot be read, gives null.
- */
+/** A project's JSON file as an object (read as readProjectFile reads it); anything else gives null. */
 function readJsonObject(file: string): Record<string, unknown> | null {
-  let fd: number | null = null
-  try {
-    if (!fs.lstatSync(file).isFile()) return null
-    fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0))
-    const opened = fs.fstatSync(fd)
-    if (!opened.isFile() || opened.size > MAX_PROJECT_FILE_BYTES) return null
-    const buffer = Buffer.alloc(opened.size)
-    const read = fs.readSync(fd, buffer, 0, opened.size, 0)
-    return asObject(JSON.parse(buffer.toString('utf8', 0, read)))
-  } catch {
-    return null
-  } finally {
-    if (fd !== null) fs.closeSync(fd)
-  }
+  const text = readProjectFile(file, MAX_PROJECT_FILE_BYTES)
+  if (text === null) return null
+  try { return asObject(JSON.parse(text)) } catch { return null }
 }
 
 /** What the project's own settings enable and allow: the names in enabledMcpjsonServers, the entries of allowedMcpServers. */
