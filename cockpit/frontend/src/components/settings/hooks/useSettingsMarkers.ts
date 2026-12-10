@@ -1,7 +1,7 @@
 // The nav's markers, only where something needs the user: Spaces counts the joins waiting for their confirmation
-// (an invite with a pending join, in a shared space they own); EML Plugins says a sign-in needs renewing; Agents warns
-// when an agent can't start sessions (the CLI it starts with has nothing to run on); Subscriptions & APIs warns while a
-// space can't start until its agent signs in to the browser sign-in it runs on (lib/sign-in-needs.ts).
+// (an invite with a pending join, in a shared space they own); EML Plugins says a sign-in needs renewing;
+// Subscriptions & APIs warns while a space can't start until the browser sign-in it runs on is signed in
+// (lib/sign-in-needs.ts).
 import { useConnections } from '@/lib/plugins-admin';
 import { useSignInNeeds } from '@/lib/sign-in-needs';
 import type { Team } from '@/lib/team';
