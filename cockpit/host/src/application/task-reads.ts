@@ -46,7 +46,7 @@ export interface TaskRead {
   news: JournalNewsRead | null
 }
 
-export interface StepReadsDeps {
+export interface TaskReadsDeps {
   taskOf(sessionId: string): { taskId: string; space: BrainSpace } | null
   brain(space: BrainSpace): Brain | null
   /** The board holds steps of the task; false: it does not say, so the task's own links are read. */
@@ -62,7 +62,7 @@ export interface StepReadsDeps {
   readMs?: number
 }
 
-export interface StepReads {
+export interface TaskReads {
   /** Read for a prompt the session is given now; steps null: its task has no steps. `whole`: all of it, also when nothing changed. Never rejects. */
   forPrompt(sessionId: string, whole?: boolean): Promise<TaskRead>
   /** The session's conversation no longer holds what it read (compacted, stopped, failed). */
@@ -158,7 +158,7 @@ export async function ancestors(brain: Brain, rows: readonly TreeRow[], cache = 
   return found
 }
 
-export function createStepReads(deps: StepReadsDeps): StepReads {
+export function createTaskReads(deps: TaskReadsDeps): TaskReads {
   /** Grows when a session's conversation no longer holds what it read: a read that runs meanwhile does not count as read. */
   const forgotten = new Map<string, number>()
   /** Tasks that had steps when they were read: should the brain not answer, their agent is told. */

@@ -73,7 +73,7 @@ import type { RecordEndTurnDeps } from './application/record-end-turn.js'
 import { createSessionTask } from './application/session-task.js'
 import { brainIdFromProjectId, SPACE_PROJECT_ID, taskProjectId } from './project-registry.js'
 import { createHandBacks, type HandBacks } from './application/hand-backs.js'
-import { createStepReads } from './application/task-reads.js'
+import { createTaskReads } from './application/task-reads.js'
 import { createJournalNews } from './application/journal-news.js'
 import { createStepQuestions } from './application/step-questions.js'
 import { StepsReadStore } from './steps-read-store.js'
@@ -815,7 +815,7 @@ async function main() {
   // Where a task's steps stand and what is new in its journal, read for each prompt to its sessions, and the whole tree
   // for a step (application/task-reads.ts).
   const unroutedTurns = () => unroutedOf(ledger.list())
-  const stepReads = createStepReads({
+  const taskReads = createTaskReads({
     taskOf: (sessionId) => { const entry = ledger.get(sessionId); return entry?.taskId ? { taskId: entry.taskId, space: spaces.resolve(entry.spaceId) } : null },
     brain: taskBrain, log, now: () => Date.now(),
     hasSteps: (taskId) => taskBoard.hasSteps(taskId),
@@ -1155,7 +1155,7 @@ async function main() {
     userWrote: (sessionId) => userWrote(sessionId),
     presence: (sessionId, client, seen) => handBacks.presence(sessionId, client, seen),
     handBacks,
-    stepReads,
+    taskReads,
     journalNews,
     stepsRead,
     handoffBeforeStop: (sessionId) => sessionTask.handoffBeforeStop(sessionId),
@@ -1922,7 +1922,7 @@ async function main() {
     deliver,
     receives: (sessionId) => sessionMessaging(providers.forSession(sessionId), ledger.get(sessionId)).supported,
     timeZone: () => zoneLabel(userTimeZone()),
-    readTree: (sessionId) => stepReads.tree(sessionId),
+    readTree: (sessionId) => taskReads.tree(sessionId),
     readThread: (sessionId) => threadReader.read(sessionId),
     sendFeedback: feedbackToMakers,
     taskHold: holdFor,

@@ -115,7 +115,7 @@ const REFUSAL_MS = 20
 /** Long enough for a rewind to have started its session again and taken it. */
 const rewound = () => new Promise((resolve) => setTimeout(resolve, REFUSAL_MS * 3))
 
-function setup(opts: { announce?: boolean; rewindPoint?: (messageId: string) => Promise<RewindPoint | null>; provider?: 'claude' | 'codex'; chatRuntime?: SessionRuntimeFactory; reportsTurns?: boolean; endTurnTool?: ChatContext['endTurnTool']; transcript?: boolean; history?: RuntimeEvent[] | (() => Promise<RuntimeEvent[]>); runtimeOf?: string; terminalRunning?: boolean; busy?: () => 'working' | 'waiting' | null; handoffBeforeStop?: (id: string) => string | null; turnDone?: ChatContext['turnDone']; worksAlone?: ChatContext['worksAlone']; turnContext?: ChatContext['turnContext']; turnWake?: ChatContext['turnWake']; agent?: string | null; tracker?: TurnTracker; zone?: string; modelsOffered?: ChatContext['modelsOffered']; handBacks?: ChatContext['handBacks']; stepReads?: ChatContext['stepReads']; journalNews?: ChatContext['journalNews']; forgetsUnseen?: boolean; stepsRead?: ChatContext['stepsRead']; presence?: ChatContext['presence']; answered?: ChatContext['answered']; sessionTemp?: ChatContext['sessionTemp']; rediscoverProjectServers?: ChatContext['rediscoverProjectServers']; onSessionEvent?: ChatContext['onSessionEvent']; launchEnv?: Record<string, string>; envOnly?: readonly string[]; sessionEnv?: Record<string, string>; ownRuntime?: false } = {}) {
+function setup(opts: { announce?: boolean; rewindPoint?: (messageId: string) => Promise<RewindPoint | null>; provider?: 'claude' | 'codex'; chatRuntime?: SessionRuntimeFactory; reportsTurns?: boolean; endTurnTool?: ChatContext['endTurnTool']; transcript?: boolean; history?: RuntimeEvent[] | (() => Promise<RuntimeEvent[]>); runtimeOf?: string; terminalRunning?: boolean; busy?: () => 'working' | 'waiting' | null; handoffBeforeStop?: (id: string) => string | null; turnDone?: ChatContext['turnDone']; worksAlone?: ChatContext['worksAlone']; turnContext?: ChatContext['turnContext']; turnWake?: ChatContext['turnWake']; agent?: string | null; tracker?: TurnTracker; zone?: string; modelsOffered?: ChatContext['modelsOffered']; handBacks?: ChatContext['handBacks']; taskReads?: ChatContext['taskReads']; journalNews?: ChatContext['journalNews']; forgetsUnseen?: boolean; stepsRead?: ChatContext['stepsRead']; presence?: ChatContext['presence']; answered?: ChatContext['answered']; sessionTemp?: ChatContext['sessionTemp']; rediscoverProjectServers?: ChatContext['rediscoverProjectServers']; onSessionEvent?: ChatContext['onSessionEvent']; launchEnv?: Record<string, string>; envOnly?: readonly string[]; sessionEnv?: Record<string, string>; ownRuntime?: false } = {}) {
   const runtimes: FakeRuntime[] = []
   const factory: SessionRuntimeFactory = {
     workerMode: 'auto',
@@ -217,7 +217,7 @@ function setup(opts: { announce?: boolean; rewindPoint?: (messageId: string) => 
     endTurnTool: opts.endTurnTool,
     modelsOffered: opts.modelsOffered,
     handBacks: opts.handBacks,
-    stepReads: opts.stepReads ?? { forPrompt: async () => ({ steps: null, news: null }), forget: () => {}, tree: async () => ({ text: '', isError: false }) },
+    taskReads: opts.taskReads ?? { forPrompt: async () => ({ steps: null, news: null }), forget: () => {}, tree: async () => ({ text: '', isError: false }) },
     stepsRead: opts.stepsRead ?? { add: () => {}, insert: (_id, events) => events },
     journalNews: opts.journalNews,
     presence: opts.presence,
@@ -363,7 +363,7 @@ describe('the news of the task\'s journal, with a prompt', () => {
     const reading: { wait?: Promise<void> } = {}
     const made = setup({
       runtimeOf: 'sdk',
-      stepReads: {
+      taskReads: {
         forget: () => {}, tree: async () => ({ text: '', isError: false }),
         forPrompt: async (id) => {
           await reading.wait
@@ -450,7 +450,7 @@ describe('where a task\'s steps stand, with a prompt', () => {
     const made = setup({
       runtimeOf: 'sdk', handoffBeforeStop: () => 'write your handoff',
       handBacks: { sessionTurnEnded: (id, how) => { calls.push(['ended', how]) } },
-      stepReads: {
+      taskReads: {
         forget: (id) => { forgotten.push(id) }, tree: async () => ({ text: 'The tree.', isError: false }),
         forPrompt: async () => { await reading.wait; if (reading.reject) throw new Error('down'); return { steps: { text: 'where they stand', count: reading.count, lines: ['- a'], same: false, at: 7 }, news: null } },
       },
@@ -548,7 +548,7 @@ describe('where a task\'s steps stand, with a prompt', () => {
 
   it.each(['read', 'nothing to read', 'failed'] as const)('what else goes with the prompt goes beside it: %s', async (how) => {
     const { ws, onPrompt, reading, bridge, runtimes } = await opened()
-    ;(bridge as unknown as { ctx: ChatContext }).ctx.stepReads.forPrompt = async () => {
+    ;(bridge as unknown as { ctx: ChatContext }).ctx.taskReads.forPrompt = async () => {
       if (how === 'failed') throw new Error('down')
       return { steps: how === 'read' ? { text: 'where they stand', count: reading.count, lines: [], same: false, at: 7 } : null, news: null }
     }
@@ -562,7 +562,7 @@ describe('where a task\'s steps stand, with a prompt', () => {
   it('a read in which nothing changed shows no lines again, unless the chat has not shown these', async () => {
     const { ws, onPrompt, bridge, kept } = await opened()
     let read = { text: 'x', count: 4, lines: ['- a'], same: false, at: 8 }
-    ;(bridge as unknown as { ctx: ChatContext }).ctx.stepReads.forPrompt = async () => ({ steps: read, news: null })
+    ;(bridge as unknown as { ctx: ChatContext }).ctx.taskReads.forPrompt = async () => ({ steps: read, news: null })
     const ask = async (id: string) => { ws.client({ type: 'send', id, text: id }); await onPrompt(id) }
     await ask('m1')
     read = { ...read, same: true }
@@ -804,7 +804,7 @@ describe('where a task\'s steps stand, with a prompt', () => {
   it('a runtime that may forget unseen gets all of it each time', async () => {
     const asked: boolean[] = []
     const start = (forgetsUnseen: boolean) => setup({
-      runtimeOf: 'sdk', stepReads: { forget: () => {}, tree: async () => ({ text: '', isError: false }), forPrompt: async (_id, whole) => { asked.push(whole); return { steps: null, news: null } } },
+      runtimeOf: 'sdk', taskReads: { forget: () => {}, tree: async () => ({ text: '', isError: false }), forPrompt: async (_id, whole) => { asked.push(whole); return { steps: null, news: null } } },
       ...(forgetsUnseen ? { forgetsUnseen } : {}),
     })
     for (const forgets of [true, false]) {

@@ -3,7 +3,7 @@ import { appendFileSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileS
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createJournalNews } from '../src/application/journal-news.js'
-import { ancestors, closedPages, createStepReads, treeRows } from '../src/application/task-reads.js'
+import { ancestors, closedPages, createTaskReads, treeRows } from '../src/application/task-reads.js'
 import type { JournalEntry } from '../src/domain/journal-news.js'
 import { inboxItems } from '../src/domain/inbox.js'
 import { CLOSED_SHOWN_MS, fingerprintOf, latestResultOf, newsSince, stepLines, stepTree, STEPS_UNREAD, treeText, type TreeRow, type UnroutedTurn } from '../src/domain/step-tree.js'
@@ -138,7 +138,7 @@ const world = (opts: { hasSteps?: boolean; old?: boolean } = {}) => {
   const logs: string[] = []
   const seen = new Map<string, JournalSeen>()
   const news = createJournalNews({ seenOf: (id) => seen.get(id), setSeen: (id, s) => { seen.set(id, s) }, zoned })
-  const reads = createStepReads({ taskOf: () => ({ taskId: state.task, space: {} as never }), brain: () => brain as never, hasSteps: () => opts.hasSteps ?? false, unrouted: () => state.unrouted, zoned, now: () => state.now, log: (l) => logs.push(l), readMs: 20, news })
+  const reads = createTaskReads({ taskOf: () => ({ taskId: state.task, space: {} as never }), brain: () => brain as never, hasSteps: () => opts.hasSteps ?? false, unrouted: () => state.unrouted, zoned, now: () => state.now, log: (l) => logs.push(l), readMs: 20, news })
   return { state, reads, logs, brain, seen, news }
 }
 
@@ -379,7 +379,7 @@ describe('the whole tree for a step', () => {
     expect(text).toMatch(/and 12 more, read them with eml_get: c\d+/)
   })
   it('a session without a task has none; a loop of links ends, and a long line of tasks', async () => {
-    const none = createStepReads({ taskOf: () => null, brain: () => null, hasSteps: () => false, unrouted: () => [], zoned, now: () => NOW, log: () => {}, news: { unseen: () => null } })
+    const none = createTaskReads({ taskOf: () => null, brain: () => null, hasSteps: () => false, unrouted: () => [], zoned, now: () => NOW, log: () => {}, news: { unseen: () => null } })
     expect([await none.tree('x'), (await none.forPrompt('x')).steps]).toEqual([{ text: 'This session has no task to read a tree of.', isError: true }, null])
     const w = world()
     w.state.rows = [row('s', 'b'), row('b', 's')]
@@ -390,7 +390,7 @@ describe('the whole tree for a step', () => {
     expect((await w.reads.tree('s')).text).toContain('The whole tree of t31 (t31)')
   })
   it('a space whose brain is not there reads nothing', async () => {
-    const reads = createStepReads({ taskOf: () => ({ taskId: 'main', space: {} as never }), brain: () => null, hasSteps: () => true, unrouted: () => [], zoned, now: () => NOW, log: () => {}, news: { unseen: () => null } })
+    const reads = createTaskReads({ taskOf: () => ({ taskId: 'main', space: {} as never }), brain: () => null, hasSteps: () => true, unrouted: () => [], zoned, now: () => NOW, log: () => {}, news: { unseen: () => null } })
     expect([(await reads.forPrompt('m')).steps, await reads.tree('m')]).toEqual([null, { text: 'This session has no task to read a tree of.', isError: true }])
   })
   it('a whole tree names its task on one line, and not at any length', () => {
