@@ -1,5 +1,5 @@
 // Underline tabs for the views a section switches between (the phone Inbox's Task | Chat): Agents' agents, Models'
-// CLIs, Spaces' Local | Shared, EML Plugins' Plugins | Spaces. A value you set is a SettingsSegmented.
+// CLIs, Spaces' spaces, EML Plugins' Plugins | Spaces. A value you set is a SettingsSegmented.
 import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
 
 import { cn } from '@/lib/utils';
