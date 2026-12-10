@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import type { PluginManifest } from '../src/domain/plugin-manifest.js'
 import { addMcpForSession } from '../src/application/add-mcp-for-session.js'
 import { SpacePluginService } from '../src/application/space-plugins.js'
 import { PluginRegistry } from '../src/infrastructure/plugins/plugin-registry.js'
@@ -191,7 +192,7 @@ describe('addMcpForSession', () => {
         get: registry.get.bind(registry),
         addCustom: registry.addCustom.bind(registry),
         removeCustom: registry.removeCustom.bind(registry),
-        setCustomAuth: async () => false,
+        signInThroughCockpit: async (manifest: PluginManifest) => ({ signIn: 'failed' as const, manifest }),
       }
       const answer = await addMcpForSession({ registry: failing, service: withService({}) }, caller, { name: 'Docs', url: 'https://docs.example.com/mcp' }, () => new Date('2026-12-09T10:00:00Z'))
       expect(answer.isError).toBe(true)

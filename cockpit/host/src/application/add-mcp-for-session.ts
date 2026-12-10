@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto'
 import type { PluginRegistry } from '../infrastructure/plugins/plugin-registry.js'
-import { needsCockpitSignIn } from '../domain/space-plugins.js'
 import type { SpacePluginService } from './space-plugins.js'
 import type { ToolAnswer } from './session-tools.js'
 
@@ -22,7 +21,7 @@ export interface AddMcpCaller {
 }
 
 export interface AddMcpPorts {
-  registry: Pick<PluginRegistry, 'get' | 'addCustom' | 'setCustomAuth' | 'removeCustom'>
+  registry: Pick<PluginRegistry, 'get' | 'addCustom' | 'signInThroughCockpit' | 'removeCustom'>
   service: Pick<SpacePluginService, 'saveConnection' | 'setPlugin' | 'recordAddedBy' | 'forget'>
 }
 
@@ -67,8 +66,9 @@ export async function addMcpForSession(ports: AddMcpPorts, caller: AddMcpCaller,
   if (!added.ok) return refused(added.reason)
   try {
     // A remote server without a key of its own signs in through the cockpit, once for every model and space.
-    const remoteSignIn = needsCockpitSignIn(added.manifest)
-    if (remoteSignIn && !(await ports.registry.setCustomAuth(id, { kind: 'mcp-oauth', scopes: [] }))) throw new Error('the cockpit could not set up its sign-in for this server')
+    const { signIn } = await ports.registry.signInThroughCockpit(added.manifest)
+    if (signIn === 'failed') throw new Error('the cockpit could not set up its sign-in for this server')
+    const remoteSignIn = signIn !== 'not-needed'
     const picked: string[] = []
     if (secrets.length > 0) {
       const connection = `${id}-${randomUUID().slice(0, 8)}`

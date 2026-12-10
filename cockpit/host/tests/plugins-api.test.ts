@@ -197,6 +197,13 @@ describe('custom MCP plugins', () => {
     expect(JSON.parse(readFileSync(file, 'utf8')).plugins[0]).toMatchObject({ id: 'lookup', tier: 'custom' })
   })
 
+  it('answers a remote server without a key of its own with the cockpit sign-in', async () => {
+    const res = await add({ id: 'remote-docs', name: 'Remote docs', parts: { mcp: { transport: 'http', url: 'https://docs.example.com/mcp', headers: {} } } })
+    expect(res.status).toBe(201)
+    expect((await res.json()).plugin.auth).toEqual({ kind: 'mcp-oauth', scopes: [] })
+    await fetch(`${base}/api/plugins/custom/remote-docs`, { method: 'DELETE' })
+  })
+
   it('refuses a taken id, an official one, a channel or a pane, and a bad manifest', async () => {
     expect((await add(lookup)).status).toBe(400)
     expect((await add({ ...lookup, id: 'gmail' })).status).toBe(400)

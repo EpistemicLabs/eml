@@ -8,7 +8,6 @@ import {
   connectionsIn,
   isOn,
   mcpServersFor,
-  needsCockpitSignIn,
   newSpaceOutside,
   outsideOnFor,
   outsidePendingOff,
@@ -188,8 +187,7 @@ export class SpacePluginService {
     if ((await this.store.spaces()).done.includes(SIGN_IN_STEP)) return []
     const moved: string[] = []
     for (const manifest of await this.registry.custom()) {
-      if (!needsCockpitSignIn(manifest)) continue
-      if (await this.registry.setCustomAuth(manifest.id, { kind: 'mcp-oauth', scopes: [] })) moved.push(manifest.id)
+      if ((await this.registry.signInThroughCockpit(manifest)).signIn === 'set') moved.push(manifest.id)
     }
     await this.store.updateSpaces((state) => (state.done.includes(SIGN_IN_STEP) ? state : { ...state, done: [...state.done, SIGN_IN_STEP] }))
     return moved

@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { promises as fs } from 'node:fs'
 import * as path from 'node:path'
 import { writeOwnerOnly, WriteQueue } from './owner-only-file.js'
+import { needsCockpitSignIn } from '../../domain/space-plugins.js'
 import { readManifest, type ManifestResult, type PluginManifest } from '../../domain/plugin-manifest.js'
 
 export interface PluginRegistryOptions {
@@ -76,6 +77,17 @@ export class PluginRegistry {
       await this.writeCustom(current.map((manifest) => (manifest.id === id ? { ...manifest, auth } : manifest)))
       return true
     })
+  }
+
+  /**
+   * A remote MCP server with no key of its own signs in through the cockpit (domain/space-plugins.ts needsCockpitSignIn):
+   * sets that sign-in and returns the manifest as kept. 'failed' when the server needs it and could not be set.
+   */
+  async signInThroughCockpit(manifest: PluginManifest): Promise<{ signIn: 'not-needed' | 'set' | 'failed'; manifest: PluginManifest }> {
+    if (!needsCockpitSignIn(manifest)) return { signIn: 'not-needed', manifest }
+    const auth = { kind: 'mcp-oauth' as const, scopes: [] }
+    if (!(await this.setCustomAuth(manifest.id, auth))) return { signIn: 'failed', manifest }
+    return { signIn: 'set', manifest: { ...manifest, auth } }
   }
 
   /** Removes a custom plugin; false when there is none with that id. */

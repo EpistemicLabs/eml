@@ -16,7 +16,7 @@ import { CallerSigner } from './infrastructure/plugins/caller-assertion.js'
 import { asOutsideOn, kindOf as outsideKindOf, type OutsideFolder, type OutsideServer, type OutsideSignIn } from './infrastructure/plugins/outside-servers.js'
 import { SpacePluginService } from './application/space-plugins.js'
 import { isLockedPlugin, mcpTargetOf, type ClaudeSide, type OutsideReading } from './domain/plugin-catalogue.js'
-import { connectionHealth, connectionSchema, isOn, needsCockpitSignIn, PART_KINDS, partOn, pluginTargetId, spacesOf, type Connection, type SpacePlugins } from './domain/space-plugins.js'
+import { connectionHealth, connectionSchema, isOn, PART_KINDS, partOn, pluginTargetId, spacesOf, type Connection, type SpacePlugins } from './domain/space-plugins.js'
 import { CUSTOM_PLUGINS_FILE, HOST_ROOT, OFFICIAL_PLUGINS_DIR, PLUGINS_HOME } from './paths.js'
 import { redactSecrets } from './diagnostics/redact.js'
 import type { ListeningPort } from './domain/platform.js'
@@ -805,9 +805,7 @@ export async function handlePluginsApi(
       const result = await registry.addCustom(body)
       if (!result.ok) return badRequest(result.reason)
       // A remote server without a key of its own signs in through the cockpit, once for every model and space.
-      const manifest = needsCockpitSignIn(result.manifest) && await registry.setCustomAuth(result.manifest.id, { kind: 'mcp-oauth', scopes: [] })
-        ? { ...result.manifest, auth: { kind: 'mcp-oauth' as const, scopes: [] } }
-        : result.manifest
+      const { manifest } = await registry.signInThroughCockpit(result.manifest)
       json(res, 201, { plugin: pluginView(manifest, await ctx.store.spaces(), null) })
       return true
     }

@@ -1,7 +1,7 @@
 import { promises as fs } from 'node:fs'
 import * as path from 'node:path'
 import type { ConfigValue } from '../../domain/plugin-manifest.js'
-import { needsCockpitSignIn, setPlugin, type Connection, type SpacePlugins } from '../../domain/space-plugins.js'
+import { setPlugin, type Connection, type SpacePlugins } from '../../domain/space-plugins.js'
 import { writeOwnerOnly } from './owner-only-file.js'
 import { redactSecrets } from '../../diagnostics/redact.js'
 import type { PluginRegistry } from './plugin-registry.js'
@@ -133,7 +133,7 @@ async function importOne(
     if (!added.ok) return { ok: false, reason: added.reason }
     // A remote server without a key of its own is reached through the cockpit's sign-in only: it stays out of the
     // spaces until the user signs in to it once in Settings › Plugins, for every model and space.
-    if (needsCockpitSignIn(added.manifest)) await deps.registry.setCustomAuth(id, { kind: 'mcp-oauth', scopes: [] })
+    await deps.registry.signInThroughCockpit(added.manifest)
   }
   const hasSecrets = Object.keys(split.values).length > 0
   const connection: Connection | null = hasSecrets ? { id: `${id}-imported`, plugin: id, label: 'Imported settings', values: split.values } : null

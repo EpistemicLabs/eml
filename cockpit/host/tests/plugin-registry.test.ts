@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { readManifest, secretsOf } from '../src/domain/plugin-manifest.js'
@@ -60,6 +60,49 @@ describe('PluginRegistry', () => {
     const results = await Promise.all(['a', 'b'].map((id) => registry.addCustom({ id, name: id, parts: { mcp } })))
     expect(results.every((r) => r.ok)).toBe(true)
     expect((await registry.custom()).map((m) => m.id)).toEqual(['a', 'b'])
+  })
+
+  describe('signInThroughCockpit', () => {
+    const customFile = () => join(dir, 'home', 'custom.json')
+    const registryWith = (input: Record<string, unknown>) => {
+      const registry = new PluginRegistry({ officialDir: join(dir, 'none'), customFile: customFile() })
+      return { registry, added: registry.addCustom({ id: 'x', name: 'X', parts: { mcp: input } }) }
+    }
+
+    it('gives a remote http server without a key of its own the cockpit sign-in, in the answer and in custom.json', async () => {
+      const { registry, added } = registryWith({ transport: 'http', url: 'https://docs.example.com/mcp', headers: {} })
+      const result = await added
+      if (!result.ok) throw new Error('expected a manifest')
+      const answer = await registry.signInThroughCockpit(result.manifest)
+      expect(answer.signIn).toBe('set')
+      expect(answer.manifest.auth).toEqual({ kind: 'mcp-oauth', scopes: [] })
+      expect(JSON.parse(readFileSync(customFile(), 'utf8')).plugins[0].auth).toEqual({ kind: 'mcp-oauth', scopes: [] })
+    })
+
+    it.each([
+      ['a keyed server', { transport: 'http', url: 'https://keyed.example.com/mcp', headers: { Authorization: { secret: 'token' } } }],
+      ['a server on this machine', { transport: 'http', url: 'http://localhost:9000/mcp', headers: {} }],
+      ['an sse server', { transport: 'sse', url: 'https://events.example.com/sse', headers: {} }],
+      ['a stdio server', { transport: 'stdio', command: 'x-mcp' }],
+    ])('leaves %s as it is', async (_label, part) => {
+      const { registry, added } = registryWith(part)
+      const result = await added
+      if (!result.ok) throw new Error('expected a manifest')
+      const before = readFileSync(customFile(), 'utf8')
+      const answer = await registry.signInThroughCockpit(result.manifest)
+      expect(answer.signIn).toBe('not-needed')
+      expect(answer.manifest).toEqual(result.manifest)
+      expect(readFileSync(customFile(), 'utf8')).toBe(before)
+    })
+
+    it('says failed when the server needs it but the registry has no custom plugin with that id', async () => {
+      const { registry, added } = registryWith({ transport: 'http', url: 'https://docs.example.com/mcp', headers: {} })
+      const result = await added
+      if (!result.ok) throw new Error('expected a manifest')
+      const answer = await registry.signInThroughCockpit({ ...result.manifest, id: 'unknown' })
+      expect(answer.signIn).toBe('failed')
+      expect(answer.manifest.auth).toBeUndefined()
+    })
   })
 
   it('reads every official plugin the repository ships', async () => {
