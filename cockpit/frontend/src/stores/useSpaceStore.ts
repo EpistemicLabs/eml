@@ -195,20 +195,25 @@ export async function removeSpace(space: SpaceInfo, confirm?: string): Promise<{
   return { removed: true };
 }
 
-/** Rename a space (display name; the brain keeps its name). */
 /** Change what a space's sessions start with and may do, a part at a time; a running session keeps its own. */
 export async function setSpaceRun(space: SpaceInfo, run: SpaceRunChange): Promise<{ ok: true } | { error: string }> {
-  const res = await fetch(`/api/spaces/${encodeURIComponent(space.id)}`, {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ run }),
-  });
+  let res: Response;
+  try {
+    res = await fetch(`/api/spaces/${encodeURIComponent(space.id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ run }),
+    });
+  } catch {
+    return { error: 'Could not change the space: the cockpit is not reachable.' };
+  }
   const body = (await res.json().catch(() => ({}))) as { space?: SpaceInfo };
   if (!res.ok || !body.space) return { error: errorText(body, `Could not change the space (${res.status}).`) };
   await loadSpaces();
   return { ok: true };
 }
 
+/** Rename a space (display name; the brain keeps its name). */
 export async function renameSpace(space: SpaceInfo, name: string): Promise<{ space: SpaceInfo } | { error: string }> {
   const res = await fetch(`/api/spaces/${encodeURIComponent(space.id)}`, {
     method: 'PATCH',

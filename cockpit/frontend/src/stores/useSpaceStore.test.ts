@@ -58,5 +58,7 @@ describe('setSpaceRun', () => {
     expect(await setSpaceRun(space, { ask: false })).toEqual({ ok: true });
     expect(calls[0]).toEqual(['/api/spaces/main', expect.objectContaining({ method: 'PATCH', body: JSON.stringify({ run: { ask: false } }) })]);
     expect(await setSpaceRun(space, { start: 'gpt' as 'claude' })).toEqual({ error: 'start must be one of claude, codex, qwen' });
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Failed to fetch'); }));
+    expect(await setSpaceRun(space, { ask: false })).toEqual({ error: 'Could not change the space: the cockpit is not reachable.' });
   });
 });

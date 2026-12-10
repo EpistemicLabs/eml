@@ -81,9 +81,12 @@ export function SpaceRunsOn({ space }: { space: SpaceInfo }) {
   const pickStart = async (start: SubscriptionCli) => {
     setBusy(true);
     setError(null);
-    const answer = await setSpaceRun(space, { start });
-    setBusy(false);
-    if ('error' in answer) setError(answer.error);
+    try {
+      const answer = await setSpaceRun(space, { start });
+      if ('error' in answer) setError(answer.error);
+    } finally {
+      setBusy(false);
+    }
   };
 
   const row = (cli: SubscriptionCli) => {
@@ -143,9 +146,12 @@ export function SpacePermissions({ space }: { space: SpaceInfo }) {
   const change = async (next: SpaceRunChange) => {
     setBusy(true);
     setError(null);
-    const answer = await setSpaceRun(space, next);
-    setBusy(false);
-    if ('error' in answer) setError(answer.error);
+    try {
+      const answer = await setSpaceRun(space, next);
+      if ('error' in answer) setError(answer.error);
+    } finally {
+      setBusy(false);
+    }
   };
   const effort = EFFORTS.find((option) => option.value === run.codex.reasoningEffort) ?? EFFORTS[0];
 
