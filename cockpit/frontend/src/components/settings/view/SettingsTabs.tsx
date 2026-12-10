@@ -45,7 +45,7 @@ export default function SettingsTabs<T extends string>({ items, value, onChange,
             onClick={() => onChange(item.id)}
             className={cn(
               '-mb-px flex min-h-9 flex-shrink-0 items-center gap-2 border-b-2 border-transparent px-2.5 text-body font-medium whitespace-nowrap text-muted-foreground hover:text-foreground',
-              'aria-selected:border-foreground aria-selected:font-semibold aria-selected:text-foreground max-md:min-h-(--target-touch)',
+              'aria-selected:border-foreground aria-selected:text-foreground max-md:min-h-(--target-touch)',
               FOCUS,
             )}
           >
