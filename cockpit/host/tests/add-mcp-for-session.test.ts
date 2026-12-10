@@ -395,6 +395,75 @@ describe('addMcpForSession', () => {
     })
   })
 
+  describe('calls that overlap', () => {
+    const input = { name: 'Lookup', command: 'lookup-mcp', env: { API_KEY: 'sk-placeholder-123' }, secrets: ['API_KEY'] }
+
+    it('answers both of two calls started together from the same session with success, and keeps one plugin, one sign-in, one addedBy', async () => {
+      const [first, second] = await Promise.all([add(input), add({ ...input })])
+      expect(first.isError).toBe(false)
+      expect(second.isError).toBe(false)
+      expect((await registry.custom()).map((m) => m.id)).toEqual(['lookup'])
+      expect(await service.connections()).toHaveLength(1)
+      expect(Object.keys((await store.spaces()).addedBy)).toEqual(['lookup'])
+      expect([first.text, second.text].filter((text) => text.startsWith('Already added'))).toHaveLength(1)
+    })
+
+    it('lets exactly one of two parallel calls from different sessions add it; the other gets ID_TAKEN', async () => {
+      const answers = await Promise.all([add(input), add({ ...input }, { ...caller, sessionId: 's2' })])
+      expect(answers.filter((a) => !a.isError)).toHaveLength(1)
+      const refused = answers.filter((a) => a.isError)
+      expect(refused).toHaveLength(1)
+      expect(refused[0]?.text).toContain(' ID_TAKEN: ')
+      expect((await registry.custom()).map((m) => m.id)).toEqual(['lookup'])
+    })
+
+    it('does not let a failing first call poison the second', async () => {
+      let calls = 0
+      const flaky = { ...registry, get: registry.get.bind(registry), removeCustom: registry.removeCustom.bind(registry), signInThroughCockpit: registry.signInThroughCockpit.bind(registry), addCustom: async (manifest: Parameters<PluginRegistry['addCustom']>[0]) => { if (++calls === 1) throw new Error('read-only file system'); return registry.addCustom(manifest) } }
+      const run = () => addMcpForSession({ registry: flaky, service }, caller, { name: 'Lookup', command: 'lookup-mcp' }, () => new Date('2026-12-09T10:00:00Z'))
+      const [first, second] = await Promise.all([run(), run()])
+      expect(first.text).toContain(' WRITE_FAILED: ')
+      expect(second).toEqual({ text: 'Added and on in Work. It loads in sessions started from now on.', isError: false })
+    })
+
+    it('re-reads the stored plugin when the add finds the id taken, and converges for the same session', async () => {
+      let reads = 0
+      const racing = {
+        get: async (id: string) => { reads++; return reads === 1 ? null : registry.get(id) },
+        addCustom: registry.addCustom.bind(registry),
+        signInThroughCockpit: registry.signInThroughCockpit.bind(registry),
+        removeCustom: registry.removeCustom.bind(registry),
+      }
+      await add({ name: 'Lookup', command: 'lookup-mcp' })
+      const answer = await addMcpForSession({ registry: racing, service }, caller, { name: 'Lookup', command: 'lookup-mcp' })
+      expect(answer.isError).toBe(false)
+      expect(answer.text).toMatch(/^Already added/)
+    })
+  })
+
+  describe('a read that fails', () => {
+    const boom = async (): Promise<never> => { throw new Error('store unreadable') }
+    const ports = (over: { get?: () => Promise<never>; addedBy?: () => Promise<never>; enabled?: () => Promise<never> }) => ({
+      registry: { get: over.get ?? registry.get.bind(registry), addCustom: registry.addCustom.bind(registry), signInThroughCockpit: registry.signInThroughCockpit.bind(registry), removeCustom: registry.removeCustom.bind(registry) },
+      service: { saveConnection: service.saveConnection.bind(service), setPlugin: service.setPlugin.bind(service), recordAddedBy: service.recordAddedBy.bind(service), forget: service.forget.bind(service), enabled: over.enabled ?? service.enabled.bind(service), addedBy: over.addedBy ?? service.addedBy.bind(service) },
+    })
+    const lookup = { name: 'Lookup', command: 'lookup-mcp' }
+
+    it('answers WRITE_FAILED when the registry read rejects', async () => {
+      const answer = await addMcpForSession(ports({ get: boom }), caller, lookup)
+      expect(answer).toEqual({ text: 'Not added: store unreadable. WRITE_FAILED: nothing was kept; calling again with the same input may help.', isError: true })
+    })
+
+    it('answers WRITE_FAILED when addedBy or enabled rejects on a stored plugin', async () => {
+      await add(lookup)
+      for (const over of [{ addedBy: boom }, { enabled: boom }]) {
+        const answer = await addMcpForSession(ports(over), caller, lookup)
+        expect(answer.isError).toBe(true)
+        expect(answer.text).toContain(' WRITE_FAILED: ')
+      }
+    })
+  })
+
   it('answers ID_TAKEN to another session with the same definition, and to a plugin nobody\'s agent added', async () => {
     await add({ name: 'Lookup', command: 'lookup-mcp' })
     const other = await add({ name: 'Lookup', command: 'lookup-mcp' }, { ...caller, sessionId: 's2' })
