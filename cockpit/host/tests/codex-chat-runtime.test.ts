@@ -183,6 +183,14 @@ describe('the Codex chat runtime, a start', () => {
     await waited.runtime.close()
   })
 
+  it('forgets when a read ended once that is too long ago to matter', async () => {
+    const { threadReads } = await import('../src/infrastructure/providers/codex/chat-runtime.js')
+    threadReads.ended.set(threadReads.key(ENV.CODEX_HOME, 'thread-old'), Date.now() - 60_000)
+    await threadReads.during(ENV.CODEX_HOME, 'thread-new', async () => {})
+    expect(threadReads.ended.has(threadReads.key(ENV.CODEX_HOME, 'thread-old'))).toBe(false)
+    expect(threadReads.ended.has(threadReads.key(ENV.CODEX_HOME, 'thread-new'))).toBe(true)
+  })
+
   it('stops retrying after a few tries and refuses as before', async () => {
     const { threadReads } = await import('../src/infrastructure/providers/codex/chat-runtime.js')
     await threadReads.during(ENV.CODEX_HOME, 'thread-8', async () => {})

@@ -307,15 +307,15 @@ class CodexChatRuntime implements SessionRuntime {
         // A history read of this thread in this home holds it for a moment, and its process may still let go of it
         // after the read ended: the session waits for it and tries again, a few times at most.
         const home = this.request.env.CODEX_HOME
-        const resume = (tries: number): ReturnType<typeof resumeThread> => resumeThread().catch(async (error: unknown) => {
+        const resumeWithRetry = (tries: number): ReturnType<typeof resumeThread> => resumeThread().catch(async (error: unknown) => {
           if (!(error instanceof AppServerError && ACTIVE_WRITER.test(error.message)) || tries >= RESUME_TRIES) throw error
           const reading = threadReads.pending(home, conversationId)
           if (reading) await reading
           else if (threadReads.endedWithin(home, conversationId, READ_LET_GO_MS)) await new Promise((resolve) => setTimeout(resolve, RESUME_PAUSE_MS))
           else throw error
-          return resume(tries + 1)
+          return resumeWithRetry(tries + 1)
         })
-        return await resume(1)
+        return await resumeWithRetry(1)
       } catch (error) {
         if (!(error instanceof AppServerError)) throw error
         if (ACTIVE_WRITER.test(error.message)) throw new Error(OPEN_ELSEWHERE)
@@ -669,7 +669,10 @@ export const threadReads = {
     threadReads.inFlight.set(key, reads)
     const forget = () => {
       reads.delete(running)
-      threadReads.ended.set(key, Date.now())
+      const now = Date.now()
+      // What ended longer ago than a session waits for goes: the map holds the last moments only.
+      for (const [other, at] of threadReads.ended) if (now - at > READ_LET_GO_MS) threadReads.ended.delete(other)
+      threadReads.ended.set(key, now)
       if (reads.size === 0 && threadReads.inFlight.get(key) === reads) threadReads.inFlight.delete(key)
     }
     running.then(forget, forget)
