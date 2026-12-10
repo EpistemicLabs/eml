@@ -1,4 +1,3 @@
-import * as path from 'node:path'
 import type { AgentRecord } from './domain/agent-runtime.js'
 import { PROVIDER_IDS } from './domain/agent-provider.js'
 import type { AgentCredential, ProviderId, SessionAgentRuntime, SignInTarget } from './domain/agent-provider.js'
@@ -50,9 +49,6 @@ function choiceProblem(use: AgentUse | null, provider: ProviderId, store: Subscr
     return (err as Error).message
   }
 }
-
-/** What a record names per CLI; null for a v1 record, which runs on its own folders' sign-ins. */
-const useOfRecord = (record: AgentRecord | null): AgentUse | null => (record?.version === 2 ? record.use : null)
 
 /**
  * The runtime every space's sessions run in. Its kind says which:
@@ -185,10 +181,10 @@ export function openSpaceRuntime(
 
 /**
  * An agent's runtime as the target of a sign-in outside any of its spaces: the folder of a subscription (made when
- * `create` asks for it, with its chat links; no record is written), else its record's main folders. Unlike a space's
- * runtime it needs no generated MCP file, only its record and the CLI's folder.
+ * `create` asks for it, with its chat links; no record is written). The agent's own folders are no target: no
+ * session runs there. Unlike a space's runtime it needs no generated MCP file, only the agent's record and the folder.
  */
-export function agentSignInTarget(agentId: string, account?: { provider: ProviderId; id: string; create: boolean }): SignInTarget {
+export function agentSignInTarget(agentId: string, account: { provider: ProviderId; id: string; create: boolean }): SignInTarget {
   let record: AgentRecord | null = null
   let problem: string | null = null
   try {
@@ -196,22 +192,18 @@ export function agentSignInTarget(agentId: string, account?: { provider: Provide
   } catch (err) {
     problem = (err as Error).message
   }
-  if (account && !SUBSCRIPTION_ID.test(account.id)) throw new Error('Invalid browser subscription id.')
-  if (account?.create) subscriptionFolders(COCKPIT_HOME).ensureSubscriptionFolder(account.id, account.provider)
-  const folder = account ? subscriptionFolderOf(COCKPIT_HOME, account.id, account.provider) : undefined
-  const accountFolder = folder && isPresent(folder) ? folder : undefined
-  const configDirs = account
-    ? (accountFolder ? { [account.provider]: accountFolder } : {})
-    : record ? Object.fromEntries(Object.entries(record.harnesses).map(([id, h]) => [id, h.configDir])) : {}
+  if (!SUBSCRIPTION_ID.test(account.id)) throw new Error('Invalid browser subscription id.')
+  if (account.create) subscriptionFolders(COCKPIT_HOME).ensureSubscriptionFolder(account.id, account.provider)
+  const folder = subscriptionFolderOf(COCKPIT_HOME, account.id, account.provider)
+  const accountFolder = isPresent(folder) ? folder : undefined
+  const configDirs: SessionAgentRuntime['configDirs'] = accountFolder ? { [account.provider]: accountFolder } : {}
   const runtime: SessionAgentRuntime = {
     id: agentId,
     configDirs,
     tempDir: record?.tempDir ?? '',
     chrome: record?.chrome ?? false,
     ...(record?.version === 2 ? { ask: record.ask, start: record.start, codex: record.codex } : {}),
-    credential: (provider) => account
-      ? (provider === account.provider && accountFolder ? { kind: 'own' } : null)
-      : credentialOf(useOfRecord(record), provider),
+    credential: (provider) => (provider === account.provider && accountFolder ? { kind: 'own' } : null),
     setProblem(why) { problem = why },
     problem(provider) {
       if (problem) return stop(agentId, problem)

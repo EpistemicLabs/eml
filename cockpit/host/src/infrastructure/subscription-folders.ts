@@ -84,14 +84,6 @@ export interface SubscriptionFolders {
 }
 
 const lstatOf = (file: string): fs.Stats | null => { try { return fs.lstatSync(file) } catch { return null } }
-const readJson = (file: string): Record<string, unknown> | null => {
-  try {
-    const parsed: unknown = JSON.parse(fs.readFileSync(file, 'utf8'))
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : null
-  } catch {
-    return null
-  }
-}
 
 /** The first free name for something set aside beside `file`: <file>.before-link, then .2, .3, … */
 function asideName(file: string): string {

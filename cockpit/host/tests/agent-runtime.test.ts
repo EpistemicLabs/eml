@@ -380,7 +380,6 @@ it('a sign-in target for a subscription is its folder, made when asked; the reco
   expect(target?.credential?.('claude')).toEqual({ kind: 'own' })
   expect(existsSync(join(expected, 'projects'))).toBe(true)
   expect(agentSignInTarget(AGENT, { ...account, create: false }).runtime?.configDirs.claude).toBe(expected)
-  expect(agentSignInTarget(AGENT).runtime?.configDirs.claude).toBe(configDir)
   expect(readFileSync(recordFile, 'utf8')).toBe(before)
   expect(existsSync(join(dir, 'accounts'))).toBe(false)
 })

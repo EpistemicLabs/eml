@@ -16,7 +16,7 @@ import { PROVIDER_IDS, type AgentProvider, type ProviderId, type SessionSpace } 
 import { subscriptionStore } from './infrastructure/subscription-store.js'
 import { DEFAULT_SPACE_COLOR, type SpaceColor } from './domain/space-color.js'
 import { chromeWorksOn } from './domain/subscription.js'
-import { COCKPIT_FOLDERS_DIR, COCKPIT_HOME, spaceConfigDir, spaceEmlDir } from './paths.js'
+import { COCKPIT_FOLDERS_DIR, COCKPIT_HOME, spaceConfigDir } from './paths.js'
 import { updateCockpitConfig } from './config.js'
 
 /**
