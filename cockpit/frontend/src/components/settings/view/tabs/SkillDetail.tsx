@@ -78,6 +78,9 @@ export default function SkillDetail({ entry, entries, spaces, onBack, onOpen }: 
         {entry.group === 'ccplugin' && (plugin
           ? <SettingsPanelLine inline label="Comes with" note={<>The Claude Code plugin {openLink(plugin)}. It is on wherever its plugin is.</>} />
           : <SettingsPanelLine inline label="Comes from" note="Claude Code, which installed it in the Claude folder of a space's account. Switched off in a space, its skills, commands, hooks and MCP servers are off there too." />)}
+        {entry.onlyInProjects.length > 0 && (
+          <SettingsPanelLine inline label="Enabled" note={`Enabled in ${namesInWords(entry.onlyInProjects)} only: it loads in sessions working there.`} />
+        )}
         {offInFolder.length > 0 && (
           <SettingsPanelLine
             inline

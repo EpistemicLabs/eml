@@ -121,6 +121,7 @@ export class SpaceSkillService {
         spaces: spaces.map((space) => ({ id: space.id, claudeFolder: space.claudeFolder, projects: space.projects.map((project) => project.projectId) })),
         folders,
         projects: [...projects.values()],
+        projectNames: Object.fromEntries(spaces.flatMap((space) => space.projects.flatMap((project) => (project.path ? [[project.path, project.name]] : [])))),
       }),
     }
   }

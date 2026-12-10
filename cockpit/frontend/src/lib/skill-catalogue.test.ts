@@ -6,7 +6,7 @@ import { cellWords, groupSkills, shortDescription, skillFolder, switchable, type
 // switch says, and where a skill lives.
 
 const skill = (id: string, group: SkillEntry['group'], spaces: Record<string, CellState>, over: Partial<SkillEntry> = {}): SkillEntry => ({
-  id, name: id.split(':').at(-1) ?? id, description: null, group, parent: null, locked: null, newSpaces: true, project: null, sameNameAs: null, spaces, ...over,
+  id, name: id.split(':').at(-1) ?? id, description: null, group, parent: null, locked: null, newSpaces: true, project: null, sameNameAs: null, onlyInProjects: [], spaces, ...over,
 });
 const ids = (entries: SkillEntry[]) => entries.map((e) => e.id);
 

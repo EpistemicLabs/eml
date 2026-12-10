@@ -101,7 +101,7 @@ describe.runIf(live)('the skills per space with the real agent CLIs', () => {
     writeFileSync(join(market, 'live-plugin', 'skills', 'live-plugin-skill', 'SKILL.md'), '---\nname: live-plugin-skill\ndescription: Skill of the live test plugin\n---\nA plugin skill.\n')
     execFileSync(claude, ['plugin', 'marketplace', 'add', market], { env, cwd: project, stdio: 'pipe', timeout: 60_000 })
     execFileSync(claude, ['plugin', 'install', 'live-plugin@live-market'], { env, cwd: project, stdio: 'pipe', timeout: 60_000 })
-    expect(readClaudeFolderSkills(configDir).plugins).toEqual([{ id: 'live-plugin@live-market', skills: ['live-plugin-skill'], enabled: true }])
+    expect(readClaudeFolderSkills(configDir).plugins).toEqual([{ id: 'live-plugin@live-market', skills: ['live-plugin-skill'], enabled: true, projects: [] }])
 
     const turnHook = join(home, 'turn-hook.json')
     const host = { mcpUrl: 'http://127.0.0.1:9/mcp', hooksUrl: 'http://127.0.0.1:9/hooks', mcpToken: 't' }

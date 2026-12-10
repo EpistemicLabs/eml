@@ -32,6 +32,8 @@ export interface SkillEntry {
   project: { id: string; name: string } | null;
   /** A project skill named like a library skill: that skill's id. Claude Code switches both together. */
   sameNameAs: string | null;
+  /** A Claude Code plugin no space's Claude folder enables in every session: the projects that enable it; else empty. */
+  onlyInProjects: string[];
   /** Its state in each space it can be in; a project's skill is only in the spaces of its project. */
   spaces: Record<string, CellState>;
 }

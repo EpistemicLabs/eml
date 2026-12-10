@@ -15,7 +15,7 @@ const space = (id: string, name: string): SpaceInfo => ({ id, name, main: id ===
 const SPACES = [space('main-id', 'Main'), space('other-id', 'Other')];
 
 const skill = (id: string, name: string, group: SkillEntry['group'], spaces: Record<string, CellState>, over: Partial<SkillEntry> = {}): SkillEntry => ({
-  id, name, description: null, group, parent: null, locked: null, newSpaces: true, project: null, sameNameAs: null, spaces, ...over,
+  id, name, description: null, group, parent: null, locked: null, newSpaces: true, project: null, sameNameAs: null, onlyInProjects: [], spaces, ...over,
 });
 const REVIEW = skill('lib:review', 'review', 'library', { 'main-id': 'on', 'other-id': 'off' }, { description: 'Reviews a diff for bugs. Use it before every merge, on any branch.' });
 const PROJECT_REVIEW = skill('project:voice:code-review', 'review', 'project', { 'main-id': 'on' }, { project: { id: 'voice', name: 'Voice' }, sameNameAs: 'lib:review' });
@@ -113,6 +113,13 @@ describe('Settings › Skills › one skill', () => {
     expect(within(panel('Spaces')).getByText('Off in Claude Code')).toBeTruthy();
     expect(panel('Where it lives').textContent).toContain('Main: the Claude folder it runs in does not enable it');
     expect(screen.queryByRole('switch', { name: 'tools@market in Main' })).toBeNull();
+  });
+
+  it('says in which project Claude Code enables a plugin enabled only there, and switches it per space', async () => {
+    show({ ...PLUGIN, onlyInProjects: ['coaching'] });
+    await waitFor(() => expect(page?.blurb).toBe('Claude Code plugin, in coaching'));
+    expect(panel('Where it lives').textContent).toContain('Enabled in coaching only: it loads in sessions working there.');
+    expect(within(panel('Spaces')).getByRole('switch', { name: 'tools@market in Main' })).toBeTruthy();
   });
 
   it('names every space whose Claude folder leaves a plugin off in one sentence', () => {

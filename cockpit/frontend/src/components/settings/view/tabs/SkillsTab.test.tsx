@@ -19,7 +19,7 @@ const SPACES = [
 ];
 
 const skill = (id: string, name: string, group: SkillEntry['group'], spaces: Record<string, CellState>, over: Partial<SkillEntry> = {}): SkillEntry => ({
-  id, name, description: null, group, parent: null, locked: null, newSpaces: true, project: null, sameNameAs: null, spaces, ...over,
+  id, name, description: null, group, parent: null, locked: null, newSpaces: true, project: null, sameNameAs: null, onlyInProjects: [], spaces, ...over,
 });
 
 /** What GET /api/v1/skills/catalogue says: Main runs Claude Code, Other has no Claude folder. */

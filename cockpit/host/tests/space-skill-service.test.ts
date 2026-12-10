@@ -70,7 +70,7 @@ describe('the Claude Code plugins of a space', () => {
         { id: 'space-b', name: 'B', claudeFolder: null, projects: [] },
       ],
       library: () => [],
-      claudeFolder: () => ({ synced: [], plugins: [{ id: 'stripe@market', skills: [], enabled: true }, { id: 'slack@market', skills: [], enabled: false }] }),
+      claudeFolder: () => ({ synced: [], plugins: [{ id: 'stripe@market', skills: [], enabled: true, projects: [] }, { id: 'slack@market', skills: [], enabled: false, projects: [] }] }),
       projectSkills: () => [],
     }
     const service = new SpaceSkillService(store, () => [], sources)
@@ -79,6 +79,20 @@ describe('the Claude Code plugins of a space', () => {
     expect(await service.claudePluginsIn('space-a')).toEqual({ 'stripe@market': false, 'slack@market': false })
     expect(await service.claudePluginsIn('space-b')).toEqual({})
     expect(await service.claudePluginsIn('gone')).toEqual({})
+  })
+
+  it('count one a project of the folder enables as on, named by the space\'s project in that folder', async () => {
+    const store = new SkillStore(join(home, 'plugins-project', 'skills.json'))
+    const sources: SkillSources = {
+      spaces: () => [{ id: 'space-a', name: 'A', claudeFolder: '/subs/one', projects: [{ projectId: 'shop', name: 'Shop', path: '/work/shop' }] }],
+      library: () => [],
+      claudeFolder: () => ({ synced: [], plugins: [{ id: 'miro@market', skills: [], enabled: false, projects: ['/work/shop'] }] }),
+      projectSkills: () => [],
+    }
+    const service = new SpaceSkillService(store, () => [], sources)
+    expect(await service.claudePluginsIn('space-a')).toEqual({ 'miro@market': true })
+    const entry = (await service.catalogue()).entries.find((one) => one.id === 'ccplugin:miro@market')
+    expect(entry).toMatchObject({ onlyInProjects: ['Shop'], spaces: { 'space-a': 'on' } })
   })
 })
 

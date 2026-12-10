@@ -41,12 +41,23 @@ export interface LibrarySkill {
 
 /**
  * What a Claude folder has: the synced skills by full name, each installed plugin (name@marketplace) with its skills
- * and whether the folder enables it (Claude Code loads it only then).
+ * and where Claude Code enables it, which it loads it only then: `enabled` in every session (the folder's own
+ * settings), `projects` in sessions working in those project folders (a project or local install their settings enable).
  */
 export interface ClaudeFolderSkills {
   synced: string[]
-  plugins: Array<{ id: string; skills: string[]; enabled: boolean }>
+  plugins: ClaudeFolderPlugin[]
 }
+
+export interface ClaudeFolderPlugin {
+  id: string
+  skills: string[]
+  enabled: boolean
+  projects: string[]
+}
+
+/** Whether Claude Code enables a plugin anywhere: in every session of its folder, or in one of its projects. */
+export const enabledSomewhere = (plugin: ClaudeFolderPlugin): boolean => plugin.enabled || plugin.projects.length > 0
 
 /** A skill of a project's .claude/skills. */
 export interface ProjectSkill {
@@ -74,6 +85,8 @@ export interface CatalogueInput {
   /** Claude folder → what it has. */
   folders: Record<string, ClaudeFolderSkills>
   projects: ProjectSkill[]
+  /** A project folder → the name its project has in a space; a folder without one is named by its last part. */
+  projectNames: Record<string, string>
 }
 
 export interface SkillCatalogueEntry {
@@ -90,6 +103,11 @@ export interface SkillCatalogueEntry {
   project: { id: string; name: string } | null
   /** A project skill named like a library skill: that skill's id. */
   sameNameAs: string | null
+  /**
+   * A Claude Code plugin no space's Claude folder enables in every session: the projects whose own settings enable it,
+   * by name, where it loads; empty for every other row.
+   */
+  onlyInProjects: string[]
   /** Per space it is in scope in (a project's: the spaces it is registered in). */
   spaces: Record<string, CellState>
 }
@@ -99,8 +117,11 @@ export interface SkillCatalogueEntry {
  * is the folder enables it and the space has it switched on.
  */
 export function claudePluginsOn(state: SpaceSkills, folder: ClaudeFolderSkills, spaceId: string): Record<string, boolean> {
-  return Object.fromEntries(folder.plugins.map((plugin) => [plugin.id, plugin.enabled && isOnIn(state, `ccplugin:${plugin.id}`, spaceId)]))
+  return Object.fromEntries(folder.plugins.map((plugin) => [plugin.id, enabledSomewhere(plugin) && isOnIn(state, `ccplugin:${plugin.id}`, spaceId)]))
 }
+
+/** A project folder's name: the one its project has, else the folder's last part. */
+const projectNameOf = (folder: string, names: Record<string, string>): string => names[folder] ?? folder.split(/[\\/]/).filter(Boolean).at(-1) ?? folder
 
 /** A plugin's skill's row id. */
 export const pluginSkillId = (plugin: string, skill: string): string => `ccplugin:${plugin}:${skill}`
@@ -111,8 +132,8 @@ export function skillCatalogue(input: CatalogueInput): SkillCatalogueEntry[] {
   const cells = (state: (space: CatalogueSkillSpace) => CellState, among: CatalogueSkillSpace[] = spaces) =>
     Object.fromEntries(among.map((space) => [space.id, state(space)]))
   const switched = (id: string) => (space: CatalogueSkillSpace): CellState => (isOnIn(state, id, space.id) ? 'on' : 'off')
-  const row = (entry: Omit<SkillCatalogueEntry, 'parent' | 'locked' | 'newSpaces' | 'project' | 'sameNameAs'> & Partial<SkillCatalogueEntry>): SkillCatalogueEntry =>
-    ({ parent: null, locked: null, newSpaces: newSpacesOf(entry.id), project: null, sameNameAs: null, ...entry })
+  const row = (entry: Omit<SkillCatalogueEntry, 'parent' | 'locked' | 'newSpaces' | 'project' | 'sameNameAs' | 'onlyInProjects'> & Partial<SkillCatalogueEntry>): SkillCatalogueEntry =>
+    ({ parent: null, locked: null, newSpaces: newSpacesOf(entry.id), project: null, sameNameAs: null, onlyInProjects: [], ...entry })
   const folderOf = (space: CatalogueSkillSpace) => (space.claudeFolder ? input.folders[space.claudeFolder] ?? { synced: [], plugins: [] } : null)
 
   const library = input.library.flatMap((skill) => {
@@ -144,12 +165,17 @@ export function skillCatalogue(input: CatalogueInput): SkillCatalogueEntry[] {
     if (!folder) return 'claude-only'
     const installed = folder.plugins.find((one) => one.id === plugin)
     if (!installed) return 'not-installed'
-    return installed.enabled ? switched(`ccplugin:${plugin}`)(space) : 'plugin-off'
+    return enabledSomewhere(installed) ? switched(`ccplugin:${plugin}`)(space) : 'plugin-off'
+  }
+  const onlyInProjects = (plugin: string): string[] => {
+    const installs = folders.flatMap((folder) => folder.plugins.filter((one) => one.id === plugin))
+    if (installs.some((one) => one.enabled)) return []
+    return [...new Set(installs.flatMap((one) => one.projects).map((folder) => projectNameOf(folder, input.projectNames)))].sort((a, b) => a.localeCompare(b))
   }
   const childCell = (pluginState: CellState): CellState => (pluginState === 'on' ? 'with-plugin' : pluginState === 'off' ? 'plugin-off' : pluginState)
   const plugins = [...pluginSkills.keys()].sort().flatMap((plugin) => {
     const id = `ccplugin:${plugin}`
-    const pluginRow = row({ id, name: plugin, description: null, group: 'ccplugin', spaces: cells((space) => pluginCell(space, plugin)) })
+    const pluginRow = row({ id, name: plugin, description: null, group: 'ccplugin', onlyInProjects: onlyInProjects(plugin), spaces: cells((space) => pluginCell(space, plugin)) })
     const children = [...(pluginSkills.get(plugin) ?? [])].sort().map((skill) => row({
       id: pluginSkillId(plugin, skill), name: skill, description: null, group: 'ccplugin', parent: id, locked: 'follows-plugin', newSpaces: newSpacesOf(id),
       spaces: cells((space) => childCell(pluginCell(space, plugin))),

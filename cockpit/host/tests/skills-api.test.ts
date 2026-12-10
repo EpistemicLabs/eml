@@ -28,7 +28,7 @@ beforeAll(async () => {
       { id: 'b', name: 'B', claudeFolder: '/subs/one', projects: [] },
     ],
     library: () => [{ id: 'eml:consolidate', name: 'consolidate', description: null }, { id: 'lib:review', name: 'review', description: null }],
-    claudeFolder: () => ({ synced: ['anthropic-skills:pdf'], plugins: [{ id: 'stripe@market', skills: ['refunds'], enabled: true }] }),
+    claudeFolder: () => ({ synced: ['anthropic-skills:pdf'], plugins: [{ id: 'stripe@market', skills: ['refunds'], enabled: true, projects: [] }] }),
     projectSkills: (project) => [{ projectId: project.projectId, projectName: project.name, name: 'lint', skillName: 'lint', description: null }],
   }
   const service = new SpaceSkillService(new SkillStore(join(home, 'plugins', 'skills.json')), () => [], sources)
