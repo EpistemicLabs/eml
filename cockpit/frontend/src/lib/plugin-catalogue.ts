@@ -72,7 +72,8 @@ export interface Catalogue {
   repairNotice: RepairNotice | null;
 }
 
-const catalogueKey = [...adminKey, 'catalogue'] as const;
+/** The catalogue's query: Settings › Skills has it read again where a switch there changes it. */
+export const catalogueKey = [...adminKey, 'catalogue'] as const;
 
 /** The catalogue; while a space's Claude folder is being read the answer is asked for again every two seconds. */
 export function useCatalogue() {

@@ -3,12 +3,19 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { useCatalogue } from '@/lib/plugin-catalogue';
 import type { CellState, SkillCatalogue, SkillEntry } from '@/lib/skill-catalogue';
 import { loadSpaces } from '@/stores/useSpaceStore';
 import { SETTINGS_MAIN_TABS } from '../../constants/constants';
 import { SettingsNavProvider } from '../SettingsNav';
 import { SettingsSubPageProvider, type SettingsSubPage } from '../SettingsSubPage';
 import SkillsTab from './SkillsTab';
+
+/** EML Plugins' reading of its catalogue, as the tab does when it opens. */
+function PluginCatalogueReader() {
+  useCatalogue();
+  return null;
+}
 
 // Settings › Skills: the skills per space, built like Settings › EML Plugins: one space's skills in groups with a
 // switch each, every skill by space, and a skill's own page.
@@ -95,6 +102,7 @@ beforeEach(async () => {
     if (url === '/api/subscriptions') return json({ subscriptions: [{ id: 'sub-work', cli: 'claude', kind: 'signin', name: 'Work', label: null, who: null, agents: [], removable: false, removalProblem: null }] });
     if (url.startsWith('/api/providers/claude/sign-in')) return json({ signedIn });
     if (url === '/api/brain-info') return json({ home: '/home/u/.eml-cockpit' });
+    if (url === '/api/v1/plugins/catalogue') return json({ spaces: [], entries: [], importNotice: null, repairNotice: null });
     return json({});
   }));
   await loadSpaces();
@@ -200,6 +208,36 @@ describe('Settings › Skills', () => {
     await waitFor(() => expect(patches()[0]?.body).toEqual({ space: 'main-id', skill: 'ccplugin:tools@market', enabled: false }));
     await waitFor(() => expect(within(group('Claude Code plugins')).getByRole('switch', { name: 'tools@market in Main' }).getAttribute('aria-checked')).toBe('false'));
     expect(within(group('Claude Code plugins')).getByText('Plugin off')).toBeTruthy();
+  });
+
+  it('has EML Plugins read its catalogue again once a Claude Code plugin\'s switch, or Check again settles', async () => {
+    // As in the cockpit, an answer counts as fresh for a while, so the catalogue EML Plugins read before is kept.
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+    const pluginGets = () => calls.filter((c) => c.url === '/api/v1/plugins/catalogue' && c.method === 'GET').length;
+    await client.fetchQuery({ queryKey: ['plugins-admin', 'catalogue'], queryFn: async () => (await fetch('/api/v1/plugins/catalogue')).json() });
+    expect(pluginGets()).toBe(1);
+    render(
+      <QueryClientProvider client={client}>
+        <SettingsSubPageProvider value={(page) => { subPage = page; }}><SkillsTab /></SettingsSubPageProvider>
+      </QueryClientProvider>,
+    );
+    await screen.findByRole('heading', { name: 'Claude Code plugins' });
+    const pluginCatalogueStale = () => client.getQueryState(['plugins-admin', 'catalogue'])?.isInvalidated === true;
+    const fresh = () => client.setQueryData(['plugins-admin', 'catalogue'], client.getQueryData(['plugins-admin', 'catalogue']));
+    fireEvent.click(within(group('Claude Code plugins')).getByRole('switch', { name: 'tools@market in Main' }));
+    await waitFor(() => expect(pluginCatalogueStale()).toBe(true));
+    // EML Plugins opened again reads it anew.
+    const { unmount } = render(<QueryClientProvider client={client}><PluginCatalogueReader /></QueryClientProvider>);
+    await waitFor(() => expect(pluginGets()).toBe(2));
+    unmount();
+    // A library skill's switch leaves it be.
+    fresh();
+    fireEvent.click(within(group('Library')).getByRole('switch', { name: 'review in Main' }));
+    await waitFor(() => expect(patches()).toHaveLength(2));
+    await waitFor(() => expect(client.isMutating()).toBe(0));
+    expect(pluginCatalogueStale()).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
+    await waitFor(() => expect(pluginCatalogueStale()).toBe(true));
   });
 
   it('says a plugin its Claude folder leaves off is off in Claude Code, without a switch', async () => {

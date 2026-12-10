@@ -108,6 +108,18 @@ describe('Settings › Skills › one skill', () => {
     expect(opened).toHaveBeenCalledWith(LINT.id);
   });
 
+  it('has EML Plugins read its catalogue again once a plugin\'s new spaces switch settles', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+    client.setQueryData(['plugins-admin', 'catalogue'], { spaces: [], entries: [] });
+    render(
+      <QueryClientProvider client={client}>
+        <SkillDetail entry={PLUGIN} entries={ENTRIES} spaces={SPACES} onBack={back} onOpen={opened} />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(within(panel('Spaces')).getByRole('switch', { name: 'tools@market in new spaces' }));
+    await waitFor(() => expect(client.getQueryState(['plugins-admin', 'catalogue'])?.isInvalidated).toBe(true));
+  });
+
   it('says where a plugin is off in Claude Code and that the cockpit leaves it off', () => {
     show({ ...PLUGIN, spaces: { 'main-id': 'plugin-off', 'other-id': 'claude-only' } });
     expect(within(panel('Spaces')).getByText('Off in Claude Code')).toBeTruthy();

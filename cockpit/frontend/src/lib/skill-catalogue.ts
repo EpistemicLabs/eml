@@ -2,6 +2,7 @@
 // sessions may load is one entry, in its group, with a state in each space; a Claude Code plugin's skills follow it.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
+import { catalogueKey as pluginCatalogueKey } from './plugin-catalogue';
 import { request, send } from './plugins-admin';
 import { ageOf } from './time';
 
@@ -49,6 +50,15 @@ export interface SkillCatalogue {
 
 const skillsKey = ['skills-catalogue'] as const;
 
+/**
+ * What a settled change has read again: the catalogue; where it may change a Claude Code plugin (its switch, or Check
+ * again reading the Claude folders), Settings › EML Plugins' catalogue too, whose servers follow their plugin.
+ */
+async function refreshAfter(qc: ReturnType<typeof useQueryClient>, skill: string | null): Promise<void> {
+  const plugins = skill === null || skill.startsWith('ccplugin:') ? [qc.invalidateQueries({ queryKey: pluginCatalogueKey })] : [];
+  await Promise.all([qc.invalidateQueries({ queryKey: skillsKey }), ...plugins]);
+}
+
 /** The catalogue; while Check again reads, the answer is asked for again every two seconds. */
 export function useSkillCatalogue() {
   return useQuery({
@@ -68,7 +78,7 @@ export function useSetSkill() {
     mutationFn: ({ space, skill, enabled }: { space: string; skill: string; enabled: boolean }) =>
       request<SkillCatalogue>('/api/v1/skills/catalogue', send('PATCH', { space, skill, enabled })),
     onSuccess: (answer) => { qc.setQueryData(skillsKey, answer); },
-    onSettled: () => qc.invalidateQueries({ queryKey: skillsKey }),
+    onSettled: (_answer, _error, { skill }) => refreshAfter(qc, skill),
   });
 }
 
@@ -79,7 +89,7 @@ export function useSetNewSpaces() {
     mutationFn: ({ skill, enabled }: { skill: string; enabled: boolean }) =>
       request<SkillCatalogue>('/api/v1/skills/new-spaces', send('PATCH', { skill, enabled })),
     onSuccess: (answer) => { qc.setQueryData(skillsKey, answer); },
-    onSettled: () => qc.invalidateQueries({ queryKey: skillsKey }),
+    onSettled: (_answer, _error, { skill }) => refreshAfter(qc, skill),
   });
 }
 
@@ -88,7 +98,7 @@ export function useCheckSkills() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: () => request('/api/v1/skills/check', send('POST', {})),
-    onSettled: () => qc.invalidateQueries({ queryKey: skillsKey }),
+    onSettled: () => refreshAfter(qc, null),
   });
 }
 
