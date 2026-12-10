@@ -299,7 +299,7 @@ class CodexProvider implements AgentProvider {
   private prepareHome(codexHome: string, ctx: IsolationContext): void {
     fs.mkdirSync(codexHome, { recursive: true, mode: 0o700 })
     fs.chmodSync(codexHome, 0o700)
-    installManagedSkills([MCP_SKILLS_DIR, COCKPIT_SKILLS_DIR], codexHome)
+    installManagedSkills([MCP_SKILLS_DIR, COCKPIT_SKILLS_DIR], path.join(codexHome, 'skills'))
 
     // The cockpit updates its own Codex (runtime.ts); Codex's own check would
     // point the user at an install the cockpit does not use.

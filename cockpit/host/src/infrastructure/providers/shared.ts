@@ -6,6 +6,7 @@ import type { PlatformOs } from '../../domain/platform.js'
 import type { ProviderCapabilities, ProviderId, SessionSpace } from '../../domain/agent-provider.js'
 import type { FolderSet } from '../../domain/folder-set.js'
 import { platform } from '../platform/index.js'
+import { MANAGED_SKILL_MARKER } from '../plugins/skill-library.js'
 
 /**
  * What every provider's isolated config is built from: the brain MCP server,
@@ -229,8 +230,6 @@ export function writeEmlHookConfig(file: string, hooksUrl: string, mcpToken: str
   fs.chmodSync(file, 0o600)
 }
 
-const SKILL_MARKER = 'managed-by: engramprotocol-setup'
-
 /**
  * Skills the cockpit shipped once and no longer does. Their installed copy goes on boot, but only while it still
  * carries the managed marker: one the user took over is theirs. spawn-session: sessions do not start sessions any
@@ -238,30 +237,32 @@ const SKILL_MARKER = 'managed-by: engramprotocol-setup'
  */
 export const RETIRED_SKILLS = ['spawn-session'] as const
 
-/**
- * Copy the skills of `sourceDirs` (<dir>/<name>/SKILL.md) into a provider's
- * config dir (<configDir>/skills/<name>/SKILL.md — the layout Claude Code and
- * Codex share), refreshed on every boot. A skill of the same name without the
- * managed marker is the user's own and is left alone. Retired skills
- * (RETIRED_SKILLS) with the marker are removed.
- */
-export function installManagedSkills(sourceDirs: string[], configDir: string): void {
+/** Removes the retired skills (RETIRED_SKILLS) from a skills folder, each only while it carries the managed marker. */
+export function removeRetiredSkills(skillsDir: string): void {
   for (const name of RETIRED_SKILLS) {
-    const targetDir = path.join(configDir, 'skills', name)
-    const target = path.join(targetDir, 'SKILL.md')
+    const targetDir = path.join(skillsDir, name)
     try {
-      if (fs.lstatSync(targetDir).isDirectory() && fs.readFileSync(target, 'utf8').includes(SKILL_MARKER)) fs.rmSync(targetDir, { recursive: true, force: true })
+      if (fs.lstatSync(targetDir).isDirectory() && fs.readFileSync(path.join(targetDir, 'SKILL.md'), 'utf8').includes(MANAGED_SKILL_MARKER)) fs.rmSync(targetDir, { recursive: true, force: true })
     } catch { /* not installed */ }
   }
+}
+
+/**
+ * Copy the skills of `sourceDirs` (<dir>/<name>/SKILL.md) into a skills folder (<skillsDir>/<name>/SKILL.md, the
+ * layout every agent CLI shares), refreshed on every boot. A skill of the same name without the managed marker is the
+ * user's own and is left alone. Retired skills (RETIRED_SKILLS) with the marker are removed.
+ */
+export function installManagedSkills(sourceDirs: string[], skillsDir: string): void {
+  removeRetiredSkills(skillsDir)
   for (const dir of sourceDirs) {
     let names: string[] = []
     try { names = fs.readdirSync(dir) } catch { continue }
     for (const name of names) {
       const source = path.join(dir, name, 'SKILL.md')
       if (!fs.existsSync(source)) continue
-      const targetDir = path.join(configDir, 'skills', name)
+      const targetDir = path.join(skillsDir, name)
       const target = path.join(targetDir, 'SKILL.md')
-      if (fs.existsSync(target) && !fs.readFileSync(target, 'utf8').includes(SKILL_MARKER)) continue
+      if (fs.existsSync(target) && !fs.readFileSync(target, 'utf8').includes(MANAGED_SKILL_MARKER)) continue
       fs.mkdirSync(targetDir, { recursive: true })
       fs.copyFileSync(source, target)
     }

@@ -401,7 +401,7 @@ export function writeIsolationFiles(hookUrl: string, hookToken: string, configDi
 /** A login's folder, created owner-only when it is new: the skills, the seeded .claude.json, no stale host files. */
 export function writeLoginFiles(configDir: string, themeMigrated: boolean = claudeThemeMigrated()): void {
   fs.mkdirSync(configDir, { recursive: true, mode: 0o700 })
-  installManagedSkills([MCP_SKILLS_DIR, COCKPIT_SKILLS_DIR], configDir)
+  installManagedSkills([MCP_SKILLS_DIR, COCKPIT_SKILLS_DIR], path.join(configDir, 'skills'))
   seedClaudeJson(configDir, themeMigrated)
 
   // Before spaces, mcp.json and eml/config sat here carrying the brain token

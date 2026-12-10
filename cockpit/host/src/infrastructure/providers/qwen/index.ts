@@ -259,7 +259,7 @@ class QwenProvider implements AgentProvider {
   private prepareHome(qwenHome: string, ctx: IsolationContext): void {
     fs.mkdirSync(qwenHome, { recursive: true, mode: 0o700 })
     fs.chmodSync(qwenHome, 0o700)
-    installManagedSkills([MCP_SKILLS_DIR, COCKPIT_SKILLS_DIR], qwenHome)
+    installManagedSkills([MCP_SKILLS_DIR, COCKPIT_SKILLS_DIR], path.join(qwenHome, 'skills'))
 
     writeTurnHookConfig(turnHookConfig(qwenHome), ctx.hookUrl, ctx.hookToken)
     const entry = (cmd: HookCommand, options: Record<string, unknown>) => ({ hooks: [{ type: 'command', command: shellLine(cmd), ...options }] })

@@ -26,7 +26,7 @@ describe('retired skills', () => {
     const source = join(home, 'source')
     mkdirSync(join(source, 'schedule'), { recursive: true })
     writeFileSync(join(source, 'schedule', 'SKILL.md'), '<!-- managed-by: engramprotocol-setup -->\nschedule')
-    installManagedSkills([source], configDir)
+    installManagedSkills([source], join(configDir, 'skills'))
     expect(existsSync(join(configDir, 'skills', 'spawn-session'))).toBe(false)
     expect(readFileSync(join(configDir, 'skills', 'schedule', 'SKILL.md'), 'utf8')).toContain('schedule')
   })
@@ -34,7 +34,7 @@ describe('retired skills', () => {
   it('leaves a copy the user took over (no marker) alone', () => {
     const configDir = join(home, 'own')
     skill(configDir, 'spawn-session', 'my own version')
-    installManagedSkills([], configDir)
+    installManagedSkills([], join(configDir, 'skills'))
     expect(readFileSync(join(configDir, 'skills', 'spawn-session', 'SKILL.md'), 'utf8')).toBe('my own version')
   })
 })
