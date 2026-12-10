@@ -82,7 +82,7 @@ describe('the steps read for a message', () => {
   };
 
   it.each([
-    [{}, 'Read 4 steps · 13:10'], [{ count: 1 }, 'Read 1 step · 13:10'], [{ same: true }, 'Read 4 steps, nothing new · 13:10'],
+    [{}, 'Read 4 sub-tasks · 13:10'], [{ count: 1 }, 'Read 1 sub-task · 13:10'], [{ same: true }, 'Read 4 sub-tasks, nothing new · 13:10'],
   ] as const)('%j reads as %s and opens', (patch, label) => {
     const onToggle = show(patch);
     const button = screen.getByRole('button', { name: label });

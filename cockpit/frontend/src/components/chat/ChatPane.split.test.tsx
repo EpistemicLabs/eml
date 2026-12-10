@@ -116,7 +116,7 @@ it('draws a read of the steps and one of the whole tree', async () => {
   receiveEvent('s-reads', 2, { kind: 'steps_read', id: 'm', at: 0, count: 4, same: false, lines: ['- a'] });
   receiveEvent('s-reads', 3, { kind: 'tool_call', toolId: 't', name: 'mcp__cockpit__read_tree', toolKind: 'other', title: '', input: { before: 'loading it' } });
   render(<QueryClientProvider client={new QueryClient()}><ChatPane paneId="p1" projectId="proj" sessionId="s-reads" session={null} isActive /></QueryClientProvider>);
-  expect(await screen.findByRole('button', { name: /^Read 4 steps/ })).toBeTruthy();
+  expect(await screen.findByRole('button', { name: /^Read 4 sub-tasks/ })).toBeTruthy();
   expect(screen.getByRole('button', { name: /^Checking the whole tree before loading it/ })).toBeTruthy();
 });
 
