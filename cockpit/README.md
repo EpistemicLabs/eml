@@ -77,7 +77,8 @@ node.
 
 There is no way back below 0.28.0-alpha.2, from source or in the app (`app-update.ts` `rollbackRefusal`, and the
 installers): it lays every space out on the folders of its subscriptions, and nothing takes them back. Restore the home
-from a backup made before the update. A version with an older brain schema also needs the brain backup from before the
+from the backup made before the update, the snapshot of this version's first run in `backups/agent-runtime/`: the steps
+are in `docs/release-notes/v0.28.0-alpha.2.md`. A version with an older brain schema also needs the brain backup from before the
 update.
 
 **Known limits:**

@@ -45,6 +45,6 @@ describe('migrate-runtimes', () => {
 
   it('has no undo: it names the backup made before the update', async () => {
     const { runMigrateRuntimesCommand } = await import('../src/runtime-migration-cli.js')
-    await expect(runMigrateRuntimesCommand(['migrate-runtimes', '--undo'])).rejects.toThrow('There is no undo of the migration. Restore the home from a backup made before the update.')
+    await expect(runMigrateRuntimesCommand(['migrate-runtimes', '--undo'])).rejects.toThrow('There is no undo of the migration. Restore the home from a backup made before the update: the release notes of 0.28.0-alpha.2 have the steps.')
   })
 })

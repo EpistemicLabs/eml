@@ -17,7 +17,7 @@ const writeRun = (dir: string) => {
   mkdirSync(join(dir, 'backups', 'agent-runtime', '20261206T100000Z'), { recursive: true })
   writeFileSync(join(dir, 'backups', 'agent-runtime', '20261206T100000Z', 'plan.json'), '{}')
 }
-const refused = (version: string) => `There is no way back to v${version}. Restore the home from a backup made before the update.`
+const refused = (version: string) => `There is no way back to v${version} in the app. Go back by the backup made before the update: stop the cockpit, copy the files of snapshot/ in this version's first run in backups/agent-runtime/ back to where its files.json says, move this version's runs, subscriptions/ and chats/ out of the home, then install v${version} with the installer. The release notes of 0.28.0-alpha.2 have the steps.`
 
 describe('the rollback guard', () => {
   let mods: typeof import('../src/app-update.js')

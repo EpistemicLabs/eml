@@ -460,11 +460,11 @@ const SUBSCRIPTION_FOLDERS_VERSION = '0.28.0-alpha.2'
 /**
  * Why going back to v<previous> is refused; null when it may go. A version before 0.28.0-alpha.2 does not know the
  * subscriptions' folders this version runs every space on, and nothing takes them back: the way back is the backup
- * made before the update.
+ * made before the update, the snapshot of this version's first run (tests/runtime-migration-way-back.test.ts).
  */
 export function rollbackRefusal(previous: string): string | null {
   if (isAppVersion(previous) && compareVersions(previous, SUBSCRIPTION_FOLDERS_VERSION) >= 0) return null
-  return `There is no way back to v${previous}. Restore the home from a backup made before the update.`
+  return `There is no way back to v${previous} in the app. Go back by the backup made before the update: stop the cockpit, copy the files of snapshot/ in this version's first run in backups/agent-runtime/ back to where its files.json says, move this version's runs, subscriptions/ and chats/ out of the home, then install v${previous} with the installer. The release notes of 0.28.0-alpha.2 have the steps.`
 }
 
 /** Switch back to the previous version (same schema minor only) and restart. */

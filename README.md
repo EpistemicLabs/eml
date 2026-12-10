@@ -26,8 +26,8 @@ This builds everything, starts the cockpit on `127.0.0.1` and opens it in your b
 is created under `~/.eml-cockpit/`.
 
 **Going back to an older version:** there is no way back below 0.28.0-alpha.2, in the app or from source:
-nothing takes back the folders of the subscriptions it lays out. Restore the home (`~/.eml-cockpit/`) from a
-backup made before the update.
+nothing takes back the folders of the subscriptions it lays out. Restore the home (`~/.eml-cockpit/`) from the
+backup made before the update: the steps are in [the 0.28.0-alpha.2 release notes](docs/release-notes/v0.28.0-alpha.2.md).
 
 A version with an older brain schema also needs the brain backup from before the update.
 
