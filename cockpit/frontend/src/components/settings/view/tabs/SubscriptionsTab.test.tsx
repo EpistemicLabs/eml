@@ -142,7 +142,7 @@ const openToken = (claude: HTMLElement) => {
 
 describe('Settings › Subscriptions & APIs', () => {
   it('heads the page with what the spaces run on, one subscription of each tool per space', () => {
-    expect(SETTINGS_MAIN_TABS.find((tab) => tab.id === 'subscriptions')?.blurb).toBe('What your spaces run on: one Claude Code, one Codex and one Qwen Code subscription each.');
+    expect(SETTINGS_MAIN_TABS.find((tab) => tab.id === 'subscriptions')?.blurb).toBe('What your spaces run on: one Claude Code, one Codex and one Qwen Code subscription each. Sign in once per subscription; a space that switches keeps its chats.');
   });
 
   it('lists each subscription by name, with how it signs in and "Used in" its spaces as chips', async () => {

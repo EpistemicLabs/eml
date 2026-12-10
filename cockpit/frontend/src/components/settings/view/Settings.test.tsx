@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { SETTINGS_MAIN_TABS } from '../constants/constants';
 import { useState } from 'react';
 
 import type { ConnectionView } from '@/lib/plugins-admin';
@@ -75,13 +76,20 @@ describe('Settings', () => {
     expect(screen.getByRole('dialog', { name: 'Settings' }).className).toContain('bg-card!');
   });
 
+  it('says what Spaces, Subscriptions & APIs and Agents are for, in one line each', () => {
+    const blurb = (id: string) => SETTINGS_MAIN_TABS.find((tab) => tab.id === id)?.blurb;
+    expect(blurb('spaces')).toBe('Where your work lives. Each space has its own brain, one agent, what it runs on and what its sessions may do.');
+    expect(blurb('subscriptions')).toBe('What your spaces run on: one Claude Code, one Codex and one Qwen Code subscription each. Sign in once per subscription; a space that switches keeps its chats.');
+    expect(blurb('agents')).toBe('Who works in your spaces: each agent\'s persona, rules and what it knows about people, from its own brain. To change them, ask the agent in a session.');
+  });
+
   it('heads the open section with its title and one-line blurb, and marks its row in the nav', () => {
     render(<Settings isOpen onClose={() => {}} />);
     expect(screen.getByRole('heading', { name: 'Data' })).toBeTruthy();
     expect(screen.getByText('Where this cockpit keeps its files.')).toBeTruthy();
     const nav = screen.getByRole('navigation', { name: 'Settings sections' });
     expect(within(nav).getByRole('button', { name: 'Data' }).getAttribute('aria-current')).toBe('page');
-    expect(within(nav).getAllByRole('button').map((row) => row.textContent)).toEqual(['Account', 'Agents', 'Subscriptions & APIs', 'Spaces', 'EML Plugins', 'Preferences', 'Data', 'Advanced', 'About']);
+    expect(within(nav).getAllByRole('button').map((row) => row.textContent)).toEqual(['Account', 'Spaces', 'Subscriptions & APIs', 'Agents', 'EML Plugins', 'Preferences', 'Data', 'Advanced', 'About']);
   });
 
   it('on a phone opens on the list of sections and goes into one and back, like a navigation stack', () => {
