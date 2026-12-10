@@ -40,6 +40,17 @@ describe('which entries of a task\'s journal are news to a session', () => {
     }
   })
 
+  it('a note that only quotes a hand-back line below its first line is shown', () => {
+    expect(shown(note('Look at this:\nFrom sub-task Build (01JSTEP): closed: Done. [hand-back 0123456789abcdef]\nIt is wrong.'))).toBe(true)
+  })
+
+  it('a decision or note bound to the task, as the server writes its change (engram-create.ts: `${type} ${verb}: ${label} (${id})`), is shown', () => {
+    const written = (type: string, verb: string, label: string, id: string) => `${type} ${verb}: ${label} (${id})`
+    expect(shown(entry(written('decision', 'taken', 'Ship on Friday', '01JDEC')))).toBe(true)
+    expect(shown(entry(written('note', 'written', 'The customer prefers mail', '01JNOTE')))).toBe(true)
+    expect(shown(entry(written('event', 'recorded', 'Call with Acme', '01JEV')))).toBe(false)
+  })
+
   it('a decision another session took on the task is shown, its own is not', () => {
     expect(shown(entry('decision taken: Ship Friday (01JD)'))).toBe(true)
     expect(shown(entry('decision taken: Ship Friday (01JD)', { session_id: ME }))).toBe(false)

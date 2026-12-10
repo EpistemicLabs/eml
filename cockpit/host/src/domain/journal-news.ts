@@ -40,7 +40,7 @@ const CHANGES: readonly RegExp[] = [
 ]
 
 /** A step's hand-back in its main task's journal ends its first line with its id (domain/hand-back.ts journalEntry). */
-const HAND_BACK = / \[hand-back [^\]\s]+\]$/m
+const HAND_BACK = / \[hand-back [^\]\s]+\]$/
 
 const MAX_LINES = 6
 const MAX_TEXT = 300
@@ -54,7 +54,7 @@ export const newsRefusal = (lines: readonly string[]): string =>
 
 const isNews = (entry: JournalEntry): boolean => {
   const text = entry.text ?? ''
-  if (entry.kind === 'note') return text !== RUNNER_STARTED && text !== RUNNER_CONTINUED && !HAND_BACK.test(text)
+  if (entry.kind === 'note') return text !== RUNNER_STARTED && text !== RUNNER_CONTINUED && !HAND_BACK.test(text.split('\n', 1)[0])
   return entry.kind === 'change' && CHANGES.some((pattern) => pattern.test(text))
 }
 
