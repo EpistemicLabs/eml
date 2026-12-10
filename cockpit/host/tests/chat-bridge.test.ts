@@ -368,7 +368,7 @@ describe('the news of the task\'s journal, with a prompt', () => {
         forPrompt: async (id) => {
           await reading.wait
           const found = news.unseen(id, 't1', journal)
-          return { steps: steps ? { text: 'where they stand', count: 1, lines: ['- a'], same: false, at: 7 } : null, news: found ? { text: found.text, ids: found.ids } : null }
+          return { steps: steps ? { text: 'where they stand', count: 1, lines: ['- a'], same: false, at: 7 } : null, news: found ? { taskId: 't1', text: found.text, ids: found.ids } : null }
         },
       },
       journalNews: {
@@ -402,6 +402,20 @@ describe('the news of the task\'s journal, with a prompt', () => {
     plain.ws.client({ type: 'send', id: 'm1', text: 'hello' })
     expect(await plain.onPrompt('hello')).toContain('note e1: Note e1.')
     expect(linesOf(plain.ws)).toEqual([])
+  })
+
+  it('the news counts as seen on the task it was read of, also when the session moved meanwhile', async () => {
+    let ready = () => {}
+    const { ws, journal, marked, reading, runtimes, ledgerEntries, onPrompt } = await opened(false)
+    journal.push(entry('e1', 1))
+    reading.wait = new Promise<void>((r) => { ready = r })
+    ws.client({ type: 'send', id: 'm1', text: 'first' })
+    const late = onPrompt('first')
+    Object.assign(ledgerEntries.get('s1')!, { taskId: 't2' })
+    ready()
+    await late
+    runtimes[0].start.worker?.onDropped?.('first')
+    expect(marked).toEqual([['seen', 's1', 't1', ['e1']], ['takeBack', 's1', 't1', ['e1']]])
   })
 
   it('a read stopped meanwhile marks nothing', async () => {

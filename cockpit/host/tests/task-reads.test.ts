@@ -152,7 +152,7 @@ describe('the news of the journal in a read for a prompt', () => {
     expect(await w.reads.forPrompt('m')).toEqual({ steps: null, news: null })
     w.state.entries.push(other('e2', -1))
     const read = await w.reads.forPrompt('m')
-    expect([read.news?.ids, read.news?.text.includes('note e2: Note e2.'), w.state.calls]).toEqual([['e2'], true, 2])
+    expect([read.news?.taskId, read.news?.ids, read.news?.text.includes('note e2: Note e2.'), w.state.calls]).toEqual(['main', ['e2'], true, 2])
   })
   it('a task with steps known from the board: exactly one read of the task more, and its news beside the steps', async () => {
     // The task is listed itself: the tree's lists do not read it.

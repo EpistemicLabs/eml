@@ -1388,10 +1388,10 @@ export class ChatBridge {
           // Stopped meanwhile: nothing of it reaches the agent, so the chat shows no read for it, and its news stays unseen.
           const stopped = entry.reading !== reading
           if (!stopped) entry.reading = null
-          const taskId = this.ctx.ledger.get(entry.sessionId)?.taskId
-          if (news && !stopped && taskId) {
-            this.ctx.journalNews?.seen(entry.sessionId, taskId, news.ids)
-            reading.news = { taskId, ids: news.ids }
+          // Seen on the task it was read of: the session may have moved to another meanwhile.
+          if (news && !stopped) {
+            this.ctx.journalNews?.seen(entry.sessionId, news.taskId, news.ids)
+            reading.news = { taskId: news.taskId, ids: news.ids }
           }
           if (read && prompt && !stopped) this.showRead(entry, prompt.id, read)
           if (!read && !news) return added

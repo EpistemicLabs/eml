@@ -34,8 +34,9 @@ export interface StepsRead {
   at: number
 }
 
-/** What news of the task's journal went with a prompt: the text the agent reads, and the entries it names. */
+/** What news of the task's journal went with a prompt: the task it was read of, the text the agent reads, and the entries it names. */
 export interface JournalNewsRead {
+  taskId: string
   text: string
   ids: string[]
 }
@@ -219,7 +220,7 @@ export function createTaskReads(deps: TaskReadsDeps): TaskReads {
         }),
       ])
       const news = read ? deps.news.unseen(sessionId, on.taskId, read.entries ?? []) : null
-      return { steps, news: news ? { text: news.text, ids: news.ids } : null }
+      return { steps, news: news ? { taskId: on.taskId, text: news.text, ids: news.ids } : null }
     },
 
     forget(sessionId) {
