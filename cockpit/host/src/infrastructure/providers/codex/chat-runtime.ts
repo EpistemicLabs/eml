@@ -693,6 +693,12 @@ export const threadReads = {
   },
 }
 
+/**
+ * The home's hooks off for a read (features.hooks, `codex features list`): opening a thread runs none in codex-cli
+ * 0.175.0, and this keeps it so should a later Codex run them.
+ */
+const HOOKS_OFF = ['--config', 'features.hooks=false']
+
 /** How often a session tries to open a thread a history read held, how long after a read it counts, and its pause. */
 const RESUME_TRIES = 4
 const READ_LET_GO_MS = 2_000
@@ -724,7 +730,7 @@ function readTurns(spawnProcess: SpawnAppServer, codexHome: string, threadId: st
   return threadReads.during(codexHome, threadId, async () => {
     const client = new AppServerClient(() => spawnProcess({
       bin: codexRuntime.bin,
-      args: [...APP_SERVER_ARGS, ...serversOff(codexHome)],
+      args: [...APP_SERVER_ARGS, ...HOOKS_OFF, ...serversOff(codexHome)],
       cwd: codexHome,
       // Reads files only: no session, so none of a session's environment.
       env: { CODEX_HOME: codexHome, PATH: [codexRuntime.binDir, process.env.PATH].filter(Boolean).join(path.delimiter), ...(process.env.HOME ? { HOME: process.env.HOME } : {}) },

@@ -1009,7 +1009,7 @@ describe('the Codex chat runtime, a stored conversation', () => {
       { threadId: 'thread-9', itemsView: 'full', sortDirection: 'asc', limit: 50 },
       { threadId: 'thread-9', itemsView: 'full', sortDirection: 'asc', limit: 50, cursor: 'page-2' },
     ])
-    expect(server.spawned).toMatchObject({ bin: codexRuntime.bin, args: ['app-server'], env: { CODEX_HOME: MAIN.configDirs.codex } })
+    expect(server.spawned).toMatchObject({ bin: codexRuntime.bin, args: ['app-server', '--config', 'features.hooks=false'], env: { CODEX_HOME: MAIN.configDirs.codex } })
     // No session's environment: it only reads files.
     expect(Object.keys(server.spawned?.env ?? {}).sort()).toEqual(['CODEX_HOME', 'HOME', 'PATH'].filter((key) => key !== 'HOME' || process.env.HOME).sort())
     expect(server.exited).toBe(true)
@@ -1069,7 +1069,7 @@ describe('the Codex chat runtime, a stored conversation', () => {
         server.answer('thread/turns/list', () => ({ data: turns, nextCursor: null, backwardsCursor: null }))
       })
       await createCodexChatRuntimes(spawn).history({ ...ref, runtime: fakeOwnRuntime({ id: 'atlas', configDirs: { codex: codexHome } }) })
-      expect(servers[0].spawned?.args).toEqual(['app-server', '--config', 'mcp_servers.eml_brain.enabled=false', '--config', 'mcp_servers."my server".enabled=false'])
+      expect(servers[0].spawned?.args).toEqual(['app-server', '--config', 'features.hooks=false', '--config', 'mcp_servers.eml_brain.enabled=false', '--config', 'mcp_servers."my server".enabled=false'])
     } finally {
       rmSync(codexHome, { recursive: true, force: true })
     }
