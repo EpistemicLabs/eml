@@ -3,12 +3,13 @@
 import { ChevronDown, ChevronRight, Cloud, Download, Folder, Plug, SquareTerminal, type LucideIcon } from 'lucide-react';
 import { Fragment, type ReactNode } from 'react';
 
-import { onButNotLoading, ORIGIN_LABEL, stateIn, type CatalogueEntry, type CatalogueSpace } from '@/lib/plugin-catalogue';
+import { onButNotLoading, ORIGIN_LABEL, pluginOff, stateIn, type CatalogueEntry, type CatalogueSpace } from '@/lib/plugin-catalogue';
 import type { PluginView } from '@/lib/plugins-admin';
 import { ageOf } from '@/lib/time';
 import { cn } from '@/lib/utils';
-import { FOCUS, Switch } from '@/shared/view/ui';
+import { FOCUS, LINK, Switch } from '@/shared/view/ui';
 
+import { useSettingsNav } from '../SettingsNav';
 import SettingsSign from '../SettingsSign';
 import { IconTile, PART_WORD, PluginIcon, partsInWords } from './PluginShared';
 
@@ -39,6 +40,17 @@ export function problemWords(entry: CatalogueEntry, spaceId: string): string | n
 
 /** The muted note of an entry that is on in a space whose Claude Code cannot load it. */
 export const NOT_LOADING = 'Does not load here';
+
+/** A Claude Code plugin's server where its plugin is off: it has no switch there. */
+export const PLUGIN_OFF = 'Plugin off';
+
+/** The way to a Claude Code plugin's page in Settings › Skills, where its switch is; none outside the window. */
+export function SwitchInSkills({ entry }: { entry: CatalogueEntry }) {
+  const nav = useSettingsNav();
+  if (!nav || !entry.claudePlugin) return null;
+  const plugin = entry.claudePlugin;
+  return <button type="button" className={LINK} onClick={() => nav('skills', `ccplugin:${plugin}`)}>Switch it in Skills</button>;
+}
 
 /** Whether Claude Code was asked lately, as the line under the space picker says it. */
 export function checkedWords(space: CatalogueSpace): string {
@@ -104,7 +116,8 @@ export function CatalogueRow({ icon, name, sign, pieces, control, onOpen }: {
 
 /**
  * One entry in a space: tile, name, a red sign for a problem, and under the name its origin, parts and what is wrong.
- * The whole row opens the entry's page; the switch beside it does not.
+ * The whole row opens the entry's page; the switch beside it does not. A Claude Code plugin's server whose plugin is off
+ * has the way to the plugin's switch instead.
  */
 export function EntryRow({ entry, plugin, spaceId, spaceName, onOpen, onSwitch, busy }: {
   entry: CatalogueEntry;
@@ -117,7 +130,11 @@ export function EntryRow({ entry, plugin, spaceId, spaceName, onOpen, onSwitch, 
 }) {
   const problem = problemWords(entry, spaceId);
   const first = entry.scope.kind === 'project' ? `Only in ${entry.scope.projectName}` : ORIGIN_LABEL[entry.origin];
-  const pieces: ReactNode[] = [first, entryParts(entry, plugin), ...(problem ? [<span key="problem" className="text-stopped-ink">{problem}</span>] : []), ...(onButNotLoading(entry, spaceId) ? [NOT_LOADING] : [])];
+  const off = pluginOff(entry, spaceId);
+  const pieces: ReactNode[] = [
+    first, entryParts(entry, plugin), ...(problem ? [<span key="problem" className="text-stopped-ink">{problem}</span>] : []),
+    ...(onButNotLoading(entry, spaceId) ? [NOT_LOADING] : []), ...(off ? [PLUGIN_OFF] : []),
+  ];
   return (
     <CatalogueRow
       icon={<EntryIcon entry={entry} plugin={plugin} />}
@@ -127,6 +144,7 @@ export function EntryRow({ entry, plugin, spaceId, spaceName, onOpen, onSwitch, 
       onOpen={() => onOpen(entry.id)}
       control={entry.locked
         ? <span className="text-ui text-(--color-v2-faint)">Always on</span>
+        : off ? <SwitchInSkills entry={entry} />
         : <Switch checked={stateIn(entry, spaceId)?.on ?? false} disabled={busy} onChange={(enabled) => onSwitch(entry.id, enabled)} ariaLabel={`${entry.name} in ${spaceName}`} />}
     />
   );

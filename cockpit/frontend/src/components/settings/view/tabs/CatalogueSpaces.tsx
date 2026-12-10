@@ -2,7 +2,7 @@
 // not here: it loads only in its own project. The table's frame is shared with the other catalogue pages.
 import type { ReactNode } from 'react';
 
-import { onButNotLoading, ORIGIN_LABEL, stateIn, visibleIn, type CatalogueEntry } from '@/lib/plugin-catalogue';
+import { onButNotLoading, ORIGIN_LABEL, pluginOff, stateIn, visibleIn, type CatalogueEntry } from '@/lib/plugin-catalogue';
 import { spaceTone } from '@/lib/space-color';
 import { cn } from '@/lib/utils';
 import { FOCUS, Switch } from '@/shared/view/ui';
@@ -10,7 +10,7 @@ import type { SpaceInfo } from '@/stores/useSpaceStore';
 
 import SettingsSection from '../SettingsSection';
 import SettingsSign from '../SettingsSign';
-import { NOT_LOADING } from './CatalogueRows';
+import { NOT_LOADING, PLUGIN_OFF, SwitchInSkills } from './CatalogueRows';
 
 /** A cell of the table. */
 export const SPACES_CELL = 'border-b border-border py-2 pr-2.5 text-center align-middle';
@@ -102,6 +102,9 @@ export default function CatalogueSpaces({ entries, spaces, onOpen, onSwitch, bus
             const state = stateIn(entry, space.id);
             if (!visibleIn(entry, space.id)) return <td key={space.id} className={cn(SPACES_CELL, 'text-(--color-v2-faint)')}>–</td>;
             if (entry.locked) return <SpacesWordCell key={space.id}>Always on</SpacesWordCell>;
+            if (pluginOff(entry, space.id)) {
+              return <SpacesWordCell key={space.id}><span className="flex flex-col items-center">{PLUGIN_OFF}<SwitchInSkills entry={entry} /></span></SpacesWordCell>;
+            }
             return (
               <td key={space.id} className={SPACES_CELL}>
                 <span className="inline-flex items-center gap-2">

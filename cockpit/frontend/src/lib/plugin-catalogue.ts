@@ -9,9 +9,10 @@ export type Origin = 'official' | 'custom' | 'community' | 'dev' | 'connector' |
 
 /**
  * Why an entry is on, off or cannot load in a space: `needs-sign-in` and `missing-in-account` are switched on but cannot
- * work; `claude-signed-out` and `not-on-token`: the space's Claude Code cannot load connectors and Claude Code plugins at all.
+ * work; `claude-signed-out` and `not-on-token`: the space's Claude Code cannot load connectors and Claude Code plugins at
+ * all; `plugin-off`: a Claude Code plugin's server whose plugin is off in the space (switched in Settings › Skills).
  */
-export type EntryState = 'on' | 'off' | 'needs-sign-in' | 'missing-in-account' | 'claude-signed-out' | 'not-on-token';
+export type EntryState = 'on' | 'off' | 'needs-sign-in' | 'missing-in-account' | 'claude-signed-out' | 'not-on-token' | 'plugin-off';
 
 /** How a space's Claude Code signs in. */
 export type ClaudeSide =
@@ -41,6 +42,8 @@ export interface CatalogueEntry {
   removable: boolean;
   version: string | null;
   installedAt: string | null;
+  /** A Claude Code plugin's server: its plugin as Settings › Skills names it (name@marketplace); null otherwise. */
+  claudePlugin: string | null;
   /** A URL's origin or a command without its arguments. */
   target: string;
   spaces: Record<string, SpaceEntryState>;
@@ -128,6 +131,9 @@ export function onButNotLoading(entry: CatalogueEntry, spaceId: string): boolean
   return state !== null && state.on && !loadsIn(entry, spaceId);
 }
 
+/** Whether the entry is a Claude Code plugin's server whose plugin is off in the space: it has no switch there. */
+export const pluginOff = (entry: CatalogueEntry, spaceId: string): boolean => stateIn(entry, spaceId)?.state === 'plugin-off';
+
 /** Whether the page shows the entry for the space: what it can load, and what is on there even if it cannot load it, so it can be switched off. */
 export const visibleIn = (entry: CatalogueEntry, spaceId: string): boolean => loadsIn(entry, spaceId) || onButNotLoading(entry, spaceId);
 
@@ -136,6 +142,7 @@ export interface Groups {
   /** On but unable to work: a sign-in is missing, or the Claude account lacks the connector. */
   needs: CatalogueEntry[];
   on: CatalogueEntry[];
+  /** Off, and a Claude Code plugin's server whose plugin is off, whatever its own switch. */
   off: CatalogueEntry[];
   /** Project servers, on or off. */
   found: CatalogueEntry[];
@@ -156,9 +163,9 @@ export function groupEntries(entries: CatalogueEntry[], space: CatalogueSpace): 
   const claudeSignedOut = space.claude.kind === 'account' && !space.claude.signedIn;
   return {
     needs,
-    on: own.filter((entry) => stateIn(entry, space.id)?.on && !needs.includes(entry)),
+    on: own.filter((entry) => stateIn(entry, space.id)?.on && !needs.includes(entry) && !pluginOff(entry, space.id)),
     off: own
-      .filter((entry) => !stateIn(entry, space.id)?.on)
+      .filter((entry) => !stateIn(entry, space.id)?.on || pluginOff(entry, space.id))
       .sort((a, b) => ORIGIN_ORDER.indexOf(a.origin) - ORIGIN_ORDER.indexOf(b.origin)),
     found: here.filter(projectEntry),
     claudeSignedOut,

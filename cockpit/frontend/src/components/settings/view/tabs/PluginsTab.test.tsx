@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Catalogue, CatalogueEntry, EntryScope, Origin, SpaceEntryState } from '@/lib/plugin-catalogue';
 import { loadSpaces } from '@/stores/useSpaceStore';
+import type { SettingsMainTab } from '../../types/types';
+import { SettingsNavProvider } from '../SettingsNav';
 import PluginsTab from './PluginsTab';
 import { splitCommand } from './AddCustomMcp';
 
@@ -31,7 +33,7 @@ const PLUGINS = [
 const on: SpaceEntryState = { on: true, state: 'on' };
 const off: SpaceEntryState = { on: false, state: 'off' };
 const entry = (id: string, name: string, origin: Origin, spaces: Record<string, SpaceEntryState>, over: Partial<CatalogueEntry> = {}): CatalogueEntry => ({
-  id, name, origin, parts: ['mcp'], scope: { kind: 'space' }, locked: false, imported: false, addedBy: null, removable: false, version: null, installedAt: null, target: '', spaces, ...over,
+  id, name, origin, parts: ['mcp'], scope: { kind: 'space' }, locked: false, imported: false, addedBy: null, removable: false, version: null, installedAt: null, claudePlugin: null, target: '', spaces, ...over,
 });
 const PROJECT: EntryScope = { kind: 'project', projectId: 'voice', projectName: 'Voice', file: '.mcp.json' };
 
@@ -53,6 +55,7 @@ const catalogueBody = (): Catalogue => ({
     entry('outside:claude.ai Drive', 'claude.ai Drive', 'connector', { 'main-id': { on: true, state: 'missing-in-account' }, 'other-id': { on: false, state: 'not-on-token' } }),
     entry('outside:plugin:pay:pay', 'plugin:pay:pay', 'claude-plugin', { 'main-id': { on: true, state: 'needs-sign-in' }, 'other-id': { on: false, state: 'not-on-token' } }, { version: '1.5.0', installedAt: '2026-10-24T09:00:00.000Z' }),
     entry('outside:lookup', 'lookup', 'claude-server', { 'main-id': off, 'other-id': off }),
+    entry('outside:plugin:tools:docs', 'plugin:tools:docs', 'claude-plugin', { 'main-id': { on: true, state: 'plugin-off' }, 'other-id': { on: false, state: 'not-on-token' } }, { claudePlugin: 'tools@market' }),
     entry('project:voice:firebase', 'firebase', 'project', { 'main-id': on, 'other-id': null }, { scope: PROJECT }),
   ],
   importNotice: { count: 1 },
@@ -103,9 +106,49 @@ afterEach(() => {
 });
 
 const renderTab = () => render(<QueryClientProvider client={new QueryClient()}><PluginsTab /></QueryClientProvider>);
+/** The tab inside the window, which opens another section (at a page inside it) for a link. */
+const renderInWindow = (opened: Array<[SettingsMainTab, string | undefined]>) => render(
+  <QueryClientProvider client={new QueryClient()}>
+    <SettingsNavProvider value={{ open: (tab, item) => { opened.push([tab, item]); }, item: null }}><PluginsTab /></SettingsNavProvider>
+  </QueryClientProvider>,
+);
 const patches = () => calls.filter((c) => c.url === '/api/v1/plugins/catalogue' && c.method === 'PATCH');
 
 describe('Settings › Plugins', () => {
+  it('locks a Claude Code plugin\'s server where its plugin is off, with the way to switch the plugin in Skills', async () => {
+    const opened: Array<[SettingsMainTab, string | undefined]> = [];
+    renderInWindow(opened);
+    await screen.findByRole('button', { name: /^Gmail/ });
+    expect(screen.getByRole('heading', { name: 'On in Main' }).closest('section')?.textContent).not.toContain('plugin:tools:docs');
+    fireEvent.click(screen.getByRole('button', { name: 'Off' }));
+    const row = screen.getByRole('button', { name: /^plugin:tools:docs/ }).parentElement as HTMLElement;
+    expect(row.textContent).toContain('Plugin off');
+    expect(within(row).queryByRole('switch')).toBeNull();
+    fireEvent.click(within(row).getByRole('button', { name: 'Switch it in Skills' }));
+    expect(opened).toEqual([['skills', 'ccplugin:tools@market']]);
+  });
+
+  it('says Plugin off without a link where no window can open Skills', async () => {
+    renderTab();
+    await screen.findByRole('button', { name: /^Gmail/ });
+    fireEvent.click(screen.getByRole('button', { name: 'Off' }));
+    const row = screen.getByRole('button', { name: /^plugin:tools:docs/ }).parentElement as HTMLElement;
+    expect(row.textContent).toContain('Plugin off');
+    expect(within(row).queryByRole('button', { name: 'Switch it in Skills' })).toBeNull();
+  });
+
+  it('marks the cell of a Claude Code plugin\'s server Plugin off in the Spaces view, with the way to Skills', async () => {
+    const opened: Array<[SettingsMainTab, string | undefined]> = [];
+    renderInWindow(opened);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Spaces' }));
+    const table = await screen.findByRole('table');
+    const row = within(table).getAllByRole('row').find((r) => /^plugin:tools:docs/.test(within(r).queryByRole('rowheader')?.textContent ?? '')) as HTMLElement;
+    expect(row.textContent).toContain('Plugin off');
+    expect(within(row).queryByRole('switch')).toBeNull();
+    fireEvent.click(within(row).getByRole('button', { name: 'Switch it in Skills' }));
+    expect(opened).toEqual([['skills', 'ccplugin:tools@market']]);
+  });
+
   it('lists each plugin with its tier and parts, and opens its page with sign-ins and spaces', async () => {
     renderTab();
     fireEvent.click(await screen.findByRole('button', { name: /Gmail/ }));
@@ -157,7 +200,7 @@ describe('Settings › Plugins', () => {
     ]);
     const fold = screen.getByRole('button', { name: /^Off/ });
     expect(fold.getAttribute('aria-expanded')).toBe('false');
-    expect(fold.parentElement?.textContent).toContain('3 available');
+    expect(fold.parentElement?.textContent).toContain('4 available');
     expect(screen.queryByRole('button', { name: /Notion/ })).toBeNull();
     fireEvent.click(fold);
     expect(screen.getByRole('button', { name: /Notion/ })).toBeTruthy();
