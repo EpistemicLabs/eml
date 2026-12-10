@@ -23,8 +23,14 @@ export type ClaudeSide =
 
 export type EntryScope = { kind: 'space' } | { kind: 'project'; projectId: string; projectName: string; file: string };
 
-/** A space's reading of an entry; null where the entry is not in scope (another project's server). */
-export type SpaceEntryState = { on: boolean; state: EntryState } | null;
+/**
+ * A space's reading of an entry; null where the entry is not in scope (another project's server). A `plugin-off` server
+ * names the Claude Code plugin that keeps it off in that space (name@marketplace, as Settings › Skills names it).
+ */
+export type SpaceEntryState =
+  | { on: boolean; state: Exclude<EntryState, 'plugin-off'> }
+  | { on: boolean; state: 'plugin-off'; claudePlugin: string }
+  | null;
 
 export interface CatalogueEntry {
   /** `plugin:<id>`, `outside:<name>` or `project:<projectId>:<name>`. */
@@ -42,8 +48,6 @@ export interface CatalogueEntry {
   removable: boolean;
   version: string | null;
   installedAt: string | null;
-  /** A Claude Code plugin's server: its plugin as Settings › Skills names it (name@marketplace); null otherwise. */
-  claudePlugin: string | null;
   /** A URL's origin or a command without its arguments. */
   target: string;
   spaces: Record<string, SpaceEntryState>;
@@ -132,7 +136,13 @@ export function onButNotLoading(entry: CatalogueEntry, spaceId: string): boolean
 }
 
 /** Whether the entry is a Claude Code plugin's server whose plugin is off in the space: it has no switch there. */
-export const pluginOff = (entry: CatalogueEntry, spaceId: string): boolean => stateIn(entry, spaceId)?.state === 'plugin-off';
+export const pluginOff = (entry: CatalogueEntry, spaceId: string): boolean => offWith(entry, spaceId) !== null;
+
+/** The Claude Code plugin that keeps the entry off in the space (name@marketplace); null where none does. */
+export function offWith(entry: CatalogueEntry, spaceId: string): string | null {
+  const state = stateIn(entry, spaceId);
+  return state?.state === 'plugin-off' ? state.claudePlugin : null;
+}
 
 /** Whether the page shows the entry for the space: what it can load, and what is on there even if it cannot load it, so it can be switched off. */
 export const visibleIn = (entry: CatalogueEntry, spaceId: string): boolean => loadsIn(entry, spaceId) || onButNotLoading(entry, spaceId);

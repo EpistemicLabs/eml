@@ -50,7 +50,16 @@ export type ClaudeSide =
 export type EntryScope = { kind: 'space' } | { kind: 'project'; projectId: string; projectName: string; file: string }
 
 /** A space's reading of the entry: its switch and state, or null when the entry is not in scope there (another project's server). */
-export type SpaceEntryState = { on: boolean; state: EntryState } | null
+export type SpaceEntryState = SpaceEntryReading | null
+
+/**
+ * An entry in a space: whether it is switched on there and its state; a Claude Code plugin's server that is
+ * `plugin-off` names the plugin that keeps it off there (name@marketplace, as Settings › Skills names it), read from
+ * that space's Claude folder.
+ */
+export type SpaceEntryReading =
+  | { on: boolean; state: Exclude<EntryState, 'plugin-off'> }
+  | { on: boolean; state: 'plugin-off'; claudePlugin: string }
 
 export interface CatalogueEntry {
   /** `plugin:<id>`, `outside:<name>` (as Claude Code names it) or `project:<projectId>:<name>`. */
@@ -68,11 +77,6 @@ export interface CatalogueEntry {
   removable: boolean
   version: string | null
   installedAt: string | null
-  /**
-   * A Claude Code plugin's server: its plugin as Settings › Skills names it (name@marketplace), from a space's folder
-   * that installed it; null for every other entry, or where no folder read names it.
-   */
-  claudePlugin: string | null
   /** A URL's origin or a command without its arguments. */
   target: string
   spaces: Record<string, SpaceEntryState>
@@ -142,7 +146,7 @@ function needsSignIn(manifest: PluginManifest): boolean {
   return manifest.auth !== undefined || (part !== undefined && secretsOf(part).length > 0)
 }
 
-function pluginState(input: CatalogueInput, manifest: PluginManifest, spaceId: string): { on: boolean; state: EntryState } {
+function pluginState(input: CatalogueInput, manifest: PluginManifest, spaceId: string): SpaceEntryReading {
   const on = isOn(input.state, spaceId, manifest.id)
   if (!on) return { on, state: 'off' }
   if (!needsSignIn(manifest)) return { on, state: 'on' }
@@ -166,7 +170,6 @@ function pluginEntries(input: CatalogueInput): CatalogueEntry[] {
     removable: manifest.tier === 'custom',
     version: null,
     installedAt: null,
-    claudePlugin: null,
     target: manifest.parts.mcp ? mcpTargetOf(manifest.parts.mcp) : '',
     spaces: Object.fromEntries(input.spaces.map((space) => [space.id, pluginState(input, manifest, space.id)])),
   }))
@@ -176,15 +179,16 @@ function pluginEntries(input: CatalogueInput): CatalogueEntry[] {
 const pluginNameOf = (serverName: string): string | null => /^plugin:([^:]+):/.exec(serverName)?.[1] ?? null
 
 /**
- * Whether a server is a Claude Code plugin's whose plugin does not load in a space (`plugins`: by name@marketplace,
- * whether each loads there). Claude Code names the server by the plugin's name only: it is off when every plugin of
- * that name is off; a server of a plugin not named there is not one this rule knows.
+ * The Claude Code plugin (name@marketplace) whose being off keeps a server from loading in a space (`plugins`: that
+ * space's, by name@marketplace, whether each loads there); null where it loads. Claude Code names the server by the
+ * plugin's name only: it is off when every plugin of that name is off; a server of a plugin not named there is not one
+ * this rule knows.
  */
-export function pluginOffFor(serverName: string, plugins: Record<string, boolean>): boolean {
+export function pluginOffFor(serverName: string, plugins: Record<string, boolean>): string | null {
   const plugin = pluginNameOf(serverName)
-  if (!plugin) return false
-  const named = Object.entries(plugins).filter(([id]) => id.split('@')[0] === plugin)
-  return named.length > 0 && named.every(([, loads]) => !loads)
+  if (!plugin) return null
+  const named = Object.entries(plugins).filter(([id]) => id.split('@')[0] === plugin).sort(([a], [b]) => a.localeCompare(b))
+  return named.length > 0 && named.every(([, loads]) => !loads) ? named[0][0] : null
 }
 
 function outsideState(
@@ -193,14 +197,15 @@ function outsideState(
   kind: OutsideOn['kind'],
   name: string,
   on: boolean,
-): { on: boolean; state: EntryState } {
+): SpaceEntryReading {
   const reading = input.outside[space.id]
   // A `claude mcp add` server is the folder's own, not the account's: it follows what `claude mcp list` reports.
   if (kind !== 'claude-server') {
     if (space.claude.kind === 'token' || space.claude.kind === 'api') return { on, state: 'not-on-token' }
     if (space.claude.kind === 'account' && !space.claude.signedIn) return { on, state: 'claude-signed-out' }
   }
-  if (kind === 'claude-plugin' && reading && pluginOffFor(name, reading.plugins)) return { on, state: 'plugin-off' }
+  const offWith = kind === 'claude-plugin' && reading ? pluginOffFor(name, reading.plugins) : null
+  if (offWith) return { on, state: 'plugin-off', claudePlugin: offWith }
   if (!on) return { on, state: 'off' }
   const listed = reading?.listed
   if (space.claude.kind === 'account' || kind === 'claude-server') {
@@ -221,7 +226,6 @@ function outsideEntries(input: CatalogueInput): CatalogueEntry[] {
   return [...known.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([name, server]) => {
     const plugin = pluginNameOf(name)
     const installed = plugin ? Object.values(input.outside).map((reading) => reading.installed[plugin]).find((found) => found !== undefined) : undefined
-    const claudePlugin = plugin ? Object.values(input.outside).flatMap((reading) => Object.keys(reading.plugins)).find((id) => id.split('@')[0] === plugin) ?? null : null
     return {
       id: `outside:${name}`,
       name,
@@ -234,7 +238,6 @@ function outsideEntries(input: CatalogueInput): CatalogueEntry[] {
       removable: false,
       version: installed?.version ?? null,
       installedAt: installed?.installedAt ?? null,
-      claudePlugin,
       target: targetOf(server),
       spaces: Object.fromEntries(input.spaces.map((space): [string, SpaceEntryState] => {
         const on = outsideOnFor(space.id, input.state).some((kept) => kept.name === name)
@@ -274,8 +277,7 @@ function projectEntries(input: CatalogueInput): CatalogueEntry[] {
       removable: false,
       version: null,
       installedAt: null,
-      claudePlugin: null,
-      target: targetOf(server),
+        target: targetOf(server),
       spaces,
     }))
 }

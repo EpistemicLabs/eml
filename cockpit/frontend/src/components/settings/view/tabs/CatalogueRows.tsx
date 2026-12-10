@@ -3,7 +3,7 @@
 import { ChevronDown, ChevronRight, Cloud, Download, Folder, Plug, SquareTerminal, type LucideIcon } from 'lucide-react';
 import { Fragment, type ReactNode } from 'react';
 
-import { onButNotLoading, ORIGIN_LABEL, pluginOff, stateIn, type CatalogueEntry, type CatalogueSpace } from '@/lib/plugin-catalogue';
+import { offWith, onButNotLoading, ORIGIN_LABEL, pluginOff, stateIn, type CatalogueEntry, type CatalogueSpace } from '@/lib/plugin-catalogue';
 import type { PluginView } from '@/lib/plugins-admin';
 import { ageOf } from '@/lib/time';
 import { cn } from '@/lib/utils';
@@ -44,11 +44,14 @@ export const NOT_LOADING = 'Does not load here';
 /** A Claude Code plugin's server where its plugin is off: it has no switch there. */
 export const PLUGIN_OFF = 'Plugin off';
 
-/** The way to a Claude Code plugin's page in Settings › Skills, where its switch is; none outside the window. */
-export function SwitchInSkills({ entry }: { entry: CatalogueEntry }) {
+/**
+ * The way to the page in Settings › Skills of the Claude Code plugin that keeps an entry off in a space, where its switch
+ * is; none outside the window or where no plugin keeps it off.
+ */
+export function SwitchInSkills({ entry, spaceId }: { entry: CatalogueEntry; spaceId: string }) {
   const nav = useSettingsNav();
-  if (!nav || !entry.claudePlugin) return null;
-  const plugin = entry.claudePlugin;
+  const plugin = offWith(entry, spaceId);
+  if (!nav || !plugin) return null;
   return <button type="button" className={LINK} onClick={() => nav('skills', `ccplugin:${plugin}`)}>Switch it in Skills</button>;
 }
 
@@ -144,7 +147,7 @@ export function EntryRow({ entry, plugin, spaceId, spaceName, onOpen, onSwitch, 
       onOpen={() => onOpen(entry.id)}
       control={entry.locked
         ? <span className="text-ui text-(--color-v2-faint)">Always on</span>
-        : off ? <SwitchInSkills entry={entry} />
+        : off ? <SwitchInSkills entry={entry} spaceId={spaceId} />
         : <Switch checked={stateIn(entry, spaceId)?.on ?? false} disabled={busy} onChange={(enabled) => onSwitch(entry.id, enabled)} ariaLabel={`${entry.name} in ${spaceName}`} />}
     />
   );

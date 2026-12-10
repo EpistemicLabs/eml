@@ -103,7 +103,7 @@ export default function CatalogueSpaces({ entries, spaces, onOpen, onSwitch, bus
             if (!visibleIn(entry, space.id)) return <td key={space.id} className={cn(SPACES_CELL, 'text-(--color-v2-faint)')}>–</td>;
             if (entry.locked) return <SpacesWordCell key={space.id}>Always on</SpacesWordCell>;
             if (pluginOff(entry, space.id)) {
-              return <SpacesWordCell key={space.id}><span className="flex flex-col items-center">{PLUGIN_OFF}<SwitchInSkills entry={entry} /></span></SpacesWordCell>;
+              return <SpacesWordCell key={space.id}><span className="flex flex-col items-center">{PLUGIN_OFF}<SwitchInSkills entry={entry} spaceId={space.id} /></span></SpacesWordCell>;
             }
             return (
               <td key={space.id} className={SPACES_CELL}>

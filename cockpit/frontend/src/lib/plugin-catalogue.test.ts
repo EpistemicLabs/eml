@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
-import { groupEntries, loadsIn, pluginOff, visibleIn, type CatalogueEntry, type CatalogueSpace, type EntryState, type Origin } from './plugin-catalogue';
+import { groupEntries, loadsIn, pluginOff, visibleIn, type CatalogueEntry, type CatalogueSpace, type Origin, type SpaceEntryState } from './plugin-catalogue';
 
 // How a space's entries fall into the groups of Settings › EML Plugins (groupEntries): every entry is in one group.
 
 const ACCOUNT: CatalogueSpace = { id: 'a', claude: { kind: 'account', signedIn: true, label: 'Max plan' }, checkedAt: '2026-12-09T10:00:00.000Z', checking: false };
 
-const entry = (id: string, origin: Origin, states: Record<string, { on: boolean; state: EntryState } | null>, over: Partial<CatalogueEntry> = {}): CatalogueEntry => ({
+const entry = (id: string, origin: Origin, states: Record<string, SpaceEntryState>, over: Partial<CatalogueEntry> = {}): CatalogueEntry => ({
   id, name: id, origin, parts: ['mcp'], scope: { kind: 'space' }, locked: false, imported: false, addedBy: null, removable: false,
-  version: null, installedAt: null, claudePlugin: null, target: '', spaces: states, ...over,
+  version: null, installedAt: null, target: '', spaces: states, ...over,
 });
 const on = { on: true, state: 'on' } as const;
 const off = { on: false, state: 'off' } as const;
@@ -40,8 +40,8 @@ describe('groupEntries', () => {
 
   it('puts a Claude Code plugin\'s server whose plugin is off with the off ones, whatever its own switch', () => {
     const entries = [
-      entry('outside:plugin:tools:docs', 'claude-plugin', { a: { on: true, state: 'plugin-off' } }, { claudePlugin: 'tools@market' }),
-      entry('outside:plugin:tools:lint', 'claude-plugin', { a: { on: false, state: 'plugin-off' } }, { claudePlugin: 'tools@market' }),
+      entry('outside:plugin:tools:docs', 'claude-plugin', { a: { on: true, state: 'plugin-off', claudePlugin: 'tools@market' } }),
+      entry('outside:plugin:tools:lint', 'claude-plugin', { a: { on: false, state: 'plugin-off', claudePlugin: 'tools@market' } }),
     ];
     const groups = groupEntries(entries, ACCOUNT);
     expect(ids(groups.on)).toEqual([]);

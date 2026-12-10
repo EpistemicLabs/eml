@@ -211,7 +211,7 @@ describe('PATCH /api/v1/plugins/catalogue', () => {
   it('shows a Claude Code plugin\'s server as plugin-off where the skills switched its plugin off, and refuses its switch there', async () => {
     expect((await patch({ space: 'a', entry: 'outside:plugin:stripe:stripe', enabled: true })).status).toBe(200)
     claudePlugins = { a: { 'stripe@market': false } }
-    expect(entry(await get(), 'outside:plugin:stripe:stripe')?.spaces.a).toEqual({ on: true, state: 'plugin-off' })
+    expect(entry(await get(), 'outside:plugin:stripe:stripe')?.spaces.a).toEqual({ on: true, state: 'plugin-off', claudePlugin: 'stripe@market' })
     for (const enabled of [false, true]) {
       const res = await patch({ space: 'a', entry: 'outside:plugin:stripe:stripe', enabled })
       expect(res.status).toBe(409)

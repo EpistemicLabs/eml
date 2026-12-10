@@ -44,7 +44,7 @@ describe('cockpit plugins', () => {
   it('are one entry each, with their origin, parts and target, never an argument', () => {
     const catalogue = catalogueFor(input())
     expect(catalogue.map((e) => [e.id, e.origin])).toEqual([['plugin:brain', 'official'], ['plugin:lookup', 'custom'], ['plugin:remote', 'custom'], ['plugin:clock', 'community']])
-    expect(entry(catalogue, 'plugin:lookup')).toMatchObject({ name: 'Lookup', parts: ['mcp'], target: 'lookup-mcp', scope: { kind: 'space' }, removable: true, locked: false, imported: false, addedBy: null, version: null, installedAt: null, claudePlugin: null })
+    expect(entry(catalogue, 'plugin:lookup')).toMatchObject({ name: 'Lookup', parts: ['mcp'], target: 'lookup-mcp', scope: { kind: 'space' }, removable: true, locked: false, imported: false, addedBy: null, version: null, installedAt: null })
     expect(entry(catalogue, 'plugin:remote').target).toBe('https://mcp.example.com')
     expect(entry(catalogue, 'plugin:brain')).toMatchObject({ parts: ['pane'], removable: false })
   })
@@ -93,8 +93,8 @@ describe('connectors and Claude Code plugin servers', () => {
   it('are one entry per name with origin, target and the version the folder installed', () => {
     const installed = { stripe: { version: '1.2.0', installedAt: '2026-11-01T08:00:00.000Z' } }
     const catalogue = catalogueFor(input({ state: on(slack, stripe, github), outside: { a: reading([slack, stripe, github], { installed, plugins: { 'stripe@market': true } }) } }))
-    expect(entry(catalogue, 'outside:claude.ai Slack')).toMatchObject({ origin: 'connector', parts: ['mcp'], target: 'https://mcp.slack.com', removable: false, locked: false, version: null, claudePlugin: null })
-    expect(entry(catalogue, 'outside:plugin:stripe:stripe')).toMatchObject({ origin: 'claude-plugin', target: 'https://mcp.stripe.com', version: '1.2.0', installedAt: '2026-11-01T08:00:00.000Z', claudePlugin: 'stripe@market' })
+    expect(entry(catalogue, 'outside:claude.ai Slack')).toMatchObject({ origin: 'connector', parts: ['mcp'], target: 'https://mcp.slack.com', removable: false, locked: false, version: null })
+    expect(entry(catalogue, 'outside:plugin:stripe:stripe')).toMatchObject({ origin: 'claude-plugin', target: 'https://mcp.stripe.com', version: '1.2.0', installedAt: '2026-11-01T08:00:00.000Z' })
     expect(entry(catalogue, 'outside:github')).toMatchObject({ origin: 'claude-server' })
   })
 
@@ -129,8 +129,8 @@ describe('connectors and Claude Code plugin servers', () => {
 
   it('a Claude Code plugin\'s server is plugin-off where its plugin is off in the space, whatever its own switch, which is kept', () => {
     const off = { plugins: { 'stripe@market': false } }
-    expect(entry(catalogueFor(input({ state: on(stripe), outside: { a: reading([stripe], off) } })), 'outside:plugin:stripe:stripe').spaces.a).toEqual({ on: true, state: 'plugin-off' })
-    expect(entry(catalogueFor(input({ state: on(), outside: { a: reading([stripe], off) } })), 'outside:plugin:stripe:stripe').spaces.a).toEqual({ on: false, state: 'plugin-off' })
+    expect(entry(catalogueFor(input({ state: on(stripe), outside: { a: reading([stripe], off) } })), 'outside:plugin:stripe:stripe').spaces.a).toEqual({ on: true, state: 'plugin-off', claudePlugin: 'stripe@market' })
+    expect(entry(catalogueFor(input({ state: on(), outside: { a: reading([stripe], off) } })), 'outside:plugin:stripe:stripe').spaces.a).toEqual({ on: false, state: 'plugin-off', claudePlugin: 'stripe@market' })
     expect(entry(catalogueFor(input({ state: on(stripe), outside: { a: reading([stripe], { plugins: { 'stripe@market': true } }) } })), 'outside:plugin:stripe:stripe').spaces.a).toEqual({ on: true, state: 'on' })
   })
 
@@ -139,6 +139,19 @@ describe('connectors and Claude Code plugin servers', () => {
     expect(entry(catalogueFor(input({ state: on(stripe), outside: { a: reading([stripe], two) } })), 'outside:plugin:stripe:stripe').spaces.a?.state).toBe('on')
     expect(entry(catalogueFor(input({ state: on(stripe), outside: { a: reading([stripe], { plugins: { 'slack@market': false } }) } })), 'outside:plugin:stripe:stripe').spaces.a?.state).toBe('on')
     expect(entry(catalogueFor(input({ state: on(slack), outside: { a: reading([slack], { plugins: { 'claude.ai Slack@x': false } }) } })), 'outside:claude.ai Slack').spaces.a?.state).toBe('on')
+  })
+
+  it('a plugin-off server names the plugin that is off in each space, from that space\'s own reading', () => {
+    const spaces = [{ id: 'a', claude: signedIn }, { id: 'b', claude: signedIn }]
+    const outside = {
+      a: reading([stripe], { plugins: { 'stripe@market': false } }),
+      b: reading([stripe], { plugins: { 'stripe@other': false } }),
+    }
+    const catalogue = catalogueFor(input({ state: setOutsideServer(on(stripe), 'b', stripe, true), spaces, outside }))
+    expect(entry(catalogue, 'outside:plugin:stripe:stripe').spaces).toEqual({
+      a: { on: true, state: 'plugin-off', claudePlugin: 'stripe@market' },
+      b: { on: true, state: 'plugin-off', claudePlugin: 'stripe@other' },
+    })
   })
 
   it('a space on a token says so before a plugin that is off', () => {

@@ -136,7 +136,7 @@ export default function CatalogueDetail({ entry, plugin, spaceId, spaces, connec
               {plugin && state?.on && needsSignIn(plugin) && <SignInPicker plugin={plugin} space={space} connections={connections} />}
               {entry.locked
                 ? <span className="text-ui text-(--color-v2-faint)">Always on</span>
-                : pluginOff(entry, space.id) ? <SwitchInSkills entry={entry} />
+                : pluginOff(entry, space.id) ? <SwitchInSkills entry={entry} spaceId={space.id} />
                 : <Switch checked={state?.on ?? false} disabled={setEntry.isPending} onChange={(enabled) => setEntry.mutate({ space: space.id, entry: entry.id, enabled })} ariaLabel={`${entry.name} in ${space.name}`} />}
             </SettingsPanelLine>
           );

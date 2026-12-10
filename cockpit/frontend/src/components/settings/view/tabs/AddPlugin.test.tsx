@@ -17,7 +17,7 @@ const SPACES = [space('main-id', 'Main'), space('other-id', 'Other')];
 const on: SpaceEntryState = { on: true, state: 'on' };
 const off: SpaceEntryState = { on: false, state: 'off' };
 const entry = (id: string, name: string, origin: Origin, spaces: Record<string, SpaceEntryState>, over: Partial<CatalogueEntry> = {}): CatalogueEntry => ({
-  id, name, origin, parts: ['mcp'], scope: { kind: 'space' }, locked: false, imported: false, addedBy: null, removable: false, version: null, installedAt: null, claudePlugin: null, target: '', spaces, ...over,
+  id, name, origin, parts: ['mcp'], scope: { kind: 'space' }, locked: false, imported: false, addedBy: null, removable: false, version: null, installedAt: null, target: '', spaces, ...over,
 });
 const PROJECT: EntryScope = { kind: 'project', projectId: 'voice', projectName: 'Voice', file: '.mcp.json' };
 

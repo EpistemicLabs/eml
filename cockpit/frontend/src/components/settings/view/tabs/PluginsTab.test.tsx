@@ -33,7 +33,7 @@ const PLUGINS = [
 const on: SpaceEntryState = { on: true, state: 'on' };
 const off: SpaceEntryState = { on: false, state: 'off' };
 const entry = (id: string, name: string, origin: Origin, spaces: Record<string, SpaceEntryState>, over: Partial<CatalogueEntry> = {}): CatalogueEntry => ({
-  id, name, origin, parts: ['mcp'], scope: { kind: 'space' }, locked: false, imported: false, addedBy: null, removable: false, version: null, installedAt: null, claudePlugin: null, target: '', spaces, ...over,
+  id, name, origin, parts: ['mcp'], scope: { kind: 'space' }, locked: false, imported: false, addedBy: null, removable: false, version: null, installedAt: null, target: '', spaces, ...over,
 });
 const PROJECT: EntryScope = { kind: 'project', projectId: 'voice', projectName: 'Voice', file: '.mcp.json' };
 
@@ -55,7 +55,7 @@ const catalogueBody = (): Catalogue => ({
     entry('outside:claude.ai Drive', 'claude.ai Drive', 'connector', { 'main-id': { on: true, state: 'missing-in-account' }, 'other-id': { on: false, state: 'not-on-token' } }),
     entry('outside:plugin:pay:pay', 'plugin:pay:pay', 'claude-plugin', { 'main-id': { on: true, state: 'needs-sign-in' }, 'other-id': { on: false, state: 'not-on-token' } }, { version: '1.5.0', installedAt: '2026-10-24T09:00:00.000Z' }),
     entry('outside:lookup', 'lookup', 'claude-server', { 'main-id': off, 'other-id': off }),
-    entry('outside:plugin:tools:docs', 'plugin:tools:docs', 'claude-plugin', { 'main-id': { on: true, state: 'plugin-off' }, 'other-id': { on: false, state: 'not-on-token' } }, { claudePlugin: 'tools@market' }),
+    entry('outside:plugin:tools:docs', 'plugin:tools:docs', 'claude-plugin', { 'main-id': { on: true, state: 'plugin-off', claudePlugin: 'tools@market' }, 'other-id': { on: false, state: 'not-on-token' } }),
     entry('project:voice:firebase', 'firebase', 'project', { 'main-id': on, 'other-id': null }, { scope: PROJECT }),
   ],
   importNotice: { count: 1 },

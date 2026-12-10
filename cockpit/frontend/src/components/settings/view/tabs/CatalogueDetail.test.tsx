@@ -18,7 +18,7 @@ const SPACES = [space('main-id', 'Main'), space('other-id', 'Other')];
 const on: SpaceEntryState = { on: true, state: 'on' };
 const off: SpaceEntryState = { on: false, state: 'off' };
 const entry = (id: string, name: string, origin: Origin, spaces: Record<string, SpaceEntryState>, over: Partial<CatalogueEntry> = {}): CatalogueEntry => ({
-  id, name, origin, parts: ['mcp'], scope: { kind: 'space' }, locked: false, imported: false, addedBy: null, removable: false, version: null, installedAt: null, claudePlugin: null, target: '', spaces, ...over,
+  id, name, origin, parts: ['mcp'], scope: { kind: 'space' }, locked: false, imported: false, addedBy: null, removable: false, version: null, installedAt: null, target: '', spaces, ...over,
 });
 const PROJECT: EntryScope = { kind: 'project', projectId: 'voice', projectName: 'Voice', file: '.mcp.json' };
 
@@ -61,7 +61,7 @@ function show(item: CatalogueEntry, pluginView?: PluginView, spaceId = 'main-id'
 describe('a Claude Code plugin\'s server whose plugin is off in a space', () => {
   it('says Plugin off there instead of a switch, and leads to the plugin in Skills', () => {
     const opened: Array<[string, string | undefined]> = [];
-    const docs = entry('outside:plugin:tools:docs', 'plugin:tools:docs', 'claude-plugin', { 'main-id': { on: true, state: 'plugin-off' }, 'other-id': on }, { claudePlugin: 'tools@market' });
+    const docs = entry('outside:plugin:tools:docs', 'plugin:tools:docs', 'claude-plugin', { 'main-id': { on: true, state: 'plugin-off', claudePlugin: 'tools@market' }, 'other-id': on });
     render(
       <QueryClientProvider client={new QueryClient()}>
         <SettingsNavProvider value={{ open: (tab, item) => { opened.push([tab, item]); }, item: null }}>
@@ -75,6 +75,24 @@ describe('a Claude Code plugin\'s server whose plugin is off in a space', () => 
     expect(within(spaces).getByText('Plugin off')).toBeTruthy();
     fireEvent.click(within(spaces).getByRole('button', { name: 'Switch it in Skills' }));
     expect(opened).toEqual([['skills', 'ccplugin:tools@market']]);
+  });
+
+  it('leads each space to the plugin that is off there, where two marketplaces have one of that name', () => {
+    const opened: Array<[string, string | undefined]> = [];
+    const docs = entry('outside:plugin:tools:docs', 'plugin:tools:docs', 'claude-plugin', {
+      'main-id': { on: true, state: 'plugin-off', claudePlugin: 'tools@market' },
+      'other-id': { on: true, state: 'plugin-off', claudePlugin: 'tools@other' },
+    });
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <SettingsNavProvider value={{ open: (tab, item) => { opened.push([tab, item]); }, item: null }}>
+          <CatalogueDetail entry={docs} plugin={undefined} spaceId="main-id" spaces={SPACES} connections={CONNECTIONS} onBack={() => {}} />
+        </SettingsNavProvider>
+      </QueryClientProvider>,
+    );
+    const links = within(screen.getByRole('heading', { name: 'Spaces' }).closest('section') as HTMLElement).getAllByRole('button', { name: 'Switch it in Skills' });
+    links.forEach((link) => fireEvent.click(link));
+    expect(opened).toEqual([['skills', 'ccplugin:tools@market'], ['skills', 'ccplugin:tools@other']]);
   });
 });
 
