@@ -426,6 +426,18 @@ export function planSubscriptionFolders(
   const loginFolder = (cli: ProviderId, dir: string) => home.logins.some((login) => login.configDirs[cli] === dir)
   /** The browser sign-ins this plan makes; registered once a space runs on them (none is left without a space). */
   const made = new Map<string, Subscription>()
+  const idOf = (key: string) => 'sub-' + createHash('sha256').update(key).digest('hex').slice(0, 12)
+  /**
+   * The id of the placeholder of a CLI: the first one of its ids that is free or still names no account. One signed in
+   * since (it names its account now) is never reused for an account nobody can name: a space would run on it unasked.
+   */
+  const placeholderId = (cli: BrowserProvider): string => {
+    for (let n = 1; ; n++) {
+      const id = idOf(n === 1 ? `${cli}:unknown` : `${cli}:unknown:${n}`)
+      const there = known.get(id)
+      if (!there || (there.cli === cli && there.kind === 'signin' && there.who === null)) return id
+    }
+  }
   /**
    * The browser sign-in of an account: one per email, and one placeholder per CLI for every account nobody can name
    * (nobody signed in, the CLI can't say, or an alpha.1 agent's folder that is never probed): its one folder serves
@@ -433,7 +445,7 @@ export function planSubscriptionFolders(
    */
   const subscriptionFor = (cli: BrowserProvider, account: MigrationAccount | undefined): Subscription => {
     const email = account?.email?.toLowerCase() ?? null
-    const id = 'sub-' + createHash('sha256').update(email === null ? `${cli}:unknown` : `${cli}:${email}`).digest('hex').slice(0, 12)
+    const id = email === null ? placeholderId(cli) : idOf(`${cli}:${email}`)
     const previous = [...known.values()].find((sub) => sub.cli === cli && sub.kind === 'signin' && (sub.id === id || (email !== null && sub.who?.toLowerCase() === email)))
     if (previous) return previous
     const named = accountName(cli, account ?? null)

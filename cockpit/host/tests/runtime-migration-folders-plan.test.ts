@@ -307,6 +307,24 @@ describe('the layout run: one folder per subscription', () => {
     expect(opsOf(again, 'space-use').map((o) => o.use)).toEqual(opsOf(first, 'space-use').map((o) => o.use))
   })
 
+  it('a placeholder signed in since names its account: a later plan gives a space bound since a new placeholder, never that account', () => {
+    const ada = record('ada')
+    const bo = record('bo')
+    const state = home({ agents: [agent(ada), agent(bo)], spaces: [space('m', 'ada', { main: true })], stepped: ['ada', 'bo'] })
+    const first = planSubscriptionFolders(state, [], () => null, SINCE)
+    const next = after(state, [], first)
+    const codex = opsOf(first, 'subscription').find((o) => o.subscription.cli === 'codex')!.subscription
+    // The user signed in to it since: the store names the account now.
+    const subscriptions = next.subscriptions.map((sub) => (sub.id === codex.id ? { ...sub, who: 'me@example.org', name: 'ChatGPT Plus · me@example.org' } : sub))
+    const bound = { ...next.home, spaces: [...next.home.spaces, space('b', 'bo')] }
+    const again = planSubscriptionFolders(bound, subscriptions, () => null, SINCE)
+    const made = opsOf(again, 'subscription').map((o) => o.subscription)
+    expect(made.map((sub) => [sub.cli, sub.name, sub.who])).toEqual([['codex', 'Codex subscription', null]])
+    expect(made[0].id).not.toBe(codex.id)
+    const claude = opsOf(first, 'subscription').find((o) => o.subscription.cli === 'claude')!.subscription
+    expect(opsOf(again, 'space-use').map((o) => o.use)).toEqual([{ claude: claude.id, codex: made[0].id, qwen: null }])
+  })
+
   it('a folder without chats is not shared', () => {
     const ada = record('ada')
     const state = home({ agents: [agent(ada)], spaces: [space('m', 'ada', { main: true, use: { claude: null, codex: null, qwen: null } })], existing: Object.values(ada.harnesses).map((h) => h.configDir) })
