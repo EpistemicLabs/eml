@@ -97,11 +97,26 @@ describe("the installers' check", () => {
       it('refuses every version below 0.28.0-alpha.2 on a home this version laid out, naming the backup', () => {
         const dir = homeWith({})
         summary(dir, { state: 'applied', inProgress: false, spaceSubscriptions: true })
-        for (const version of ['0.27.1', '0.28.0-alpha.1']) expect(refusal(dir, version)).toBe(`There is no way back to v${version} on this home: it runs on one folder per subscription. Restore the home from a backup made before the update.`)
+        for (const version of ['0.27.1', '0.28.0-alpha.1']) expect(refusal(dir, version)).toBe(`There is no way back to v${version} on this home: it runs on one folder per subscription. Go back by the backup made before the update: the release notes of 0.28.0-alpha.2 have the steps.`)
         // Cut off in the middle of the layout run: refused the same way.
         summary(dir, { state: 'applied', inProgress: true, spaceSubscriptions: true })
-        expect(refusal(dir, '0.27.1')).toMatch(/Restore the home from a backup made before the update/)
+        expect(refusal(dir, '0.27.1')).toMatch(/Go back by the backup made before the update/)
         for (const version of ['0.28.0-alpha.2', '0.28.0', '0.29.1']) expect(refusal(dir, version)).toBe('ok')
+      })
+
+      it('refuses every version below 0.28.0-alpha.2 on a home with subscription folders, shared chats or a layout run, also without a summary', () => {
+        const message = (version: string) => `There is no way back to v${version} on this home: it runs on one folder per subscription. Go back by the backup made before the update: the release notes of 0.28.0-alpha.2 have the steps.`
+        const folders = homeWith({})
+        mkdirSync(join(folders, 'subscriptions', 'sub-aaaaaaaaaaaa', 'claude-config'), { recursive: true })
+        expect(refusal(folders, '0.27.1')).toBe(message('0.27.1'))
+        const chats = homeWith({})
+        mkdirSync(join(chats, 'chats', 'claude'), { recursive: true })
+        expect(refusal(chats, '0.28.0-alpha.1')).toBe(message('0.28.0-alpha.1'))
+        const run = homeWith({})
+        mkdirSync(join(root(run), '20261210T100000Z'), { recursive: true })
+        writeFileSync(join(root(run), '20261210T100000Z', 'plan.json'), JSON.stringify({ kind: 'subscription-folders' }))
+        expect(refusal(run, '0.26.0')).toBe(message('0.26.0'))
+        expect(refusal(run, '0.28.0-alpha.2')).toBe('ok')
       })
 
       it('refuses 0.26/0.27 while a run of an older version is unfinished, and lets them go on a home it migrated', () => {
@@ -114,8 +129,8 @@ describe("the installers' check", () => {
 
       it('refuses every version below 0.28.0-alpha.2 on a home set up on the newer version', () => {
         const fresh = homeWith({ mainUse: { claude: null, codex: null, qwen: null } })
-        expect(refusal(fresh, '0.26.0')).toMatch(/Restore the home from a backup made before the update/)
-        expect(refusal(fresh, '0.28.0-alpha.1')).toMatch(/Restore the home from a backup made before the update/)
+        expect(refusal(fresh, '0.26.0')).toMatch(/Go back by the backup made before the update/)
+        expect(refusal(fresh, '0.28.0-alpha.1')).toMatch(/Go back by the backup made before the update/)
         expect(refusal(fresh, '0.28.0-alpha.2')).toBe('ok')
         // A home an older version migrated, whose spaces chose since: not one set up on the newer version.
         const migrated = homeWith({ mainUse: { claude: 'sub-token00001', codex: null, qwen: null } })

@@ -55,9 +55,9 @@ runtime_migration_applied() {
 
 # Whether v<version> may be installed into this home (the rule of the way back in app-update.ts): below 0.26 never on
 # a home the runtime model touched (a migration run, an agent's record, an agent marked runtime, or set up on a newer
-# version); below 0.28.0-alpha.2 never on a home that runs on one folder per subscription (a layout run, or set up on
-# the newer version: mainUse, and no migration run ever), as nothing takes those folders back; 0.26/0.27 not while a run
-# is unfinished. Prints why not and fails; install.ps1 runs the same script (a test keeps the two the same).
+# version); below 0.28.0-alpha.2 never on a home that runs on one folder per subscription (a layout run, subscriptions/
+# or chats/ there, or set up on the newer version: mainUse, and no migration run ever), as nothing takes those folders
+# back; 0.26/0.27 not while a run is unfinished. Prints why not and fails; install.ps1 runs the same script (a test keeps the two the same).
 older_version_refusal() {
   node -e '
 const fs = require(`fs`), p = require(`path`);
@@ -73,13 +73,15 @@ const ran = list(runs).some((d) => fs.existsSync(p.join(runs, d, `plan.json`)));
 const setUpHere = Boolean(config.mainUse) && !ran;
 const records = list(p.join(home, `agents`)).some((d) => fs.existsSync(p.join(home, `agents`, d, `agent.json`)));
 const runtimes = (config.agents || []).some((a) => Boolean(a && a.runtime === true));
-const touched = setUpHere || fs.existsSync(runs) || records || runtimes;
+const laidOut = state.spaceSubscriptions === true || setUpHere || fs.existsSync(p.join(home, `subscriptions`)) || fs.existsSync(p.join(home, `chats`))
+  || list(runs).some((d) => (read(p.join(runs, d, `plan.json`)) || {}).kind === `subscription-folders`);
+const touched = laidOut || fs.existsSync(runs) || records || runtimes;
 // 0.28.0-alpha.2 is the first version with one folder per subscription; alpha.0 and alpha.1 were withdrawn.
 const knowsSubscriptionFolders = minor > 28 || (minor === 28 && !/^0\.28\.0-alpha\.[01]$/.test(v));
 if (knowsSubscriptionFolders || !touched) process.exit(0);
 const say = (text) => { console.log(text); process.exit(1) };
 if (minor < 26) say(`There is no way back below 0.26; restore the home from a backup made before the update.`);
-if (state.spaceSubscriptions === true || setUpHere) say(`There is no way back to v${v} on this home: it runs on one folder per subscription. Restore the home from a backup made before the update.`);
+if (laidOut) say(`There is no way back to v${v} on this home: it runs on one folder per subscription. Go back by the backup made before the update: the release notes of 0.28.0-alpha.2 have the steps.`);
 if (state.inProgress === true) say(`A migration run of this home is unfinished; start the newer cockpit once so it finishes, then install v${v}.`);
 ' "$1" "$2"
 }
