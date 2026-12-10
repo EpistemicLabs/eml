@@ -256,7 +256,12 @@ skill list. A space without one behaves as described above; the main space keeps
 <home>/agents/<id>/mcp-servers.json   definitions of the allowed servers (chmod 600)
 <home>/agents/<id>/<cli>-config/      an old folder of before: its chats were shared once, nothing runs there
 <home>/subscriptions/<sub>/<cli>-config/   one per subscription and CLI: its sign-in, the CLI's own state, the
-                                           cockpit's files for that CLI, the skills; used by every agent and space on it
+                                           cockpit's files for that CLI, a link to each library skill; used by every
+                                           agent and space on it
+<home>/library/skills/                one folder per skill, linked into every CLI folder; plugins/skills.json says
+                                      which are on in which space
+<home>/backups/skills/<stamp>/        the one-time restore of the agents' own skills into the library: snapshot/
+                                      (plugins/skills.json as it was, files.json) and journal.jsonl
 <home>/chats/<cli>/…                  the chats of every subscription folder of a CLI: claude projects and file-history,
                                       codex sessions, qwen projects, each a link (a junction on Windows) from every
                                       subscription folder; chats/<cli>/conflicts/ keeps two copies that went apart
@@ -265,17 +270,18 @@ skill list. A space without one behaves as described above; the main space keeps
 
 Every space runs each CLI in the folder of the subscription it names (`agent-runtime.ts`); a CLI it names none for
 doesn't run. A switch or a move to another agent moves no file, since every subscription folder of a CLI links the same
-chats (`infrastructure/subscription-folders.ts`). Skills are shared per subscription: the record's skill list is kept,
-not enforced. A new space gets a subscription for Claude Code and Codex (the usual ones, else a browser sign-in to sign
+chats (`infrastructure/subscription-folders.ts`). Skills are switched per space (`domain/space-skills.ts`,
+`/api/v1/skills`, `skills-api.ts`); the record's skill list is kept as it is, read once by the restore of the agents'
+skills into the library (`domain/skill-restore.ts`). A new space gets a subscription for Claude Code and Codex (the usual ones, else a browser sign-in to sign
 in to).
 
 Stop the cockpit, then set one up. Start it again; its spaces run on their subscriptions (Settings › Subscriptions & APIs):
 
 ```bash
 eml-cockpit agent create <id> --space <name|brain id> \
-  [--mcp a,b --mcp-from <json with mcpServers>] [--skills x,y]
-eml-cockpit agent status [<id>]        # reads the files only; never starts `claude`
-eml-cockpit agent sync-skills <id>     # says skills are shared per subscription; copies nothing
+  [--mcp a,b --mcp-from <json with mcpServers>] [--skills x,y]   # --skills: exactly those library skills on in the space
+eml-cockpit agent status [<id>]        # reads the files only; never starts `claude`; the skills off per space
+eml-cockpit agent sync-skills <id>     # says skills are switched per space; copies nothing
 ```
 
 - **Sessions** run with `CLAUDE_CONFIG_DIR` set to the agent's folder and its own `CLAUDE_CODE_TMPDIR`. Resume, trust,
