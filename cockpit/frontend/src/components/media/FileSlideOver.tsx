@@ -1,5 +1,5 @@
 // The file slide-over (mockup v3): the file alone when its chat is on screen (a chip), wide with
-// the chat it comes from beside it when found with ⌘K. ← → and the tabs flip through the chat's
+// the chat it comes from beside it when one is given. ← → and the tabs flip through the chat's
 // files, Esc closes, "Open as pane" pins the file to the desk (a file pane, kept with the layout).
 import { ChevronLeft, ChevronRight, PanelRight, X } from 'lucide-react';
 import { useEffect } from 'react';

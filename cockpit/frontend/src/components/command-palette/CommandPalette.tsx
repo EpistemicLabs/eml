@@ -11,9 +11,7 @@ import {
   FileDiff,
   Flag,
   FolderGit2,
-  Folder,
   MessageSquare,
-  MessageSquarePlus,
   NotebookPen,
   Settings as SettingsIcon,
   SquareTerminal,
@@ -45,11 +43,10 @@ import {
 } from '@/shared/view/ui';
 import { LIGHT_ONLY, useTheme } from '@/contexts/ThemeContext';
 import { useViewEnabled } from '@/lib/pane-views';
-import { useProviders } from '@/lib/providers';
 import { useList } from '@/lib/queries';
 import { useEngramPanel } from '@/lib/engram-panel';
 import type { Engram, EngramStatus } from '@/lib/types';
-import { activateDesk, closeTerminalFallback, openInPane, openTerminalFallback, useActivePane, useDesks, type PaneView } from '@/stores/usePaneStore';
+import { activateDesk, closeTerminalFallback, openTerminalFallback, useActivePane, useDesks, type PaneView } from '@/stores/usePaneStore';
 import { useTerminalFallback } from '@/lib/terminal-fallback';
 import { useAllSessions } from '@/components/sidebar/useAllSessions';
 import { typeLabel } from '@/components/media/file-refs';
@@ -71,41 +68,17 @@ import { paneSpaceKey, useSpaces } from '@/stores/useSpaceStore';
 import { setTopView } from '@/stores/useTopViewStore';
 import { keysHint, MOD, orderedDesks, setShortcutSheet, SHORTCUTS } from '@/components/top-bar/shortcuts';
 import { openTaskView } from '@/components/top-bar/useCockpitShortcuts';
-import type { LLMProvider, Project } from '@/types/app';
 import { SETTINGS_MAIN_TABS } from '@/components/settings/constants/constants';
 import { preview } from '@/components/engram-row';
 import { TypeBadge } from '@/shared/view/ui/EngramType';
 
-import {
-  collectSessions,
-  currentProjectFirst,
-  detectMac,
-  folderName,
-  matchesWords,
-  queryWords,
-} from './paletteSearch';
+import { detectMac, matchesWords, queryWords } from './paletteSearch';
 import { formatInZone } from '@/lib/time-zone';
 
-type PalettePage = 'projects' | 'sessions';
-
 interface CommandPaletteProps {
-  projects: Project[];
-  selectedProject: Project | null;
-  onStartNewChat: (project: Project) => void;
   onOpenSettings: (tab?: string) => void;
   onShowView?: (view: PaneView) => void;
-  onOpenSession: (sessionId: string, projectId: string | null) => void;
 }
-
-const PAGE_LABEL: Record<PalettePage, string> = {
-  projects: 'New session in',
-  sessions: 'Sessions',
-};
-
-const PAGE_PLACEHOLDER: Record<PalettePage, string> = {
-  projects: 'Project…',
-  sessions: 'Search sessions…',
-};
 
 const ROOT_PLACEHOLDER = 'Search tasks, missions, files';
 /** The chat of a task just picked needs a moment before its input is there. */
@@ -130,7 +103,6 @@ const NAV_ENTRIES: ReadonlyArray<{ label: string; keywords: string; icon: Lucide
 
 const IS_MAC = detectMac();
 const CHIP_X = 'inline-flex size-(--target-min) shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors duration-(--duration-fast) hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-(--focus-offset) focus-visible:outline-ring';
-const NEW_SESSION_HINT = IS_MAC ? '⌘⇧K' : 'Ctrl+Shift+K';
 
 const FILE_ICONS = { csv: Sheet, image: ImageIcon, pdf: FileText, markdown: FileCode } as const;
 
@@ -212,18 +184,9 @@ function AsideText({ children }: { children: ReactNode }) {
   return <span className="max-w-48 shrink-0 truncate text-caption text-muted-foreground">{children}</span>;
 }
 
-export default function CommandPalette({
-  projects,
-  selectedProject,
-  onStartNewChat,
-  onOpenSettings,
-  onShowView,
-  onOpenSession,
-}: CommandPaletteProps) {
+export default function CommandPalette({ onOpenSettings, onShowView }: CommandPaletteProps) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
-  const [pages, setPages] = useState<PalettePage[]>([]);
-  const [chosenProvider, setChosenProvider] = useState<LLMProvider | null>(null);
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [heldBrain, setHeldBrain] = useState<Engram[] | null>(null);
   const [filter, setFilter] = useState<SearchFilter>(null);
@@ -236,16 +199,13 @@ export default function CommandPalette({
   const chatRef = useRef<HTMLElement>(null);
   const replyFocus = useRef<number | undefined>(undefined);
   const narrow = !useSideBySide();
-  const escapeGoesBackRef = useRef(false);
 
   const { toggleDarkMode } = useTheme();
   const desks = useDesks();
   const spaces = useSpaces();
-  const { data: providers } = useProviders();
   const viewEnabled = useViewEnabled();
   const engramPanel = useEngramPanel();
 
-  const page: PalettePage | null = pages.length > 0 ? pages[pages.length - 1] : null;
   const query = search.trim();
   const words = useMemo(() => queryWords(query), [query]);
   const searchMode = query.length >= SEARCH_MIN_CHARS;
@@ -254,9 +214,7 @@ export default function CommandPalette({
   const resetState = useCallback(() => {
     window.clearTimeout(replyFocus.current);
     setSearch('');
-    setPages([]);
     setFilter(null);
-    setChosenProvider(null);
   }, []);
   useEffect(() => () => window.clearTimeout(replyFocus.current), []);
 
@@ -282,34 +240,19 @@ export default function CommandPalette({
     resetState();
   }, [resetState]);
 
-  const goBack = useCallback(() => {
-    setPages((stack) => stack.slice(0, -1));
-    setSearch('');
-  }, []);
-
-  const pushPage = useCallback((next: PalettePage, keepSearch = false) => {
-    setPages((stack) => [...stack, next]);
-    if (!keepSearch) setSearch('');
-  }, []);
-
   // Global shortcut, capture phase so a focused terminal cannot swallow it.
   useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       const modifier = IS_MAC ? event.metaKey : event.ctrlKey;
-      if (!modifier || event.altKey || event.key.toLowerCase() !== 'k') return;
+      if (!modifier || event.altKey || event.shiftKey || event.key.toLowerCase() !== 'k') return;
       event.preventDefault();
-      if (event.shiftKey) {
-        openSearch(null);
-        setPages(['projects']);
-        return;
-      }
       if (open) closePalette(); else openSearch(null);
     };
     document.addEventListener('keydown', onKeyDown, true);
     return () => document.removeEventListener('keydown', onKeyDown, true);
   }, [open, openSearch, closePalette]);
 
-  // ── Open tasks and the pick ─────────────────────────────────────────
+  // ── The board and the pick ──────────────────────────────────────────
   const { data: board, error, refetch } = useTaskBoard();
   const { sessions: liveSessions } = useAllSessions(open);
   const { data: recentFiles } = useRecentFiles(open);
@@ -320,14 +263,14 @@ export default function CommandPalette({
   // On a narrow screen the picked one is a screen over the list.
   const detailInFront = narrow && Boolean(pickedTask ?? pickedFile);
 
-  // The search input gets the focus on open and on every page change, so ⌘K-then-type never goes to an agent. On a
+  // The search input gets the focus on open, so ⌘K-then-type never goes to an agent. On a
   // narrow screen with a pick in front the list can't take it: the detail does. Scheduled after the dialog's own
   // first-focusable focus, which would otherwise pick a button.
   useEffect(() => {
     if (!open) return;
     const frame = window.requestAnimationFrame(() => (detailInFront ? detailRef : inputRef).current?.focus());
     return () => window.cancelAnimationFrame(frame);
-  }, [open, page, detailInFront]);
+  }, [open, detailInFront]);
 
   // A shown task of another space: its journal and chat load from that space, also when the pick was kept.
   const shownSpaceId = open ? pickedTask?.spaceId ?? null : null;
@@ -373,30 +316,12 @@ export default function CommandPalette({
     },
   };
 
-  const handleOpenChange = useCallback(
-    (next: boolean) => {
-      if (next) {
-        setOpen(true);
-        return;
-      }
-      if (escapeGoesBackRef.current) {
-        escapeGoesBackRef.current = false;
-        goBack();
-        return;
-      }
-      closePalette();
-    },
-    [closePalette, goBack],
-  );
-
-  const handleEscape = useCallback(() => {
-    escapeGoesBackRef.current = pages.length > 0;
-  }, [pages.length]);
+  const handleOpenChange = useCallback((next: boolean) => { if (next) setOpen(true); else closePalette(); }, [closePalette]);
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== 'Backspace' || search !== '' || (pages.length === 0 && !filter)) return;
+    if (event.key !== 'Backspace' || search !== '' || !filter) return;
     event.preventDefault();
-    if (pages.length > 0) goBack(); else setFilter(null);
+    setFilter(null);
   };
 
   const run = (action: () => void) => {
@@ -405,7 +330,7 @@ export default function CommandPalette({
   };
 
   // ── Brain search ────────────────────────────────────────────────────
-  const brainActive = open && page === null && !filter && searchMode;
+  const brainActive = open && !filter && searchMode;
   if (!brainActive && debouncedQuery !== '') setDebouncedQuery('');
 
   useEffect(() => {
@@ -426,59 +351,25 @@ export default function CommandPalette({
   const brainSource = freshBrain ?? (brainLoading ? heldBrain : null) ?? [];
   const brainRows = brainActive ? brainSource.filter((e) => !HIDDEN_ENGRAM_STATUSES.has(e.status)) : [];
 
-  // ── Sessions ────────────────────────────────────────────────────────
-  const allSessions = useMemo(() => collectSessions(projects), [projects]);
-  const matchingSessions = useMemo(
-    () => allSessions.filter((s) => matchesWords(words, s.label, s.projectName, s.id)),
-    [allSessions, words],
-  );
-  const showSessions = (page === null && !filter) || page === 'sessions';
-  const shownSessions = page === null ? matchingSessions.slice(0, rootLimit) : matchingSessions;
-
   // ── Files the chats named ───────────────────────────────────────────
   const matchingFiles = useMemo(
-    () => (page === null ? recentFiles ?? [] : [])
+    () => (recentFiles ?? [])
       .filter((f) => filter?.kind !== 'mission' || (board ? missionOfFile(f, board) === filter.id : false))
       .filter((f) => matchesWords(words, f.name, f.path, f.sessionTitle)),
-    [page, recentFiles, words, filter, board],
+    [recentFiles, words, filter, board],
   );
   const shownFiles = matchingFiles.slice(0, rootLimit);
 
-  // ── Projects ────────────────────────────────────────────────────────
-  const orderedProjects = useMemo(
-    () => currentProjectFirst(projects, selectedProject?.projectId ?? null),
-    [projects, selectedProject?.projectId],
-  );
-  const matchingProjects = useMemo(
-    () => orderedProjects.filter((p) => matchesWords(words, p.displayName, folderName(p.fullPath))),
-    [orderedProjects, words],
-  );
-  const showProjects = (page === null && !filter) || page === 'projects';
-  const shownProjects = page === null ? matchingProjects.slice(0, rootLimit) : matchingProjects;
-
-  const readyProviders = (providers ?? []).filter((p) => p.version !== null);
-  const providerOnPage = page === 'projects' ? chosenProvider : null;
-  const providerLabel = providerOnPage ? readyProviders.find((p) => p.id === providerOnPage)?.label : undefined;
-  const projectHint = providerLabel ? `New ${providerLabel} session` : 'New session';
-
-  const selectProject = (project: Project) => {
-    const provider = providerOnPage;
-    run(() => {
-      if (provider) openInPane({ surface: 'session', projectId: project.projectId, provider });
-      else onStartNewChat(project);
-    });
-  };
-
   // ── Tasks and missions ──────────────────────────────────────────────
   const taskGroups = useMemo(
-    () => (page === null && board ? searchTasks(board, query, filter?.kind === 'mission' ? { project: filter.id } : {}) : []),
-    [page, board, query, filter],
+    () => (board ? searchTasks(board, query, filter?.kind === 'mission' ? { project: filter.id } : {}) : []),
+    [board, query, filter],
   );
   const taskLimit = filter ? Infinity : rootLimit;
   const shownTaskGroups = taskGroups.map((g) => ({ ...g, tasks: g.tasks.slice(0, taskLimit) }));
   const taskCount = taskGroups.reduce((n, g) => n + g.tasks.length, 0);
   const taskBrowseLabel = !filter && taskCount > shownTaskGroups.reduce((n, g) => n + g.tasks.length, 0) ? `All ${taskCount} tasks…` : null;
-  const shownMissions = page === null && !filter && board ? missionRows(board, words).slice(0, rootLimit) : [];
+  const shownMissions = !filter && board ? missionRows(board, words).slice(0, rootLimit) : [];
   const filterLabel = !filter ? null : filter.kind === 'tasks' ? 'Tasks' : board?.projects.find((p) => p.id === filter.id)?.name ?? readable(filter.id);
 
   // The hidden terminal fallback (Settings › Advanced) for the session in the active pane, while it is on.
@@ -489,29 +380,8 @@ export default function CommandPalette({
   // ── Actions / Navigate / Settings (root only) ───────────────────────
   type ActionEntry = { label: string; icon: LucideIcon; hint?: string; onSelect: () => void };
   const actions: ActionEntry[] = [];
-  const root = page === null && !filter;
+  const root = !filter;
   if (root) {
-    actions.push({
-      label: 'New session in…',
-      icon: MessageSquarePlus,
-      hint: NEW_SESSION_HINT,
-      onSelect: () => {
-        setChosenProvider(null);
-        pushPage('projects');
-      },
-    });
-    if (readyProviders.length > 1) {
-      for (const provider of readyProviders) {
-        actions.push({
-          label: `New ${provider.label} session in…`,
-          icon: MessageSquarePlus,
-          onSelect: () => {
-            setChosenProvider(provider.id);
-            pushPage('projects');
-          },
-        });
-      }
-    }
     if (activeSessionPane?.terminalFallback) {
       const paneId = activeSessionPane.id;
       actions.push({ label: 'Back to chat', icon: MessageSquare, onSelect: () => run(() => { setTopView('desks'); closeTerminalFallback(paneId); }) });
@@ -547,42 +417,19 @@ export default function CommandPalette({
   const shownSettings =
     root ? SETTINGS_MAIN_TABS.filter((t) => matchesWords(words, 'Settings', t.label, t.keywords)) : [];
 
-  const sessionBrowseRow =
-    !root
-      ? null
-      : query === ''
-        ? allSessions.length > ROOT_LIMIT
-          ? { label: `Browse all ${allSessions.length} sessions…`, keepSearch: false }
-          : null
-        : matchingSessions.length > shownSessions.length
-          ? { label: `Show all ${matchingSessions.length} matching sessions…`, keepSearch: true }
-          : null;
-  const projectBrowseLabel =
-    root && query === '' && projects.length > ROOT_LIMIT ? `Browse all ${projects.length} projects…` : null;
-
   const list = (
     <div ref={listRef} className="flex min-h-0 min-w-0 flex-1 flex-col">
       <Command label="Search" shouldFilter={false} value={highlight} onValueChange={setHighlight} onKeyDown={handleKeyDown} className="min-h-0 flex-1">
-        {page && (
-          <div className="flex items-center border-b border-border px-3 py-2">
-            <span className="inline-flex items-center gap-1 rounded-full bg-muted pr-0.5 pl-2.5 text-caption font-medium text-foreground">
-              {PAGE_LABEL[page]}
-              <button type="button" aria-label="Back" onClick={goBack} onKeyDown={ownEnter} className={CHIP_X}>
-                <X aria-hidden className="size-3" />
-              </button>
-            </span>
-          </div>
-        )}
         <CommandInput
           ref={inputRef}
           value={search}
           onValueChange={setSearch}
-          placeholder={page ? PAGE_PLACEHOLDER[page] : ROOT_PLACEHOLDER}
+          placeholder={ROOT_PLACEHOLDER}
           trailing={narrow
             ? <span onKeyDown={ownEnter}><CloseTool label="Close" onClick={closePalette} /></span>
             : <kbd className="rounded border border-border px-1 font-code text-caption text-muted-foreground">esc</kbd>}
         />
-        {filterLabel && !page && (
+        {filterLabel && (
           <div className="flex px-3 pt-2">
             <span className="inline-flex min-w-0 items-center gap-1 rounded-full bg-muted pr-0.5 pl-2.5 text-caption font-medium text-foreground">
               <span className="truncate">{filterLabel}</span>
@@ -624,133 +471,85 @@ export default function CommandPalette({
             </CommandGroup>
           )}
 
-                {showSessions && shownSessions.length > 0 && (
-                  <CommandGroup heading="Sessions">
-                    {shownSessions.map((session) => (
-                      <PaletteRow
-                        key={`${session.projectId}:${session.id}`}
-                        value={`${session.label} ${session.projectName} ${session.id}`.trim()}
-                        onSelect={() => run(() => onOpenSession(session.id, session.projectId))}
-                        icon={<MessageSquare className="size-4" />}
-                        label={session.label}
-                        aside={session.projectName ? <AsideText>{session.projectName}</AsideText> : undefined}
-                      />
-                    ))}
-                    {sessionBrowseRow && (
-                      <PaletteRow
-                        value={sessionBrowseRow.label}
-                        onSelect={() => pushPage('sessions', sessionBrowseRow.keepSearch)}
-                        icon={<ChevronRight className="size-4" />}
-                        label={sessionBrowseRow.label}
-                        muted
-                      />
-                    )}
-                  </CommandGroup>
-                )}
+          {brainRows.length > 0 && (
+            <CommandGroup heading="Brain">
+              {brainRows.map((engram) => {
+                const line = preview(engram);
+                return (
+                  <CommandItem
+                    key={engram.id}
+                    value={`${line} ${engram.id}`}
+                    onSelect={() => {
+                      const siblings = brainRows.map((e) => e.id);
+                      run(() => engramPanel.open(engram.id, siblings));
+                    }}
+                  >
+                    <span className="shrink-0">
+                      <TypeBadge type={engram.type} />
+                    </span>
+                    <span className="min-w-0 flex-1 truncate">{line}</span>
+                    <AsideText>{engram.scope}</AsideText>
+                  </CommandItem>
+                );
+              })}
+            </CommandGroup>
+          )}
 
-                {showProjects && shownProjects.length > 0 && (
-                  <CommandGroup heading="Projects">
-                    {shownProjects.map((project) => (
-                      <PaletteRow
-                        key={project.projectId}
-                        value={`${project.displayName} ${project.projectId}`}
-                        onSelect={() => selectProject(project)}
-                        icon={<Folder className="size-4" />}
-                        label={project.displayName}
-                        aside={<AsideText>{projectHint}</AsideText>}
-                      />
-                    ))}
-                    {projectBrowseLabel && (
-                      <PaletteRow
-                        value={projectBrowseLabel}
-                        onSelect={() => pushPage('projects')}
-                        icon={<ChevronRight className="size-4" />}
-                        label={projectBrowseLabel}
-                        muted
-                      />
-                    )}
-                  </CommandGroup>
-                )}
+          {shownActions.length > 0 && (
+            <CommandGroup heading="Actions">
+              {shownActions.map((action) => {
+                const Icon = action.icon;
+                return (
+                  <PaletteRow
+                    key={action.label}
+                    value={action.label}
+                    onSelect={action.onSelect}
+                    icon={<Icon className="size-4" />}
+                    label={action.label}
+                    aside={
+                      action.hint ? (
+                        <span className="shrink-0 font-code text-caption text-muted-foreground">{action.hint}</span>
+                      ) : undefined
+                    }
+                  />
+                );
+              })}
+            </CommandGroup>
+          )}
 
-                {brainRows.length > 0 && (
-                  <CommandGroup heading="Brain">
-                    {brainRows.map((engram) => {
-                      const line = preview(engram);
-                      return (
-                        <CommandItem
-                          key={engram.id}
-                          value={`${line} ${engram.id}`}
-                          onSelect={() => {
-                            const siblings = brainRows.map((e) => e.id);
-                            run(() => engramPanel.open(engram.id, siblings));
-                          }}
-                        >
-                          <span className="shrink-0">
-                            <TypeBadge type={engram.type} />
-                          </span>
-                          <span className="min-w-0 flex-1 truncate">{line}</span>
-                          <AsideText>{engram.scope}</AsideText>
-                        </CommandItem>
-                      );
-                    })}
-                  </CommandGroup>
-                )}
+          {shownNav.length > 0 && (
+            <CommandGroup heading="Navigate">
+              {shownNav.map((entry) => {
+                const Icon = entry.icon;
+                return (
+                  <PaletteRow
+                    key={entry.view}
+                    value={`${entry.label} ${entry.keywords}`}
+                    onSelect={() => run(() => onShowView?.(entry.view))}
+                    icon={<Icon className="size-4" />}
+                    label={entry.label}
+                  />
+                );
+              })}
+            </CommandGroup>
+          )}
 
-                {shownActions.length > 0 && (
-                  <CommandGroup heading="Actions">
-                    {shownActions.map((action) => {
-                      const Icon = action.icon;
-                      return (
-                        <PaletteRow
-                          key={action.label}
-                          value={action.label}
-                          onSelect={action.onSelect}
-                          icon={<Icon className="size-4" />}
-                          label={action.label}
-                          aside={
-                            action.hint ? (
-                              <span className="shrink-0 font-code text-caption text-muted-foreground">{action.hint}</span>
-                            ) : undefined
-                          }
-                        />
-                      );
-                    })}
-                  </CommandGroup>
-                )}
-
-                {shownNav.length > 0 && (
-                  <CommandGroup heading="Navigate">
-                    {shownNav.map((entry) => {
-                      const Icon = entry.icon;
-                      return (
-                        <PaletteRow
-                          key={entry.view}
-                          value={`${entry.label} ${entry.keywords}`}
-                          onSelect={() => run(() => onShowView?.(entry.view))}
-                          icon={<Icon className="size-4" />}
-                          label={entry.label}
-                        />
-                      );
-                    })}
-                  </CommandGroup>
-                )}
-
-                {shownSettings.length > 0 && (
-                  <CommandGroup heading="Settings">
-                    {shownSettings.map((tab) => {
-                      const Icon = tab.icon;
-                      return (
-                        <PaletteRow
-                          key={tab.id}
-                          value={`Settings ${tab.label} ${tab.keywords}`}
-                          onSelect={() => run(() => onOpenSettings(tab.id))}
-                          icon={<Icon className="size-4" />}
-                          label={`Settings: ${tab.label}`}
-                        />
-                      );
-                    })}
-                  </CommandGroup>
-                )}
+          {shownSettings.length > 0 && (
+            <CommandGroup heading="Settings">
+              {shownSettings.map((tab) => {
+                const Icon = tab.icon;
+                return (
+                  <PaletteRow
+                    key={tab.id}
+                    value={`Settings ${tab.label} ${tab.keywords}`}
+                    onSelect={() => run(() => onOpenSettings(tab.id))}
+                    icon={<Icon className="size-4" />}
+                    label={`Settings: ${tab.label}`}
+                  />
+                );
+              })}
+            </CommandGroup>
+          )}
         </CommandList>
       </Command>
       {error && !board && (
@@ -785,7 +584,7 @@ export default function CommandPalette({
   return (
     <>
       <Dialog open={open} onOpenChange={handleOpenChange}>
-        <DialogContent aria-label="Search" size={narrow ? 'fullscreen' : 'window'} onEscapeKeyDown={handleEscape}>
+        <DialogContent aria-label="Search" size={narrow ? 'fullscreen' : 'window'}>
           <DialogTitle>Search</DialogTitle>
           {narrow ? (
             <div className="flex h-full min-h-0 flex-col bg-card pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">

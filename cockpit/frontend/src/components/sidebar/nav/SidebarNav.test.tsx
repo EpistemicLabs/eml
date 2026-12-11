@@ -39,7 +39,7 @@ import { ShortcutSheet } from '@/components/top-bar/ShortcutSheet';
 import { MOD, SHORTCUTS } from '@/components/top-bar/shortcuts';
 import { useCockpitShortcuts } from '@/components/top-bar/useCockpitShortcuts';
 
-import { DeskList, PageNav } from './SidebarNav';
+import { DeskList, PageNav, SearchTasks } from './SidebarNav';
 import { useDeskNav } from './useDeskNav';
 
 let settingsOpened = 0;
@@ -72,6 +72,13 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe('the sidebar navigation', () => {
+  it('names its search row Search, with the key that opens it too', () => {
+    render(<SearchTasks />);
+    const row = screen.getByRole('button', { name: /^Search/ });
+    expect(row.textContent).toBe(`Search${MOD}K`);
+    expect(row.getAttribute('title')).toBe(`Search (${MOD}K)`);
+  });
+
   it('jumps to the Nth desk of the flat list with the modifier', () => {
     mount();
     fireEvent.keyDown(document, { code: 'Digit3', key: '3', ...mod });

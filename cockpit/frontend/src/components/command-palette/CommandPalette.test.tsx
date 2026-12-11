@@ -126,7 +126,7 @@ afterEach(() => {
 const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 const palette = () => (
   <MemoryRouter><QueryClientProvider client={client}>
-    <CommandPalette projects={[]} selectedProject={null} onStartNewChat={() => {}} onOpenSettings={() => {}} onOpenSession={() => {}} />
+    <CommandPalette onOpenSettings={() => {}} />
     <OpenTaskToast />
   </QueryClientProvider></MemoryRouter>
 );
@@ -141,6 +141,8 @@ const title = () => document.getElementById('search-task-title')?.textContent ??
 const headings = () => [...document.querySelectorAll('[cmdk-group-heading]')].map((h) => h.textContent);
 const dialog = () => screen.queryByRole('dialog', { name: 'Search' });
 const escape = () => fireEvent.keyDown(document.activeElement ?? document, { key: 'Escape' });
+/** The cursor lands in the picked task's chat a moment after the pick; what a person clicks comes after that. */
+const replyFocused = () => waitFor(() => expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Message s-phone' })));
 const paneChanges = () => live.pane.map((c) => c[0]).filter((n) => n !== 'showSpace');
 
 describe('the search window', () => {
@@ -153,6 +155,18 @@ describe('the search window', () => {
     expect(row('Northwind').textContent).toBeTruthy();
     expect(screen.queryByText(/open in a new desk/)).toBeNull();
     expect(screen.queryByText(/Open here/)).toBeNull();
+  });
+
+  it('offers no sessions to open or start, and ⌘⇧K does nothing', () => {
+    mount();
+    expect(headings()).not.toContain('Sessions');
+    expect(headings()).not.toContain('Projects');
+    expect(screen.queryByText(/New .*session in/)).toBeNull();
+    type('s-phone');
+    expect(options()).toEqual([]);
+    pressK();
+    pressK({ shiftKey: true });
+    expect(dialog()).toBeNull();
   });
 
   it('says that nothing is selected until a task is picked', () => {
@@ -283,9 +297,10 @@ describe('the search window', () => {
     expect(live.pane.map((c) => c[0])).not.toContain('addPaneToDesk');
   });
 
-  it('closes only an open menu with Esc', () => {
+  it('closes only an open menu with Esc', async () => {
     mount();
     pick('Phone close button');
+    await replyFocused();
     fireEvent.click(screen.getByRole('button', { name: 'More task actions' }));
     expect(screen.getByRole('menu')).toBeTruthy();
     escape();
@@ -297,6 +312,7 @@ describe('the search window', () => {
     postAnswer = () => new Response(JSON.stringify({ error: { code: 'bound_items', message: 'Something is tied to it.' } }), { status: 409 });
     mount();
     pick('Phone close button');
+    await replyFocused();
     fireEvent.click(screen.getByRole('button', { name: 'More task actions' }));
     await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: 'Close as done' })); });
     const keep = await screen.findByRole('dialog', { name: 'Which stay valid?' });

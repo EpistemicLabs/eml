@@ -28,7 +28,6 @@ import { BUTTON, FOCUS, PhoneLayer } from '@/shared/view/ui';
 
 import { firstOpenable, InboxView, inboxRows, isCurrent, seenKey, type UnreadProps } from './InboxView';
 import { keepInboxSeen, markInboxSeen, useInboxSeen } from '@/stores/useInboxSeenStore';
-import { openNewTask } from '@/lib/new-task';
 import { DonePanel, NowBoard, TaskWindowList } from './NowBoard';
 import { RoutinesView } from './RoutinesView';
 import { SessionPanel } from './SessionPanel';
@@ -152,7 +151,7 @@ export function TaskBoard() {
     seenSpace.current = rawFilter.spaceId;
     if (!picked && !spaceMoved) return;
     if (picked) setInboxPick(picks);
-    // A task asked for with ⌘K opens instead.
+    // A task asked for from elsewhere opens instead.
     if (panelRequest) return;
     if (compact || !sideBySide) { if (picked) setOpen(null); return; }
     const first = firstOpenable(rows, (id) => byId.has(id));
@@ -177,7 +176,7 @@ export function TaskBoard() {
     if (board) keepInboxSeen(new Set([...board.inbox, ...board.snoozed].map(seenKey)));
   }, [board]);
 
-  // ⌘K or the tasks card asked for a task's panel: open it once the board has it.
+  // The tasks card asked for a task's panel: open it once the board has it.
   useEffect(() => {
     if (!panelRequest || !board) return;
     const extra = taskPanelRequestTask();

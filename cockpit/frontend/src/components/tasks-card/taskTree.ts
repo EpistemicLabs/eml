@@ -281,7 +281,7 @@ export function buildTaskTree(input: TreeInput): TreeSection[] {
   const sessionsOfTask = (t: TaskLike): AllSession[] => {
     const ids = new Set(t.sessionIds ?? []);
     for (const s of live) if (s.spaceId === t.spaceId && s.taskId === t.id) ids.add(s.id);
-    // Live ones first, the newest first: what a click on the task opens, as ⌘K does.
+    // Live ones first, the newest first: what a click on the task opens.
     return [...ids].map((id) => sessionById.get(id)).filter((s): s is AllSession => Boolean(s))
       .sort((a, b) => Number(Boolean(a.archivedAt)) - Number(Boolean(b.archivedAt)) || (b.lastActivity ?? '').localeCompare(a.lastActivity ?? ''));
   };
