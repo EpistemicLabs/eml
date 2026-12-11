@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { MAX_DOWNLOAD_BYTES, downloadRefusal, looksLikeHtml, savedText, tooLargeText } from '../src/download'
+import { EMPTY_TEXT, MAX_DOWNLOAD_BYTES, downloadRefusal, looksLikeHtml, savedText, tooLargeText } from '../src/download'
 
 // What decides whether a Slack file may be downloaded, before and while its bytes come. Pure: no I/O. Every name,
 // id and address is a placeholder.
@@ -39,6 +39,11 @@ describe('downloadRefusal', () => {
     expect(downloadRefusal(without, MAX_DOWNLOAD_BYTES)).toBe('Slack no longer hands this file out (deleted, or hidden by the workspace\'s plan limit). Nothing was saved.')
   })
 
+  it('refuses an empty file: there is nothing to save', () => {
+    expect(downloadRefusal({ ...stored, size: 0 }, MAX_DOWNLOAD_BYTES)).toBe(EMPTY_TEXT)
+    expect(EMPTY_TEXT).toBe('The file is empty: there is nothing to save.')
+  })
+
   it('caps at the chat files\' 50 MB', () => {
     expect(MAX_DOWNLOAD_BYTES).toBe(50 * 1024 * 1024)
   })
@@ -49,15 +54,20 @@ describe('looksLikeHtml', () => {
 
   it('takes an HTML answer for a file that is no HTML as a sign-in page', () => {
     expect(looksLikeHtml('text/html; charset=utf-8', bytes('%PDF-1.7'), 'application/pdf')).toBe(true)
-    expect(looksLikeHtml('application/pdf', bytes('<!DOCTYPE html><html>'), 'application/pdf')).toBe(true)
-    expect(looksLikeHtml(null, bytes('﻿ \n  <html lang="en">'), 'image/png')).toBe(true)
-    expect(looksLikeHtml('application/octet-stream', bytes('<HTML><head>'), undefined)).toBe(true)
+    expect(looksLikeHtml('TEXT/HTML', bytes(''), undefined)).toBe(true)
   })
 
-  it('lets the bytes of a real file through', () => {
-    expect(looksLikeHtml('application/pdf', bytes('%PDF-1.7'), 'application/pdf')).toBe(false)
-    expect(looksLikeHtml('text/plain', bytes('just <html> in text'), 'text/plain')).toBe(false)
+  it('looks at the bytes only when Slack names no content type', () => {
+    expect(looksLikeHtml(null, bytes('﻿ \n  <html lang="en">'), 'image/png')).toBe(true)
+    expect(looksLikeHtml('', bytes('<!DOCTYPE html><html>'), 'application/pdf')).toBe(true)
+    expect(looksLikeHtml(null, bytes('%PDF-1.7'), 'application/pdf')).toBe(false)
     expect(looksLikeHtml(null, Buffer.alloc(0), 'application/pdf')).toBe(false)
+  })
+
+  it('lets a real file through whose content type is not HTML, also when its text starts like HTML', () => {
+    expect(looksLikeHtml('application/pdf', bytes('%PDF-1.7'), 'application/pdf')).toBe(false)
+    expect(looksLikeHtml('text/plain', bytes('<html><body>an example page as text</body></html>'), 'text/plain')).toBe(false)
+    expect(looksLikeHtml('application/octet-stream', bytes('<HTML><head>'), undefined)).toBe(false)
   })
 
   it('lets an HTML file through when Slack says it is HTML', () => {
