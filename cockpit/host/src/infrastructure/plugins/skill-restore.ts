@@ -4,9 +4,9 @@ import * as path from 'node:path'
 import { PROVIDER_IDS, type ProviderId } from '../../domain/agent-provider.js'
 import { isOffEverywhere, restoreDone, restorePending, restorePlan, type RestoreAgent, type RestoreCandidate, type RestoreClash, type RestoreEarlier, type RestoreSource, type RestoreSpaces } from '../../domain/skill-restore.js'
 import { subscriptionFolderOf } from '../../domain/subscription-folders.js'
-import { platform } from '../platform/index.js'
-import { appendJournal, newRunDir, readJournal, writeSnapshot } from '../runtime-migration-files.js'
-import { linkInPlace, managed, plainLinkTarget, within, type SkillLinkOptions } from './skill-library.js'
+import { appendJournal } from '../runtime-migration-files.js'
+import { copyIntoPlace, finished, journalOf, linkTarget, newRun, openRun, restoreRuns, RESTORING } from './restore-runs.js'
+import { linkInPlace, managed, within, type SkillLinkOptions } from './skill-library.js'
 import type { SkillStore } from './skill-store.js'
 
 /**
@@ -86,8 +86,6 @@ type JournalLine =
   | { failed: string }
   | { mark: 'done' }
 
-/** A copy on its way into the library: no skill's name starts with a dot, so nothing links it meanwhile. */
-const RESTORING = '.restoring-'
 /** Folders of a skills folder that are no skill of the user's. */
 const NOT_SKILLS = new Set(['synced'])
 /** <home>/logins: the logins of 0.26/0.27, one folder each with a config folder per CLI; only read. */
@@ -95,7 +93,6 @@ const LOGINS = 'logins'
 
 const lstatOf = (file: string): fs.Stats | null => { try { return fs.lstatSync(file) } catch { return null } }
 const statOf = (file: string): fs.Stats | null => { try { return fs.statSync(file) } catch { return null } }
-const linkTarget = (file: string) => path.resolve(path.dirname(file), plainLinkTarget(fs.readlinkSync(file)))
 
 /**
  * A digest of a folder's files and links (their paths, bytes and where they lead), to tell two copies apart. A link is
@@ -250,29 +247,8 @@ function libraryContents(libraryDir: string, ours: Set<string>): Record<string, 
   return out
 }
 
-/** What marks a folder in backups/skills as a run of the restore; any other folder there is not taken up. */
-const RUN_FILE = 'run.json'
+/** What marks a folder in backups/skills as a run of the restore (restore-runs.ts). */
 const RUN_KIND = 'skills-restore'
-
-const isRestoreRun = (dir: string): boolean => {
-  try {
-    const run: unknown = JSON.parse(fs.readFileSync(path.join(dir, RUN_FILE), 'utf8'))
-    return typeof run === 'object' && run !== null && 'kind' in run && run.kind === RUN_KIND
-  } catch {
-    return false
-  }
-}
-
-const restoreRuns = (backupsDir: string): string[] => folderEntries(backupsDir).filter((dir) => lstatOf(dir)?.isDirectory() && isRestoreRun(dir))
-const journalOf = (run: string): JournalLine[] => readJournal<JournalLine>(path.join(run, 'journal.jsonl'))
-const finished = (journal: JournalLine[]): boolean => journal.some((line) => 'mark' in line && line.mark === 'done')
-
-/** The run a stopped restore left (the last of its runs, with no done mark), else null. */
-function openRun(backupsDir: string): string | null {
-  const last = restoreRuns(backupsDir).at(-1)
-  if (!last) return null
-  return finished(journalOf(last)) ? null : last
-}
 
 /**
  * What the runs of the restore before did, out of their journals: the names the finished ones copied into the
@@ -281,8 +257,8 @@ function openRun(backupsDir: string): string | null {
  */
 function earlierRuns(backupsDir: string): Omit<RestoreEarlier, 'linked'> {
   const earlier: Omit<RestoreEarlier, 'linked'> = { adopted: [], records: [], skipped: [] }
-  for (const run of restoreRuns(backupsDir)) {
-    const journal = journalOf(run)
+  for (const run of restoreRuns(backupsDir, RUN_KIND)) {
+    const journal = journalOf<JournalLine>(run)
     for (const line of journal) {
       if ('adopted' in line && finished(journal)) earlier.adopted.push(path.basename(line.adopted))
       if ('records' in line) earlier.records.push(...line.records)
@@ -292,60 +268,14 @@ function earlierRuns(backupsDir: string): Omit<RestoreEarlier, 'linked'> {
   return earlier
 }
 
-function newRun(input: RestoreInput): string {
-  const stamp = (input.now ?? (() => new Date()))().toISOString().replace(/[-:.]/g, '')
-  const dir = newRunDir(input.backupsDir, stamp)
-  fs.writeFileSync(path.join(dir, RUN_FILE), `${JSON.stringify({ kind: RUN_KIND })}\n`, { mode: 0o600 })
-  writeSnapshot(dir, input.home, [input.store.file])
-  return dir
-}
-
-const defaultCopy = (from: string, to: string) => fs.cpSync(from, to, { recursive: true, verbatimSymlinks: true })
-
-/**
- * The links in a skill's copy (`copy`, of `source`) written relative to a place outside the skill, rewritten to that
- * place's absolute path, so they lead where they did; a link within the skill stays as it is.
- */
-function absoluteOuterLinks(source: string, copy: string, symlink: NonNullable<RestoreInput['symlink']>): void {
-  const walk = (rel: string) => {
-    for (const entry of fs.readdirSync(path.join(copy, rel), { withFileTypes: true })) {
-      const inner = path.join(rel, entry.name)
-      const file = path.join(copy, inner)
-      if (entry.isDirectory()) { walk(inner); continue }
-      if (!entry.isSymbolicLink()) continue
-      const raw = plainLinkTarget(fs.readlinkSync(file))
-      if (path.isAbsolute(raw)) continue
-      const target = path.resolve(path.dirname(path.join(source, inner)), raw)
-      if (within(source, target)) continue
-      fs.rmSync(file, { force: true })
-      symlink(target, file, platform.os === 'win32' ? (statOf(target)?.isDirectory() ? 'junction' : 'file') : null)
-    }
-  }
-  walk('')
-}
-
 /**
  * Copies a skill into the library under a hidden name, then renames it into place; an entry of its name there is the
  * open run's copy and stays. A copy that fails leaves no hidden folder behind.
  */
 function adopt(input: RestoreInput, candidate: RestoreCandidate): string {
-  const symlink = input.symlink ?? ((target, file, type) => fs.symlinkSync(target, file, type))
   fs.mkdirSync(input.libraryDir, { recursive: true })
   const into = path.join(input.libraryDir, candidate.name)
-  if (lstatOf(into)) return into
-  const temp = path.join(input.libraryDir, `${RESTORING}${candidate.name}`)
-  fs.rmSync(temp, { recursive: true, force: true })
-  try {
-    if (lstatOf(candidate.path)?.isSymbolicLink()) symlink(linkTarget(candidate.path), temp, platform.os === 'win32' ? 'junction' : 'dir')
-    else {
-      (input.copy ?? defaultCopy)(candidate.path, temp)
-      absoluteOuterLinks(candidate.path, temp, symlink)
-    }
-    fs.renameSync(temp, into)
-  } catch (err) {
-    fs.rmSync(temp, { recursive: true, force: true })
-    throw err
-  }
+  copyIntoPlace(candidate.path, into, { ...(input.copy ? { copy: input.copy } : {}), ...(input.symlink ? { symlink: input.symlink } : {}) })
   return into
 }
 
@@ -358,8 +288,8 @@ export async function restoreSkills(input: RestoreInput): Promise<RestoreReport 
   const state = await input.store.read()
   if (!restorePending(state)) return null
   for (const leftover of folderEntries(input.libraryDir)) if (path.basename(leftover).startsWith(RESTORING)) fs.rmSync(leftover, { recursive: true, force: true })
-  const open = openRun(input.backupsDir)
-  const ours = new Set(open ? journalOf(open).flatMap((line) => ('adopting' in line ? [line.adopting] : [])) : [])
+  const open = openRun(input.backupsDir, RUN_KIND)
+  const ours = new Set(open ? journalOf<JournalLine>(open).flatMap((line) => ('adopting' in line ? [line.adopting] : [])) : [])
   const candidates = restoreCandidates(input)
   const plan = restorePlan(candidates.found, input.agents, input.spaces, libraryContents(input.libraryDir, ours), state, { ...earlierRuns(input.backupsDir), linked: candidates.linked })
   const report: RestoreReport = {
@@ -374,7 +304,7 @@ export async function restoreSkills(input: RestoreInput): Promise<RestoreReport 
     await input.store.update(restoreDone)
     return report
   }
-  const run = open ?? newRun(input)
+  const run = open ?? newRun(input.backupsDir, RUN_KIND, (input.now ?? (() => new Date()))(), input.home, [input.store.file])
   report.snapshot = run
   const journal = (line: JournalLine) => appendJournal(path.join(run, 'journal.jsonl'), line)
   journal({ plan: { adopt: plan.adopt.map((one) => one.path), relink: plan.relink.map((one) => one.path), clashes: plan.clashes } })

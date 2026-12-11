@@ -8,8 +8,9 @@ import {
 import type { RestoreSpaces } from '../../domain/skill-restore.js'
 import { subscriptionFolderOf } from '../../domain/subscription-folders.js'
 import { writeOwnerOnly } from './owner-only-file.js'
-import { appendJournal, newRunDir, readJournal, writeSnapshot } from '../runtime-migration-files.js'
+import { appendJournal, snapshotPath } from '../runtime-migration-files.js'
 import { asObject } from './json-object.js'
+import { copyIntoPlace, journalOf, newRun, openRun, restoringOf, type FolderCopy } from './restore-runs.js'
 import { within } from './skill-library.js'
 import { restoreFolders, type RestoreHomeAgent } from './skill-restore.js'
 import type { SkillStore } from './skill-store.js'
@@ -27,9 +28,9 @@ import type { SkillStore } from './skill-store.js'
  *                                    { mark: 'done' } at the end
  *
  * Per subscription folder, in order: each cache entry a plugin needs, then each marketplace's folder, copied from
- * plugins/cache/<path> and plugins/marketplaces/<path> of the folder it was read from (links within kept as written)
- * by way of a hidden .restoring-<name> folder renamed into place, so a crash leaves no half copy under its name (a
- * folder already there stays); then known_marketplaces.json, installed_plugins.json, the bindings and last settings.json,
+ * plugins/cache/<path> and plugins/marketplaces/<path> of the folder it was read from (restore-runs.ts: links within
+ * kept as written, one leading out made absolute) by way of a hidden .restoring-<name> folder renamed into place, so a
+ * crash leaves no half copy under its name (a folder already there stays); then known_marketplaces.json, installed_plugins.json, the bindings and last settings.json,
  * each read fresh, its unknown fields kept, only keys it lacks added. Then the records and the marker in skills.json.
  *
  * A plugin whose cache entry is missing or cannot be copied is skipped for that folder and the others go on; one whose
@@ -51,7 +52,7 @@ export interface PluginRestoreInput {
   spaces: RestoreSpaces
   now?: () => Date
   /** Copies a folder, links within kept as written (tests pass one that fails). */
-  copy?: (from: string, to: string) => void
+  copy?: FolderCopy
 }
 
 export interface PluginRestoreReport {
@@ -80,9 +81,7 @@ type JournalLine =
   | { failed: string }
   | { mark: 'done' }
 
-/** A copy on its way into place: the name Claude Code skips meanwhile. */
-const RESTORING = '.restoring-'
-const RUN_FILE = 'run.json'
+/** What marks a folder in backups/claude-plugins as a run of the carry (restore-runs.ts). */
 const RUN_KIND = 'claude-plugins-restore'
 
 /** The files of a Claude config folder the carry reads and writes. */
@@ -94,7 +93,6 @@ const filesOf = (dir: string) => ({
 })
 
 const lstatOf = (file: string): fs.Stats | null => { try { return fs.lstatSync(file) } catch { return null } }
-const folderEntries = (dir: string): string[] => { try { return fs.readdirSync(dir).sort().map((name) => path.join(dir, name)) } catch { return [] } }
 
 /** A JSON file as read: not there, there but not an object, or its object. */
 type Read = { kind: 'absent' } | { kind: 'broken' } | { kind: 'object'; value: Record<string, unknown> }
@@ -138,51 +136,19 @@ function sourcesOf(input: PluginRestoreInput): PluginSourceFolder[] {
   })
 }
 
-const isRun = (dir: string): boolean => {
-  const read = readObject(path.join(dir, RUN_FILE))
-  return read.kind === 'object' && read.value.kind === RUN_KIND
-}
-const journalOf = (run: string): JournalLine[] => readJournal<JournalLine>(path.join(run, 'journal.jsonl'))
-
-/** The run a stopped carry left (the last of its runs, with no done mark), else null. */
-function openRun(backupsDir: string): string | null {
-  const last = folderEntries(backupsDir).filter((dir) => lstatOf(dir)?.isDirectory() && isRun(dir)).at(-1)
-  if (!last) return null
-  return journalOf(last).some((line) => 'mark' in line && line.mark === 'done') ? null : last
-}
-
 /**
  * A subscription folder's file as it was before the carry: from the open run's snapshot when its snapshot looked at the
  * file (not kept there: it was not there), else as it is now.
  */
 function readBefore(file: string, home: string, open: { run: string; looked: string[]; kept: string[] } | null): Read {
   if (!open || !open.looked.includes(file)) return readObject(file)
-  return open.kept.includes(file) ? readObject(path.join(open.run, 'snapshot', path.relative(home, file))) : { kind: 'absent' }
+  return open.kept.includes(file) ? readObject(snapshotPath(open.run, home, file)) : { kind: 'absent' }
 }
 
 /** Whether `entry` is a real folder within `root`, by their real paths. */
 function realFolderWithin(root: string, entry: string): boolean {
   if (!lstatOf(entry)?.isDirectory()) return false
   try { return within(fs.realpathSync(root), fs.realpathSync(entry)) } catch { return false }
-}
-
-const defaultCopy = (from: string, to: string) => fs.cpSync(from, to, { recursive: true, verbatimSymlinks: true })
-const temporaryOf = (into: string) => path.join(path.dirname(into), `${RESTORING}${path.basename(into)}`)
-
-/** Copies a folder into place by way of a hidden one; one there already stays. A copy that fails leaves nothing behind. */
-function copyInto(from: string, into: string, copy: (from: string, to: string) => void): boolean {
-  if (lstatOf(into)) return false
-  fs.mkdirSync(path.dirname(into), { recursive: true })
-  const temp = temporaryOf(into)
-  fs.rmSync(temp, { recursive: true, force: true })
-  try {
-    copy(from, temp)
-    fs.renameSync(temp, into)
-  } catch (err) {
-    fs.rmSync(temp, { recursive: true, force: true })
-    throw err
-  }
-  return true
 }
 
 const cacheEntry = (dir: string, tail: string[]) => path.join(dir, 'plugins', 'cache', ...tail)
@@ -194,7 +160,7 @@ function sweepLeftovers(target: PluginTargetPlan): void {
     ...target.plugins.flatMap((plugin) => plugin.installs.flatMap((one) => (one.cache ? [cacheEntry(target.dir, one.cache)] : []))),
     ...target.marketplaces.flatMap((one) => (one.dir ? [marketplaceFolder(target.dir, one.dir)] : [])),
   ]
-  for (const entry of into) fs.rmSync(temporaryOf(entry), { recursive: true, force: true })
+  for (const entry of into) fs.rmSync(restoringOf(entry), { recursive: true, force: true })
 }
 
 const jsonText = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`
@@ -217,15 +183,6 @@ async function mergeKeys(file: string, add: Record<string, unknown>, at: string 
   return true
 }
 
-function newRun(input: PluginRestoreInput, files: string[]): string {
-  const stamp = (input.now ?? (() => new Date()))().toISOString().replace(/[-:.]/g, '')
-  const dir = newRunDir(input.backupsDir, stamp)
-  fs.writeFileSync(path.join(dir, RUN_FILE), `${JSON.stringify({ kind: RUN_KIND })}\n`, { mode: 0o600 })
-  writeSnapshot(dir, input.home, files)
-  appendJournal(path.join(dir, 'journal.jsonl'), { before: files } satisfies JournalLine)
-  return dir
-}
-
 /**
  * The carry, once: null when it was done before. A plugin that cannot be carried into a folder is skipped there and
  * the others go on. Throws when skills.json or the journal cannot be read or written: no marker is set, and the next
@@ -234,11 +191,11 @@ function newRun(input: PluginRestoreInput, files: string[]): string {
 export async function restoreClaudePlugins(input: PluginRestoreInput): Promise<PluginRestoreReport | null> {
   const state = await input.store.read()
   if (!pluginRestorePending(state)) return null
-  const openDir = openRun(input.backupsDir)
+  const openDir = openRun(input.backupsDir, RUN_KIND)
   const open = openDir
     ? {
       run: openDir,
-      looked: journalOf(openDir).flatMap((line) => ('before' in line ? line.before : [])),
+      looked: journalOf<JournalLine>(openDir).flatMap((line) => ('before' in line ? line.before : [])),
       kept: (() => { try { return JSON.parse(fs.readFileSync(path.join(openDir, 'snapshot', 'files.json'), 'utf8')) as string[] } catch { return [] } })(),
     }
     : null
@@ -269,10 +226,18 @@ export async function restoreClaudePlugins(input: PluginRestoreInput): Promise<P
     await input.store.update(pluginRestoreDone)
     return report
   }
-  const run = openDir ?? newRun(input, claude.flatMap(({ dir }) => Object.values(filesOf(dir))))
+  const run = openDir ?? (() => {
+    const files = claude.flatMap(({ dir }) => Object.values(filesOf(dir)))
+    const dir = newRun(input.backupsDir, RUN_KIND, (input.now ?? (() => new Date()))(), input.home, files)
+    appendJournal(path.join(dir, 'journal.jsonl'), { before: files } satisfies JournalLine)
+    return dir
+  })()
   report.run = run
   const journal = (line: JournalLine) => appendJournal(path.join(run, 'journal.jsonl'), line)
-  const copy = input.copy ?? defaultCopy
+  const place = (from: string, into: string): boolean => {
+    fs.mkdirSync(path.dirname(into), { recursive: true })
+    return copyIntoPlace(from, into, input.copy ? { copy: input.copy } : {})
+  }
   journal({ plan: plan.targets.map((target) => ({ subscription: target.subscription, plugins: target.plugins.map((one) => one.id) })) })
   for (const { subscription, what, why } of report.skipped) journal({ skipped: what, subscription, why })
   const carriedIds = new Set<string>()
@@ -297,7 +262,7 @@ export async function restoreClaudePlugins(input: PluginRestoreInput): Promise<P
             const from = cacheEntry(plugin.from, cache)
             if (!realFolderWithin(plugin.from, from)) throw new Error(`its cache entry ${from} is missing`)
             const into = cacheEntry(dir, cache)
-            if (copyInto(from, into, copy)) journal({ copied: into, from })
+            if (place(from, into)) journal({ copied: into, from })
           }
           return true
         } catch (err) {
@@ -316,7 +281,7 @@ export async function restoreClaudePlugins(input: PluginRestoreInput): Promise<P
           let why: string | null = null
           if (!realFolderWithin(marketplace.from, from)) why = `its folder ${from} is missing`
           else {
-            try { if (copyInto(from, into, copy)) journal({ copied: into, from }) } catch (err) { why = `its folder could not be copied — ${(err as Error).message}` }
+            try { if (place(from, into)) journal({ copied: into, from }) } catch (err) { why = `its folder could not be copied — ${(err as Error).message}` }
           }
           if (why) {
             report.skipped.push({ subscription, what: `marketplace ${marketplace.name}`, why: `${why}; its plugins are carried without its entry` })

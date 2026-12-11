@@ -160,6 +160,15 @@ describe('the carry on a home of 0.21', () => {
     await restoreClaudePlugins(input())
     expect(fs.readlinkSync(join(subFolder('sub-a'), 'plugins', 'cache', OFFICIAL, 'review', '1.0.0', 'node_modules', '.bin', 'tool'))).toBe('../tool/cli.js')
   })
+
+  it.runIf(posix)('makes a relative link inside a cache entry that leads out of it absolute, so it leads where it did', async () => {
+    oldPlugins(homeFolder(), { review: true })
+    const entry = join(homeFolder(), 'plugins', 'cache', OFFICIAL, 'review', '1.0.0')
+    fs.mkdirSync(join(homeFolder(), 'plugins', 'cache', OFFICIAL, 'shared'), { recursive: true })
+    fs.symlinkSync('../../shared', join(entry, 'shared'))
+    await restoreClaudePlugins(input())
+    expect(fs.readlinkSync(join(subFolder('sub-a'), 'plugins', 'cache', OFFICIAL, 'review', '1.0.0', 'shared'))).toBe(join(homeFolder(), 'plugins', 'cache', OFFICIAL, 'shared'))
+  })
 })
 
 describe('the carry on a home of a 0.28 alpha', () => {
