@@ -297,6 +297,24 @@ describe('the search window', () => {
     expect(live.pane.map((c) => c[0])).not.toContain('addPaneToDesk');
   });
 
+  it('leaves arrows, Enter and Esc in the chat to the window: no row is picked, and no agent is stopped', async () => {
+    mount();
+    pick('Phone close button');
+    await replyFocused();
+    const chat = screen.getByRole('textbox', { name: 'Message s-phone' });
+    fireEvent.keyDown(chat, { key: 'ArrowDown' });
+    fireEvent.keyDown(chat, { key: 'Enter' });
+    expect(title()).toBe('Phone close button');
+    expect(row('Phone close button').getAttribute('data-selected')).toBe('true');
+    // A running agent is stopped by an Esc that reaches the window (useChatShortcuts).
+    const reached = vi.fn();
+    window.addEventListener('keydown', reached);
+    fireEvent.keyDown(chat, { key: 'Escape' });
+    window.removeEventListener('keydown', reached);
+    expect(reached).not.toHaveBeenCalled();
+    expect(dialog()).toBeNull();
+  });
+
   it('closes only an open menu with Esc', async () => {
     mount();
     pick('Phone close button');
@@ -378,6 +396,21 @@ describe('the search window', () => {
     expect(title()).toBeNull();
     expect(input().closest('[inert]')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(dialog()).toBeNull();
+  });
+
+  it('on a narrow screen takes the focus into the picked task when it opens again, so Esc closes it', async () => {
+    const media = (query: string) => ({ matches: false, media: query, addEventListener: () => {}, removeEventListener: () => {} });
+    window.matchMedia = media as never;
+    mount();
+    pick('Phone close button');
+    await waitFor(() => expect(dialog()!.contains(document.activeElement)).toBe(true));
+    escape();
+    expect(dialog()).toBeNull();
+    pressK();
+    expect(title()).toBe('Phone close button');
+    await waitFor(() => expect(dialog()!.contains(document.activeElement)).toBe(true));
+    escape();
     expect(dialog()).toBeNull();
   });
 
