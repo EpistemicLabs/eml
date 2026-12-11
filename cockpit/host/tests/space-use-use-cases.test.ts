@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach } from 'vitest'
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createSpaceUse, settleSpaceSwitch, type SpaceSwitchIntent, type SpaceUseDeps } from '../src/application/space-use.js'
 import type { SpaceSession } from '../src/application/agents.js'
@@ -21,7 +21,7 @@ const SUB_T = 'sub-tttttttttttt'
 
 /** Every file under a folder, by its path relative to it. */
 const files = (dir: string): string[] => readdirSync(dir, { recursive: true, withFileTypes: true })
-  .filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name).slice(dir.length)).sort()
+  .filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name).slice(dir.length).split(sep).join('/')).sort()
 
 function setup(opts: { running?: string[]; failWrite?: boolean; failReopen?: boolean } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'cockpit-space-use-'))

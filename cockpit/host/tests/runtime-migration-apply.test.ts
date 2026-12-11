@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest'
+import { dirname, join, normalize, sep } from 'node:path'
 import { createHash } from 'node:crypto'
 import {
   createRuntimeMigration,
@@ -34,10 +35,10 @@ import { planSpaceSubscriptions } from './helpers/alpha1-step-plan.js'
 // back the steps only (the layout run, and alpha.1's step to account folders); the memory notes.
 
 const H = '/h'
-const dirsOf = (base: string) => ({ claude: `${base}/claude-config`, codex: `${base}/codex-config`, qwen: `${base}/qwen-config` })
+const dirsOf = (base: string) => ({ claude: normalize(`${base}/claude-config`), codex: normalize(`${base}/codex-config`), qwen: normalize(`${base}/qwen-config`) })
 const homeLogin: HomeLogin = { id: 'home', label: 'My login', configDirs: dirsOf(H), signedIn: ['claude'] }
-const workLogin: HomeLogin = { id: 'work', label: 'Work', configDirs: dirsOf(`${H}/logins/work`), signedIn: ['claude'] }
-const v1 = (id: string): AgentRecordV1 => ({ version: 1, ...DEFAULT_CHOICES, codex: DEFAULT_CODEX, agentId: id, login: null, mcpServers: ['gmail'], skills: ['x'], chrome: true, tempDir: `${H}/agents/${id}/tmp`, harnesses: { claude: { configDir: `${H}/agents/${id}/claude-config` } } })
+const workLogin: HomeLogin = { id: 'work', label: 'Work', configDirs: dirsOf(normalize(`${H}/logins/work`)), signedIn: ['claude'] }
+const v1 = (id: string): AgentRecordV1 => ({ version: 1, ...DEFAULT_CHOICES, codex: DEFAULT_CODEX, agentId: id, login: null, mcpServers: ['gmail'], skills: ['x'], chrome: true, tempDir: normalize(`${H}/agents/${id}/tmp`), harnesses: { claude: { configDir: normalize(`${H}/agents/${id}/claude-config`) } } })
 /** A record's harnesses on the folders under `base`. */
 const harnessesOf = (base: string) => {
   const dirs = dirsOf(base)
@@ -45,10 +46,10 @@ const harnessesOf = (base: string) => {
 }
 /** ada's Claude Code subscription (its id is the email's hash), its alpha.1 account folder, and its folder now. */
 const SUB = 'sub-' + createHash('sha256').update('claude:ada@example.com').digest('hex').slice(0, 12)
-const SUBDIR = `${H}/subscriptions/${SUB}/claude-config`
+const SUBDIR = normalize(`${H}/subscriptions/${SUB}/claude-config`)
 /** Where the layout run keeps the chats and the subscriptions' folders: left in place by its undo, unread by older versions. */
-const LAYOUT = [`${H}/subscriptions`, `${H}/chats`]
-const inLayout = (p: string) => LAYOUT.some((dir) => p === dir || p.startsWith(`${dir}/`))
+const LAYOUT = [normalize(`${H}/subscriptions`), normalize(`${H}/chats`)]
+const inLayout = (p: string) => LAYOUT.some((dir) => p === dir || p.startsWith(`${dir}${sep}`))
 
 class Crash extends Error {}
 
@@ -60,7 +61,7 @@ function world(shape: { agents: HomeAgent[]; spaces: HomeSpace[]; sessions: Arra
   const paths = new Set<string>()
   const logins = shape.logins ?? [homeLogin]
   for (const login of logins) for (const dir of Object.values(login.configDirs)) paths.add(dir)
-  for (const login of logins) paths.add(`${login.configDirs.claude}/.credentials.json`)
+  for (const login of logins) paths.add(normalize(`${login.configDirs.claude}/.credentials.json`))
   for (const a of shape.agents) if (a.record) paths.add(a.record.harnesses.claude!.configDir)
   const records = new Map<string, string | null>(shape.agents.map((a) => [a.id, a.record ? JSON.stringify(a.record) : null]))
   const runtime = new Map(shape.agents.map((a) => [a.id, a.runtime]))
@@ -75,7 +76,7 @@ function world(shape: { agents: HomeAgent[]; spaces: HomeSpace[]; sessions: Arra
   let failSpaceUse = 0
   let settled = 0
 
-  const under = (dir: string) => [...paths].filter((p) => p === dir || p.startsWith(`${dir}/`))
+  const under = (dir: string) => [...paths].filter((p) => p === dir || p.startsWith(`${dir}${sep}`))
   const moveTree = (from: string, to: string) => {
     for (const p of under(from)) { paths.delete(p); paths.add(to + p.slice(from.length)) }
   }
@@ -89,7 +90,7 @@ function world(shape: { agents: HomeAgent[]; spaces: HomeSpace[]; sessions: Arra
     },
     putSubscription: (subscription) => { subscriptions.set(subscription.id, subscription) },
     removeSubscription: async (id) => { subscriptions.delete(id) },
-    preflight: (ops) => (crossDevice ? ops.flatMap((o) => (o.op === 'move-session' || o.op === 'rename' || o.op === 'account-folder' ? [`${o.from} is on another disk than ${H}/agents.`] : o.op === 'mkdir' ? [`${o.dir} is on another disk than ${H}/agents.`] : [])) : []),
+    preflight: (ops) => (crossDevice ? ops.flatMap((o) => (o.op === 'move-session' || o.op === 'rename' || o.op === 'account-folder' ? [`${o.from} is on another disk than ${normalize(`${H}/agents`)}.`] : o.op === 'mkdir' ? [`${o.dir} is on another disk than ${normalize(`${H}/agents`)}.`] : [])) : []),
     exists: (p) => paths.has(p),
     mkdir: (dir) => { calls.push(`mkdir ${dir}`); paths.add(dir) },
     rename: (from, to) => { calls.push(`rename ${from} -> ${to}`); moveTree(from, to) },
@@ -101,10 +102,10 @@ function world(shape: { agents: HomeAgent[]; spaces: HomeSpace[]; sessions: Arra
     ensureSubscriptionFolder: (_provider, dir) => { calls.push(`folder ${dir}`); paths.add(dir) },
     shareChats: (provider, from) => {
       calls.push(`share ${provider} ${from}`)
-      for (const p of under(from)) if (p.endsWith('.jsonl')) paths.add(`${H}/chats/${provider}${p.slice(from.length)}`)
+      for (const p of under(from)) if (p.endsWith('.jsonl')) paths.add(normalize(`${H}/chats/${provider}${p.slice(from.length)}`))
     },
     transcripts: {
-      find: (session, configDir) => under(configDir).filter((p) => p.endsWith(`/${session.providerSessionId ?? session.sessionId}.jsonl`)),
+      find: (session, configDir) => under(configDir).filter((p) => p.endsWith(`${sep}${session.providerSessionId ?? session.sessionId}.jsonl`)),
       move: (file, fromDir, toDir) => {
         const target = toDir + file.slice(fromDir.length)
         if (paths.has(target)) return false
@@ -116,8 +117,8 @@ function world(shape: { agents: HomeAgent[]; spaces: HomeSpace[]; sessions: Arra
     },
     writeRecord: (record) => { calls.push(`record ${record.agentId}`); records.set(record.agentId, JSON.stringify(record)) },
     restoreRecord: (id, raw) => { records.set(id, raw) },
-    addLogin: async (id) => { calls.push(`login ${id}`); book.add(id); paths.add(`${H}/logins/${id}`) },
-    removeLogin: async (id) => { book.delete(id); moveTree(`${H}/logins/${id}`, `/backup/logins/${id}`) },
+    addLogin: async (id) => { calls.push(`login ${id}`); book.add(id); paths.add(normalize(`${H}/logins/${id}`)) },
+    removeLogin: async (id) => { book.delete(id); moveTree(normalize(`${H}/logins/${id}`), `/backup/logins/${id}`) },
     setRuntime: async (id, on) => {
       if (runtimeGate) await runtimeGate
       if (on && failRuntimeOf === id) throw new Error('config locked')
@@ -185,9 +186,10 @@ function world(shape: { agents: HomeAgent[]; spaces: HomeSpace[]; sessions: Arra
   const memoryFiles = new Set<string>()
   const memory: MemoryPorts = {
     projects: (dir) => {
-      const files = [...memoryFiles].filter((f) => f.startsWith(`${dir}/projects/`))
-      const names = [...new Set(files.map((f) => f.slice(`${dir}/projects/`.length).split('/')[0]))]
-      return names.map((name) => ({ name, files: files.filter((f) => f.startsWith(`${dir}/projects/${name}/`)), transcripts: [] }))
+      const projects = join(dir, 'projects', sep)
+      const files = [...memoryFiles].filter((f) => f.startsWith(projects))
+      const names = [...new Set(files.map((f) => f.slice(projects.length).split(sep)[0]))]
+      return names.map((name) => ({ name, files: files.filter((f) => f.startsWith(join(projects, name, sep))), transcripts: [] }))
     },
     folders: async () => [{ space: 'm', folder: '/work/eml', scope: 'mission.p1' }],
     write: async (note) => {
@@ -206,7 +208,7 @@ function world(shape: { agents: HomeAgent[]; spaces: HomeSpace[]; sessions: Arra
   }
   const homeNow = (): MigrationHome => ({
     os: 'linux',
-    agentsDir: `${H}/agents`,
+    agentsDir: normalize(`${H}/agents`),
     logins: logins.filter((l) => book.has(l.id)),
     defaultLogin: 'home',
     agents: shape.agents.filter((a) => runtime.has(a.id)).map((a) => {
@@ -222,7 +224,7 @@ function world(shape: { agents: HomeAgent[]; spaces: HomeSpace[]; sessions: Arra
     // The folders there: every one a path is in, and those made.
     existing: [...new Set([...paths].flatMap((p) => {
       const out: string[] = []
-      for (let at = p; at !== '/' && at !== '.'; at = at.slice(0, at.lastIndexOf('/')) || '/') out.push(at)
+      for (let at = p; dirname(at) !== at; at = dirname(at)) out.push(at)
       return out
     }))].filter((p) => !p.includes('.jsonl') && !p.endsWith('.json')),
     taken: [],
@@ -298,11 +300,11 @@ const chat = (sessionId: string, spaceId: string | null, file?: string, extra: P
 const mixed = () => world({
   agents: [agent('ada'), agent('juno'), agent('bo', { runtime: true, record: v1('bo') })],
   spaces: [space('m', 'ada', { main: true }), space('life', 'juno'), space('s', 'bo')],
-  sessions: [chat('a1', null, `${H}/claude-config/projects/-x/a1.jsonl`), chat('j1', 'life', `${H}/claude-config/projects/-y/j1.jsonl`, { loginId: 'home' })],
+  sessions: [chat('a1', null, normalize(`${H}/claude-config/projects/-x/a1.jsonl`)), chat('j1', 'life', normalize(`${H}/claude-config/projects/-y/j1.jsonl`), { loginId: 'home' })],
 })
 
 /** One agent on the home login, signed in to Claude Code there, with one chat in Main. */
-const single = () => world({ agents: [agent('ada')], spaces: [space('m', 'ada', { main: true })], sessions: [chat('a1', null, `${H}/claude-config/projects/-x/a1.jsonl`)] })
+const single = () => world({ agents: [agent('ada')], spaces: [space('m', 'ada', { main: true })], sessions: [chat('a1', null, normalize(`${H}/claude-config/projects/-x/a1.jsonl`))] })
 
 /** A home with the base run applied at one start and the layout run at the next: the state after each. */
 async function stepped() {
@@ -339,10 +341,10 @@ const stepLines = (indexes: number[]): JournalLine[] => indexes.map((i) => ({ st
 const undoLines = (indexes: number[]): JournalLine[] => indexes.map((i) => ({ undo: i, at: OLD_AT }))
 const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i)
 /** The record 0.27 gave an agent that took a login's folders by rename: its folders under agents/<id>. */
-const renamedRecord = (id: string, login = 'home'): AgentRecordV2 => ({ ...newAgentRecord({ agentId: id, folder: `${H}/agents/${id}`, skills: 'all' }), login })
+const renamedRecord = (id: string, login = 'home'): AgentRecordV2 => ({ ...newAgentRecord({ agentId: id, folder: normalize(`${H}/agents/${id}`), skills: 'all' }), login })
 /** A kind A run of 0.27 for ada: the home login's folders renamed into agents/ada, the login given fresh ones. */
 const renameRun = (): RunFile => oldRun([
-  ...(['claude', 'codex', 'qwen'] as const).map((p): MigrationOp => ({ op: 'rename', agent: 'ada', login: 'home', from: homeLogin.configDirs[p], to: `${H}/agents/ada/${p}-config` })),
+  ...(['claude', 'codex', 'qwen'] as const).map((p): MigrationOp => ({ op: 'rename', agent: 'ada', login: 'home', from: homeLogin.configDirs[p], to: normalize(`${H}/agents/ada/${p}-config`) })),
   ...(['claude', 'codex', 'qwen'] as const).map((p): MigrationOp => ({ op: 'fresh-folder', login: 'home', dir: homeLogin.configDirs[p] })),
   { op: 'record', record: renamedRecord('ada') },
   { op: 'runtime', agent: 'ada' },
@@ -361,16 +363,16 @@ describe('applying the runtime migration', () => {
     expect(last('mkdir')).toBeLessThan(first('record'))
     expect(last('record')).toBeLessThan(first('runtime'))
     // ada adopted the login's folders: its chat and the sign-in stay there; so does juno's chat, for the layout run.
-    expect(w.paths.has(`${H}/claude-config/projects/-x/a1.jsonl`)).toBe(true)
-    expect(w.paths.has(`${H}/claude-config/.credentials.json`)).toBe(true)
-    expect(w.paths.has(`${H}/claude-config/projects/-y/j1.jsonl`)).toBe(true)
-    expect(w.paths.has(`${H}/agents/juno/claude-config/.credentials.json`)).toBe(false)
+    expect(w.paths.has(normalize(`${H}/claude-config/projects/-x/a1.jsonl`))).toBe(true)
+    expect(w.paths.has(normalize(`${H}/claude-config/.credentials.json`))).toBe(true)
+    expect(w.paths.has(normalize(`${H}/claude-config/projects/-y/j1.jsonl`))).toBe(true)
+    expect(w.paths.has(normalize(`${H}/agents/juno/claude-config/.credentials.json`))).toBe(false)
     expect(w.state().runtime).toEqual({ ada: true, juno: true, bo: true })
     // The ledger stays as it was: nothing reads a chat's login any more.
     expect(w.state().ledger).toEqual({ a1: null, j1: 'home' })
     expect(w.state().book).toEqual(['home'])
     expect(JSON.parse(w.state().records.ada!)).toMatchObject({ version: 2, login: 'home', harnesses: harnessesOf(H) })
-    expect(JSON.parse(w.state().records.juno!)).toMatchObject({ version: 2, login: 'home', harnesses: harnessesOf(`${H}/agents/juno`) })
+    expect(JSON.parse(w.state().records.juno!)).toMatchObject({ version: 2, login: 'home', harnesses: harnessesOf(normalize(`${H}/agents/juno`)) })
     expect(JSON.parse(w.state().records.bo!)).toMatchObject({ version: 2, login: 'home' })
   })
 
@@ -397,15 +399,15 @@ describe('applying the runtime migration', () => {
     w.ledger.get('a1')!.loginId = 'home'
     w.seed(renameRun(), [{ mark: 'applying', at: OLD_AT }, ...stepLines([0])])
     // the first two renames ran; the host died before the second one's journal line
-    w.renameOnDisk(`${H}/claude-config`, `${H}/agents/ada/claude-config`)
-    w.renameOnDisk(`${H}/codex-config`, `${H}/agents/ada/codex-config`)
+    w.renameOnDisk(normalize(`${H}/claude-config`), normalize(`${H}/agents/ada/claude-config`))
+    w.renameOnDisk(normalize(`${H}/codex-config`), normalize(`${H}/agents/ada/codex-config`))
     const report = await w.service().atStart()
     expect(report.problems).toEqual([])
     expect(report.state).toBe('applied')
-    expect(w.calls.filter((c) => c.startsWith('rename'))).toEqual([`rename ${H}/qwen-config -> ${H}/agents/ada/qwen-config`])
-    expect(w.paths.has(`${H}/agents/ada/claude-config/.credentials.json`)).toBe(true)
-    expect(w.paths.has(`${H}/agents/ada/claude-config/projects/-x/a1.jsonl`)).toBe(true)
-    expect(w.paths.has(`${H}/claude-config`)).toBe(true)
+    expect(w.calls.filter((c) => c.startsWith('rename'))).toEqual([`rename ${normalize(`${H}/qwen-config`)} -> ${normalize(`${H}/agents/ada/qwen-config`)}`])
+    expect(w.paths.has(normalize(`${H}/agents/ada/claude-config/.credentials.json`))).toBe(true)
+    expect(w.paths.has(normalize(`${H}/agents/ada/claude-config/projects/-x/a1.jsonl`))).toBe(true)
+    expect(w.paths.has(normalize(`${H}/claude-config`))).toBe(true)
     expect(w.state().ledger).toEqual({ a1: null })
     expect(w.state().runtime).toEqual({ ada: true })
     // That run is in force: the home is migrated, no new run is planned.
@@ -419,7 +421,7 @@ describe('applying the runtime migration', () => {
     w.crossDevice()
     const report = await w.service().atStart()
     expect(report.state).toBe('failed')
-    expect(report.problems[0]).toBe(`${H}/agents/juno/claude-config is on another disk than ${H}/agents.`)
+    expect(report.problems[0]).toBe(`${normalize(`${H}/agents/juno/claude-config`)} is on another disk than ${normalize(`${H}/agents`)}.`)
     expect(w.calls).toEqual([])
     expect(w.state()).toEqual(before)
     expect(w.stored).toEqual([])
@@ -447,7 +449,7 @@ describe('applying the runtime migration', () => {
   })
 
   it('a fresh home plans nothing and writes no run', async () => {
-    const fresh = { version: 2 as const, ...DEFAULT_CHOICES, codex: DEFAULT_CODEX, agentId: 'ada', login: 'home', skills: 'all' as const, chrome: true, tempDir: `${H}/agents/ada/tmp`, harnesses: { claude: { configDir: `${H}/agents/ada/claude-config` } } }
+    const fresh = { version: 2 as const, ...DEFAULT_CHOICES, codex: DEFAULT_CODEX, agentId: 'ada', login: 'home', skills: 'all' as const, chrome: true, tempDir: normalize(`${H}/agents/ada/tmp`), harnesses: { claude: { configDir: normalize(`${H}/agents/ada/claude-config`) } } }
     const w = world({ agents: [agent('ada', { runtime: true, record: fresh })], spaces: [space('m', 'ada', { main: true })], sessions: [] })
     expect((await w.service().atStart()).state).toBe('none')
     expect(w.stored).toEqual([])
@@ -486,19 +488,19 @@ describe('a base run of 0.26/0.27', () => {
     const w = world({
       agents: [agent('ada'), agent('bo', { runtime: true, record: v1('bo') })],
       spaces: [space('m', 'ada', { main: true }), space('s', 'bo')],
-      sessions: [chat('a1', null, `${H}/claude-config/projects/-x/a1.jsonl`, { loginId: 'home' })],
+      sessions: [chat('a1', null, normalize(`${H}/claude-config/projects/-x/a1.jsonl`), { loginId: 'home' })],
     })
     // the home login had no Codex folder: 0.27 gave ada a new one, to give back to the login at an undo
-    w.paths.delete(`${H}/codex-config`)
+    w.paths.delete(normalize(`${H}/codex-config`))
     const boRecord: AgentRecordV2 = { ...renamedRecord('bo', 'bo'), skills: ['x'] }
     const ops: MigrationOp[] = [
-      { op: 'rename', agent: 'ada', login: 'home', from: `${H}/claude-config`, to: `${H}/agents/ada/claude-config` },
-      { op: 'rename', agent: 'ada', login: 'home', from: `${H}/qwen-config`, to: `${H}/agents/ada/qwen-config` },
-      { op: 'mkdir', agent: 'ada', provider: 'codex', dir: `${H}/agents/ada/codex-config`, giveBackTo: `${H}/codex-config`, login: 'home' },
-      { op: 'fresh-folder', login: 'home', dir: `${H}/claude-config` },
-      { op: 'fresh-folder', login: 'home', dir: `${H}/qwen-config` },
-      { op: 'mkdir', agent: 'bo', provider: 'codex', dir: `${H}/agents/bo/codex-config` },
-      { op: 'mkdir', agent: 'bo', provider: 'qwen', dir: `${H}/agents/bo/qwen-config` },
+      { op: 'rename', agent: 'ada', login: 'home', from: normalize(`${H}/claude-config`), to: normalize(`${H}/agents/ada/claude-config`) },
+      { op: 'rename', agent: 'ada', login: 'home', from: normalize(`${H}/qwen-config`), to: normalize(`${H}/agents/ada/qwen-config`) },
+      { op: 'mkdir', agent: 'ada', provider: 'codex', dir: normalize(`${H}/agents/ada/codex-config`), giveBackTo: normalize(`${H}/codex-config`), login: 'home' },
+      { op: 'fresh-folder', login: 'home', dir: normalize(`${H}/claude-config`) },
+      { op: 'fresh-folder', login: 'home', dir: normalize(`${H}/qwen-config`) },
+      { op: 'mkdir', agent: 'bo', provider: 'codex', dir: normalize(`${H}/agents/bo/codex-config`) },
+      { op: 'mkdir', agent: 'bo', provider: 'qwen', dir: normalize(`${H}/agents/bo/qwen-config`) },
       { op: 'record', record: renamedRecord('ada') },
       { op: 'record', record: boRecord },
       { op: 'login', id: 'bo', label: 'Bo' },
@@ -510,18 +512,18 @@ describe('a base run of 0.26/0.27', () => {
       { mark: 'undoing', at: OLD_AT, for: 'user' }, ...undoLines([11]),
     ])
     // what the run did; its undo went as far as the ledger's line (a1 is on the home login again)
-    w.renameOnDisk(`${H}/claude-config`, `${H}/agents/ada/claude-config`)
-    w.renameOnDisk(`${H}/qwen-config`, `${H}/agents/ada/qwen-config`)
-    for (const dir of [`${H}/agents/ada/codex-config`, `${H}/claude-config`, `${H}/qwen-config`, `${H}/agents/bo/codex-config`, `${H}/agents/bo/qwen-config`]) w.paths.add(dir)
+    w.renameOnDisk(normalize(`${H}/claude-config`), normalize(`${H}/agents/ada/claude-config`))
+    w.renameOnDisk(normalize(`${H}/qwen-config`), normalize(`${H}/agents/ada/qwen-config`))
+    for (const dir of [normalize(`${H}/agents/ada/codex-config`), normalize(`${H}/claude-config`), normalize(`${H}/qwen-config`), normalize(`${H}/agents/bo/codex-config`), normalize(`${H}/agents/bo/qwen-config`)]) w.paths.add(dir)
     w.setRecord('ada', renamedRecord('ada'))
     w.setRecord('bo', boRecord)
     w.addToBook('bo')
     w.setRuntime('ada', true)
     // chats started since: one in ada's new Codex folder, one in bo's
     w.ledger.set('c1', { ...chat('c1', null), provider: 'codex' })
-    w.paths.add(`${H}/agents/ada/codex-config/sessions/c1.jsonl`)
+    w.paths.add(normalize(`${H}/agents/ada/codex-config/sessions/c1.jsonl`))
     w.ledger.set('b1', { ...chat('b1', 's'), provider: 'codex' })
-    w.paths.add(`${H}/agents/bo/codex-config/sessions/b1.jsonl`)
+    w.paths.add(normalize(`${H}/agents/bo/codex-config/sessions/b1.jsonl`))
 
     const report = await w.service().atStart()
     expect(report.state).toBe('applied')
@@ -531,20 +533,20 @@ describe('a base run of 0.26/0.27', () => {
     expect(lastMark(old)).toMatchObject({ mark: 'undone', for: 'user' })
     expect(old.journal.find((l) => 'kept' in l)).toMatchObject({ kept: ['b1'] })
     expect(w.calls.filter((c) => c.startsWith('rename'))).toEqual([
-      `rename ${H}/agents/ada/qwen-config -> ${H}/qwen-config`,
-      `rename ${H}/agents/ada/claude-config -> ${H}/claude-config`,
+      `rename ${normalize(`${H}/agents/ada/qwen-config`)} -> ${normalize(`${H}/qwen-config`)}`,
+      `rename ${normalize(`${H}/agents/ada/claude-config`)} -> ${normalize(`${H}/claude-config`)}`,
     ])
-    expect(w.paths.has(`${H}/codex-config/sessions/c1.jsonl`)).toBe(true)
-    expect(w.paths.has(`${H}/agents/bo/codex-config/sessions/b1.jsonl`)).toBe(true)
+    expect(w.paths.has(normalize(`${H}/codex-config/sessions/c1.jsonl`))).toBe(true)
+    expect(w.paths.has(normalize(`${H}/agents/bo/codex-config/sessions/b1.jsonl`))).toBe(true)
     // Then the home migrates: ada adopts the home login's folders where they are, bo's v1 record becomes v2.
     expect(w.stored).toHaveLength(2)
     expect(w.stored[1].file.kind).toBe('migration')
     expect(lastMark(w.stored[1])).toMatchObject({ mark: 'applied' })
-    expect(w.paths.has(`${H}/claude-config/.credentials.json`)).toBe(true)
-    expect(w.paths.has(`${H}/claude-config/projects/-x/a1.jsonl`)).toBe(true)
+    expect(w.paths.has(normalize(`${H}/claude-config/.credentials.json`))).toBe(true)
+    expect(w.paths.has(normalize(`${H}/claude-config/projects/-x/a1.jsonl`))).toBe(true)
     expect(w.state().paths.filter((p) => p.startsWith(`${H}/agents/ada/`))).toEqual([])
     expect(JSON.parse(w.state().records.ada!)).toMatchObject({ version: 2, login: 'home', harnesses: harnessesOf(H) })
-    expect(JSON.parse(w.state().records.bo!)).toMatchObject({ version: 2, login: 'home', harnesses: { codex: { configDir: `${H}/agents/bo/codex-config` } } })
+    expect(JSON.parse(w.state().records.bo!)).toMatchObject({ version: 2, login: 'home', harnesses: { codex: { configDir: normalize(`${H}/agents/bo/codex-config`) } } })
     expect(w.state().book).toEqual(['home'])
     expect(w.state().runtime).toEqual({ ada: true, bo: true })
     // The ledger keeps the login the undo gave the chats back to: nothing reads it any more.
@@ -561,9 +563,9 @@ describe('the layout run', () => {
     expect(w.stored.map((r) => r.file.kind)).toEqual(['migration', 'subscription-folders', 'subscription-folders'])
     // Its folder, signed in to nothing: no sign-in is carried.
     expect(w.paths.has(SUBDIR)).toBe(true)
-    expect(w.paths.has(`${SUBDIR}/.credentials.json`)).toBe(false)
-    expect(w.paths.has(`${H}/chats/claude/projects/-x/a1.jsonl`)).toBe(true)
-    expect(w.paths.has(`${H}/claude-config/projects/-x/a1.jsonl`)).toBe(true)
+    expect(w.paths.has(normalize(`${SUBDIR}/.credentials.json`))).toBe(false)
+    expect(w.paths.has(normalize(`${H}/chats/claude/projects/-x/a1.jsonl`))).toBe(true)
+    expect(w.paths.has(normalize(`${H}/claude-config/projects/-x/a1.jsonl`))).toBe(true)
     // Codex ran on its own sign-in there too, signed in to nothing: a browser sign-in to sign in to.
     const codex = step.subscriptions.find((id) => id !== SUB)
     expect(step.uses).toEqual({ m: { claude: SUB, codex, qwen: null } })
@@ -587,8 +589,8 @@ describe('the layout run', () => {
 describe('the Claude memory files', () => {
   it('become notes after the start, once by title, and stay on disk', async () => {
     const w = world({ agents: [agent('ada')], spaces: [space('m', 'ada', { main: true })], sessions: [] })
-    w.memoryFiles.add(`${H}/claude-config/projects/-work-eml/memory/MEMORY.md`)
-    w.memoryFiles.add(`${H}/claude-config/projects/-elsewhere/memory/x.md`)
+    w.memoryFiles.add(normalize(`${H}/claude-config/projects/-work-eml/memory/MEMORY.md`))
+    w.memoryFiles.add(normalize(`${H}/claude-config/projects/-elsewhere/memory/x.md`))
     const service = w.service()
     await service.atStart()
     // the start itself writes none: the import runs after it
@@ -596,7 +598,7 @@ describe('the Claude memory files', () => {
     await service.importMemory()
     const report = service.status()
     expect(report.memoryNotes).toBe(1)
-    expect(report.unmatched).toEqual([`${H}/claude-config/projects/-elsewhere/memory/x.md`])
+    expect(report.unmatched).toEqual([normalize(`${H}/claude-config/projects/-elsewhere/memory/x.md`)])
     expect([...w.notes.values()].map((n) => n.title)).toEqual(['Claude memory: -work-eml/MEMORY.md'])
     // a second import (its journal lines lost) writes nothing new and removes nothing
     w.stored[0].journal = w.stored[0].journal.filter((l) => !('memory' in l) && !('note' in l))
@@ -619,18 +621,18 @@ describe('the Claude memory files', () => {
 
   it('a dry run counts them where they are before the migration, and writes none', async () => {
     const w = world({ agents: [agent('ada')], spaces: [space('m', 'ada', { main: true })], sessions: [] })
-    w.memoryFiles.add(`${H}/claude-config/projects/-work-eml/memory/MEMORY.md`)
-    w.memoryFiles.add(`${H}/claude-config/projects/-elsewhere/memory/x.md`)
+    w.memoryFiles.add(normalize(`${H}/claude-config/projects/-work-eml/memory/MEMORY.md`))
+    w.memoryFiles.add(normalize(`${H}/claude-config/projects/-elsewhere/memory/x.md`))
     const report = await w.service().dryRun()
-    expect(report).toMatchObject({ state: 'planned', memoryNotes: 1, unmatched: [`${H}/claude-config/projects/-elsewhere/memory/x.md`] })
+    expect(report).toMatchObject({ state: 'planned', memoryNotes: 1, unmatched: [normalize(`${H}/claude-config/projects/-elsewhere/memory/x.md`)] })
     expect(w.notes.size).toBe(0)
     expect(w.stored).toEqual([])
   })
 
   it('a note that fails stops no other, and is tried again at the next import', async () => {
     const w = world({ agents: [agent('ada')], spaces: [space('m', 'ada', { main: true })], sessions: [] })
-    w.memoryFiles.add(`${H}/claude-config/projects/-work-eml/memory/a.md`)
-    w.memoryFiles.add(`${H}/claude-config/projects/-work-eml/memory/b.md`)
+    w.memoryFiles.add(normalize(`${H}/claude-config/projects/-work-eml/memory/a.md`))
+    w.memoryFiles.add(normalize(`${H}/claude-config/projects/-work-eml/memory/b.md`))
     w.failNotes.add('Claude memory: -work-eml/a.md')
     await w.service().atStart()
     await w.service().importMemory()
@@ -653,7 +655,7 @@ describe('the Claude memory files', () => {
     w.bind('k', 'kira')
     await w.service().atStart()
     expect(w.stored.map((r) => r.file.kind)).toEqual(['migration', 'extension'])
-    w.memoryFiles.add(`${workLogin.configDirs.claude}/projects/-work-eml/memory/W.md`)
+    w.memoryFiles.add(normalize(`${workLogin.configDirs.claude}/projects/-work-eml/memory/W.md`))
     await w.service().importMemory()
     expect([...w.notes.values()].map((n) => n.title)).toEqual(['Claude memory: -work-eml/W.md'])
   })
@@ -755,8 +757,8 @@ describe('an interrupted or failed run', () => {
 
   it('the memory import holds no lock across its writes: an apply goes on meanwhile', async () => {
     const w = single()
-    w.memoryFiles.add(`${H}/claude-config/projects/-work-eml/memory/a.md`)
-    w.memoryFiles.add(`${H}/claude-config/projects/-work-eml/memory/b.md`)
+    w.memoryFiles.add(normalize(`${H}/claude-config/projects/-work-eml/memory/a.md`))
+    w.memoryFiles.add(normalize(`${H}/claude-config/projects/-work-eml/memory/b.md`))
     w.step()
     const service = w.service()
     await service.atStart()

@@ -11,7 +11,7 @@ import { writeOwnerOnly } from './owner-only-file.js'
 import { appendJournal, snapshotPath } from '../runtime-migration-files.js'
 import { asObject } from './json-object.js'
 import { copyIntoPlace, journalOf, newRun, openRun, restoringOf, type FolderCopy } from './restore-runs.js'
-import { within } from './skill-library.js'
+import { plainLinkTarget, within } from './skill-library.js'
 import { restoreFolders, type RestoreHomeAgent } from './skill-restore.js'
 import type { SkillStore } from './skill-store.js'
 
@@ -303,7 +303,9 @@ export async function restoreClaudePlugins(input: PluginRestoreInput): Promise<P
       }
       const place = (from: string, into: string): PlacedCopy => {
         ensureFolder()
-        return { from, into, made: fs.mkdirSync(path.dirname(into), { recursive: true }) ?? null }
+        // Windows gives the first folder made back with the NT prefix (\\?\C:\…), which `within` reads as another place.
+        const made = fs.mkdirSync(path.dirname(into), { recursive: true })
+        return { from, into, made: made ? plainLinkTarget(made) : null }
       }
       const copyIn = (copy: PlacedCopy): boolean => copyIntoPlace(copy.from, copy.into, input.copy ? { copy: input.copy } : {})
       const remove = (copy: PlacedCopy) => {
