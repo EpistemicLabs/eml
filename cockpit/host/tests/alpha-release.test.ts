@@ -37,6 +37,7 @@ describe('alpha release script', () => {
     const notes = renderNotes('0.22.0-alpha.2', ['- one (#1)'])
     expect(notes).toMatch(/^## EML v0\.22\.0-alpha\.2 \(Experimental\)/)
     expect(notes).toMatch(/things may break/)
+    expect(notes).toContain('Alpha (internal, daily) channel')
     expect(extractReleaseHighlights(notes)).toEqual(['one (#1)'])
     expect(extractReleaseHighlights(renderNotes('0.22.0-alpha.3', []))).toEqual(['No changes since the previous alpha.'])
   })

@@ -6,6 +6,9 @@ export function nextAlphaVersion(packageVersion: string, tags: readonly string[]
 /** One bullet per first-parent commit: a merged pull request by its title (null: the merge subject stays). */
 export function noteLines(commits: ReadonlyArray<{ subject: string }>, prTitle: (number: number) => string | null | undefined): string[]
 
+/** A merged pull request's title as `gh` reads it; null without `gh` or the pull request. */
+export function prTitleFromGh(number: number): string | null
+
 /** The notes of an alpha with these bullets. */
 export function renderNotes(version: string, lines: readonly string[]): string
 

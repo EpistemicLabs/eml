@@ -48,7 +48,7 @@ export function renderNotes(version, lines) {
     '',
     'An experimental pre-release of the alpha line, built from the `alpha` branch. Early builds for testing: things may break,',
     'and a shared space stays compatible only while every member runs the same alpha. Offered only to cockpits on the',
-    'Alpha (experimental) channel (Settings › About › Updates).',
+    'Alpha (internal, daily) channel (Settings › About › Updates).',
     '',
     "### What's new",
     '',
@@ -72,7 +72,7 @@ function previousRef(version) {
   return older.pop() ?? git('merge-base', 'HEAD', 'origin/main')
 }
 
-function prTitleFromGh(number) {
+export function prTitleFromGh(number) {
   try {
     return execFileSync('gh', ['pr', 'view', String(number), '--json', 'title', '-q', '.title'], { encoding: 'utf8' }).trim() || null
   } catch {

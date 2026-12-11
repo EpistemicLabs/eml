@@ -7,7 +7,7 @@ on:
   push:
     branches: [main]
   pull_request:
-  # alpha-release.yml runs these jobs as the gates before it publishes.
+  # alpha-release.yml and beta-release.yml run these jobs as the gates before they publish.
   workflow_call:
     inputs:
       all-os:
