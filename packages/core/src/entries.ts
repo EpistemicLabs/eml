@@ -16,6 +16,7 @@ import { renderChange, type Change, type ChangeCause } from './changes'
 //   brain   — a change the brain recorded itself, or an in-process write
 //   cockpit — a direct (non-MCP) client: the cockpit host's own lines
 //   agent   — written through the MCP server (or a hook), and every handoff
+//   person  — a person's own words, written through the cockpit's page (ingestion person)
 // What a writer brain or cockpit says is recorded; what an agent says is its
 // claim, and its note says how it knows (`how`, decision
 // journal-entry-epistemic-status-required).
@@ -28,15 +29,20 @@ export type EvidenceSource = typeof EVIDENCE_SOURCES[number]
 export const EVIDENCE_STANCES = ['supports', 'contradicts', 'declined'] as const
 export type EvidenceStance = typeof EVIDENCE_STANCES[number]
 
-export const WRITERS = ['brain', 'cockpit', 'agent'] as const
+export const WRITERS = ['brain', 'cockpit', 'agent', 'person'] as const
 export type Writer = typeof WRITERS[number]
 /** How an agent knows what its note says: it saw it, it inferred it, it was told (by the user or another), it decided it. */
 export const HOWS = ['observed', 'inferred', 'told', 'decided'] as const
 export type How = typeof HOWS[number]
 /** The kinds of an agent's note. */
 export const AGENT_NOTE_KINDS = ['progress', 'decision', 'blocker', 'handoff', 'correction'] as const
-/** The kinds of the cockpit's own lines ('note' is a line of no particular kind). */
-export const COCKPIT_NOTE_KINDS = ['note', 'parked', 'got_it', 'wake_up', 'go_answered', 'started', 'handoff'] as const
+/**
+ * The kinds of the cockpit's own lines ('note' is a line of no particular kind): a wait parked, an ask seen, a
+ * wake-up set, a go answered, a run started, a handoff carried, a main task back after its last step (came_back) or
+ * left to its own check-back (left_to_check), a run reviewed, a step's hand-back, a run limit that went.
+ */
+export const COCKPIT_NOTE_KINDS = ['note', 'parked', 'got_it', 'wake_up', 'go_answered', 'started', 'handoff',
+  'came_back', 'left_to_check', 'reviewed', 'hand_back', 'run_limit'] as const
 export const NOTE_KINDS = [...new Set([...AGENT_NOTE_KINDS, ...COCKPIT_NOTE_KINDS])] as const
 export type NoteKind = typeof AGENT_NOTE_KINDS[number] | typeof COCKPIT_NOTE_KINDS[number]
 
@@ -120,6 +126,7 @@ export function writerOf(kind: EntryKind, ingestion: string | null, noteKind?: N
   if (kind === 'change') return 'brain'
   if (noteKind === 'handoff') return 'agent'
   if (ingestion === 'mcp' || ingestion === 'hook') return 'agent'
+  if (ingestion === 'person') return 'person'
   if (ingestion === null) return 'brain'
   return 'cockpit'
 }
@@ -234,7 +241,8 @@ export function noteInput(ingestion: string | null, call: { text: string, kind?:
         + 'inferred (you concluded it), told (the user or someone else said it), decided (a decision taken).')
     }
   } else {
-    if (how !== undefined && noteKind !== 'handoff') throw new Error('Invalid engram: how is for an agent\'s note; the cockpit\'s own lines take none.')
+    if (how !== undefined && noteKind !== 'handoff') throw new Error('Invalid engram: how is for an agent\'s note; the cockpit\'s own lines and a person\'s words take none.')
+    if (writer === 'person' && noteKind !== undefined && noteKind !== 'note') throw new Error('Invalid engram: a person\'s note takes no kind.')
     if (noteKind !== undefined && !(COCKPIT_NOTE_KINDS as readonly string[]).includes(noteKind)) {
       throw new Error(`Invalid engram: the cockpit's own lines are one of ${COCKPIT_NOTE_KINDS.join(', ')} (got ${noteKind}).`)
     }

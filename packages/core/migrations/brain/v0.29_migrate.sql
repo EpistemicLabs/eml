@@ -3,15 +3,19 @@
 --
 -- Schema 29 (the journal; task brain-journal-layer, decisions
 -- journal-fact-or-claim-follows-from-writer and
--- journal-entry-epistemic-status-required): entries gets the columns writer,
+-- journal-entry-epistemic-status-required): engrams.ingestion_method takes
+-- person (a person's own action in the cockpit's page); entries gets the columns writer,
 -- note_kind, how, field, from_value, to_value, cause and data; text may be
 -- NULL for a change written as data.
 --
 --   · writer: a change is the brain's; the cockpit's own lines, known by the
 --     fixed words they open with, are the cockpit's (a handoff block is the
---     agent's); every other note, evidence and review is an agent's.
+--     agent's); every other note, evidence and review is an agent's (a
+--     person's note from before 29 cannot be told from an agent's).
 --   · note_kind: the cockpit's lines get their kind (parked, wake_up,
---     go_answered, got_it, started, handoff); other notes keep none (they were
+--     go_answered, got_it, started, handoff, came_back, left_to_check,
+--     reviewed, hand_back with its id, run_limit with the runs that were
+--     left); other notes keep none (they were
 --     written before agents said what kind a note is), and no old note says
 --     how its writer knew (how NULL).
 --   · a change keeps its words (text) and gets the field its readers look
@@ -24,7 +28,8 @@
 -- rows: the statements read only the entries' own columns, in ord order.
 --
 -- foreign_keys MUST be OFF while this runs (the forward-migration runner and
--- database.ts runMigrateWithFkOff handle it): entries is rebuilt.
+-- database.ts runMigrateWithFkOff handle it): engrams and entries are
+-- rebuilt; engrams_fts is a standalone table keyed by id and stays.
 --
 -- Right after this file, in the same transaction, the runner writes the
 -- checkpoint a rebuild at schema 29 starts from (database.ts applyMigration;
@@ -34,6 +39,83 @@
 -- checkpoint in one transaction.
 -- ============================================================
 
+-- ---------- engrams: ingestion_method takes person ----------
+CREATE TABLE engrams_v029 (
+  -- ============ Identity ============
+  id                  TEXT PRIMARY KEY,
+
+  -- ============ Categorization (Type → Scope/Title) ============
+  type                TEXT NOT NULL
+                      CHECK(type IN (
+                        'decision','rule','profile','status',
+                        'task','event','log',
+                        'reference',
+                        'note',
+                        'learning'
+                      )),
+  scope               TEXT NOT NULL,
+  title               TEXT,
+
+  -- ============ Content ============
+  content             TEXT NOT NULL,
+
+  -- ============ Lifecycle ============
+  status              TEXT NOT NULL DEFAULT 'active'
+                      CHECK(status IN ('planned','active','superseded','invalidated','resolved')),
+  significance        TEXT NOT NULL DEFAULT 'normal'
+                      CHECK(significance IN ('critical','high','normal','low','trivial')),
+
+  -- ============ Type-specific Properties (validated by application layer) ============
+  properties          TEXT,
+
+  -- ============ Provenance ============
+  origin              TEXT,                   -- the software that wrote it (cockpit-notes, …); NULL for agent writes
+  ingested_by         TEXT,
+  agent               TEXT,                   -- the agent that wrote for ingested_by (v0.21); NULL for a human's own write
+  ingestion_method    TEXT
+                      CHECK(ingestion_method IS NULL OR ingestion_method IN ('hook','direct','bulk','mcp','other','person')),
+  session_id          TEXT,                   -- stamped by the server on every write (v0.19)
+  model               TEXT,                   -- the model that wrote it, when the server can know it
+  harness             TEXT,                   -- the MCP client (claude-code, codex, …)
+
+  -- ============ Timestamps ============
+  created_at          TEXT NOT NULL,
+  updated_at          TEXT NOT NULL,
+
+  -- ============ Revision (v0.20) ============
+  -- 1 on create, +1 on every write that changes the row; engram.update and
+  -- task.track take an optional base_rev precondition (decision engram-revision-counter)
+  rev                 INTEGER NOT NULL,
+
+  -- ============ Insertion order (v0.21) ============
+  -- 1, 2, … in the order rows were written: the tiebreak for every ordering by
+  -- time (a write stamps all its rows with one time), kept by a rebuild from
+  -- the log where the rowid is not
+  ord                 INTEGER NOT NULL
+);
+
+INSERT INTO engrams_v029 (id, type, scope, title, content, status, significance, properties, origin, ingested_by, agent, ingestion_method, session_id, model, harness, created_at, updated_at, rev, ord)
+SELECT id, type, scope, title, content, status, significance, properties, origin, ingested_by, agent, ingestion_method, session_id, model, harness, created_at, updated_at, rev, ord
+FROM engrams
+ORDER BY ord;
+
+DROP TABLE engrams;
+ALTER TABLE engrams_v029 RENAME TO engrams;
+CREATE INDEX idx_engrams_scope            ON engrams(scope);
+CREATE INDEX idx_engrams_title            ON engrams(title);
+CREATE INDEX idx_engrams_type             ON engrams(type);
+CREATE INDEX idx_engrams_status           ON engrams(status);
+CREATE INDEX idx_engrams_significance     ON engrams(significance);
+CREATE INDEX idx_engrams_created          ON engrams(created_at);
+CREATE INDEX idx_engrams_ingested_by      ON engrams(ingested_by);
+CREATE INDEX idx_engrams_origin           ON engrams(origin);
+CREATE INDEX idx_engrams_session          ON engrams(session_id);
+CREATE UNIQUE INDEX idx_engrams_ord       ON engrams(ord);
+-- One core profile (the identity the boot loads) per scope among active engrams.
+CREATE UNIQUE INDEX idx_engrams_core_profile ON engrams(scope)
+  WHERE type = 'profile' AND status = 'active' AND json_extract(properties, '$.core') = 1;
+
+-- ---------- entries ----------
 CREATE TABLE entries_v029 (
   id          TEXT PRIMARY KEY,
   engram_id   TEXT NOT NULL REFERENCES engrams(id) ON DELETE CASCADE,
@@ -45,9 +127,10 @@ CREATE TABLE entries_v029 (
   model       TEXT,
   stage       TEXT,                           -- task: stage at the time of the entry (or the new stage)
   text        TEXT,                           -- a note's words; NULL for a change written as data (v0.29)
-  writer      TEXT NOT NULL CHECK(writer IN ('brain','cockpit','agent')),                      -- v0.29: from the write's channel
+  writer      TEXT NOT NULL CHECK(writer IN ('brain','cockpit','agent','person')),                      -- v0.29: from the write's channel
   note_kind   TEXT CHECK(note_kind IS NULL OR note_kind IN ('progress','decision','blocker','handoff','correction',
-                                                           'note','parked','got_it','wake_up','go_answered','started')),
+                                                           'note','parked','got_it','wake_up','go_answered','started',
+                                                           'came_back','left_to_check','reviewed','hand_back','run_limit')),
   how         TEXT CHECK(how IS NULL OR how IN ('observed','inferred','told','decided')),     -- v0.29: an agent's note
   field       TEXT,                           -- v0.29: a change — the field it changed
   from_value  TEXT,                           -- v0.29: a change — the value before, JSON
@@ -73,6 +156,13 @@ SELECT id,
     WHEN text LIKE 'Go answered by %' THEN 'go_answered'
     WHEN text GLOB '[a-z0-9_-]* got it: *' THEN 'got_it'
     WHEN text LIKE 'Started by the task runner%' OR text LIKE 'Continued in its own session by the task runner%' THEN 'started'
+    WHEN text LIKE 'All sub-tasks done: its last sub-task closed, so the task comes back to %'
+      OR text LIKE 'All steps done: its last step closed, so the task comes back to %' THEN 'came_back'
+    WHEN text = 'All sub-tasks done: its last sub-task closed, and the task has a check-back of its own, so nobody is asked.'
+      OR text = 'All steps done: its last step closed, and the task has a check-back of its own, so nobody is asked.' THEN 'left_to_check'
+    WHEN text LIKE 'Run reviewed by the owner: looks good.%' THEN 'reviewed'
+    WHEN text LIKE 'From sub-task %[hand-back %]%' THEN 'hand_back'
+    WHEN text LIKE 'Was set to end after % more run%. That limit no longer exists%' THEN 'run_limit'
   END AS note_kind
 FROM entries WHERE kind = 'note';
 
@@ -129,7 +219,13 @@ SELECT e.id, e.engram_id, e.kind, e.at, e.author, e.agent, e.session_id, e.model
     WHEN c.field = 'waits' AND json_valid(w.waits) THEN w.waits
   END,
   CASE WHEN e.text LIKE 'closed with task %' AND e.kind = 'change' THEN 'with:' || substr(e.text, length('closed with task ') + 1) END,
-  NULL,
+  CASE
+    -- a hand-back names its row: "… [hand-back <id>]"
+    WHEN k.note_kind = 'hand_back' THEN json_object('id', substr(e.text, instr(e.text, '[hand-back ') + 11,
+      instr(substr(e.text, instr(e.text, '[hand-back ') + 11), ']') - 1))
+    -- a run limit that went: "Was set to end after <n> more run(s). …"
+    WHEN k.note_kind = 'run_limit' THEN json_object('left', CAST(substr(e.text, 22, instr(e.text, ' more run') - 22) AS INTEGER))
+  END,
   e.source, e.stance, e.quote, e.rule_id, e.ord
 FROM entries e
 LEFT JOIN _cockpit_kind k ON k.id = e.id

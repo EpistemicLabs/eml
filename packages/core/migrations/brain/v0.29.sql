@@ -6,8 +6,9 @@
 -- both paths end in an identical schema.
 --
 -- Schema 29 (the journal; task brain-journal-layer): every entry names its
--- writer (brain · cockpit · agent, stamped from the channel the write came
--- through); a change is data — field, from, to, cause — rendered into words at
+-- writer (brain · cockpit · agent · person, stamped from the channel the write
+-- came through; ingestion_method person is a person's own action in the
+-- cockpit's page); a change is data — field, from, to, cause — rendered into words at
 -- read time; a note has its kind, and an agent's note says how it knows
 -- (observed · inferred · told · decided); a note's parts (a handoff's result,
 -- checked, claimed …) are its data (decisions
@@ -186,7 +187,7 @@ CREATE TABLE engrams (
   ingested_by         TEXT,
   agent               TEXT,                   -- the agent that wrote for ingested_by (v0.21); NULL for a human's own write
   ingestion_method    TEXT
-                      CHECK(ingestion_method IS NULL OR ingestion_method IN ('hook','direct','bulk','mcp','other')),
+                      CHECK(ingestion_method IS NULL OR ingestion_method IN ('hook','direct','bulk','mcp','other','person')),
   session_id          TEXT,                   -- stamped by the server on every write (v0.19)
   model               TEXT,                   -- the model that wrote it, when the server can know it
   harness             TEXT,                   -- the MCP client (claude-code, codex, …)
@@ -330,9 +331,10 @@ CREATE TABLE entries (
   model       TEXT,
   stage       TEXT,                           -- task: stage at the time of the entry (or the new stage)
   text        TEXT,                           -- a note's words; NULL for a change written as data (v0.29)
-  writer      TEXT NOT NULL CHECK(writer IN ('brain','cockpit','agent')),                      -- v0.29: from the write's channel
+  writer      TEXT NOT NULL CHECK(writer IN ('brain','cockpit','agent','person')),                      -- v0.29: from the write's channel
   note_kind   TEXT CHECK(note_kind IS NULL OR note_kind IN ('progress','decision','blocker','handoff','correction',
-                                                           'note','parked','got_it','wake_up','go_answered','started')),
+                                                           'note','parked','got_it','wake_up','go_answered','started',
+                                                           'came_back','left_to_check','reviewed','hand_back','run_limit')),
   how         TEXT CHECK(how IS NULL OR how IN ('observed','inferred','told','decided')),     -- v0.29: an agent's note
   field       TEXT,                           -- v0.29: a change — the field it changed
   from_value  TEXT,                           -- v0.29: a change — the value before, JSON

@@ -263,6 +263,8 @@ export function writeEverything(eml: EML): void {
   writes(eml).trackTask(successor.id, { text: 'the vendor said Friday', kind: 'blocker', how: 'told' }, juno)
   writes(eml).trackTask(successor.id, { text: 'Parked by the owner until 2026-11-22.', kind: 'parked', data: { until: '2026-11-22' } }, ada)
   writes(eml).trackTask(successor.id, { text: 'Result: the quote is in', kind: 'handoff', data: { result: 'the quote is in', checked: ['the mail arrived'], claimed: ['the price holds'] } }, ada)
+  writes(eml).trackTask(successor.id, { text: 'All sub-tasks done: its last sub-task closed, so the task comes back to ada for review.', kind: 'came_back', data: { owner: 'ada' } }, ada)
+  writes(eml).trackTask(successor.id, { text: 'I called the vendor myself.' }, eml.env({ handle: 'ada', ingestion_method: 'person' }))
   createObject(eml, 'run', { id: 'session-1', task_id: successor.id, member: 'juno', agent: 'juno', origin: 'runner', driver: 'agent' }, juno)
   updateObject(eml, 'run', 'session-1', { state: 'idle', result: 'Draft ready for review.' }, juno)
   updateObject(eml, 'run', 'session-1', { state: 'ended', end_reason: 'finished' }, juno)

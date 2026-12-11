@@ -45,6 +45,11 @@ function brainAt28(file: string): void {
     ['t', 'note', 'lara got it: the review.'],
     ['t', 'note', 'Started by the task runner.'],
     ['t', 'note', 'I read the code.'],
+    ['t', 'note', 'All sub-tasks done: its last sub-task closed, so the task comes back to lara for review.'],
+    ['t', 'note', 'All steps done: its last step closed, and the task has a check-back of its own, so nobody is asked.'],
+    ['t', 'note', 'Run reviewed by the owner: looks good. The check still to come stays.'],
+    ['t', 'note', 'From sub-task Build (s1): closed: done [hand-back hb-7]'],
+    ['t', 'note', 'Was set to end after 3 more runs. That limit no longer exists: its repeating times go on.'],
     ['d', 'change', 'closed with task t'],
   ]
   lines.forEach(([engram, kind, text], i) => {
@@ -94,7 +99,7 @@ describe('v0.29 migration — the journal', () => {
     expect(row('e8')).toMatchObject({ field: 'reopened', to_value: '"active"' })
     expect(row('e9')).toMatchObject({ field: 'superseded_by', to_value: '"abc"' })
     expect(row('e10')).toMatchObject({ field: null, text: 'priority none → high' })
-    expect(row('e18')).toMatchObject({ writer: 'brain', field: 'status', cause: 'with:t' })
+    expect(row('e23')).toMatchObject({ writer: 'brain', field: 'status', cause: 'with:t' })
   })
 
   it('the cockpit\'s own lines are the cockpit\'s with their kind; a handoff and every other note are an agent\'s, how unknown', () => {
@@ -105,6 +110,13 @@ describe('v0.29 migration — the journal', () => {
     expect(row('e15')).toMatchObject({ writer: 'cockpit', note_kind: 'got_it' })
     expect(row('e16')).toMatchObject({ writer: 'cockpit', note_kind: 'started' })
     expect(row('e17')).toMatchObject({ writer: 'agent', note_kind: null, how: null })
+    expect(row('e18')).toMatchObject({ writer: 'cockpit', note_kind: 'came_back' })
+    expect(row('e19')).toMatchObject({ writer: 'cockpit', note_kind: 'left_to_check' })
+    expect(row('e20')).toMatchObject({ writer: 'cockpit', note_kind: 'reviewed' })
+    expect(row('e21')).toMatchObject({ writer: 'cockpit', note_kind: 'hand_back' })
+    expect(JSON.parse((db.prepare(`SELECT data FROM entries WHERE id = 'e21'`).get() as { data: string }).data)).toEqual({ id: 'hb-7' })
+    expect(JSON.parse((db.prepare(`SELECT data FROM entries WHERE id = 'e22'`).get() as { data: string }).data)).toEqual({ left: 3 })
+    expect(row('e22')).toMatchObject({ writer: 'cockpit', note_kind: 'run_limit' })
   })
 
   it('the readers find the close and the reopen by field; the checkpoint of 29 names the migrated state; the log verifies and goes on', () => {
@@ -153,11 +165,21 @@ describe('the journal of schema 29', () => {
     const t = writes(eml).store(validTask({ scope: 'mission.m' }), cockpit())
     track(t.id, { text: 'Named after its session.' }, cockpit())
     track(t.id, { text: 'Parked by the owner until 2026-12-12.', kind: 'parked', data: { until: '2026-12-12' } }, cockpit())
-    expect(refusal(() => track(t.id, { text: 'x', how: 'observed' }, cockpit()))).toMatch(/the cockpit's own lines take none/)
+    expect(refusal(() => track(t.id, { text: 'x', how: 'observed' }, cockpit()))).toMatch(/the cockpit's own lines and a person's words take none/)
     track(t.id, { text: 'Result: done', kind: 'handoff', data: { result: 'done', checked: ['the build'] } }, cockpit())
     const notes = eml.engrams.entries(t.id, ['note'])
     expect(notes.map(n => [n.writer, n.note_kind])).toEqual([['cockpit', 'note'], ['cockpit', 'parked'], ['agent', 'handoff']])
     expect(notes[1].data).toEqual({ until: '2026-12-12' })
+  })
+
+  it('a person\'s words through the cockpit\'s page are the person\'s: no kind, no how', () => {
+    const person = () => eml.env({ handle: 'lara', ingestion_method: 'person' })
+    const t = writes(eml).store(validTask({ scope: 'mission.m' }), person())
+    track(t.id, { text: 'I talked to Acme.' }, person())
+    expect(refusal(() => track(t.id, { text: 'x', how: 'told' }, person()))).toMatch(/a person's words take none/)
+    expect(refusal(() => track(t.id, { text: 'x', kind: 'progress' }, person()))).toMatch(/a person's note takes no kind/)
+    expect(eml.engrams.entries(t.id, ['note']).at(-1)).toMatchObject({ writer: 'person', note_kind: 'note', how: null, author: 'lara' })
+    expect((eml as any).db.prepare('SELECT ingestion_method FROM engrams WHERE id = ?').get(t.id)).toEqual({ ingestion_method: 'person' })
   })
 
   it('a change is data, written by the brain, and reads as the words it always had', () => {

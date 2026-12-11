@@ -1,6 +1,6 @@
 {
  "schema": 29,
- "state_hash": "d6b1b1d61c9980a4b5e9150cdb06354178abb761cf736c4ae8a66472f884ccd5",
+ "state_hash": "33a4dbf2132b31366bd8c399db2c4c65841a0b8bd7c1de475087bace2107387d",
  "genesis": {
   "state_hash": "db2274941de17098295e0d2ed50519e0730791b723cbcd930d5787919779e6ce",
   "data": "H4sIAAAAAAAAE12OQQqAMAwE/9KzL/ArIiWWWKq2lSTFg/h3L9UabzvDsuxpwGMSNv0wdgaTJ4iWy7Sg+0kBr4QGO7e6BAnYiF6IgTnkZI9MK+/gfr4S4QbywfIkfav9KYxUo16+bi0bT57eAAAA"
@@ -542,315 +542,333 @@
    "at": "2026-11-19T08:00:00.059Z",
    "op_id": "00000000-0000-4000-8000-00000000003a",
    "prev_hash": "7863847822ce60bcaf51eb490426c0462e6cdf1d934ff61e3ad9f2b3f1450c45",
-   "payload_hash": "7ee4edc7f21d3df6583a891829326935d212e8420b3381502027c8399218b423",
-   "hash": "fd9e4a2bb9336afe63e6b3ba9658a071026cdbb64c02ef0b886e5bac48a67080",
-   "payload": "{\"op_id\":\"00000000-0000-4000-8000-00000000003a\",\"schema\":29,\"call\":\"object.create\",\"args\":{\"object\":\"run\",\"fields\":{\"id\":\"session-1\",\"task_id\":\"a4edef98-2db4-5da2-90e3-47d42f5dec94\",\"member\":\"juno\",\"agent\":\"juno\",\"origin\":\"runner\",\"driver\":\"agent\"}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+   "payload_hash": "6b7d1ac0016713538d5732d067b10295a3caa3f10ee483f77f4cce817e583756",
+   "hash": "3f7e1c41d4b098c93caec1865a5fb4bc63b8988c262cb873e8fbdd425f1ac1be",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-00000000003a\",\"schema\":29,\"call\":\"task.track\",\"args\":{\"text\":\"All sub-tasks done: its last sub-task closed, so the task comes back to ada for review.\",\"kind\":\"came_back\",\"data\":{\"owner\":\"ada\"},\"id\":\"a4edef98-2db4-5da2-90e3-47d42f5dec94\"},\"provenance\":{\"handle\":\"ada\",\"agent\":null,\"ingestion_method\":\"direct\",\"session_id\":\"s2\",\"model\":null,\"harness\":null}}"
   },
   {
    "seq": 61,
    "at": "2026-11-19T08:00:00.060Z",
    "op_id": "00000000-0000-4000-8000-00000000003b",
-   "prev_hash": "fd9e4a2bb9336afe63e6b3ba9658a071026cdbb64c02ef0b886e5bac48a67080",
-   "payload_hash": "ee98d1e8132225b75aade4cb47645468cee8656521ce99732988b4749ee5e055",
-   "hash": "76dd85f43992be7097eb5f5af440a0ca6f05d82c0858e4e22750793af1d19ab5",
-   "payload": "{\"op_id\":\"00000000-0000-4000-8000-00000000003b\",\"schema\":29,\"call\":\"object.update\",\"args\":{\"object\":\"run\",\"id\":\"session-1\",\"patch\":{\"state\":\"idle\",\"result\":\"Draft ready for review.\"}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+   "prev_hash": "3f7e1c41d4b098c93caec1865a5fb4bc63b8988c262cb873e8fbdd425f1ac1be",
+   "payload_hash": "9dff45ced98b3005a6620f06ddb53d36e29042927018c17288b4b3812475ffff",
+   "hash": "72963e26592661cd398b033f4acc0303e3fe4af10cbccfbfba063f82fb1c49b3",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-00000000003b\",\"schema\":29,\"call\":\"task.track\",\"args\":{\"text\":\"I called the vendor myself.\",\"id\":\"a4edef98-2db4-5da2-90e3-47d42f5dec94\"},\"provenance\":{\"handle\":\"ada\",\"agent\":null,\"ingestion_method\":\"person\",\"session_id\":null,\"model\":null,\"harness\":null}}"
   },
   {
    "seq": 62,
    "at": "2026-11-19T08:00:00.061Z",
    "op_id": "00000000-0000-4000-8000-00000000003c",
-   "prev_hash": "76dd85f43992be7097eb5f5af440a0ca6f05d82c0858e4e22750793af1d19ab5",
-   "payload_hash": "7fdcaad1c2a20d604475826cdf7f64b76cfd99969587ec269d7f53fce5e1ec7f",
-   "hash": "09dbc154faac7069961bf1d198350510074416c6dc1fc649ab335105f534a069",
-   "payload": "{\"op_id\":\"00000000-0000-4000-8000-00000000003c\",\"schema\":29,\"call\":\"object.update\",\"args\":{\"object\":\"run\",\"id\":\"session-1\",\"patch\":{\"state\":\"ended\",\"end_reason\":\"finished\"}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+   "prev_hash": "72963e26592661cd398b033f4acc0303e3fe4af10cbccfbfba063f82fb1c49b3",
+   "payload_hash": "6ddbdc652a602d7fdc6e431fb33a621d2cd44b87cf7fcbdb922c826887f9d41a",
+   "hash": "3e75963c3f625e227145322db72b8306ec9ae60a8897928b7d0637f1d3b6b02e",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-00000000003c\",\"schema\":29,\"call\":\"object.create\",\"args\":{\"object\":\"run\",\"fields\":{\"id\":\"session-1\",\"task_id\":\"a4edef98-2db4-5da2-90e3-47d42f5dec94\",\"member\":\"juno\",\"agent\":\"juno\",\"origin\":\"runner\",\"driver\":\"agent\"}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
   },
   {
    "seq": 63,
    "at": "2026-11-19T08:00:00.062Z",
    "op_id": "00000000-0000-4000-8000-00000000003d",
-   "prev_hash": "09dbc154faac7069961bf1d198350510074416c6dc1fc649ab335105f534a069",
-   "payload_hash": "f8d9c3ddb17581530fc1cf6b37e48bf670d082f6f8c279cf3beb549e8582136e",
-   "hash": "e5130e47d31908a730f2e7be9dcce626d43f7ed98543d57bfe9f2de568454559",
-   "payload": "{\"op_id\":\"00000000-0000-4000-8000-00000000003d\",\"schema\":29,\"call\":\"object.update\",\"args\":{\"object\":\"run\",\"id\":\"session-1\",\"patch\":{\"state\":\"running\",\"last_activity_at\":\"2026-11-19T09:40:00Z\"}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+   "prev_hash": "3e75963c3f625e227145322db72b8306ec9ae60a8897928b7d0637f1d3b6b02e",
+   "payload_hash": "73bde114e37fdcae5dc252ce70d1f9e0c7419894cdd15bb1340e5b6d2bb6a500",
+   "hash": "479c09aba1277e0204f671c7a4d5f72e5a44ca95dfc3a03b0438ce834aa08a8a",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-00000000003d\",\"schema\":29,\"call\":\"object.update\",\"args\":{\"object\":\"run\",\"id\":\"session-1\",\"patch\":{\"state\":\"idle\",\"result\":\"Draft ready for review.\"}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
   },
   {
    "seq": 64,
    "at": "2026-11-19T08:00:00.063Z",
    "op_id": "00000000-0000-4000-8000-00000000003e",
-   "prev_hash": "e5130e47d31908a730f2e7be9dcce626d43f7ed98543d57bfe9f2de568454559",
-   "payload_hash": "6f310ed8c5b95c7532c7141290bb7a6a37e3f938906876a4f93cfa8b39b1119b",
-   "hash": "57a3d729a48dd86a37a9535991d754002a851728a680f365b5b75b86e927c5d7",
-   "payload": "{\"op_id\":\"00000000-0000-4000-8000-00000000003e\",\"schema\":29,\"call\":\"object.update\",\"args\":{\"object\":\"run\",\"id\":\"session-1\",\"patch\":{\"state\":\"ended\",\"end_reason\":\"crashed\",\"ended_at\":\"2026-11-19T09:50:00Z\"}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+   "prev_hash": "479c09aba1277e0204f671c7a4d5f72e5a44ca95dfc3a03b0438ce834aa08a8a",
+   "payload_hash": "5259d94b4839c3616d4905fb85c56fbd6bab67ad054a64e93eb1b0d9037e4a14",
+   "hash": "686c8683fadd20271d84259f4611adb6b7960c8b0034baea39fca035f5c1e13d",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-00000000003e\",\"schema\":29,\"call\":\"object.update\",\"args\":{\"object\":\"run\",\"id\":\"session-1\",\"patch\":{\"state\":\"ended\",\"end_reason\":\"finished\"}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
   },
   {
    "seq": 65,
    "at": "2026-11-19T08:00:00.064Z",
    "op_id": "00000000-0000-4000-8000-00000000003f",
-   "prev_hash": "57a3d729a48dd86a37a9535991d754002a851728a680f365b5b75b86e927c5d7",
-   "payload_hash": "6f757c5093bf82738c8c81b1f04e49a46b76c29705f748553eb94726026138b2",
-   "hash": "791f38b42bdf659fcbb75cf1b64066da2b9ebd386725a71de7a13388199e9821",
-   "payload": "{\"op_id\":\"00000000-0000-4000-8000-00000000003f\",\"schema\":29,\"call\":\"object.create\",\"args\":{\"object\":\"run\",\"fields\":{\"id\":\"session-2\",\"task_id\":\"a4edef98-2db4-5da2-90e3-47d42f5dec94\",\"member\":\"ada\",\"origin\":\"user\",\"driver\":\"human\",\"state\":\"idle\",\"started_at\":\"2026-11-19T09:30:00.000Z\"}},\"provenance\":{\"handle\":\"ada\",\"agent\":null,\"ingestion_method\":\"direct\",\"session_id\":\"s2\",\"model\":null,\"harness\":null}}"
+   "prev_hash": "686c8683fadd20271d84259f4611adb6b7960c8b0034baea39fca035f5c1e13d",
+   "payload_hash": "031cfbd9c81a90034b255714ea2161609ccf896a58d7326022f259440c42c5b6",
+   "hash": "e2a8889b7bc61f4a52e64e6819dace0941cb1e9d326c71de3093aa75dc6c2306",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-00000000003f\",\"schema\":29,\"call\":\"object.update\",\"args\":{\"object\":\"run\",\"id\":\"session-1\",\"patch\":{\"state\":\"running\",\"last_activity_at\":\"2026-11-19T09:40:00Z\"}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
   },
   {
    "seq": 66,
    "at": "2026-11-19T08:00:00.065Z",
    "op_id": "00000000-0000-4000-8000-000000000040",
-   "prev_hash": "791f38b42bdf659fcbb75cf1b64066da2b9ebd386725a71de7a13388199e9821",
-   "payload_hash": "e67fbbdad17d9a7a347b0a593985f1f62c1091cdd753e14e295f8cd99a64b612",
-   "hash": "0169871cbcb6aa0de2ead74e04723568a6af2ca2d244309c35e952dfd2ecc6f1",
-   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000040\",\"schema\":29,\"call\":\"engram.update\",\"args\":{\"id\":\"5dcceee2-3e01-5619-b58f-051530eda904\",\"patch\":{\"content\":\"see [[kept]] again\",\"tags\":[],\"subjects\":[\"launch\"]}},\"provenance\":{\"handle\":\"ada\",\"agent\":null,\"ingestion_method\":\"direct\",\"session_id\":\"s2\",\"model\":null,\"harness\":null}}"
+   "prev_hash": "e2a8889b7bc61f4a52e64e6819dace0941cb1e9d326c71de3093aa75dc6c2306",
+   "payload_hash": "633f87710a3b166f15a9183b72427a2d24cb499d6a082e93b5c4376ce1e3cdc2",
+   "hash": "67d6f52c78c9aaadd01431589b3ee3df2ffc26f550a4bb9cdc5953218de061d7",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000040\",\"schema\":29,\"call\":\"object.update\",\"args\":{\"object\":\"run\",\"id\":\"session-1\",\"patch\":{\"state\":\"ended\",\"end_reason\":\"crashed\",\"ended_at\":\"2026-11-19T09:50:00Z\"}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
   },
   {
    "seq": 67,
    "at": "2026-11-19T08:00:00.066Z",
    "op_id": "00000000-0000-4000-8000-000000000041",
-   "prev_hash": "0169871cbcb6aa0de2ead74e04723568a6af2ca2d244309c35e952dfd2ecc6f1",
-   "payload_hash": "a106a55f52599312b7c1cc8e4791f434238eebe2bf8e984c7a486618c399b237",
-   "hash": "3b839b5591ca9591f129c7e7a2c94156017ce25de7a5af73f4a827513266b4de",
-   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000041\",\"schema\":29,\"call\":\"engram.update\",\"args\":{\"id\":\"3260395c-8aac-5bd6-bb12-cc655a46ba05\",\"patch\":{\"properties\":{\"next\":\"go on\"}}},\"provenance\":{\"handle\":\"ada\",\"agent\":null,\"ingestion_method\":\"direct\",\"session_id\":\"s2\",\"model\":null,\"harness\":null}}"
+   "prev_hash": "67d6f52c78c9aaadd01431589b3ee3df2ffc26f550a4bb9cdc5953218de061d7",
+   "payload_hash": "6b258a5cd7d5bdc8618f80bad27ea7d083a1f20bad00a6e233696a36d475f71d",
+   "hash": "f10cc0d36cbd4184ed799494bb3f610e60ac0f18751442b2163a16aa392bad27",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000041\",\"schema\":29,\"call\":\"object.create\",\"args\":{\"object\":\"run\",\"fields\":{\"id\":\"session-2\",\"task_id\":\"a4edef98-2db4-5da2-90e3-47d42f5dec94\",\"member\":\"ada\",\"origin\":\"user\",\"driver\":\"human\",\"state\":\"idle\",\"started_at\":\"2026-11-19T09:30:00.000Z\"}},\"provenance\":{\"handle\":\"ada\",\"agent\":null,\"ingestion_method\":\"direct\",\"session_id\":\"s2\",\"model\":null,\"harness\":null}}"
   },
   {
    "seq": 68,
    "at": "2026-11-19T08:00:00.067Z",
    "op_id": "00000000-0000-4000-8000-000000000042",
-   "prev_hash": "3b839b5591ca9591f129c7e7a2c94156017ce25de7a5af73f4a827513266b4de",
-   "payload_hash": "81ade711f1d65f2c1248740e73d34619dce85f1ac5532568fec75151fcc4392b",
-   "hash": "6df68704d58726e3f685c50a8aa386a1279f48852c6a5c3e69641ead98e0cdf0",
-   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000042\",\"schema\":29,\"call\":\"engram.create\",\"args\":{\"content\":\"chose the test option\",\"scope\":\"mission.p\",\"title\":\"standing-one\",\"type\":\"decision\",\"properties\":{\"rationale\":\"test rationale\",\"alternatives\":[\"test alternative\"]}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+   "prev_hash": "f10cc0d36cbd4184ed799494bb3f610e60ac0f18751442b2163a16aa392bad27",
+   "payload_hash": "aeda2b73b1fe9648c69d41fc44007815d24625bcb082577997c36df6803ac9c4",
+   "hash": "58fcec6d0f3727ede7308058362dbb905478c434c45d27e6fcec9d5cc7c3c72d",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000042\",\"schema\":29,\"call\":\"engram.update\",\"args\":{\"id\":\"5dcceee2-3e01-5619-b58f-051530eda904\",\"patch\":{\"content\":\"see [[kept]] again\",\"tags\":[],\"subjects\":[\"launch\"]}},\"provenance\":{\"handle\":\"ada\",\"agent\":null,\"ingestion_method\":\"direct\",\"session_id\":\"s2\",\"model\":null,\"harness\":null}}"
   },
   {
    "seq": 69,
    "at": "2026-11-19T08:00:00.068Z",
    "op_id": "00000000-0000-4000-8000-000000000043",
-   "prev_hash": "6df68704d58726e3f685c50a8aa386a1279f48852c6a5c3e69641ead98e0cdf0",
-   "payload_hash": "b718defdd6500714838cde9d26a3537435b1b5dd77940bf08f5f6f3eb53608ac",
-   "hash": "9f762143875b32daca2b06c4c8736887c7d246e618b58bb758ca1fda9870116d",
-   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000043\",\"schema\":29,\"call\":\"engram.update\",\"args\":{\"id\":\"8aecf470-ae6b-595b-90e5-b2daa6d06bc4\",\"patch\":{\"review_note\":\"still holds\"}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+   "prev_hash": "58fcec6d0f3727ede7308058362dbb905478c434c45d27e6fcec9d5cc7c3c72d",
+   "payload_hash": "d03e93605f5a9e4f36d1fc012254fae3c487107852306dd9b4aa3d6552393f9d",
+   "hash": "ee62bc7cddbdfa8299c7153d4a1122a2b5ff1aeaae6c75acc0af0a6607fc1c52",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000043\",\"schema\":29,\"call\":\"engram.update\",\"args\":{\"id\":\"3260395c-8aac-5bd6-bb12-cc655a46ba05\",\"patch\":{\"properties\":{\"next\":\"go on\"}}},\"provenance\":{\"handle\":\"ada\",\"agent\":null,\"ingestion_method\":\"direct\",\"session_id\":\"s2\",\"model\":null,\"harness\":null}}"
   },
   {
    "seq": 70,
    "at": "2026-11-19T08:00:00.069Z",
    "op_id": "00000000-0000-4000-8000-000000000044",
-   "prev_hash": "9f762143875b32daca2b06c4c8736887c7d246e618b58bb758ca1fda9870116d",
-   "payload_hash": "92d9d3df2a26b11d494d0b798f7127f71b944aa1025e269f6d4d7acb79d0924b",
-   "hash": "3d964117e153497c64b1c6c45e6fc04cdc8f8424f4ddae2b4a6bfd47084aa75e",
-   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000044\",\"schema\":29,\"call\":\"engram.confirm_review\",\"args\":{\"id\":\"8aecf470-ae6b-595b-90e5-b2daa6d06bc4\",\"text\":\"confirmed again\"},\"provenance\":{\"handle\":\"ada\",\"agent\":null,\"ingestion_method\":\"direct\",\"session_id\":\"s2\",\"model\":null,\"harness\":null}}"
+   "prev_hash": "ee62bc7cddbdfa8299c7153d4a1122a2b5ff1aeaae6c75acc0af0a6607fc1c52",
+   "payload_hash": "28b24d781c482afbedb9958cf730ce0ec44d5ae429eeef478cf233011116b437",
+   "hash": "dbd29e40baba5d37bb13fae450c615c35f0dd749cfaf8a629b980bd50ae3d6e6",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000044\",\"schema\":29,\"call\":\"engram.create\",\"args\":{\"content\":\"chose the test option\",\"scope\":\"mission.p\",\"title\":\"standing-one\",\"type\":\"decision\",\"properties\":{\"rationale\":\"test rationale\",\"alternatives\":[\"test alternative\"]}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
   },
   {
    "seq": 71,
    "at": "2026-11-19T08:00:00.070Z",
    "op_id": "00000000-0000-4000-8000-000000000045",
-   "prev_hash": "3d964117e153497c64b1c6c45e6fc04cdc8f8424f4ddae2b4a6bfd47084aa75e",
-   "payload_hash": "d132408853a91e1ddcb00db6add383a2025f3a16c766eb36431d650fc958ada8",
-   "hash": "2b4ef29a25cbeb44910c0f033959a088b80ba7ed1b59f1b14bcc35f7670ce1b4",
-   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000045\",\"schema\":29,\"call\":\"engram.confirm_review\",\"args\":{\"id\":\"a4edef98-2db4-5da2-90e3-47d42f5dec94\",\"text\":\"still relevant\"},\"provenance\":{\"handle\":\"ada\",\"agent\":null,\"ingestion_method\":\"direct\",\"session_id\":\"s2\",\"model\":null,\"harness\":null}}"
+   "prev_hash": "dbd29e40baba5d37bb13fae450c615c35f0dd749cfaf8a629b980bd50ae3d6e6",
+   "payload_hash": "7883d65a2be9e1a427209ebf02e3de7c241c65ccb5fcc56795a33fe9a49b31a5",
+   "hash": "132de9f71a4114bd56632ce7e0949d45135188b0186ba4eb87389a20392274f5",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000045\",\"schema\":29,\"call\":\"engram.update\",\"args\":{\"id\":\"aeb49f68-9d31-51c3-9183-5c5013bc5e39\",\"patch\":{\"review_note\":\"still holds\"}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
   },
   {
    "seq": 72,
    "at": "2026-11-19T08:00:00.071Z",
    "op_id": "00000000-0000-4000-8000-000000000046",
-   "prev_hash": "2b4ef29a25cbeb44910c0f033959a088b80ba7ed1b59f1b14bcc35f7670ce1b4",
-   "payload_hash": "4ee9e5e79d80c16e2a9e7b7798ded75e5d9f3c14bb1fd3d7dd369646770375b8",
-   "hash": "ce35772dfb18f3d78ffe4f3499e6608af1fd5e9f33192f1dc64b3cd1954d1733",
-   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000046\",\"schema\":29,\"call\":\"engram.create\",\"args\":{\"content\":\"chose the test option\",\"scope\":\"mission.p\",\"title\":\"replacement\",\"type\":\"decision\",\"properties\":{\"rationale\":\"test rationale\",\"alternatives\":[\"test alternative\"]}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+   "prev_hash": "132de9f71a4114bd56632ce7e0949d45135188b0186ba4eb87389a20392274f5",
+   "payload_hash": "2a6c0e0f7aa485711b26653449024b43df25916a5258cb6fdbd0c361a8bbfd9d",
+   "hash": "ff5567358f6ad168ae590f12f68a1f3a66a3a47c0db3e62adb710dc9029c5b71",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000046\",\"schema\":29,\"call\":\"engram.confirm_review\",\"args\":{\"id\":\"aeb49f68-9d31-51c3-9183-5c5013bc5e39\",\"text\":\"confirmed again\"},\"provenance\":{\"handle\":\"ada\",\"agent\":null,\"ingestion_method\":\"direct\",\"session_id\":\"s2\",\"model\":null,\"harness\":null}}"
   },
   {
    "seq": 73,
    "at": "2026-11-19T08:00:00.072Z",
    "op_id": "00000000-0000-4000-8000-000000000047",
-   "prev_hash": "ce35772dfb18f3d78ffe4f3499e6608af1fd5e9f33192f1dc64b3cd1954d1733",
-   "payload_hash": "6a45f47cf2e9eb3f38e30218745fafd532c7e8c3a2cda51a7ef2342f16249300",
-   "hash": "e108f39d80c6f918d379047963ee151a7b59328a472a4b341366d0cb36c02cff",
-   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000047\",\"schema\":29,\"call\":\"engram.update\",\"args\":{\"id\":\"6f51c0cd-af12-5989-a923-0be55099061b\",\"patch\":{\"supersedes\":[\"8aecf470-ae6b-595b-90e5-b2daa6d06bc4\"]}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+   "prev_hash": "ff5567358f6ad168ae590f12f68a1f3a66a3a47c0db3e62adb710dc9029c5b71",
+   "payload_hash": "e3c29f2f05be729716474284eb14db1ca665ab8e9d3e4e6c6070c2ed3062feb2",
+   "hash": "0917065fed1a11e4ead9805e228e848b252a63594c544fed17ac18fa579e7b9a",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000047\",\"schema\":29,\"call\":\"engram.confirm_review\",\"args\":{\"id\":\"a4edef98-2db4-5da2-90e3-47d42f5dec94\",\"text\":\"still relevant\"},\"provenance\":{\"handle\":\"ada\",\"agent\":null,\"ingestion_method\":\"direct\",\"session_id\":\"s2\",\"model\":null,\"harness\":null}}"
   },
   {
    "seq": 74,
    "at": "2026-11-19T08:00:00.073Z",
    "op_id": "00000000-0000-4000-8000-000000000048",
-   "prev_hash": "e108f39d80c6f918d379047963ee151a7b59328a472a4b341366d0cb36c02cff",
-   "payload_hash": "182ee0a782b5280839a7602e7cc318a652901765f33634a4e4dc98365a6d22df",
-   "hash": "535537f65be00dd9117fbabdefa9b0990223e19d690b4eae21f69594af77d7ee",
-   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000048\",\"schema\":29,\"call\":\"engram.update\",\"args\":{\"id\":\"64a9c14b-da02-5ddb-87ac-317dd1237224\",\"patch\":{\"status\":\"invalidated\"}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+   "prev_hash": "0917065fed1a11e4ead9805e228e848b252a63594c544fed17ac18fa579e7b9a",
+   "payload_hash": "1d119aa1c1ce395f0e21f79206d443510ffb0e04e05ce9d10550ede615bd88ae",
+   "hash": "70b14de8bbc0d5b0590ab6bc2f8a84da4747ee0ec0973bdbce1aaf1903838e7f",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000048\",\"schema\":29,\"call\":\"engram.create\",\"args\":{\"content\":\"chose the test option\",\"scope\":\"mission.p\",\"title\":\"replacement\",\"type\":\"decision\",\"properties\":{\"rationale\":\"test rationale\",\"alternatives\":[\"test alternative\"]}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
   },
   {
    "seq": 75,
    "at": "2026-11-19T08:00:00.074Z",
    "op_id": "00000000-0000-4000-8000-000000000049",
-   "prev_hash": "535537f65be00dd9117fbabdefa9b0990223e19d690b4eae21f69594af77d7ee",
-   "payload_hash": "8814d0e269bc97aa4d8358325bbba8ed0e388ab66f50a286b6f1b04ea026ea45",
-   "hash": "7594bcb6ec99300c81326422e47c1923592ba3067fba24382960f42b31c91dc7",
-   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000049\",\"schema\":29,\"call\":\"engram.create\",\"args\":{\"scope\":\"agent.juno\",\"title\":\"ask-first\",\"content\":\"Ask before acting.\",\"type\":\"learning\",\"evidence\":{\"source\":\"user\",\"happened\":\"once\",\"quote\":\"ask me\"}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+   "prev_hash": "70b14de8bbc0d5b0590ab6bc2f8a84da4747ee0ec0973bdbce1aaf1903838e7f",
+   "payload_hash": "eeea9df5975477e80a9e968890af7aa618496c1cdf477a1cac9bac2d339f9ed6",
+   "hash": "ed8462716bb818115f6adf537fb6ec83bdc69a99fe3bd164d5fa5e5b34ae746c",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000049\",\"schema\":29,\"call\":\"engram.update\",\"args\":{\"id\":\"cf735ccd-e2a9-5a34-b65f-dea21c80cc85\",\"patch\":{\"supersedes\":[\"aeb49f68-9d31-51c3-9183-5c5013bc5e39\"]}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
   },
   {
    "seq": 76,
    "at": "2026-11-19T08:00:00.075Z",
    "op_id": "00000000-0000-4000-8000-00000000004a",
-   "prev_hash": "7594bcb6ec99300c81326422e47c1923592ba3067fba24382960f42b31c91dc7",
-   "payload_hash": "62fd8fcd1bb7174ede55119915c97f890454abd45dc487896985b38bdc3dd441",
-   "hash": "25f2ba7c290e6786be63d0139e5ce741ac55e39ccf29f35bee015c7d9059a4c7",
-   "payload": "{\"op_id\":\"00000000-0000-4000-8000-00000000004a\",\"schema\":29,\"call\":\"learning.add_evidence\",\"args\":{\"id\":\"dbe30281-3637-50c8-bd1b-e1bfbfc10312\",\"source\":\"observed\",\"happened\":\"twice\",\"content\":\"Ask before acting, always.\"},\"provenance\":{\"handle\":\"ada\",\"agent\":null,\"ingestion_method\":\"direct\",\"session_id\":\"s2\",\"model\":null,\"harness\":null}}"
+   "prev_hash": "ed8462716bb818115f6adf537fb6ec83bdc69a99fe3bd164d5fa5e5b34ae746c",
+   "payload_hash": "107893e7705eec61cbbd38c5433e57aa5b6b35d8e95a1d2bbdd79483721336a0",
+   "hash": "9d3021592ddf2af1b7ee637976315bc5ccf2a09bfd0b885cb66474deb88d7725",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-00000000004a\",\"schema\":29,\"call\":\"engram.update\",\"args\":{\"id\":\"64a9c14b-da02-5ddb-87ac-317dd1237224\",\"patch\":{\"status\":\"invalidated\"}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
   },
   {
    "seq": 77,
    "at": "2026-11-19T08:00:00.076Z",
    "op_id": "00000000-0000-4000-8000-00000000004b",
-   "prev_hash": "25f2ba7c290e6786be63d0139e5ce741ac55e39ccf29f35bee015c7d9059a4c7",
-   "payload_hash": "cf40d3417609fbfa8681c5c0bcd1ede2f22ade93f255a2220c54c546795dcc26",
-   "hash": "921a1ca556d5ed42b1fca1693158594cbac396c98fa8d5cbd5bf68c795dc8e29",
-   "payload": "{\"op_id\":\"00000000-0000-4000-8000-00000000004b\",\"schema\":29,\"call\":\"relation.create\",\"args\":{\"source_id\":\"5dcceee2-3e01-5619-b58f-051530eda904\",\"target_id\":\"8aecf470-ae6b-595b-90e5-b2daa6d06bc4\",\"relation\":\"supports\",\"detection_method\":\"manual\"},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+   "prev_hash": "9d3021592ddf2af1b7ee637976315bc5ccf2a09bfd0b885cb66474deb88d7725",
+   "payload_hash": "66bf7071bf9d3392b1b59a980590c56fd4742494fd522c89b189f6aabf415e7a",
+   "hash": "f9d9d54771bdbbba9002dcb2a8f1f44192a6af07c2c667ae7c7d0ea45c3c9e25",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-00000000004b\",\"schema\":29,\"call\":\"engram.create\",\"args\":{\"scope\":\"agent.juno\",\"title\":\"ask-first\",\"content\":\"Ask before acting.\",\"type\":\"learning\",\"evidence\":{\"source\":\"user\",\"happened\":\"once\",\"quote\":\"ask me\"}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
   },
   {
    "seq": 78,
    "at": "2026-11-19T08:00:00.077Z",
    "op_id": "00000000-0000-4000-8000-00000000004c",
-   "prev_hash": "921a1ca556d5ed42b1fca1693158594cbac396c98fa8d5cbd5bf68c795dc8e29",
-   "payload_hash": "3404dbe854daaeadace1e28b25f5e2128e6e77ed988bc32a6d52cb31b9cf43b8",
-   "hash": "287372937747e4f2d395bafa9aced7a690fc216eda41be940316fd2b853a797a",
-   "payload": "{\"op_id\":\"00000000-0000-4000-8000-00000000004c\",\"schema\":29,\"call\":\"engram.rescope\",\"args\":{\"ids\":[\"3260395c-8aac-5bd6-bb12-cc655a46ba05\",\"3c6bc2f8-74bd-57ed-8639-f65f2dea03f6\"],\"scope\":\"project.q\"},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+   "prev_hash": "f9d9d54771bdbbba9002dcb2a8f1f44192a6af07c2c667ae7c7d0ea45c3c9e25",
+   "payload_hash": "94bee1094dea5c2899d678a395afd4667e187a5aae1dd4e2c8eebe424c66d703",
+   "hash": "23feb7eb2d09128b344a28429f3b41e145e75448c65c39d211aae41266d91e3a",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-00000000004c\",\"schema\":29,\"call\":\"learning.add_evidence\",\"args\":{\"id\":\"fc58dc56-29c4-54be-8c88-d44512b70333\",\"source\":\"observed\",\"happened\":\"twice\",\"content\":\"Ask before acting, always.\"},\"provenance\":{\"handle\":\"ada\",\"agent\":null,\"ingestion_method\":\"direct\",\"session_id\":\"s2\",\"model\":null,\"harness\":null}}"
   },
   {
    "seq": 79,
    "at": "2026-11-19T08:00:00.078Z",
    "op_id": "00000000-0000-4000-8000-00000000004d",
-   "prev_hash": "287372937747e4f2d395bafa9aced7a690fc216eda41be940316fd2b853a797a",
-   "payload_hash": "11ba6a5e29c84c2c2f7c22645439ac05d225349c804d0e88c4e1f1086a064615",
-   "hash": "573fd600c880b51f31d3fabe7872de6de64933736b6a7ab81614ee980825a3f4",
-   "payload": "{\"op_id\":\"00000000-0000-4000-8000-00000000004d\",\"schema\":29,\"call\":\"engram.retag\",\"args\":{\"ids\":[\"3c6bc2f8-74bd-57ed-8639-f65f2dea03f6\",\"5dcceee2-3e01-5619-b58f-051530eda904\"],\"add\":[\"ops\"],\"remove\":[\"old\"]},\"provenance\":{\"handle\":\"ada\",\"agent\":null,\"ingestion_method\":\"direct\",\"session_id\":\"s2\",\"model\":null,\"harness\":null}}"
+   "prev_hash": "23feb7eb2d09128b344a28429f3b41e145e75448c65c39d211aae41266d91e3a",
+   "payload_hash": "ccbe9908705d5a153fd564440a27037e7371668f75549479a6f4da27387518b3",
+   "hash": "edde38f258521bae9ba04556a5b7422d0e5033558cb3e9159263b9c6d8a05b27",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-00000000004d\",\"schema\":29,\"call\":\"relation.create\",\"args\":{\"source_id\":\"5dcceee2-3e01-5619-b58f-051530eda904\",\"target_id\":\"aeb49f68-9d31-51c3-9183-5c5013bc5e39\",\"relation\":\"supports\",\"detection_method\":\"manual\"},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
   },
   {
    "seq": 80,
    "at": "2026-11-19T08:00:00.079Z",
    "op_id": "00000000-0000-4000-8000-00000000004e",
-   "prev_hash": "573fd600c880b51f31d3fabe7872de6de64933736b6a7ab81614ee980825a3f4",
-   "payload_hash": "96f457920ac42eb328a2eef737b716ae1f26c617d7cc475e5b3f3a7aea18abd8",
-   "hash": "7435e9504df5b39f85a37dcc7d9c2eade57a525be4f5511b297a076330f1b7c2",
-   "payload": "{\"op_id\":\"00000000-0000-4000-8000-00000000004e\",\"schema\":29,\"call\":\"engram.create\",\"args\":{\"content\":\"a test task\",\"scope\":\"mission.p\",\"title\":\"leaving\",\"parent_id\":\"a4edef98-2db4-5da2-90e3-47d42f5dec94\",\"type\":\"task\",\"properties\":{}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+   "prev_hash": "edde38f258521bae9ba04556a5b7422d0e5033558cb3e9159263b9c6d8a05b27",
+   "payload_hash": "a0fee8c1e78542b69088c6b9305164ff249462453e95b1abedb57efd73deb71b",
+   "hash": "e931347af1f9a9cc0dfeeecaaa87e093bdc6bba1d44f743dbb9e49ae806e53f4",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-00000000004e\",\"schema\":29,\"call\":\"engram.rescope\",\"args\":{\"ids\":[\"3260395c-8aac-5bd6-bb12-cc655a46ba05\",\"3c6bc2f8-74bd-57ed-8639-f65f2dea03f6\"],\"scope\":\"project.q\"},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
   },
   {
    "seq": 81,
    "at": "2026-11-19T08:00:00.080Z",
    "op_id": "00000000-0000-4000-8000-00000000004f",
-   "prev_hash": "7435e9504df5b39f85a37dcc7d9c2eade57a525be4f5511b297a076330f1b7c2",
-   "payload_hash": "5811c2932b6f6bafbdcaddfacd3c1902b8814b1362370629b842af5087e77e30",
-   "hash": "28d5151733b33a88c9ff0ac8a1f6c3b39bd1a73eed7cc365f80de78a456bd8ef",
-   "payload": "{\"op_id\":\"00000000-0000-4000-8000-00000000004f\",\"schema\":29,\"call\":\"task.track\",\"args\":{\"text\":\"handed over\",\"id\":\"bc8a386a-6bfe-51d9-a1a7-67cd575fedca\"},\"provenance\":{\"handle\":\"ada\",\"agent\":null,\"ingestion_method\":\"direct\",\"session_id\":\"s2\",\"model\":null,\"harness\":null}}"
+   "prev_hash": "e931347af1f9a9cc0dfeeecaaa87e093bdc6bba1d44f743dbb9e49ae806e53f4",
+   "payload_hash": "a6fb92225e0818a69140062736c5fd1989444ef737029a0a85cd5a1878851140",
+   "hash": "10ee757b7ad968504d452494aec882aed13002b9a22cf2c2523b800caaeedee7",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-00000000004f\",\"schema\":29,\"call\":\"engram.retag\",\"args\":{\"ids\":[\"3c6bc2f8-74bd-57ed-8639-f65f2dea03f6\",\"5dcceee2-3e01-5619-b58f-051530eda904\"],\"add\":[\"ops\"],\"remove\":[\"old\"]},\"provenance\":{\"handle\":\"ada\",\"agent\":null,\"ingestion_method\":\"direct\",\"session_id\":\"s2\",\"model\":null,\"harness\":null}}"
   },
   {
    "seq": 82,
    "at": "2026-11-19T08:00:00.081Z",
    "op_id": "00000000-0000-4000-8000-000000000050",
-   "prev_hash": "28d5151733b33a88c9ff0ac8a1f6c3b39bd1a73eed7cc365f80de78a456bd8ef",
-   "payload_hash": "59ff6c207ef410cbcf859a6a925fe153f09dba5cd3faa6467f67f4ad52780fa6",
-   "hash": "56f94939bdfd13f2b7d7a31a0dde85e79e990d4a4721055033b63e3caf46b288",
-   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000050\",\"schema\":29,\"call\":\"engram.move_out\",\"args\":{\"ids\":[\"bc8a386a-6bfe-51d9-a1a7-67cd575fedca\"],\"set_hash\":\"8e53b994db7644237398fe42beb688fbcde515f6dc483044e627c49f1322c8a6\",\"drop_relations\":[\"2e8ab110-2636-551f-b83e-6c95087fae84\"],\"target\":{\"brain\":\"195f8244-c212-4f6e-8079-40ebbb2eb685\",\"op_id\":\"20000000-0000-4000-8000-000000000000\"}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+   "prev_hash": "10ee757b7ad968504d452494aec882aed13002b9a22cf2c2523b800caaeedee7",
+   "payload_hash": "38e6b4906162276bd8ddd0b97cdf248d3cda2641d7fce1633a3261559f0c5e58",
+   "hash": "1b42e48151b80550ed2bb89c836879feef5884b885efb1e38c24f8d1448641dd",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000050\",\"schema\":29,\"call\":\"engram.create\",\"args\":{\"content\":\"a test task\",\"scope\":\"mission.p\",\"title\":\"leaving\",\"parent_id\":\"a4edef98-2db4-5da2-90e3-47d42f5dec94\",\"type\":\"task\",\"properties\":{}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
   },
   {
    "seq": 83,
    "at": "2026-11-19T08:00:00.082Z",
    "op_id": "00000000-0000-4000-8000-000000000051",
-   "prev_hash": "56f94939bdfd13f2b7d7a31a0dde85e79e990d4a4721055033b63e3caf46b288",
-   "payload_hash": "ff25fafc281f1f1460863f3772029a7d93bbb3292b92080514f757f20ef252bd",
-   "hash": "8226309d4a728bccaac894ccb73d0767018a2217972f319b9b0167293571671f",
-   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000051\",\"schema\":29,\"call\":\"object.update\",\"args\":{\"object\":\"mission\",\"id\":\"p\",\"patch\":{\"status\":\"archived\"}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+   "prev_hash": "1b42e48151b80550ed2bb89c836879feef5884b885efb1e38c24f8d1448641dd",
+   "payload_hash": "cf3a9a1ea79210d6c1285c58a94b941368c953e816b59e27f71f8868d037b59e",
+   "hash": "efdcfe165d9c671fe84cfc27205ca6acb1f8f92fc589a80776dab9071195db08",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000051\",\"schema\":29,\"call\":\"task.track\",\"args\":{\"text\":\"handed over\",\"id\":\"7061c3f3-6425-50c2-8d0c-bb6c111d5108\"},\"provenance\":{\"handle\":\"ada\",\"agent\":null,\"ingestion_method\":\"direct\",\"session_id\":\"s2\",\"model\":null,\"harness\":null}}"
   },
   {
    "seq": 84,
    "at": "2026-11-19T08:00:00.083Z",
    "op_id": "00000000-0000-4000-8000-000000000052",
-   "prev_hash": "8226309d4a728bccaac894ccb73d0767018a2217972f319b9b0167293571671f",
-   "payload_hash": "fb0b76b1a379a447d8d2419f4efa13f74d1ec929cc40fa672748c0a0bc3425ea",
-   "hash": "5290d770ddcfae912f3af4dd3aa8dfbbf8494f86c92093e5faa8602cd7ed27a6",
-   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000052\",\"schema\":29,\"call\":\"provenance.restamp\",\"args\":{\"from_handle\":\"juno\",\"to_handle\":\"ada\",\"agent\":\"juno\"},\"provenance\":{\"handle\":\"ada\",\"agent\":null,\"ingestion_method\":\"direct\",\"session_id\":\"s2\",\"model\":null,\"harness\":null}}"
+   "prev_hash": "efdcfe165d9c671fe84cfc27205ca6acb1f8f92fc589a80776dab9071195db08",
+   "payload_hash": "3b39f36332aea3dc27fae45187ab7853ec94edee70ab65d3a45fa7e0d3db0393",
+   "hash": "56aa21f0780a2bd4557ac06f87ad3fa687d24ee4ba2e82e24de55a298baac8f1",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000052\",\"schema\":29,\"call\":\"engram.move_out\",\"args\":{\"ids\":[\"7061c3f3-6425-50c2-8d0c-bb6c111d5108\"],\"set_hash\":\"683fcf69ef2b3e85aa007f3813d4917d7211b753273b08dc97c174499c8bf14c\",\"drop_relations\":[\"5a62fa27-15e5-597d-bb65-2b79c210384e\"],\"target\":{\"brain\":\"f7b99519-918c-4a7e-a4a9-974ea3fae80e\",\"op_id\":\"20000000-0000-4000-8000-000000000000\"}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
   },
   {
    "seq": 85,
    "at": "2026-11-19T08:00:00.084Z",
    "op_id": "00000000-0000-4000-8000-000000000053",
-   "prev_hash": "5290d770ddcfae912f3af4dd3aa8dfbbf8494f86c92093e5faa8602cd7ed27a6",
-   "payload_hash": "101cb62501438c5788d81dc96199b8ba874d078c4f5abaa2dffb2f009ebfe9ef",
-   "hash": "c168377c7b01241804892d3d5eb46fa57919c2a683ebd4582d7a1aa320f8c920",
-   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000053\",\"schema\":29,\"call\":\"relation.create\",\"args\":{\"source_id\":\"dbe30281-3637-50c8-bd1b-e1bfbfc10312\",\"target_id\":\"2f8fad5b-d9cb-469f-a165-70867728950e\",\"relation\":\"refines\",\"detection_method\":\"manual\",\"target_brain\":\"0f8fad5b-d9cb-469f-a165-70867728950e\"},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+   "prev_hash": "56aa21f0780a2bd4557ac06f87ad3fa687d24ee4ba2e82e24de55a298baac8f1",
+   "payload_hash": "22afa5cde47db87580effda626f1ffc2b702f3674cb14f247f0757abff6f34a7",
+   "hash": "4e4c3ec564f2410369efa3e2605142dc39e5bc3c4a9b9a01c5f2e05393a7d749",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000053\",\"schema\":29,\"call\":\"object.update\",\"args\":{\"object\":\"mission\",\"id\":\"p\",\"patch\":{\"status\":\"archived\"}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
   },
   {
    "seq": 86,
    "at": "2026-11-19T08:00:00.085Z",
    "op_id": "00000000-0000-4000-8000-000000000054",
-   "prev_hash": "c168377c7b01241804892d3d5eb46fa57919c2a683ebd4582d7a1aa320f8c920",
-   "payload_hash": "8a0e293815421c1aba6eb62d0d6dc3533ae72db96f38b128035a1d4d0d4aaab7",
-   "hash": "cf68fe3686ecc75eb63882067efb98bd02a76b9c4c18a9ef878e5b169d603d5a",
-   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000054\",\"schema\":29,\"call\":\"relation.move_end\",\"args\":{\"from_brain\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"to_brain\":\"1f8fad5b-d9cb-469f-a165-70867728950e\",\"relations\":[\"4537bf83-411e-55a0-afbd-68b28385a303\"]},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+   "prev_hash": "4e4c3ec564f2410369efa3e2605142dc39e5bc3c4a9b9a01c5f2e05393a7d749",
+   "payload_hash": "004846f369dc40a52dbc9a0135413b34859ab201c234968c1b7b3c6de4303176",
+   "hash": "7d954a830c8b48b8b12af07c9634a975116677301ba7c254eff6250baa5a5982",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000054\",\"schema\":29,\"call\":\"provenance.restamp\",\"args\":{\"from_handle\":\"juno\",\"to_handle\":\"ada\",\"agent\":\"juno\"},\"provenance\":{\"handle\":\"ada\",\"agent\":null,\"ingestion_method\":\"direct\",\"session_id\":\"s2\",\"model\":null,\"harness\":null}}"
   },
   {
    "seq": 87,
    "at": "2026-11-19T08:00:00.086Z",
    "op_id": "00000000-0000-4000-8000-000000000055",
-   "prev_hash": "cf68fe3686ecc75eb63882067efb98bd02a76b9c4c18a9ef878e5b169d603d5a",
-   "payload_hash": "a46af23db460914d463aa9bcbf7d6cde50f23f02ff848178dacb5aecf0abd738",
-   "hash": "23a1cfdc78de0c17e1b25a18cedf2bf3ea84b3c7c679bd90bd0db44b3aa1ccc8",
-   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000055\",\"schema\":29,\"call\":\"engram.import\",\"args\":{\"source\":{\"brain\":\"8781b0eb-5154-4a3e-b2a0-bea551433cfb\",\"head_seq\":7},\"set_hash\":\"ac7f8cb0c87b95b6e1f526ddf1e3da66b265e2818d9bda8937f4eb17d9dbb292\",\"rows\":{\"missions\":[{\"id\":\"moved\",\"name\":\"Moved\",\"status\":\"active\",\"mode\":\"grows\",\"goal\":\"the test goal is reached\",\"intent\":null,\"kpi\":\"{\\\"due\\\":\\\"2027-06-30\\\"}\",\"milestones\":null,\"owner\":null,\"agent\":null,\"autonomy\":null,\"parent_mission\":null,\"follows\":null,\"started_at\":null,\"ended_at\":null,\"metadata\":null,\"status_tracks\":null,\"created_at\":\"2026-10-20T08:00:00.001Z\",\"updated_at\":\"2026-10-20T08:00:00.001Z\"}],\"entities\":[],\"users\":[],\"agents\":[],\"tags\":[{\"id\":\"carried\",\"name\":\"carried\",\"description\":null,\"status\":\"active\",\"created_at\":\"2026-10-20T08:00:00.003Z\"},{\"id\":\"ops\",\"name\":\"ops\",\"description\":null,\"status\":\"active\",\"created_at\":\"2026-10-20T08:00:00.002Z\"}],\"subjects\":[],\"engrams\":[{\"id\":\"e3b6f7b9-3837-5eda-b926-44b4fcc58141\",\"type\":\"task\",\"scope\":\"mission.moved\",\"title\":\"moved-task\",\"content\":\"a test task\",\"status\":\"active\",\"significance\":\"normal\",\"properties\":\"{\\\"mode\\\":\\\"with_you\\\"}\",\"origin\":null,\"ingested_by\":\"kai\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s9\",\"model\":null,\"harness\":null,\"created_at\":\"2026-10-20T08:00:00.004Z\",\"updated_at\":\"2026-10-20T08:00:00.005Z\",\"rev\":3},{\"id\":\"11f3ecd4-bfc4-5b5b-ab7d-7a8551a48c53\",\"type\":\"decision\",\"scope\":\"mission.moved\",\"title\":\"moved-decision\",\"content\":\"chose the test option\",\"status\":\"active\",\"significance\":\"normal\",\"properties\":\"{\\\"rationale\\\":\\\"test rationale\\\",\\\"alternatives\\\":[\\\"test alternative\\\"],\\\"binding\\\":\\\"task\\\",\\\"review_due_at\\\":\\\"2026-12-19T08:00:00.006Z\\\"}\",\"origin\":null,\"ingested_by\":\"kai\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s9\",\"model\":null,\"harness\":null,\"created_at\":\"2026-10-20T08:00:00.006Z\",\"updated_at\":\"2026-10-20T08:00:00.006Z\",\"rev\":1}],\"entries\":[{\"id\":\"7d4c50d4-5e54-5aca-aa36-3351021067b8\",\"engram_id\":\"e3b6f7b9-3837-5eda-b926-44b4fcc58141\",\"kind\":\"change\",\"at\":\"2026-10-20T08:00:00.004Z\",\"author\":\"kai\",\"agent\":null,\"session_id\":\"s9\",\"model\":null,\"stage\":null,\"text\":null,\"writer\":\"brain\",\"note_kind\":null,\"how\":null,\"field\":\"created\",\"from_value\":null,\"to_value\":\"{\\\"status\\\":\\\"active\\\"}\",\"cause\":\"direct\",\"data\":null,\"source\":null,\"stance\":null,\"quote\":null,\"rule_id\":null},{\"id\":\"05b5314a-763d-55ec-9504-7ad8fced806f\",\"engram_id\":\"e3b6f7b9-3837-5eda-b926-44b4fcc58141\",\"kind\":\"note\",\"at\":\"2026-10-20T08:00:00.005Z\",\"author\":\"kai\",\"agent\":null,\"session_id\":\"s9\",\"model\":null,\"stage\":null,\"text\":\"progress\",\"writer\":\"agent\",\"note_kind\":\"progress\",\"how\":\"observed\",\"field\":null,\"from_value\":null,\"to_value\":null,\"cause\":null,\"data\":null,\"source\":null,\"stance\":null,\"quote\":null,\"rule_id\":null},{\"id\":\"b401e1cc-60e0-550c-9b2f-9cc38c8dfabe\",\"engram_id\":\"e3b6f7b9-3837-5eda-b926-44b4fcc58141\",\"kind\":\"change\",\"at\":\"2026-10-20T08:00:00.006Z\",\"author\":\"kai\",\"agent\":null,\"session_id\":\"s9\",\"model\":null,\"stage\":null,\"text\":null,\"writer\":\"brain\",\"note_kind\":null,\"how\":null,\"field\":\"bound\",\"from_value\":null,\"to_value\":\"{\\\"type\\\":\\\"decision\\\",\\\"id\\\":\\\"11f3ecd4-bfc4-5b5b-ab7d-7a8551a48c53\\\",\\\"label\\\":\\\"moved-decision\\\"}\",\"cause\":\"direct\",\"data\":null,\"source\":null,\"stance\":null,\"quote\":null,\"rule_id\":null}],\"relations\":[{\"id\":\"6ba2cbc3-4803-5a9f-b3c1-655f001ac9b8\",\"source_id\":\"11f3ecd4-bfc4-5b5b-ab7d-7a8551a48c53\",\"target_id\":\"e3b6f7b9-3837-5eda-b926-44b4fcc58141\",\"relation\":\"derived_from\",\"detection_method\":\"agent_declared\",\"strength\":1,\"explanation\":null,\"metadata\":null,\"created_at\":\"2026-10-20T08:00:00.006Z\",\"source_brain\":null,\"target_brain\":null}],\"engram_tags\":[{\"engram_id\":\"e3b6f7b9-3837-5eda-b926-44b4fcc58141\",\"tag_id\":\"carried\",\"created_at\":\"2026-10-20T08:00:00.004Z\"},{\"engram_id\":\"e3b6f7b9-3837-5eda-b926-44b4fcc58141\",\"tag_id\":\"ops\",\"created_at\":\"2026-10-20T08:00:00.004Z\"}],\"engram_subjects\":[]}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+   "prev_hash": "7d954a830c8b48b8b12af07c9634a975116677301ba7c254eff6250baa5a5982",
+   "payload_hash": "90e5ce697406251245323f40f7c45da7fcf403e84a6eb571b91d15edf8908689",
+   "hash": "7071d99ddc0ca84fea2ba2747170241665f86f0e5c82762097b91a57d3336fbc",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000055\",\"schema\":29,\"call\":\"relation.create\",\"args\":{\"source_id\":\"fc58dc56-29c4-54be-8c88-d44512b70333\",\"target_id\":\"2f8fad5b-d9cb-469f-a165-70867728950e\",\"relation\":\"refines\",\"detection_method\":\"manual\",\"target_brain\":\"0f8fad5b-d9cb-469f-a165-70867728950e\"},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
   },
   {
    "seq": 88,
    "at": "2026-11-19T08:00:00.087Z",
    "op_id": "00000000-0000-4000-8000-000000000056",
-   "prev_hash": "23a1cfdc78de0c17e1b25a18cedf2bf3ea84b3c7c679bd90bd0db44b3aa1ccc8",
-   "payload_hash": "f3157885ff56f7f8883456453e884d82c7c81375307a26566a38c8c19fa1797f",
-   "hash": "629b8b4cf06f75ef8b52de828f32afae01e83caed9e3d48ecae60ea95c3838df",
-   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000056\",\"schema\":29,\"call\":\"engram.create\",\"args\":{\"content\":\"chose the test option\",\"scope\":\"mission.q\",\"title\":\"rev-checked\",\"type\":\"decision\",\"properties\":{\"rationale\":\"test rationale\",\"alternatives\":[\"test alternative\"]}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+   "prev_hash": "7071d99ddc0ca84fea2ba2747170241665f86f0e5c82762097b91a57d3336fbc",
+   "payload_hash": "4d50e55866586a88889395ff3bdb9817a6e2eb5d1bd7d6718e7c353adb9b36be",
+   "hash": "d84b0502e8984ea2e5e55b3d30c104861413ec473cc627aff0659e870725f57a",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000056\",\"schema\":29,\"call\":\"relation.move_end\",\"args\":{\"from_brain\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"to_brain\":\"1f8fad5b-d9cb-469f-a165-70867728950e\",\"relations\":[\"fc7a7f22-22f1-58d3-a60a-7f9a1228f1d0\"]},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
   },
   {
    "seq": 89,
    "at": "2026-11-19T08:00:00.088Z",
    "op_id": "00000000-0000-4000-8000-000000000057",
-   "prev_hash": "629b8b4cf06f75ef8b52de828f32afae01e83caed9e3d48ecae60ea95c3838df",
-   "payload_hash": "d345e2e188db3724c448164f0b97082d307d9c05b8f57ef88e7897c186601755",
-   "hash": "a265b680755a119d8be371723efbf106edcf8ba03c90294b36377c190bdbe869",
-   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000057\",\"schema\":29,\"call\":\"engram.update\",\"args\":{\"id\":\"3a8e65b5-04b1-520e-b3e4-c3d064425728\",\"patch\":{\"content\":\"at rev 1\"},\"base_rev\":1},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+   "prev_hash": "d84b0502e8984ea2e5e55b3d30c104861413ec473cc627aff0659e870725f57a",
+   "payload_hash": "f6112b93ef3ff4f9e1c313f5dfb2d54e095032983dee6e2d42adf737306cd119",
+   "hash": "d0e79135497a7328b52ca3aa72b0f474b82266e210198c28a75ca23815a4a258",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000057\",\"schema\":29,\"call\":\"engram.import\",\"args\":{\"source\":{\"brain\":\"a313d860-2a54-4633-bfac-191b7614839f\",\"head_seq\":7},\"set_hash\":\"ac7f8cb0c87b95b6e1f526ddf1e3da66b265e2818d9bda8937f4eb17d9dbb292\",\"rows\":{\"missions\":[{\"id\":\"moved\",\"name\":\"Moved\",\"status\":\"active\",\"mode\":\"grows\",\"goal\":\"the test goal is reached\",\"intent\":null,\"kpi\":\"{\\\"due\\\":\\\"2027-06-30\\\"}\",\"milestones\":null,\"owner\":null,\"agent\":null,\"autonomy\":null,\"parent_mission\":null,\"follows\":null,\"started_at\":null,\"ended_at\":null,\"metadata\":null,\"status_tracks\":null,\"created_at\":\"2026-10-20T08:00:00.001Z\",\"updated_at\":\"2026-10-20T08:00:00.001Z\"}],\"entities\":[],\"users\":[],\"agents\":[],\"tags\":[{\"id\":\"carried\",\"name\":\"carried\",\"description\":null,\"status\":\"active\",\"created_at\":\"2026-10-20T08:00:00.003Z\"},{\"id\":\"ops\",\"name\":\"ops\",\"description\":null,\"status\":\"active\",\"created_at\":\"2026-10-20T08:00:00.002Z\"}],\"subjects\":[],\"engrams\":[{\"id\":\"e3b6f7b9-3837-5eda-b926-44b4fcc58141\",\"type\":\"task\",\"scope\":\"mission.moved\",\"title\":\"moved-task\",\"content\":\"a test task\",\"status\":\"active\",\"significance\":\"normal\",\"properties\":\"{\\\"mode\\\":\\\"with_you\\\"}\",\"origin\":null,\"ingested_by\":\"kai\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s9\",\"model\":null,\"harness\":null,\"created_at\":\"2026-10-20T08:00:00.004Z\",\"updated_at\":\"2026-10-20T08:00:00.005Z\",\"rev\":3},{\"id\":\"11f3ecd4-bfc4-5b5b-ab7d-7a8551a48c53\",\"type\":\"decision\",\"scope\":\"mission.moved\",\"title\":\"moved-decision\",\"content\":\"chose the test option\",\"status\":\"active\",\"significance\":\"normal\",\"properties\":\"{\\\"rationale\\\":\\\"test rationale\\\",\\\"alternatives\\\":[\\\"test alternative\\\"],\\\"binding\\\":\\\"task\\\",\\\"review_due_at\\\":\\\"2026-12-19T08:00:00.006Z\\\"}\",\"origin\":null,\"ingested_by\":\"kai\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s9\",\"model\":null,\"harness\":null,\"created_at\":\"2026-10-20T08:00:00.006Z\",\"updated_at\":\"2026-10-20T08:00:00.006Z\",\"rev\":1}],\"entries\":[{\"id\":\"7d4c50d4-5e54-5aca-aa36-3351021067b8\",\"engram_id\":\"e3b6f7b9-3837-5eda-b926-44b4fcc58141\",\"kind\":\"change\",\"at\":\"2026-10-20T08:00:00.004Z\",\"author\":\"kai\",\"agent\":null,\"session_id\":\"s9\",\"model\":null,\"stage\":null,\"text\":null,\"writer\":\"brain\",\"note_kind\":null,\"how\":null,\"field\":\"created\",\"from_value\":null,\"to_value\":\"{\\\"status\\\":\\\"active\\\"}\",\"cause\":\"direct\",\"data\":null,\"source\":null,\"stance\":null,\"quote\":null,\"rule_id\":null},{\"id\":\"05b5314a-763d-55ec-9504-7ad8fced806f\",\"engram_id\":\"e3b6f7b9-3837-5eda-b926-44b4fcc58141\",\"kind\":\"note\",\"at\":\"2026-10-20T08:00:00.005Z\",\"author\":\"kai\",\"agent\":null,\"session_id\":\"s9\",\"model\":null,\"stage\":null,\"text\":\"progress\",\"writer\":\"agent\",\"note_kind\":\"progress\",\"how\":\"observed\",\"field\":null,\"from_value\":null,\"to_value\":null,\"cause\":null,\"data\":null,\"source\":null,\"stance\":null,\"quote\":null,\"rule_id\":null},{\"id\":\"b401e1cc-60e0-550c-9b2f-9cc38c8dfabe\",\"engram_id\":\"e3b6f7b9-3837-5eda-b926-44b4fcc58141\",\"kind\":\"change\",\"at\":\"2026-10-20T08:00:00.006Z\",\"author\":\"kai\",\"agent\":null,\"session_id\":\"s9\",\"model\":null,\"stage\":null,\"text\":null,\"writer\":\"brain\",\"note_kind\":null,\"how\":null,\"field\":\"bound\",\"from_value\":null,\"to_value\":\"{\\\"type\\\":\\\"decision\\\",\\\"id\\\":\\\"11f3ecd4-bfc4-5b5b-ab7d-7a8551a48c53\\\",\\\"label\\\":\\\"moved-decision\\\"}\",\"cause\":\"direct\",\"data\":null,\"source\":null,\"stance\":null,\"quote\":null,\"rule_id\":null}],\"relations\":[{\"id\":\"6ba2cbc3-4803-5a9f-b3c1-655f001ac9b8\",\"source_id\":\"11f3ecd4-bfc4-5b5b-ab7d-7a8551a48c53\",\"target_id\":\"e3b6f7b9-3837-5eda-b926-44b4fcc58141\",\"relation\":\"derived_from\",\"detection_method\":\"agent_declared\",\"strength\":1,\"explanation\":null,\"metadata\":null,\"created_at\":\"2026-10-20T08:00:00.006Z\",\"source_brain\":null,\"target_brain\":null}],\"engram_tags\":[{\"engram_id\":\"e3b6f7b9-3837-5eda-b926-44b4fcc58141\",\"tag_id\":\"carried\",\"created_at\":\"2026-10-20T08:00:00.004Z\"},{\"engram_id\":\"e3b6f7b9-3837-5eda-b926-44b4fcc58141\",\"tag_id\":\"ops\",\"created_at\":\"2026-10-20T08:00:00.004Z\"}],\"engram_subjects\":[]}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
   },
   {
    "seq": 90,
    "at": "2026-11-19T08:00:00.089Z",
    "op_id": "00000000-0000-4000-8000-000000000058",
-   "prev_hash": "a265b680755a119d8be371723efbf106edcf8ba03c90294b36377c190bdbe869",
-   "payload_hash": "b7d139e91cc80099108b99b62551d0efc48b2c1bfd4b33340bf886995c05bac0",
-   "hash": "944800834c7d504df5cbd6307a51cf8ee4b27dd9a0e4685b0a3455b62af257d1",
-   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000058\",\"schema\":29,\"call\":\"engram.create\",\"args\":{\"scope\":\"agent.juno\",\"title\":\"check-deploy-logs\",\"content\":\"Check the deploy logs after every rollout.\",\"type\":\"learning\",\"evidence\":{\"source\":\"observed\",\"happened\":\"seen once\"}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+   "prev_hash": "d0e79135497a7328b52ca3aa72b0f474b82266e210198c28a75ca23815a4a258",
+   "payload_hash": "d7420ea28a5f73085139788f8063488f8f8e6c4928807633d43bf3fb8d843ca8",
+   "hash": "ee9c43f08069c9fa4e430d368b9401499603b2f8dc3760fdd854367a7c2b746f",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000058\",\"schema\":29,\"call\":\"engram.create\",\"args\":{\"content\":\"chose the test option\",\"scope\":\"mission.q\",\"title\":\"rev-checked\",\"type\":\"decision\",\"properties\":{\"rationale\":\"test rationale\",\"alternatives\":[\"test alternative\"]}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
   },
   {
    "seq": 91,
    "at": "2026-11-19T08:00:00.090Z",
    "op_id": "00000000-0000-4000-8000-000000000059",
-   "prev_hash": "944800834c7d504df5cbd6307a51cf8ee4b27dd9a0e4685b0a3455b62af257d1",
-   "payload_hash": "6b1de96de616c0d40c9cdb4d29c917ae00dd562695507a1f3b6038ee52daf70b",
-   "hash": "3fe25f5b66ea93b2f67464e50b4383301d85f779beddfddec3d2f74469b9b492",
-   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000059\",\"schema\":29,\"call\":\"engram.create\",\"args\":{\"scope\":\"agent.juno\",\"title\":\"write-release-notes\",\"content\":\"Write the release notes, then check them twice.\",\"type\":\"learning\",\"evidence\":{\"source\":\"observed\",\"happened\":\"seen once\"}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+   "prev_hash": "ee9c43f08069c9fa4e430d368b9401499603b2f8dc3760fdd854367a7c2b746f",
+   "payload_hash": "097c3ad14af930770729566a8e8f2e6d6a158349eac62042121222bb8e2ef067",
+   "hash": "23e65d9f8f060527a40800912dbe3ede64ff773f8b619306e663bcc70f1ad794",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-000000000059\",\"schema\":29,\"call\":\"engram.update\",\"args\":{\"id\":\"b7df909b-c04e-5cc6-99bd-5d1355446141\",\"patch\":{\"content\":\"at rev 1\"},\"base_rev\":1},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
   },
   {
    "seq": 92,
    "at": "2026-11-19T08:00:00.091Z",
    "op_id": "00000000-0000-4000-8000-00000000005a",
-   "prev_hash": "3fe25f5b66ea93b2f67464e50b4383301d85f779beddfddec3d2f74469b9b492",
-   "payload_hash": "a2d65f8629e4a518928c3bc0dae573b3284230ce2ed68d62261746cb9d0a8f3b",
-   "hash": "8f57034adfcdb1558ddb30563dfeacc1c7811679daa394dba76aaae324d0e4bb",
-   "payload": "{\"op_id\":\"00000000-0000-4000-8000-00000000005a\",\"schema\":29,\"call\":\"engram.create\",\"args\":{\"scope\":\"agent.juno\",\"title\":\"keep-deploy-notes\",\"content\":\"Keep deploy notes next to the release logs.\",\"type\":\"learning\",\"evidence\":{\"source\":\"observed\",\"happened\":\"seen once\"}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+   "prev_hash": "23e65d9f8f060527a40800912dbe3ede64ff773f8b619306e663bcc70f1ad794",
+   "payload_hash": "dd6a75617f7bfff1c861b1fcfaa4e8aaa6abd680af5faeb7c67cd7829c127c99",
+   "hash": "c712009253e4c0f18e869789154fc66a90b5687de3b70a6ac455aa311a4aed28",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-00000000005a\",\"schema\":29,\"call\":\"engram.create\",\"args\":{\"scope\":\"agent.juno\",\"title\":\"check-deploy-logs\",\"content\":\"Check the deploy logs after every rollout.\",\"type\":\"learning\",\"evidence\":{\"source\":\"observed\",\"happened\":\"seen once\"}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
   },
   {
    "seq": 93,
    "at": "2026-11-19T08:00:00.092Z",
    "op_id": "00000000-0000-4000-8000-00000000005b",
-   "prev_hash": "8f57034adfcdb1558ddb30563dfeacc1c7811679daa394dba76aaae324d0e4bb",
-   "payload_hash": "6bab9ec55f85df534c19784f7970c138dcddc5c9ae043b8cddad09579a027d5b",
-   "hash": "602115d0add6b71258ea41f14bdf14b79e2300483eec12c0964be1473234f078",
-   "payload": "{\"op_id\":\"00000000-0000-4000-8000-00000000005b\",\"schema\":29,\"call\":\"engram.create\",\"args\":{\"scope\":\"agent.juno\",\"title\":\"read-server-output\",\"content\":\"Read the server output first when a request fails.\",\"type\":\"learning\",\"evidence\":{\"source\":\"observed\",\"happened\":\"seen once\"}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+   "prev_hash": "c712009253e4c0f18e869789154fc66a90b5687de3b70a6ac455aa311a4aed28",
+   "payload_hash": "ee2450096fb518b13fbfc3b4c436d329ebd331ed8860d13dca0a9f2443522109",
+   "hash": "8dd5dfa52e6bf2f0b53790b426e8673b54e6fbe83402c70f7bc7c84ca21fef1a",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-00000000005b\",\"schema\":29,\"call\":\"engram.create\",\"args\":{\"scope\":\"agent.juno\",\"title\":\"write-release-notes\",\"content\":\"Write the release notes, then check them twice.\",\"type\":\"learning\",\"evidence\":{\"source\":\"observed\",\"happened\":\"seen once\"}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
   },
   {
    "seq": 94,
    "at": "2026-11-19T08:00:00.093Z",
    "op_id": "00000000-0000-4000-8000-00000000005c",
-   "prev_hash": "602115d0add6b71258ea41f14bdf14b79e2300483eec12c0964be1473234f078",
-   "payload_hash": "27a8c4f447cecd65b000c89dddec41e7bb3e392cc953049785018c7ef1688740",
-   "hash": "89d71da7871a0bd9c5184ff68329acc24958cd18921e810cd39dd58c042dbe8a",
-   "payload": "{\"op_id\":\"00000000-0000-4000-8000-00000000005c\",\"schema\":29,\"call\":\"engram.create\",\"args\":{\"content\":\"a test task\",\"scope\":\"mission.q\",\"title\":\"tracked\",\"type\":\"task\",\"properties\":{}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+   "prev_hash": "8dd5dfa52e6bf2f0b53790b426e8673b54e6fbe83402c70f7bc7c84ca21fef1a",
+   "payload_hash": "1c9b8cd233f0b17624b4b9ac6b74a3180de32b646549b6e1e1419f843eb14fc8",
+   "hash": "6bb92bd177af671e19350039a7c519dc840cdfb849167588bbcce6608eed0548",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-00000000005c\",\"schema\":29,\"call\":\"engram.create\",\"args\":{\"scope\":\"agent.juno\",\"title\":\"keep-deploy-notes\",\"content\":\"Keep deploy notes next to the release logs.\",\"type\":\"learning\",\"evidence\":{\"source\":\"observed\",\"happened\":\"seen once\"}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 95,
+   "at": "2026-11-19T08:00:00.094Z",
+   "op_id": "00000000-0000-4000-8000-00000000005d",
+   "prev_hash": "6bb92bd177af671e19350039a7c519dc840cdfb849167588bbcce6608eed0548",
+   "payload_hash": "cefeae41e4b446a801d77d1bd1de9ba0e4e05a8e40c51885cee3fb60a8ebb5f1",
+   "hash": "d08cb944f9d57acc2de03be93916bf562d06fc5719dd11b63cb82ed38420fb94",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-00000000005d\",\"schema\":29,\"call\":\"engram.create\",\"args\":{\"scope\":\"agent.juno\",\"title\":\"read-server-output\",\"content\":\"Read the server output first when a request fails.\",\"type\":\"learning\",\"evidence\":{\"source\":\"observed\",\"happened\":\"seen once\"}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
+  },
+  {
+   "seq": 96,
+   "at": "2026-11-19T08:00:00.095Z",
+   "op_id": "00000000-0000-4000-8000-00000000005e",
+   "prev_hash": "d08cb944f9d57acc2de03be93916bf562d06fc5719dd11b63cb82ed38420fb94",
+   "payload_hash": "d8e941b5edd35453724d05bf9f9fd8daa5c60fd1bbf7fd45d0bb261bd9097d0e",
+   "hash": "6b7a069e82c8b79e2e7885adfd9ca54f5ad886322f64e280d999ec20b65232db",
+   "payload": "{\"op_id\":\"00000000-0000-4000-8000-00000000005e\",\"schema\":29,\"call\":\"engram.create\",\"args\":{\"content\":\"a test task\",\"scope\":\"mission.q\",\"title\":\"tracked\",\"type\":\"task\",\"properties\":{}},\"provenance\":{\"handle\":\"juno\",\"agent\":null,\"ingestion_method\":\"mcp\",\"session_id\":\"s1\",\"model\":\"m\",\"harness\":\"h\"}}"
   }
  ],
  "refused": [
@@ -1050,21 +1068,21 @@
     "data": {
      "matches": [
       {
-       "id": "a15976dc-1f08-5d68-a607-43b5d71fb50f",
+       "id": "5744e213-4ccf-5b13-b688-e839bed155b2",
        "scope": "agent.juno",
        "title": "keep-deploy-notes",
        "content": "Keep deploy notes next to the release logs.",
        "coverage": 0.8
       },
       {
-       "id": "b7df909b-c04e-5cc6-99bd-5d1355446141",
+       "id": "a15976dc-1f08-5d68-a607-43b5d71fb50f",
        "scope": "agent.juno",
        "title": "check-deploy-logs",
        "content": "Check the deploy logs after every rollout.",
        "coverage": 0.6
       },
       {
-       "id": "b4c9a237-14b6-593d-933a-2ced1908cb75",
+       "id": "4d0d0ae2-2361-5ed9-8f7e-f09c461352a5",
        "scope": "agent.juno",
        "title": "write-release-notes",
        "content": "Write the release notes, then check them twice.",
@@ -1077,7 +1095,7 @@
   {
    "name": "engram.update",
    "input": {
-    "id": "3a8e65b5-04b1-520e-b3e4-c3d064425728",
+    "id": "b7df909b-c04e-5cc6-99bd-5d1355446141",
     "patch": {
      "content": "stale"
     },
@@ -1093,7 +1111,7 @@
    },
    "error": {
     "code": "CONFLICT",
-    "message": "engram 3a8e65b5-04b1-520e-b3e4-c3d064425728 changed since rev 1: it is at rev 2.",
+    "message": "engram b7df909b-c04e-5cc6-99bd-5d1355446141 changed since rev 1: it is at rev 2.",
     "data": {
      "current_rev": 2
     }
@@ -1102,7 +1120,7 @@
   {
    "name": "engram.update",
    "input": {
-    "id": "3a8e65b5-04b1-520e-b3e4-c3d064425728",
+    "id": "b7df909b-c04e-5cc6-99bd-5d1355446141",
     "patch": {
      "status": "pending"
     }
@@ -1124,7 +1142,7 @@
   {
    "name": "task.track",
    "input": {
-    "id": "3a8e65b5-04b1-520e-b3e4-c3d064425728",
+    "id": "b7df909b-c04e-5cc6-99bd-5d1355446141",
     "text": "not a task"
    },
    "actor": {
@@ -1137,15 +1155,15 @@
    },
    "error": {
     "code": "INVALID",
-    "message": "Invalid engram: 3a8e65b5-04b1-520e-b3e4-c3d064425728 is a decision, not a task — use eml_update.",
+    "message": "Invalid engram: b7df909b-c04e-5cc6-99bd-5d1355446141 is a decision, not a task — use eml_update.",
     "data": null
    }
   },
   {
    "name": "relation.create",
    "input": {
-    "source_id": "3a8e65b5-04b1-520e-b3e4-c3d064425728",
-    "target_id": "3a8e65b5-04b1-520e-b3e4-c3d064425728",
+    "source_id": "b7df909b-c04e-5cc6-99bd-5d1355446141",
+    "target_id": "b7df909b-c04e-5cc6-99bd-5d1355446141",
     "relation": "likes",
     "detection_method": "manual"
    },
@@ -1213,7 +1231,7 @@
    "name": "engram.retag",
    "input": {
     "ids": [
-     "3a8e65b5-04b1-520e-b3e4-c3d064425728"
+     "b7df909b-c04e-5cc6-99bd-5d1355446141"
     ],
     "add": [
      "unregistered"
@@ -1238,7 +1256,7 @@
    "name": "engram.rescope",
    "input": {
     "ids": [
-     "3a8e65b5-04b1-520e-b3e4-c3d064425728"
+     "b7df909b-c04e-5cc6-99bd-5d1355446141"
     ],
     "scope": "mission.nowhere"
    },
@@ -1259,7 +1277,7 @@
   {
    "name": "task.track",
    "input": {
-    "id": "5744e213-4ccf-5b13-b688-e839bed155b2",
+    "id": "a754accd-385a-5b4e-ae84-db926173575c",
     "text": "progress",
     "kind": "progress",
     "how": "observed",
@@ -1282,7 +1300,7 @@
   {
    "name": "engram.update",
    "input": {
-    "id": "3a8e65b5-04b1-520e-b3e4-c3d064425728",
+    "id": "b7df909b-c04e-5cc6-99bd-5d1355446141",
     "patch": {
      "content": "changed"
     },
@@ -1305,7 +1323,7 @@
   {
    "name": "engram.update",
    "input": {
-    "id": "3a8e65b5-04b1-520e-b3e4-c3d064425728",
+    "id": "b7df909b-c04e-5cc6-99bd-5d1355446141",
     "patch": {
      "properties": {
       "toString": "x"
@@ -1407,7 +1425,7 @@
   {
    "name": "engram.confirm_review",
    "input": {
-    "id": "3a8e65b5-04b1-520e-b3e4-c3d064425728",
+    "id": "b7df909b-c04e-5cc6-99bd-5d1355446141",
     "text": "still holds",
     "note": "x"
    },
@@ -1524,7 +1542,7 @@
    "name": "engram.move_out",
    "input": {
     "ids": [
-     "3a8e65b5-04b1-520e-b3e4-c3d064425728"
+     "b7df909b-c04e-5cc6-99bd-5d1355446141"
     ],
     "set_hash": "0000000000000000000000000000000000000000000000000000000000000000",
     "drop_relations": [],
@@ -1551,7 +1569,7 @@
   {
    "name": "task.track",
    "input": {
-    "id": "5744e213-4ccf-5b13-b688-e839bed155b2",
+    "id": "a754accd-385a-5b4e-ae84-db926173575c",
     "mode": "alone"
    },
    "actor": {
@@ -1571,7 +1589,7 @@
   {
    "name": "task.track",
    "input": {
-    "id": "5744e213-4ccf-5b13-b688-e839bed155b2",
+    "id": "a754accd-385a-5b4e-ae84-db926173575c",
     "agent": " "
    },
    "actor": {
@@ -1591,7 +1609,7 @@
   {
    "name": "task.track",
    "input": {
-    "id": "5744e213-4ccf-5b13-b688-e839bed155b2",
+    "id": "a754accd-385a-5b4e-ae84-db926173575c",
     "agent": [
      "juno",
      "ada"
@@ -1614,7 +1632,7 @@
   {
    "name": "task.track",
    "input": {
-    "id": "5744e213-4ccf-5b13-b688-e839bed155b2",
+    "id": "a754accd-385a-5b4e-ae84-db926173575c",
     "mode": "autonomous",
     "goal": null
    },
@@ -1635,7 +1653,7 @@
   {
    "name": "task.track",
    "input": {
-    "id": "5744e213-4ccf-5b13-b688-e839bed155b2",
+    "id": "a754accd-385a-5b4e-ae84-db926173575c",
     "mode": "with_you",
     "requested_at": "2026-11-20T08:00:00Z"
    },
@@ -1656,7 +1674,7 @@
   {
    "name": "task.track",
    "input": {
-    "id": "5744e213-4ccf-5b13-b688-e839bed155b2",
+    "id": "a754accd-385a-5b4e-ae84-db926173575c",
     "start": "yes"
    },
    "actor": {
@@ -1676,7 +1694,7 @@
   {
    "name": "task.track",
    "input": {
-    "id": "5744e213-4ccf-5b13-b688-e839bed155b2",
+    "id": "a754accd-385a-5b4e-ae84-db926173575c",
     "delegate": "juno"
    },
    "actor": {
@@ -1696,7 +1714,7 @@
   {
    "name": "task.track",
    "input": {
-    "id": "5744e213-4ccf-5b13-b688-e839bed155b2",
+    "id": "a754accd-385a-5b4e-ae84-db926173575c",
     "delegation": null
    },
    "actor": {
@@ -1716,7 +1734,7 @@
   {
    "name": "task.track",
    "input": {
-    "id": "5744e213-4ccf-5b13-b688-e839bed155b2",
+    "id": "a754accd-385a-5b4e-ae84-db926173575c",
     "provider": "gpt"
    },
    "actor": {
@@ -1736,7 +1754,7 @@
   {
    "name": "task.track",
    "input": {
-    "id": "5744e213-4ccf-5b13-b688-e839bed155b2",
+    "id": "a754accd-385a-5b4e-ae84-db926173575c",
     "provider": ""
    },
    "actor": {
@@ -1756,7 +1774,7 @@
   {
    "name": "task.track",
    "input": {
-    "id": "5744e213-4ccf-5b13-b688-e839bed155b2",
+    "id": "a754accd-385a-5b4e-ae84-db926173575c",
     "provider": 7
    },
    "actor": {
@@ -1776,7 +1794,7 @@
   {
    "name": "task.track",
    "input": {
-    "id": "5744e213-4ccf-5b13-b688-e839bed155b2",
+    "id": "a754accd-385a-5b4e-ae84-db926173575c",
     "waits": [],
     "waiting_on": {
      "who": "ada"
@@ -2175,7 +2193,7 @@
   {
    "name": "task.track",
    "input": {
-    "id": "5744e213-4ccf-5b13-b688-e839bed155b2",
+    "id": "a754accd-385a-5b4e-ae84-db926173575c",
     "status": "resolved",
     "outcome": "done",
     "text": "closed",
@@ -2203,7 +2221,7 @@
   {
    "name": "task.track",
    "input": {
-    "id": "5744e213-4ccf-5b13-b688-e839bed155b2",
+    "id": "a754accd-385a-5b4e-ae84-db926173575c",
     "schedule": {
      "crons": [
       "0 8 * * *"
@@ -2228,7 +2246,7 @@
   {
    "name": "task.track",
    "input": {
-    "id": "5744e213-4ccf-5b13-b688-e839bed155b2",
+    "id": "a754accd-385a-5b4e-ae84-db926173575c",
     "schedule": {
      "at": "2026-11-20",
      "by": " "
@@ -2251,7 +2269,7 @@
   {
    "name": "task.track",
    "input": {
-    "id": "5744e213-4ccf-5b13-b688-e839bed155b2",
+    "id": "a754accd-385a-5b4e-ae84-db926173575c",
     "schedule": {
      "at": "2026-11-20",
      "by": 7
@@ -2274,7 +2292,7 @@
   {
    "name": "task.track",
    "input": {
-    "id": "5744e213-4ccf-5b13-b688-e839bed155b2",
+    "id": "a754accd-385a-5b4e-ae84-db926173575c",
     "waits": [
      {
       "id": "w",
@@ -2301,7 +2319,7 @@
   {
    "name": "task.track",
    "input": {
-    "id": "5744e213-4ccf-5b13-b688-e839bed155b2",
+    "id": "a754accd-385a-5b4e-ae84-db926173575c",
     "schedule": {
      "time_zone": "Europe/Berlin"
     }
@@ -2323,7 +2341,7 @@
   {
    "name": "task.track",
    "input": {
-    "id": "5744e213-4ccf-5b13-b688-e839bed155b2",
+    "id": "a754accd-385a-5b4e-ae84-db926173575c",
     "schedule": {
      "why": "look again",
      "by_session": "s1"
@@ -2346,7 +2364,7 @@
   {
    "name": "task.track",
    "input": {
-    "id": "5744e213-4ccf-5b13-b688-e839bed155b2",
+    "id": "a754accd-385a-5b4e-ae84-db926173575c",
     "schedule": {
      "cron": "0 8 * * *"
     }
@@ -2368,7 +2386,7 @@
   {
    "name": "task.track",
    "input": {
-    "id": "5744e213-4ccf-5b13-b688-e839bed155b2",
+    "id": "a754accd-385a-5b4e-ae84-db926173575c",
     "schedule": {
      "crons": [
       "0 8 * * *"
@@ -2393,7 +2411,7 @@
   {
    "name": "task.track",
    "input": {
-    "id": "5744e213-4ccf-5b13-b688-e839bed155b2",
+    "id": "a754accd-385a-5b4e-ae84-db926173575c",
     "schedule": {
      "crons": "0 8 * * *"
     }
@@ -2415,7 +2433,7 @@
   {
    "name": "task.track",
    "input": {
-    "id": "5744e213-4ccf-5b13-b688-e839bed155b2",
+    "id": "a754accd-385a-5b4e-ae84-db926173575c",
     "schedule": {
      "crons": []
     }
@@ -2437,7 +2455,7 @@
   {
    "name": "task.track",
    "input": {
-    "id": "5744e213-4ccf-5b13-b688-e839bed155b2",
+    "id": "a754accd-385a-5b4e-ae84-db926173575c",
     "schedule": {
      "crons": [],
      "at": "2026-11-20"
@@ -2460,7 +2478,7 @@
   {
    "name": "task.track",
    "input": {
-    "id": "5744e213-4ccf-5b13-b688-e839bed155b2",
+    "id": "a754accd-385a-5b4e-ae84-db926173575c",
     "schedule": {
      "crons": [
       "0 8 * * *",
@@ -2485,7 +2503,7 @@
   {
    "name": "task.track",
    "input": {
-    "id": "5744e213-4ccf-5b13-b688-e839bed155b2",
+    "id": "a754accd-385a-5b4e-ae84-db926173575c",
     "schedule": {
      "crons": [
       "0 8 * * *",
@@ -2510,7 +2528,7 @@
   {
    "name": "task.track",
    "input": {
-    "id": "5744e213-4ccf-5b13-b688-e839bed155b2",
+    "id": "a754accd-385a-5b4e-ae84-db926173575c",
     "schedule": {
      "crons": [
       "0 8 * * *",
@@ -2544,7 +2562,7 @@
   {
    "name": "task.track",
    "input": {
-    "id": "5744e213-4ccf-5b13-b688-e839bed155b2",
+    "id": "a754accd-385a-5b4e-ae84-db926173575c",
     "schedule": {
      "at": "2026-11-20",
      "why": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
@@ -2567,7 +2585,7 @@
   {
    "name": "task.track",
    "input": {
-    "id": "5744e213-4ccf-5b13-b688-e839bed155b2",
+    "id": "a754accd-385a-5b4e-ae84-db926173575c",
     "schedule": {
      "at": "tomorrow"
     }
@@ -2589,7 +2607,7 @@
   {
    "name": "task.track",
    "input": {
-    "id": "5744e213-4ccf-5b13-b688-e839bed155b2",
+    "id": "a754accd-385a-5b4e-ae84-db926173575c",
     "schedule": {
      "at": "2026-11-20",
      "ends_at": "never"
@@ -2612,7 +2630,7 @@
   {
    "name": "task.track",
    "input": {
-    "id": "5744e213-4ccf-5b13-b688-e839bed155b2",
+    "id": "a754accd-385a-5b4e-ae84-db926173575c",
     "waits": [
      {
       "id": "w",
@@ -2638,7 +2656,7 @@
   {
    "name": "task.track",
    "input": {
-    "id": "5744e213-4ccf-5b13-b688-e839bed155b2",
+    "id": "a754accd-385a-5b4e-ae84-db926173575c",
     "waits": [
      {
       "id": "w",
@@ -2667,7 +2685,7 @@
   {
    "name": "task.track",
    "input": {
-    "id": "5744e213-4ccf-5b13-b688-e839bed155b2",
+    "id": "a754accd-385a-5b4e-ae84-db926173575c",
     "waits": [
      {
       "id": "w",
@@ -2693,7 +2711,7 @@
   {
    "name": "task.track",
    "input": {
-    "id": "5744e213-4ccf-5b13-b688-e839bed155b2",
+    "id": "a754accd-385a-5b4e-ae84-db926173575c",
     "waits": {
      "id": "w",
      "who": "ada"
@@ -2719,7 +2737,7 @@
     "object": "run",
     "fields": {
      "id": "for-ada",
-     "task_id": "5744e213-4ccf-5b13-b688-e839bed155b2",
+     "task_id": "a754accd-385a-5b4e-ae84-db926173575c",
      "member": "ada",
      "origin": "user",
      "driver": "human"
@@ -2745,7 +2763,7 @@
     "object": "run",
     "fields": {
      "id": "on-a-decision",
-     "task_id": "3a8e65b5-04b1-520e-b3e4-c3d064425728",
+     "task_id": "b7df909b-c04e-5cc6-99bd-5d1355446141",
      "member": "juno",
      "origin": "user",
      "driver": "human"
@@ -2761,7 +2779,7 @@
    },
    "error": {
     "code": "INVALID",
-    "message": "Invalid object: task_id 3a8e65b5-04b1-520e-b3e4-c3d064425728 is not a task of this brain.",
+    "message": "Invalid object: task_id b7df909b-c04e-5cc6-99bd-5d1355446141 is not a task of this brain.",
     "data": null
    }
   },
@@ -2771,7 +2789,7 @@
     "object": "run",
     "fields": {
      "id": "session-1",
-     "task_id": "5744e213-4ccf-5b13-b688-e839bed155b2",
+     "task_id": "a754accd-385a-5b4e-ae84-db926173575c",
      "member": "juno",
      "origin": "user",
      "driver": "human"
@@ -2797,7 +2815,7 @@
     "object": "run",
     "fields": {
      "id": "no-origin",
-     "task_id": "5744e213-4ccf-5b13-b688-e839bed155b2",
+     "task_id": "a754accd-385a-5b4e-ae84-db926173575c",
      "member": "juno",
      "driver": "human"
     }
@@ -2845,7 +2863,7 @@
     "object": "run",
     "id": "session-1",
     "patch": {
-     "task_id": "5744e213-4ccf-5b13-b688-e839bed155b2"
+     "task_id": "a754accd-385a-5b4e-ae84-db926173575c"
     }
    },
    "actor": {
@@ -2891,7 +2909,7 @@
     "object": "run",
     "fields": {
      "id": "early-end",
-     "task_id": "5744e213-4ccf-5b13-b688-e839bed155b2",
+     "task_id": "a754accd-385a-5b4e-ae84-db926173575c",
      "member": "juno",
      "origin": "user",
      "driver": "human",
@@ -2918,7 +2936,7 @@
     "object": "run",
     "fields": {
      "id": "old-state",
-     "task_id": "5744e213-4ccf-5b13-b688-e839bed155b2",
+     "task_id": "a754accd-385a-5b4e-ae84-db926173575c",
      "member": "juno",
      "origin": "user",
      "driver": "human",
@@ -2945,7 +2963,7 @@
     "object": "run",
     "fields": {
      "id": "with-lease",
-     "task_id": "5744e213-4ccf-5b13-b688-e839bed155b2",
+     "task_id": "a754accd-385a-5b4e-ae84-db926173575c",
      "member": "juno",
      "origin": "user",
      "driver": "human",
@@ -2972,7 +2990,7 @@
     "object": "run",
     "fields": {
      "id": "bad-reason",
-     "task_id": "5744e213-4ccf-5b13-b688-e839bed155b2",
+     "task_id": "a754accd-385a-5b4e-ae84-db926173575c",
      "member": "juno",
      "origin": "user",
      "driver": "human",
@@ -2997,7 +3015,7 @@
   {
    "name": "task.track",
    "input": {
-    "id": "5744e213-4ccf-5b13-b688-e839bed155b2",
+    "id": "a754accd-385a-5b4e-ae84-db926173575c",
     "text": "no kind",
     "how": "observed"
    },
@@ -3018,7 +3036,7 @@
   {
    "name": "task.track",
    "input": {
-    "id": "5744e213-4ccf-5b13-b688-e839bed155b2",
+    "id": "a754accd-385a-5b4e-ae84-db926173575c",
     "text": "no how",
     "kind": "progress"
    },
@@ -3039,7 +3057,7 @@
   {
    "name": "task.track",
    "input": {
-    "id": "5744e213-4ccf-5b13-b688-e839bed155b2",
+    "id": "a754accd-385a-5b4e-ae84-db926173575c",
     "text": "a cockpit kind",
     "kind": "parked",
     "how": "observed"
@@ -3061,7 +3079,7 @@
   {
    "name": "task.track",
    "input": {
-    "id": "5744e213-4ccf-5b13-b688-e839bed155b2",
+    "id": "a754accd-385a-5b4e-ae84-db926173575c",
     "text": "an unknown how",
     "kind": "progress",
     "how": "guessed"
@@ -3083,7 +3101,7 @@
   {
    "name": "task.track",
    "input": {
-    "id": "5744e213-4ccf-5b13-b688-e839bed155b2",
+    "id": "a754accd-385a-5b4e-ae84-db926173575c",
     "kind": "progress",
     "how": "observed"
    },
@@ -3104,7 +3122,7 @@
   {
    "name": "task.track",
    "input": {
-    "id": "5744e213-4ccf-5b13-b688-e839bed155b2",
+    "id": "a754accd-385a-5b4e-ae84-db926173575c",
     "text": "data not an object",
     "kind": "progress",
     "how": "observed",
@@ -3123,6 +3141,28 @@
    "error": {
     "code": "INVALID",
     "message": "Invalid engram: data is an object.",
+    "data": null
+   }
+  },
+  {
+   "name": "task.track",
+   "input": {
+    "id": "a754accd-385a-5b4e-ae84-db926173575c",
+    "text": "a cockpit kind",
+    "kind": "came_back",
+    "how": "observed"
+   },
+   "actor": {
+    "handle": "juno",
+    "agent": null,
+    "ingestion_method": "mcp",
+    "session_id": "s1",
+    "model": "m",
+    "harness": "h"
+   },
+   "error": {
+    "code": "INVALID",
+    "message": "Invalid engram: a note needs its kind — progress, decision, blocker, handoff, correction.",
     "data": null
    }
   }

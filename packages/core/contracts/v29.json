@@ -1,6 +1,6 @@
 {
   "schema": 29,
-  "contract": "7b48b2fd200611a7f7af72cc19ddb08841701098ac813069cd4aa5bb6ff28ed6",
+  "contract": "3f217b2bf33fd83c6db8c8f43caf51fc14ae16a2ccfcf054796d6c191a58ae24",
   "document": {
     "calls": {
       "engram.confirm_review": {
@@ -192,7 +192,8 @@
         "direct",
         "bulk",
         "mcp",
-        "other"
+        "other",
+        "person"
       ],
       "object_kind": [
         "mission",
@@ -235,7 +236,7 @@
       ]
     },
     "frozen_log": {
-      "state_hash": "d6b1b1d61c9980a4b5e9150cdb06354178abb761cf736c4ae8a66472f884ccd5"
+      "state_hash": "33a4dbf2132b31366bd8c399db2c4c65841a0b8bd7c1de475087bace2107387d"
     },
     "limits": {
       "learning_content_chars": 200,

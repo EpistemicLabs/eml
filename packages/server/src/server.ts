@@ -558,7 +558,8 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       session_id: header(req, 'x-eml-session') ?? null,
       model: header(req, 'x-eml-model') ?? null,
       harness: header(req, 'x-eml-harness') ?? null,
-      ingestion_method: header(req, 'x-eml-ingestion') === 'mcp' ? 'mcp' : 'direct',
+      // v0.29: person — the cockpit's page proxy says a person's own action came through it (http.ts proxyBrain)
+      ingestion_method: header(req, 'x-eml-ingestion') === 'mcp' ? 'mcp' : header(req, 'x-eml-ingestion') === 'person' ? 'person' : 'direct',
     })
 
     // v0.14: filing into a CLOSED subject is allowed (late filing) — but say so,

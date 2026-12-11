@@ -50,6 +50,20 @@ describe('v0.19 REST', () => {
     rmSync(tmpDir, { recursive: true, force: true })
   })
 
+  describe('the journal\'s writer (schema 29)', () => {
+    it('is stamped from the channel: MCP an agent, the page proxy a person, any other caller the cockpit', async () => {
+      const t = await create(validTask({ scope: 'global' }))
+      expect(t.status).toBe(201)
+      const id = t.body.id
+      expect((await post(`/task/${id}/track`, { text: 'from MCP', kind: 'progress', how: 'observed' }, MCP)).status).toBe(200)
+      expect((await post(`/task/${id}/track`, { text: 'from MCP without how', kind: 'progress' }, MCP)).status).toBe(400)
+      expect((await post(`/task/${id}/track`, { text: 'from the page' }, { 'X-EML-Ingestion': 'person' })).status).toBe(200)
+      expect((await post(`/task/${id}/track`, { text: 'from the host', kind: 'parked', data: { until: '2026-12-12' } })).status).toBe(200)
+      const notes = ((await get(`/engram/${id}`)).body.entries as Array<{ kind: string, writer: string, note_kind: string | null, how: string | null }>).filter(e => e.kind === 'note')
+      expect(notes.map(n => [n.writer, n.note_kind, n.how])).toEqual([['agent', 'progress', 'observed'], ['person', 'note', null], ['cockpit', 'parked', null]])
+    })
+  })
+
   describe('GET /head', () => {
     it('answers the newest seq, and holds ?after=&wait= until a write moves it', async () => {
       const now = await get('/head')

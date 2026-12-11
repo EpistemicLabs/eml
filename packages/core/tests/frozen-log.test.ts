@@ -167,6 +167,7 @@ function write(): Frozen {
     ['task.track', { id: task.id, text: 'an unknown how', kind: 'progress', how: 'guessed' }],
     ['task.track', { id: task.id, kind: 'progress', how: 'observed' }],
     ['task.track', { id: task.id, text: 'data not an object', kind: 'progress', how: 'observed', data: ['x'] }],
+    ['task.track', { id: task.id, text: 'a cockpit kind', kind: 'came_back', how: 'observed' }],
   ]
   const refused = tries.map(([name, input]) => ({ name, input, actor, error: refusalOf(eml, name, input, actor) }))
 
