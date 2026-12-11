@@ -12,16 +12,31 @@ export interface PluginCallerDeps {
   ledger: Pick<SessionLedger, 'get'>
 }
 
+type LedgerDeps = { spaces: Pick<BrainSpaces, 'get'> & { main: BrainSpace }; ledger: Pick<SessionLedger, 'get'> }
+
+/** The space the ledger puts a session in now, or null for a session gone or a space gone. */
+function spaceOfSession(deps: LedgerDeps, sessionId: string): BrainSpace | null {
+  const entry = deps.ledger.get(sessionId)
+  return (entry ? (entry.spaceId ? deps.spaces.get(entry.spaceId) : deps.spaces.main) : null) ?? null
+}
+
+/**
+ * Whether the ledger still puts a session in the space a verified assertion names: false for a session gone or moved,
+ * or a space gone. A route a plugin calls back for its caller asks it before it acts (session-files-api.ts).
+ */
+export function sessionInSpace(deps: LedgerDeps): (sessionId: string, spaceId: string) => boolean {
+  return (sessionId, spaceId) => spaceOfSession(deps, sessionId)?.id === spaceId
+}
+
 /**
  * Where a session's WhatsApp tools act (application/chat-tools.ts) for the caller a verified assertion names: the
  * claims' space and task, while the ledger still puts the session in that space; 'unknown' for a session gone or moved,
  * or a space gone; 'shared' in a shared space, where the cockpit takes no WhatsApp messages.
  */
-export function chatCaller(deps: { spaces: Pick<BrainSpaces, 'get'> & { main: BrainSpace }; ledger: Pick<SessionLedger, 'get'> }): (claims: ChatClaims) => ChatCaller {
+export function chatCaller(deps: LedgerDeps): (claims: ChatClaims) => ChatCaller {
   return ({ sessionId, space: spaceId, taskId }) => {
-    const entry = deps.ledger.get(sessionId)
-    const space = entry ? (entry.spaceId ? deps.spaces.get(entry.spaceId) : deps.spaces.main) : null
-    if (!entry || !space || space.id !== spaceId) return 'unknown'
+    const space = spaceOfSession(deps, sessionId)
+    if (!space || space.id !== spaceId) return 'unknown'
     if (space.shared !== false) return 'shared'
     return { space: space.id, taskId }
   }

@@ -11,7 +11,7 @@ import { McpRelay, type RelayCaller } from '../src/infrastructure/plugins/mcp-re
 import { McpOAuth } from '../src/infrastructure/plugins/mcp-oauth.js'
 import { verifyCaller, type CallerClaims } from '@engramprotocol/mcp-server'
 import { CallerSigner } from '../src/infrastructure/plugins/caller-assertion.js'
-import { chatCaller, pluginCaller } from '../src/plugin-caller.js'
+import { chatCaller, pluginCaller, sessionInSpace } from '../src/plugin-caller.js'
 import type { Connection } from '../src/domain/space-plugins.js'
 import type { BrainSpace } from '../src/brain-space.js'
 
@@ -320,5 +320,14 @@ describe('where a verified caller\'s WhatsApp tools act (plugin-caller.ts chatCa
 
   it('is shared for a session of a shared space', () => {
     expect(where({ sessionId: 's-team', space: 'brain-team', taskId: null })).toBe('shared')
+  })
+
+  it('says whether the ledger still puts a session in a space, a shared one too (sessionInSpace)', () => {
+    const inSpace = sessionInSpace({ spaces: { main, get: (id) => [main, team].find((s) => s.id === id) }, ledger: { get: (id) => entries[id] as never } })
+    expect(inSpace('s-main', 'brain-main')).toBe(true)
+    expect(inSpace('s-team', 'brain-team')).toBe(true)
+    expect(inSpace('s-main', 'brain-team')).toBe(false)
+    expect(inSpace('s-gone', 'brain-main')).toBe(false)
+    expect(inSpace('s-gone-space', 'brain-removed')).toBe(false)
   })
 })

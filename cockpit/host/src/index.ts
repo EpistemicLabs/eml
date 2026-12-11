@@ -27,7 +27,7 @@ import { readDefaultProvider } from './provider-settings.js'
 import { readTerminalFallback } from './terminal-fallback.js'
 import { ReportedModels } from './reported-models.js'
 import { PtyBridge } from './pty-bridge.js'
-import { chatCaller, pluginCaller } from './plugin-caller.js'
+import { chatCaller, pluginCaller, sessionInSpace } from './plugin-caller.js'
 import { addMcpForSession, refusedAdd } from './application/add-mcp-for-session.js'
 import { callerSigner, mcpRelay, onSignInRefused, pluginKeys, pluginRegistry, pluginStates, pluginStore, spacePlugins } from './plugins-api.js'
 import { importBridgeAccounts, ownsBridgeAccounts, writeBridgeAccounts } from './infrastructure/plugins/bridge-accounts.js'
@@ -1935,6 +1935,10 @@ async function main() {
 
   // A plugin server that needs its caller hears who calls from the relay, which checks the session first (plugin-caller.ts).
   mcpRelay.onCaller(pluginCaller({ spaces, ledger }))
+  // The routes a plugin's process calls back for its caller (chats-api.ts, session-files-api.ts) verify its assertion
+  // and take each one once, across all of them.
+  const pluginAssertion = (assertion: string | undefined, pluginId: string) => verifyCaller(assertion, callerSigner.publicKey, pluginId)
+  const seenAssertions = new SeenAssertions()
   // A session's WhatsApp tools (chats-api.ts): for the session a verified caller assertion names, in its space and for
   // its task; the ledger must still put the session there; never in a shared space.
   const chatTools = new ChatTools({
@@ -2001,7 +2005,8 @@ async function main() {
       channelBridge: bridgeFiles(),
       contacts: contactsApi,
       deviceLinks,
-      chats: { tools: chatTools, pluginOf: (key) => pluginKeys.pluginOf(key), callerOf: (assertion, pluginId) => verifyCaller(assertion, callerSigner.publicKey, pluginId), seen: new SeenAssertions(), newSendId: () => randomUUID() },
+      chats: { tools: chatTools, pluginOf: (key) => pluginKeys.pluginOf(key), callerOf: pluginAssertion, seen: seenAssertions, newSendId: () => randomUUID() },
+      sessionFiles: { files: chatFiles, pluginOf: (key) => pluginKeys.pluginOf(key), callerOf: pluginAssertion, seen: seenAssertions, sessionIn: sessionInSpace({ spaces, ledger }) },
       replyTexts: async (sessionId) => {
         const events = await earlierConversation(sessionId)
         return events ? events.flatMap((event) => (event.kind === 'text' ? [event.text] : [])) : null
