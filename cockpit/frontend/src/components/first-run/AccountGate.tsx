@@ -35,7 +35,7 @@ export function AccountGate({ children }: { children: ReactNode }) {
             This cockpit runs with an EML account. Sign in with your email; the code arrives by mail.
           </p>
         </div>
-        <AccountCard account={account} />
+        <AccountCard account={account} stacked />
       </div>
     </div>
   );

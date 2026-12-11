@@ -59,7 +59,7 @@ function summary(message: Message): string {
 
 /** The addresses in a header list ("Name <a@b>, c@d"), lower case. */
 export function addressesOf(value: string): string[] {
-  return value.split(',').map((entry) => (/<([^>]+)>/.exec(entry)?.[1] ?? entry).trim().toLowerCase()).filter((a) => a.includes('@'))
+  return value.split(',').map((entry) => (/<([^<>]+)>/.exec(entry)?.[1] ?? entry).trim().toLowerCase()).filter((a) => a.includes('@'))
 }
 
 type Files = { ok: true; files: Array<{ filename: string; mimeType: string; content: Buffer }> } | { ok: false; text: string }

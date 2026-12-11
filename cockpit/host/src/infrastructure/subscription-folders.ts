@@ -21,7 +21,8 @@ import { reportLines, syncLinks } from './plugins/skill-library.js'
  * Nothing here deletes a file or rearranges an old folder: what is in the way is set aside. A hard-linked chat is one
  * file in both places, so an old chat continued on a subscription also grows in its old folder (no version runs there
  * any more). No sign-in and no config is carried from an old folder: a subscription's folder starts with its chat links
- * only.
+ * only. The Claude Code plugins of the old folders are carried in once by the plugin restore
+ * (plugins/claude-plugin-restore.ts).
  */
 
 const OWNER_ONLY = 0o700

@@ -39,7 +39,7 @@ installer from [INSTALL.md](INSTALL.md) instead. Details, updates and the develo
 
 - **Mission** — what the cockpit calls a brain project: a goal with its KPI, its latest update, its
   sub-missions and its tasks. The Missions page lists them, for one space or all. In the brain and the
-  MCP tools it is a `project` (scope `project.<id>`).
+  MCP tools it is a mission too (scope `mission.<id>`).
 
 ## What's in here
 

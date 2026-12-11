@@ -31,9 +31,11 @@ describe('the lock rule', () => {
     expect(lockedAfter({ signedIn: true, check: 'unreachable', verifiedAt: null, now: T0 })).toBe(true)
   })
 
-  it('refuses every API route but the account routes while locked', () => {
-    for (const url of ['/api/sessions', '/api/brain/x', '/api/app-update', '/api/accounts', '/api/hook']) expect(accountRequired(url), url).toBe(true)
+  it('refuses every API route but the account routes and the version while locked', () => {
+    for (const url of ['/api/sessions', '/api/brain/x', '/api/app-update', '/api/accounts', '/api/hook', '/api/aboutx']) expect(accountRequired(url), url).toBe(true)
     for (const url of ['/api/account', '/api/account/signin', '/api/account/code', '/api/account?x=1', '/', '/assets/app.js', '/health']) expect(accountRequired(url), url).toBe(false)
+    // the page of the version before an update polls /api/about for the new version
+    for (const url of ['/api/about', '/api/about?x=1']) expect(accountRequired(url), url).toBe(false)
   })
 })
 

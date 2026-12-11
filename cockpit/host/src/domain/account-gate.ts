@@ -17,7 +17,11 @@ export function lockedAfter(input: { signedIn: boolean, check: LoginCheck, verif
   return input.verifiedAt === null || input.now - input.verifiedAt > OFFLINE_GRACE_MS
 }
 
-/** Whether a request to `url` needs the login: every API route except the account's own. */
+/**
+ * Whether a request to `url` needs the login: every API route except the account's own and /api/about.
+ * /api/about (the version, nothing of the user's) stays open: the page of the version before an update
+ * waits on it for the new version, and reloads into the sign-in only once it sees it.
+ */
 export function accountRequired(url: string): boolean {
-  return url.startsWith('/api/') && !/^\/api\/account(\/|\?|$)/.test(url)
+  return url.startsWith('/api/') && !/^\/api\/(account|about)(\/|\?|$)/.test(url)
 }

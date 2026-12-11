@@ -70,7 +70,7 @@ describe("the installers' check", () => {
 
   for (const [name, refusal] of [
     // install.sh runs its function; install.ps1 runs its script with the node it brings (as `node -e <script> <home> <v>`).
-    ['install.sh', (dir: string, version: string): string => execFileSync('bash', ['-c', `source <(sed -n '/^older_version_refusal()/,/^}/p' "$0"); older_version_refusal "$1" "$2" && echo ok || true`, join(scripts, 'install.sh'), dir, version], { encoding: 'utf8' }).trim()],
+    ['install.sh', (dir: string, version: string): string => execFileSync('bash', ['-c', `eval "$(sed -n '/^older_version_refusal()/,/^}/p' "$0")"; older_version_refusal "$1" "$2" && echo ok || true`, join(scripts, 'install.sh'), dir, version], { encoding: 'utf8' }).trim()],
     ['install.ps1', (dir: string, version: string): string => {
       try { return (execFileSync(process.execPath, ['-e', ps1, dir, version], { encoding: 'utf8' }).trim() || 'ok') } catch (err) { return String((err as { stdout?: string }).stdout ?? '').trim() }
     }],
@@ -144,7 +144,7 @@ describe("the installers' check", () => {
 
 describe("the installer's runtime check", () => {
   const script = resolve(__dirname, '../../../scripts/install.sh')
-  const applied = (dir: string): string => execFileSync('bash', ['-c', `source <(sed -n '/^runtime_migration_applied()/,/^}/p' "$0"); runtime_migration_applied "$1" && echo yes || echo no`, script, dir], { encoding: 'utf8' }).trim()
+  const applied = (dir: string): string => execFileSync('bash', ['-c', `eval "$(sed -n '/^runtime_migration_applied()/,/^}/p' "$0")"; runtime_migration_applied "$1" && echo yes || echo no`, script, dir], { encoding: 'utf8' }).trim()
   const root = (dir: string) => join(dir, 'backups', 'agent-runtime')
   const summary = (dir: string, state: Record<string, unknown>) => {
     mkdirSync(root(dir), { recursive: true })
