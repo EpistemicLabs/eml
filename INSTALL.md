@@ -143,8 +143,9 @@ curl -fsSL https://account.eml-cockpit.com/install.sh | bash
 
 It asks for your EML account email and the mailed code in the terminal. On a machine without a terminal
 to ask in, pass an account login from a signed-in cockpit instead: `EML_ACCOUNT_SESSION=<the "session"
-in ~/.eml-cockpit/account> bash install.sh`. The experimental alpha releases install with
-`curl -fsSL 'https://account.eml-cockpit.com/install.sh?channel=alpha' | EML_CHANNEL=alpha bash`.
+in ~/.eml-cockpit/account> bash install.sh`. The beta, with earlier updates, installs with
+`curl -fsSL 'https://account.eml-cockpit.com/install.sh?channel=beta' | EML_CHANNEL=beta bash`. The alpha
+channel (daily builds) is open to internal accounts only.
 
 It installs into `~/.eml-cockpit` and registers a systemd user service, `eml-cockpit-4317`, which starts
 the cockpit, starts it again after a crash or an update, and runs it while you are logged in. Check it

@@ -18,10 +18,20 @@ engrams, graph relations, provenance, lifecycle. This repo is the local product 
 
 ## Conventions
 
-- `alpha` is development: once a day, when anything landed, and on demand (`gh workflow run alpha-release.yml --ref alpha`) it
-  is published as a pre-release `vX.Y.Z-alpha.N` for cockpits on the Alpha update channel
-  (`.github/workflows/alpha-release.yml`, Linux-gated). `main` holds the stable releases; a tag `vX.Y.Z` on it is
-  a release, and its pull request runs CI on Linux, macOS and Windows. One product version for the whole repo.
+- Three update channels; the channel of a version comes from the version alone. `alpha` is development: once a
+  day, when anything landed, and on demand (`gh workflow run alpha-release.yml --ref alpha`) it is published as a
+  pre-release `vX.Y.Z-alpha.N` for cockpits on Alpha (internal, daily), which the account service serves only to
+  internal accounts (`.github/workflows/alpha-release.yml`, Linux-gated). A beta promotes a tested alpha build:
+  `gh workflow run beta-release.yml --ref alpha [-f alpha-tag=vX.Y.Z-alpha.N]` builds that alpha commit as
+  `vX.Y.Z-beta.N`, gated on Linux, macOS and Windows, and publishes it as a pre-release for Beta (earlier updates)
+  with the notes since the previous beta (`.github/workflows/beta-release.yml`, `scripts/beta-release.mjs`).
+  Semver puts `X.Y.Z-alpha.N` below `X.Y.Z-beta.N`, so a beta of the base alpha still builds on would reach alpha
+  cockpits as an update and hide that base's later alphas: only an alpha of a base below the newest alpha base is
+  promoted. Before promoting, bump alpha a patch (`bash scripts/bump-version.sh X.Y.(Z+1)` in a PR into alpha) and
+  publish one alpha of it; without `alpha-tag` the workflow takes the newest alpha of the highest base below, and
+  the run summary names it and its age. `main` holds the stable releases (Stable (recommended)); a tag `vX.Y.Z` on
+  it is a release, cut from the commit of a beta, and its pull request runs CI on Linux, macOS and Windows. A hotfix
+  goes to `main` by its own pull request and is merged back into `alpha`. One product version for the whole repo.
 - Brain schema N ↔ release v0.N: a schema change is a new minor with a migrate file and an updated
   fresh schema (the `schema-baseline` test keeps both paths identical).
 - A brain schema change is one that needs a SQL migration, a new MIGRATION hygiene check
@@ -62,7 +72,8 @@ engrams, graph relations, provenance, lifecycle. This repo is the local product 
 
 ## Releases (maintainers)
 
-1. Branch `vX.Y.Z` from `alpha`; `bash scripts/bump-version.sh X.Y.Z`.
+1. Branch `vX.Y.Z` from the commit of a beta of X.Y.Z that has been out at least seven days
+   (`git rev-list -n 1 vX.Y.Z-beta.N`); `bash scripts/bump-version.sh X.Y.Z`.
 2. Test the release on the dev cockpit; `cockpit/scripts/dev-refresh-brain.sh` loads a copy of the
    production brain into it first. A release whose migration updates data is audited before that:
    `node scripts/audit-brain-migration.mjs <copy of the production brain>` migrates its own copy
