@@ -46,10 +46,10 @@ eml-mcp-server hook stop               [--config <path>]
   block.
 - **project-block** POSTs `EML_PROJECT_SCOPE` (set per session by the host; without it the hook is
   silent) to `/project-block` and prints the project's context: status, the first 10 open tasks
-  with a preview and the rest as a count, the latest session log, ALL rules of the project and its
+  with a preview and the rest as a count, ALL rules of the project and its
   parent projects (situational as title + trigger, always-rules in full, inherited ones marked),
   and the number of engrams due for review. Its own command, so its own 10,000-character budget;
-  whole entries give way (task previews, tasks, the log line, triggers, always-rules), nothing is
+  whole entries give way (task previews, tasks, triggers, always-rules), nothing is
   cut mid-text. Register it as a second `SessionStart` command without a matcher: it prints on
   every source (startup, resume, compact, clear), so the block is current after a compaction or a
   resume and the hook keeps no state. A project the brain does not know gets no block.
@@ -84,7 +84,7 @@ All tools have an `eml_` prefix. Total: **22 tools**. Every tool schema is stric
 |---|---|---|
 | `eml_boot` | `POST /boot` | Manual brain-reload (the SessionStart hook does this at session start) |
 | `eml_recall` | `POST /recall` | Topic search (FTS5 + recency) |
-| `eml_show` | `GET /brain-state?scope=` | Curated snapshot for a scope: status (+ what it tracks), open tasks, latest log and its next step, rules (situational with trigger), ripe learnings, metadata |
+| `eml_show` | `GET /brain-state?scope=` | Curated snapshot for a scope: status (+ what it tracks), open tasks, rules (situational with trigger), ripe learnings, metadata |
 | `eml_list` | `GET /list` | Filter-based engram list (type, scope, status, tag, subject, review_due, task_id, binding, …) |
 | `eml_get` | `GET /engram/:id` | One engram with its entries: a task's journal and bound items, a learning's evidence and ripeness, review confirmations |
 | `eml_stats` | `GET /stats` | Brain stats (counts per type/scope, container counts) |
@@ -100,7 +100,6 @@ All tools have an `eml_` prefix. Total: **22 tools**. Every tool schema is stric
 | `eml_rule` | `POST /engram/rule` | A way of working the user agreed to (`agreed`, `why` required; `from_learning`) |
 | `eml_event` | `POST /engram/event` | Something that happened at a point in time (`occurred_at`, `change_type`); corrected, never superseded |
 | `eml_reference` | `POST /engram/reference` | A pointer to something outside the brain (`source` required) |
-| `eml_log` | `POST /engram/log` | The session log, one per session: `what`, `landed`, `next`, `open_threads` (rendered as START HERE) |
 | `eml_profile` | `POST /engram/profile` | A facet of who someone is; `core: true` is the identity the boot loads |
 | `eml_learning` | `POST /learning` | A lesson about how to work, backed by evidence; one per topic (server-side topic check), ripeness in the response |
 

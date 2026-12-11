@@ -4,7 +4,7 @@ import { missionBlockHook, trimSummary, MISSION_BLOCK_BUDGET_CHARS } from '../sr
 const CFG = { EML_URL: 'http://brain.test', EML_API_TOKEN: 't' }
 const ENV = { EML_MISSION_SCOPE: 'mission.demo' }
 const BUDGET = {
-  limit: 10_000, chars: 40, tasks_title_only: 0, tasks_left_out: 0, log_left_out: false,
+  limit: 10_000, chars: 40, tasks_title_only: 0, tasks_left_out: 0,
   situational_title_only: 0, always_title_only: 0, rules_left_out: 0, fits: true,
 }
 
@@ -65,7 +65,7 @@ describe('hook mission-block', () => {
 describe('trimSummary', () => {
   it('names what gave way, per kind', () => {
     expect(trimSummary(BUDGET)).toBe('trim=none')
-    expect(trimSummary({ ...BUDGET, tasks_title_only: 10, tasks_left_out: 2, log_left_out: true })).toBe('trim=tasks_title_only:10,tasks_left_out:2,log_left_out:1')
+    expect(trimSummary({ ...BUDGET, tasks_title_only: 10, tasks_left_out: 2 })).toBe('trim=tasks_title_only:10,tasks_left_out:2')
     expect(trimSummary({ ...BUDGET, fits: false })).toBe('trim=OVER-BUDGET limit=10000')
     expect(trimSummary(undefined)).toBe('trim=unknown')
   })

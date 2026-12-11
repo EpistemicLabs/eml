@@ -57,8 +57,8 @@ export function registerSetStatusTool(server: McpServer, http: EmlApi): void {
       'Sets the current state of a scope: one active status per scope, the headline eml_show displays. The scope\'s ' +
       'status_tracks says what its status is about (e.g. brain schema version); stick to that. Each call writes a ' +
       'new version and supersedes the previous one automatically, so the history stays visible.\n\n' +
-      'content = what changed against the previous state, 1-3 sentences; the backstory belongs in a task journal ' +
-      'or a log.\n\n' +
+      'content = what changed against the previous state, 1-3 sentences; the backstory belongs in a task\'s or a ' +
+      'mission\'s journal.\n\n' +
       'NOT a status: open work → eml_create_task · a choice with rationale → eml_decide · a one-off occurrence ' +
       '(deploy, outage) → eml_event · a way of working → eml_rule.',
     inputSchema: z.object({
@@ -80,7 +80,7 @@ export function registerCreateTaskTool(server: McpServer, http: EmlApi): void {
     description:
       'Opens a piece of work. Open tasks (planned + active) show in eml_show and the cockpit, so the brain is the ' +
       'durable inbox.\n\n' +
-      'NOT a task: finished work → eml_event / eml_log · a way of working → eml_rule · a state snapshot → ' +
+      'NOT a task: finished work → eml_event · a way of working → eml_rule · a state snapshot → ' +
       'eml_set_status · speculation without commitment → wait.\n\n' +
       'Every task has an owner (assignee_ids, a person) and an agent (one of the owner\'s agents) that works on it, ' +
       'autonomous or with them (mode). An agent will do the work on its own (task system): set mode autonomous, a goal ' +
@@ -190,7 +190,7 @@ export function registerEventTool(server: McpServer, http: EmlApi): void {
       'verified milestone. occurred_at is when it really happened, not when you write it down. A wrong detail can ' +
       'be corrected with eml_update, but an event is never superseded.\n\n' +
       'NOT an event: the resulting state → eml_set_status (often both: event "v0.19.0 released" + status ' +
-      '"v0.19.0 live") · a session recap → eml_log · open work → eml_create_task.\n\n' +
+      '"v0.19.0 live") · a session recap → a handoff in the task\'s journal · open work → eml_create_task.\n\n' +
       'Happened while working on a task? Pass task_id; it is noted in the task\'s journal.',
     inputSchema: z.object({
       content: content('What happened, facts.'),
@@ -232,31 +232,6 @@ export function registerReferenceTool(server: McpServer, http: EmlApi): void {
   }, async (args) => callTool(() => http.post('/engram/reference', body(args)), { prefix: writeBanner }))
 }
 
-export function registerLogTool(server: McpServer, http: EmlApi): void {
-  server.registerTool('eml_log', {
-    title: 'Write Session Log',
-    description:
-      'Writes the session log: the one narrative of this session, so the next session can dock on. One per ' +
-      'session, at the end or at a handoff to a fresh session. A second log in the same session is rejected: ' +
-      'update the first with eml_update. what and next show in eml_show for the next sessions — keep each to one ' +
-      'or two sentences.\n\n' +
-      'Not for status reports or customer updates (→ eml_set_status / eml_note) and not for single occurrences ' +
-      '(→ eml_event).',
-    inputSchema: z.object({
-      scope: scope('The main scope of the session.'),
-      title: title('e.g. session-2026-10-15-tool-surface-v2'),
-      what: z.string().describe('What the session was about.'),
-      landed: z.string().describe('Where it landed: results, decisions, links.'),
-      next: z.string().describe('Concrete next steps.'),
-      open_threads: z.array(z.string()).optional().describe('Threads left open, one each.'),
-      content: z.string().optional().describe('Longer narrative or details.'),
-      task_id: taskId(),
-      detail: detail(),
-      tags: tags(),
-      subjects: subjects(),
-    }).strict(),
-  }, async (args) => callTool(() => http.post('/engram/log', body({ ...args, content: args.content ?? '' })), { prefix: writeBanner }))
-}
 
 export function registerProfileTool(server: McpServer, http: EmlApi): void {
   server.registerTool('eml_profile', {

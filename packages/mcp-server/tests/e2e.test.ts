@@ -380,7 +380,7 @@ describe('eml-mcp-server E2E (built server + MCP client via stdio)', () => {
       expect(verbs).toEqual(expect.arrayContaining(['supports', 'contradicts', 'derived_from', 'refines', 'related_to', 'blocks']))
     })
 
-    it('eml_rule, eml_event, eml_reference, eml_profile, eml_log create their types', async () => {
+    it('eml_rule, eml_event, eml_reference, eml_profile create their types; a mission takes a handoff note (v0.29: no eml_log)', async () => {
       const rule = await call('eml_rule', { scope: 'agent.mcp', title: 'ask-first', content: 'Ask before pushing.', applies: 'situational', trigger: 'before a push', why: 'user wants it', agreed: 'ja' })
       expect(rule.isError).toBeFalsy()
       expect(jsonOf(rule).type).toBe('rule')
@@ -396,11 +396,11 @@ describe('eml-mcp-server E2E (built server + MCP client via stdio)', () => {
       const badProf = await call('eml_profile', { scope: 'global', title: 'g', content: 'x' })
       expect(badProf.isError).toBe(true)
 
-      const log = await call('eml_log', { scope: 'global', title: 'session-e2e', what: 'w', landed: 'l', next: 'n' })
-      expect(jsonOf(log).content).toContain('**NEXT:** n')
-      const second = await call('eml_log', { scope: 'global', title: 'session-e2e-2', what: 'w', landed: 'l', next: 'n' })
-      expect(second.isError).toBe(true)
-      expect(textOf(second)).toContain('this session already has a log')
+      expect((await mcpClient.listTools()).tools.map(t => t.name)).not.toContain('eml_log')
+      expect((await call('eml_create_object', { object: 'mission', id: 'handoffs', name: 'Handoffs', goal: 'g', kpi: { due: '2027-06-30' }, mode: 'grows' })).isError).toBeFalsy()
+      const noted = jsonOf(await call('eml_update_object', { object: 'mission', id: 'handoffs', note: { text: 'Result: the session ends here', kind: 'handoff', how: 'observed' } }))
+      expect(noted.journal_entry).toMatchObject({ object_kind: 'mission', object_id: 'handoffs', writer: 'agent', note_kind: 'handoff' })
+      expect((await call('eml_update_object', { object: 'tag', id: 'x', note: { text: 'x', kind: 'progress', how: 'observed' } })).isError).toBe(true)
     })
 
     it('eml_learning: create, topic match writes nothing, ripe after a second session', async () => {

@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { EML, significanceWeight, bucketByRelevance, renderRecallMarkdown, renderBrainStateMarkdown } from '../../core/src'
 import {
-  validDecision, validTask, validNote, validRule, validEvent, validLog, validReference, validProfile, validStatus, closedTask, writes,
+  validDecision, validTask, validNote, validRule, validEvent, validReference, validProfile, validStatus, closedTask, writes,
 } from '../../core/tests/fixtures'
 
 // v0.19: significance is no longer written (every new engram is normal), but its
@@ -871,36 +871,6 @@ describe('EML v0.2', () => {
   // ============================================================
   // v0.3: log type — v0.19: START HERE fields, one per session
   // ============================================================
-  describe('v0.3: log type', () => {
-    it('a log needs what / landed / next; the content is rendered from them', () => {
-      expect(() => writes(eml).store({
-        content: 'Session with Alice today on the v0.3 design', title: 'session-x',
-        type: 'log',
-        scope: 'mission.eml',
-      })).toThrow(/a log needs what/)
-      const engram = writes(eml).store(validLog({ content: 'Session with Alice today on the v0.3 design', scope: 'mission.eml' }))
-      expect(engram.type).toBe('log')
-      expect(engram.content).toMatch(/^## START HERE\n\*\*WHAT:\*\* test what/)
-      expect(engram.content).toMatch(/Session with Alice today on the v0.3 design$/)
-    })
-
-    it('the session comes from the write env (not the input); old keys go to detail', () => {
-      const engram = writes(eml).store(validLog({
-        scope: 'mission.eml',
-        title: 'v0.3-proposal',
-        properties: { detail: 'occurred_at: 2026-04-20T11:30:00Z' },
-      }), eml.env({ handle: 'assistant', session_id: '2026-04-20-v03-design-a7c3b2' }))
-      expect(engram.session_id).toBe('2026-04-20-v03-design-a7c3b2')
-      expect(engram.ingested_by).toBe('assistant')
-      expect(() => writes(eml).store({ ...validLog(), session_id: 'x' } as never)).toThrow(/unknown field session_id for a log/)
-    })
-
-    it('log is not immutable — update() corrects the content', () => {
-      const engram = writes(eml).store(validLog({ content: 'First note', scope: 'mission.eml' }))
-      const updated = writes(eml).update(engram.id, { content: 'Corrected note' })
-      expect(updated?.content).toMatch(/Corrected note$/)
-    })
-  })
 
   // ============================================================
   // v0.5: ProfileType removed entirely — core identity data lives in entity tables,
@@ -1115,14 +1085,13 @@ describe('EML v0.2', () => {
       expect(eml.missions.getBrainState('missing', 'test')).toBeNull()
     })
 
-    it('aggregates status, tasks, decisions, logs, relations', () => {
+    it('aggregates status, tasks, decisions, relations (v0.29: no logs)', () => {
       writes(eml).store(validStatus({ content: 'API running', scope: 'mission.eml', properties: { state: 'live' } }))
       writes(eml).store(validTask({ content: 'Write tests', scope: 'mission.eml', status: 'planned', properties: { priority: 'high' } }))
       writes(eml).store(validTask({ content: 'Deploy v0.4', scope: 'mission.eml', status: 'active', properties: { priority: 'urgent' } }))
       closedTask(eml, { content: 'Resolved task', scope: 'mission.eml' })
       writes(eml).store(validDecision({ content: 'Use SQLite', scope: 'mission.eml' }))
       writes(eml).store(validDecision({ content: 'Normal decision', scope: 'mission.eml' }))
-      writes(eml).store(validLog({ content: 'Session with alice', scope: 'mission.eml' }))
 
       const state = eml.missions.getBrainState('eml')
       expect(state).not.toBeNull()
@@ -1130,7 +1099,6 @@ describe('EML v0.2', () => {
       expect(state!.current_status.length).toBe(1)
       expect(state!.open_tasks.length).toBe(2)
       expect(state!.recent_decisions.length).toBe(2)
-      expect(state!.recent_logs.length).toBe(1)
     })
 
     it('open_tasks sorted by priority (urgent > high > normal > low)', () => {
@@ -1147,7 +1115,7 @@ describe('EML v0.2', () => {
         const t = writes(eml).store(validTask({ content, scope: 'mission.eml', status: 'active', properties: { priority: 'normal' } }))
         raw.prepare('UPDATE engrams SET updated_at = ?, created_at = ? WHERE id = ?').run(updatedAt, updatedAt, t.id)
         // the created entry carries the real time; move it back with the task
-        raw.prepare('UPDATE entries SET at = ? WHERE engram_id = ?').run(updatedAt, t.id)
+        raw.prepare('UPDATE entries SET at = ? WHERE object_id = ?').run(updatedAt, t.id)
         return t
       }
       // active: an idle planned task would be backlog and leave the list
@@ -1156,7 +1124,7 @@ describe('EML v0.2', () => {
       task('touched in march', ago(10))
       task('touched in february', ago(20))
       // a journal entry alone (the task row untouched) counts as activity
-      raw.prepare(`INSERT INTO entries (id, engram_id, kind, at, text, writer, ord) VALUES ('e-today', ?, 'note', ?, 'worked on it', 'agent', (SELECT COALESCE(MAX(ord), 0) + 1 FROM entries))`).run(old.id, new Date().toISOString())
+      raw.prepare(`INSERT INTO entries (id, object_kind, object_id, kind, at, text, writer, ord) VALUES ('e-today', 'engram', ?, 'note', ?, 'worked on it', 'agent', (SELECT COALESCE(MAX(ord), 0) + 1 FROM entries))`).run(old.id, new Date().toISOString())
       const state = eml.missions.getBrainState('eml')!
       expect(state.open_tasks.map(t => t.content)).toEqual(['old, but a journal entry today', 'touched in march', 'touched in february'])
     })
@@ -1552,15 +1520,13 @@ describe('EML v0.2', () => {
       expect((e.properties as any).review_due_at).toBe(explicit)
     })
 
-    it('default setter does NOT apply to note/task/log', () => {
+    it('default setter does NOT apply to note/task', () => {
       const o = writes(eml).store(validNote({
         content: 'o', scope: 'global',
       }))
       const t = writes(eml).store(validTask({ content: 't', scope: 'global' }))
-      const l = writes(eml).store(validLog({ content: 'l', scope: 'global' }))
       expect((o.properties as any)?.review_due_at).toBeUndefined()
       expect((t.properties as any)?.review_due_at).toBeUndefined()
-      expect((l.properties as any)?.review_due_at).toBeUndefined()
     })
 
     it('confirmReview resets review_due_at (now + default days)', async () => {

@@ -122,13 +122,25 @@ export function registerUpdateObjectTool(server: McpServer, http: EmlApi): void 
       'sets its end date; an archived tag stays on the engrams that carry it but is not ' +
       'assigned anew. The response shows the diff. It changes the registration, not knowledge about it — facts go ' +
       'into engrams in its scope. Close a subject (status=closed) when the strand is over; its engrams keep it. An ' +
-      'id never changes; name is the display label.\n\n' + FIELDS,
+      'id never changes; name is the display label.\n\n' +
+      'note writes a line into a mission\'s or workspace\'s journal (shown on eml_read_object with its id): a session ' +
+      'that works on no task leaves its handoff there (kind handoff). Like a task\'s note it names its kind and how you ' +
+      'know what it says.\n\n' + FIELDS,
     inputSchema: z.object({
       object: z.enum(OBJECTS).describe(OBJECT_LIST),
       ...fieldShape,
       id: z.string().describe('The object\'s id.'),
+      note: z.object({
+        text: z.string().describe('What happened and what is next.'),
+        kind: z.enum(['progress', 'decision', 'blocker', 'handoff', 'correction']).describe('progress · decision · blocker · handoff · correction.'),
+        how: z.enum(['observed', 'inferred', 'told', 'decided']).describe('observed (you saw it) · inferred (you concluded it) · told (the user or someone else said it) · decided (a decision taken).'),
+      }).strict().optional().describe('Mission and workspace: a line in its journal.'),
     }).strict(),
-  }, async ({ object, id, ...fields }) => callTool(
-    () => http.put(`/object/${object}/${encodeURIComponent(id)}`, Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined))),
-  ))
+  }, async ({ object, id, note, ...fields }) => callTool(async () => {
+    const patch = Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined))
+    if (note && object !== 'mission' && object !== 'workspace') throw new Error('note is for a mission or a workspace: a task\'s note goes through eml_track_task.')
+    const updated = Object.keys(patch).length > 0 || !note ? await http.put(`/object/${object}/${encodeURIComponent(id)}`, patch) : null
+    const entry = note ? await http.post(`/object/${object}/${encodeURIComponent(id)}/journal`, note) : null
+    return entry ? { ...(updated as object ?? {}), journal_entry: entry } : updated
+  }))
 }

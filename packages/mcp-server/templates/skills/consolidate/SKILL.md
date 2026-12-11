@@ -20,8 +20,8 @@ Only a new rule is a question — it needs the user's yes.
 ## When to invoke
 
 - The user says "consolidate", "wrap up", "update the brain".
-- At a handoff to a fresh session (log first, so the next session can dock on;
-  step 7 then hands over).
+- At a handoff to a fresh session (the handoff first, so the next session can
+  dock on; step 7 then hands over).
 - An EML hint asks for it (the session grew a lot, or the context was just
   compacted), or another skill runs it as a step (getting-started at its close).
 
@@ -60,12 +60,12 @@ Scan THIS session's conversation for store-worthy moments, grouped by type:
 - **reference** — a pointer to an external system that exists now.
 - **note** — a thought worth keeping that lives in the brain (observation,
   synthesis, working thesis). Not a choice (decision), not a state (status).
-- **log** — the session narrative, one per session (eml_log): what (what this
-  session was about), landed (where it landed: results, decisions, links), next
-  (concrete next steps), open_threads (anything left dangling), content for the
-  longer story. The server renders them as the START HERE block the next
-  session docks on. Consolidated before in this session? Then update that log
-  (eml_update — the eml_log error names it) instead of writing a second one.
+- **handoff** — where the session leaves its work: result, what was decided,
+  whose move it is, when to look again. It is the newest entry of the task's
+  journal and what the next session starts from. In the cockpit the turn's end
+  writes it; elsewhere `eml_track_task` with text, kind handoff and how. A
+  session without a task writes it to its mission's journal (`eml_update_object`
+  object=mission with `note`, kind handoff).
 
 ### 2. Reconcile open tasks
 Load the **open** tasks (planned + active) for each scope the session touched
@@ -102,7 +102,7 @@ Never skip this step — duplication is the #1 failure mode of consolidation.
 ### 4. Classify
 Type-route and scope-route each candidate per the brain's system rules (scope
 follows the engram's *content*, not who reported it). One topic, one engram:
-never the same thing as decision + log + status. Drop anything that fails the
+never the same thing as decision + note + status. Drop anything that fails the
 "will this change a future action?" test, and anything whose type, scope or
 truth the session does not settle — that is a question for the user, not a
 write.
@@ -110,7 +110,7 @@ write.
 ### 5. Write
 Write every candidate with the create tool of its type (`eml_decide` /
 `eml_set_status` / `eml_create_task` / `eml_note` / `eml_event` /
-`eml_reference` / `eml_learning` / `eml_log`; decisions and plans from a task
+`eml_reference` / `eml_learning`; the handoff as above; decisions and plans from a task
 with `task_id` and `binding`; a replacement with `supersedes`), everything
 about an existing task with `eml_track_task`, and corrections of other engrams
 with `eml_update`. A new status supersedes the prior one by itself.
@@ -168,11 +168,11 @@ session).
   goal and keeps its checkpoint, after when it has none — or `start: true` when
   it is autonomous already); otherwise create it (`eml_create_task` in the
   mission, a sub-task with `parent_id` when it belongs to this session's task, with
-  `mode: "autonomous"`, a `goal` and a `checkpoint`). Name the session log you just wrote in its text (track) or
-  content (create), so the new session starts with `eml_get` on it. The cockpit
+  `mode: "autonomous"`, a `goal` and a `checkpoint`). Say in its text (track) or
+  content (create) what the new session picks up; it starts from the task and its newest handoff. The cockpit
   starts the session.
 - **Elsewhere:** give the user a first prompt for the new session to paste,
-  naming the next task and the log.
+  naming the next task.
 
 Then end your turn with one line on where the work continues. Do not start the
 next task in this session.

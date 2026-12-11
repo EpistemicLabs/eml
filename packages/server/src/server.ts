@@ -29,6 +29,7 @@
  *   GET  /object/:object/:id                                         → One object (the path form of ?id=)
  *   POST /object/:object    { name, … }                              → Create an object (v0.19)
  *   PUT  /object/:object/:id { … }                                   → Update an object (v0.19)
+ *   POST /object/:object/:id/journal { text, kind?, how?, data? }    → A line in a mission's or workspace's journal (v0.29)
  *   GET  /missions          ?status=                                 → List missions (v0.28; /projects before)
  *   GET  /tags                                                       → List registered tags (v0.12)
  *   GET  /subjects            ?status=                                 → List subjects with status + member count (v0.14)
@@ -910,6 +911,14 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       const body = await readBody(req)
       const engram = await applyWrite(eml, { name: 'engram.confirm_review', input: { id, ...(body.text !== undefined ? { text: body.text } : {}) } }, env, sync, held)
       return json(res, 200, { engram })
+    }
+
+    // POST /object/:object/:id/journal — v0.29: a note in a mission's or a workspace's journal (journal.append)
+    const journalMatch = /^\/object\/([a-z]+)\/([^/]+)\/journal$/.exec(url)
+    if (journalMatch && method === 'POST') {
+      const body = await readBody(req)
+      const result = await applyWrite(eml, { name: 'journal.append', input: { ...body, object: aliasObject(journalMatch[1]), id: decodeURIComponent(journalMatch[2]) } as never }, env, sync, held)
+      return json(res, 201, result)
     }
 
     // === v0.19: objects (mission · workspace · entity · tag · subject · user · agent · run) ===

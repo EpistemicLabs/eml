@@ -113,7 +113,7 @@ export function conflictBanner(result: unknown): string | null {
     const statuses = ofType('status')
     const events = ofType('event')
     const supersedable = pc.length - tasks.length - statuses.length - events.length
-    evaluate = supersedable > 0 && written !== 'log'
+    evaluate = supersedable > 0
       ? 'Evaluate each before continuing: supersede (the new one replaces it: eml_update(<new id>, supersedes=[<old id>])) / ' +
         `merge (eml_update content of one, invalidate the other) / ${relate}`
       : `Evaluate each before continuing: ${relate}`
