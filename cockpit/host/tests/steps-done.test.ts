@@ -3,7 +3,7 @@ import { APPROVED_CHECK_STAYS } from '../src/application/task-commands.js'
 import { answeredSince, createStepsDone, stepsDoneWait } from '../src/application/steps-done.js'
 
 const NOW = Date.parse('2026-11-28T10:00:00Z')
-type T = { id: string; status: string; parent_id?: string | null; updated_at?: string; properties?: Record<string, unknown>; entries?: Array<{ kind: string; at: string; text: string }> }
+type T = { id: string; status: string; parent_id?: string | null; updated_at?: string; properties?: Record<string, unknown>; entries?: Array<{ kind: string; at: string; text: string; field?: string; to?: unknown }> }
 
 function world(tasks: T[], opts: { working?: string[]; me?: string; unreadable?: string[]; onWrite?: () => void } = {}) {
   const posts: Array<{ path: string; body: Record<string, unknown> }> = []
