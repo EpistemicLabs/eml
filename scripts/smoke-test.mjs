@@ -14,7 +14,7 @@
  *      the session's turn state, the EML boot hook prints the brain's boot
  *   6. the diagnostics a session's report-issue runs: listed, and redacted
  *
- * Needs `pnpm build` and `pnpm -F eml-cockpit build` first.
+ * Needs `pnpm run cockpit:build` first.
  *
  *   node scripts/smoke-test.mjs [--skip-codex]
  */

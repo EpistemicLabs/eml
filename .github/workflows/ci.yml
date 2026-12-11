@@ -100,8 +100,8 @@ jobs:
       - run: pnpm -F eml-cockpit build
         if: ${{ !cancelled() }}
 
-  # The built cockpit as a new user's first start meets it, on each OS: the
-  # real host, a fresh home, the real Claude Code and Codex downloads, and the
+  # The cockpit built as the README builds it, as a new user's first start
+  # meets it, on each OS: the real host, a fresh home, the real Claude Code and Codex downloads, and the
   # hooks run the way each agent CLI runs them there (scripts/smoke-test.mjs).
   smoke:
     strategy:
@@ -118,9 +118,9 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm build
-      - run: pnpm -F @engramprotocol/cockpit-frontend build
-      - run: pnpm -F eml-cockpit build
+      # The README's build, alone on a clean checkout: it must build everything
+      # the host bundles (channel bridge, plugin parts, frontend) by itself.
+      - run: pnpm run cockpit:build
       # The frozen log of the brain schema must replay to the same state on every
       # OS (packages/core/tests/frozen-log.test.ts). Linux and Windows run it with
       # all tests above; this is the macOS run.
