@@ -7,6 +7,7 @@ import { PROVIDER_IDS } from './domain/agent-provider.js'
 import type { RestoreSpaces } from './domain/skill-restore.js'
 import { parseSpaceUse } from './domain/space-use.js'
 import { agentRuntimeFile } from './infrastructure/agent-records.js'
+import { pluginRestoreLines, restoreClaudePlugins } from './infrastructure/plugins/claude-plugin-restore.js'
 import { restoreLines, restoreSkills, type RestoreHomeAgent } from './infrastructure/plugins/skill-restore.js'
 import type { SkillStore } from './infrastructure/plugins/skill-store.js'
 import { subscriptionStore } from './infrastructure/subscription-store.js'
@@ -64,7 +65,10 @@ const readJson = (file: string): unknown => { try { return JSON.parse(fs.readFil
 /**
  * At boot, before the spaces open, once the runtime migration is done or not needed (`migration`: its report; null when
  * it could not run): the skills an older cockpit kept in other folders restored into the library, once
- * (infrastructure/plugins/skill-restore.ts), with a snapshot in backups/skills/. What it did goes to the log.
+ * (infrastructure/plugins/skill-restore.ts), with a snapshot in backups/skills/; then the Claude Code plugins of the
+ * same folders carried into the Claude subscription folders, once (infrastructure/plugins/claude-plugin-restore.ts),
+ * with a snapshot in backups/claude-plugins/. A carry that fails is logged and tried again at the next start; the skill
+ * restore stays. What each did goes to the log.
  */
 export async function restoreAtBoot(log: (line: string) => void, migration: Pick<MigrationReport, 'state' | 'problems'> | null, store: SkillStore): Promise<void> {
   if (!migration || !['applied', 'none'].includes(migration.state) || migration.problems.length > 0) return
@@ -73,13 +77,20 @@ export async function restoreAtBoot(log: (line: string) => void, migration: Pick
   let agentIds: string[] = []
   try { agentIds = fs.readdirSync(AGENTS_DIR).filter((id) => fs.statSync(path.join(AGENTS_DIR, id)).isDirectory()).sort() } catch { /* no agents */ }
   const home = restoreHomeOf(config, agentIds, (token) => brainForLocalToken(token)?.id ?? null, (id) => readJson(agentRuntimeFile(id)))
+  const subscriptions = subscriptionStore.list().map((sub) => ({ id: sub.id, cli: sub.cli }))
   const report = await restoreSkills({
     home: COCKPIT_HOME,
     libraryDir: LIBRARY_DIR,
     backupsDir: path.join(BACKUPS_DIR, 'skills'),
     store,
-    subscriptions: subscriptionStore.list().map((sub) => ({ id: sub.id, cli: sub.cli })),
+    subscriptions,
     ...home,
   })
   for (const line of report ? restoreLines(report) : []) log(line)
+  try {
+    const carried = await restoreClaudePlugins({ home: COCKPIT_HOME, backupsDir: path.join(BACKUPS_DIR, 'claude-plugins'), store, subscriptions, ...home })
+    for (const line of carried ? pluginRestoreLines(carried) : []) log(line)
+  } catch (err) {
+    log(`plugins: not carried yet, again at the next start — ${(err as Error).message}`)
+  }
 }

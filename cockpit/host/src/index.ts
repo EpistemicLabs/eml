@@ -365,7 +365,8 @@ async function main() {
   // takes its agent's values, once the runtime migration is done, before the spaces open (space-run-host.ts).
   await carrySpaceRuns(log, migrated).catch((err: Error) => { log(`spaces: session settings not carried — ${err.message}`) })
   // The skills an older cockpit kept in the agents' old folders and in copies in subscription folders go into the
-  // library once, with their switches per space, before the folders are linked (3) and the spaces open (4)
+  // library once, with their switches per space, and the Claude Code plugins of those old folders into the Claude
+  // subscription folders once, before the folders are linked (3) and the spaces open (4), so before any session starts
   // (skill-restore-host.ts). One that stops is taken up again at the next start.
   const skillStore = new SkillStore(SKILLS_FILE)
   await restoreAtBoot(log, migrated, skillStore).catch((err: Error) => { log(`skills: not restored yet, again at the next start — ${err.message}`) })
