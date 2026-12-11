@@ -170,49 +170,58 @@ function skillsIn(dir: string, source: RestoreSource, libraryDir: string, links:
 
 const folderEntries = (dir: string): string[] => { try { return fs.readdirSync(dir).sort().map((name) => path.join(dir, name)) } catch { return [] } }
 
-/** A skills folder to read: under which source, and whether its links count. */
-interface SkillsRead {
+/** A config folder the restore reads: under which source, and whether the links of its skills folder count. */
+export interface RestoreFolder {
   dir: string
   source: RestoreSource
   links: boolean
 }
 
 /**
- * Every skill the restore may adopt, in its order: each agent's own folders (those its record names, then
+ * Every config folder the restore reads, in its order: each agent's own folders (those its record names, then
  * agents/<agent>/<cli>-config), its account folders (named, then agents/<agent>/accounts/<account>/<cli>-config), the
  * login folders an agent was made on or whose record names them (as that agent's, once per agent), the subscription
- * folders, the old home's, and the login folders no agent claims (as the old home's). On a clash of a name the agent's
- * own version wins. A folder read twice under one source is read once; read under two, it gives the same content to
- * both. Each skill says whether the first step read its folder too. A skill whose folder cannot be read is in
- * `unreadable` instead. `linked`: the names the subscription folders link into the library, only to tell which skills
- * the user removed from it; such a link is never adopted.
+ * folders, the old home's, and the login folders no agent claims (as the old home's). A folder may be listed twice.
  */
-export function restoreCandidates(input: Pick<RestoreInput, 'home' | 'libraryDir' | 'subscriptions' | 'agents'>): { found: RestoreCandidate[]; unreadable: RestoreSkipped[]; linked: string[] } {
+export function restoreFolders(input: Pick<RestoreInput, 'home' | 'subscriptions' | 'agents'>): RestoreFolder[] {
   const agentsDir = path.join(input.home, 'agents')
   const loginsDir = path.join(input.home, LOGINS)
   const cliFolders = (dir: string) => PROVIDER_IDS.map((cli) => path.join(dir, `${cli}-config`))
-  const asAgent = (agent: RestoreHomeAgent, dirs: string[]): SkillsRead[] =>
-    dirs.map((dir) => ({ dir: path.join(dir, 'skills'), source: { kind: 'agent', agent: agent.id }, links: true }))
+  const asAgent = (agent: RestoreHomeAgent, dirs: string[]): RestoreFolder[] =>
+    dirs.map((dir) => ({ dir, source: { kind: 'agent', agent: agent.id }, links: true }))
   const claimants = (login: string) => input.agents.filter((agent) =>
     agent.login === login || [...agent.configDirs, ...agent.accountDirs].some((dir) => within(path.join(loginsDir, login), dir)))
   const logins = folderEntries(loginsDir).map((dir) => path.basename(dir))
-  const subscriptionReads = input.subscriptions.map((sub): SkillsRead => ({ dir: path.join(subscriptionFolderOf(input.home, sub.id, sub.cli), 'skills'), source: { kind: 'subscription', subscription: sub.id }, links: false }))
-  const homeReads = cliFolders(input.home).map((dir): SkillsRead => ({ dir: path.join(dir, 'skills'), source: { kind: 'home' }, links: true }))
+  return [
+    ...input.agents.flatMap((agent) => asAgent(agent, [...agent.configDirs, ...cliFolders(path.join(agentsDir, agent.id))])),
+    ...input.agents.flatMap((agent) => asAgent(agent, [...agent.accountDirs, ...folderEntries(path.join(agentsDir, agent.id, 'accounts')).flatMap(cliFolders)])),
+    ...logins.flatMap((login) => claimants(login).flatMap((agent) => asAgent(agent, cliFolders(path.join(loginsDir, login))))),
+    ...input.subscriptions.map((sub): RestoreFolder => ({ dir: subscriptionFolderOf(input.home, sub.id, sub.cli), source: { kind: 'subscription', subscription: sub.id }, links: false })),
+    ...cliFolders(input.home).map((dir): RestoreFolder => ({ dir, source: { kind: 'home' }, links: true })),
+    ...logins.filter((login) => claimants(login).length === 0).flatMap((login) => cliFolders(path.join(loginsDir, login)))
+      .map((dir): RestoreFolder => ({ dir, source: { kind: 'home' }, links: true })),
+  ]
+}
+
+/**
+ * Every skill the restore may adopt, in its order: the skills folder of each folder of restoreFolders. On a clash of a
+ * name the agent's own version wins. A folder read twice under one source is read once; read under two, it gives the
+ * same content to both. Each skill says whether the first step read its folder too. A skill whose folder cannot be read
+ * is in `unreadable` instead. `linked`: the names the subscription folders link into the library, only to tell which
+ * skills the user removed from it; such a link is never adopted.
+ */
+export function restoreCandidates(input: Pick<RestoreInput, 'home' | 'libraryDir' | 'subscriptions' | 'agents'>): { found: RestoreCandidate[]; unreadable: RestoreSkipped[]; linked: string[] } {
+  const agentsDir = path.join(input.home, 'agents')
+  const reads = restoreFolders(input).map((folder): RestoreFolder => ({ ...folder, dir: path.join(folder.dir, 'skills') }))
+  const subscriptionReads = reads.filter((read) => read.source.kind === 'subscription')
+  const homeReads = PROVIDER_IDS.map((cli) => path.join(input.home, `${cli}-config`, 'skills'))
   // The folders the first step read: each agent's Claude Code folder and those of its account folders, the subscription
   // folders, the old home's.
   const firstStep = new Set([
     ...input.agents.flatMap((agent) => [path.join(agentsDir, agent.id), ...folderEntries(path.join(agentsDir, agent.id, 'accounts'))].map((dir) => path.join(dir, 'claude-config', 'skills'))),
-    ...[...subscriptionReads, ...homeReads].map((read) => read.dir),
-  ].map((dir) => path.resolve(dir)))
-  const reads: SkillsRead[] = [
-    ...input.agents.flatMap((agent) => asAgent(agent, [...agent.configDirs, ...cliFolders(path.join(agentsDir, agent.id))])),
-    ...input.agents.flatMap((agent) => asAgent(agent, [...agent.accountDirs, ...folderEntries(path.join(agentsDir, agent.id, 'accounts')).flatMap(cliFolders)])),
-    ...logins.flatMap((login) => claimants(login).flatMap((agent) => asAgent(agent, cliFolders(path.join(loginsDir, login))))),
-    ...subscriptionReads,
+    ...subscriptionReads.map((read) => read.dir),
     ...homeReads,
-    ...logins.filter((login) => claimants(login).length === 0).flatMap((login) => cliFolders(path.join(loginsDir, login)))
-      .map((dir): SkillsRead => ({ dir: path.join(dir, 'skills'), source: { kind: 'home' }, links: true })),
-  ]
+  ].map((dir) => path.resolve(dir)))
   const seen = new Set<string>()
   const unreadable: RestoreSkipped[] = []
   const found = reads.flatMap((read) => {

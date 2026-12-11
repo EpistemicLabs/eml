@@ -78,7 +78,7 @@ describe('the home as the restore reads it', () => {
 describe('the restore at boot', () => {
   it('runs only after a runtime migration that was applied or not needed, without problems', async () => {
     const home = process.env.EML_COCKPIT_HOME as string
-    const { restoreSkillsAtBoot } = await import('../src/skill-restore-host.js')
+    const { restoreAtBoot } = await import('../src/skill-restore-host.js')
     const { SkillStore } = await import('../src/infrastructure/plugins/skill-store.js')
     writeFileSync(join(home, 'config'), JSON.stringify({ token: 'main-token' }))
     mkdirSync(join(home, 'agents', 'atlas', 'claude-config', 'skills', 'deploy'), { recursive: true })
@@ -86,19 +86,19 @@ describe('the restore at boot', () => {
     const store = new SkillStore(join(home, 'plugins', 'skills.json'))
     const log: string[] = []
     for (const migration of [null, { state: 'failed' as const, problems: [] }, { state: 'held' as const, problems: [] }, { state: 'applied' as const, problems: ['a step failed'] }]) {
-      await restoreSkillsAtBoot((line) => log.push(line), migration, store)
+      await restoreAtBoot((line) => log.push(line), migration, store)
     }
     expect(existsSync(store.file)).toBe(false)
     expect(existsSync(join(home, 'library', 'skills', 'deploy'))).toBe(false)
     expect(log).toEqual([])
-    await restoreSkillsAtBoot((line) => log.push(line), { state: 'applied', problems: [] }, store)
+    await restoreAtBoot((line) => log.push(line), { state: 'applied', problems: [] }, store)
     expect((await store.read()).done).toEqual(['restore:0.28', 'restore:0.28.1'])
     expect(existsSync(join(home, 'library', 'skills', 'deploy', 'SKILL.md'))).toBe(true)
   })
 
   it('restores a skill of the login folder an agent\'s record names, on everywhere when the agent runs in no space', async () => {
     const home = process.env.EML_COCKPIT_HOME as string
-    const { restoreSkillsAtBoot } = await import('../src/skill-restore-host.js')
+    const { restoreAtBoot } = await import('../src/skill-restore-host.js')
     const { SkillStore } = await import('../src/infrastructure/plugins/skill-store.js')
     writeFileSync(join(home, 'config'), JSON.stringify({ token: 'main-token' }))
     const loginSkills = join(home, 'logins', 'work', 'claude-config', 'skills')
@@ -110,7 +110,7 @@ describe('the restore at boot', () => {
       harnesses: { claude: { configDir: join(home, 'logins', 'work', 'claude-config') } },
     }))
     const store = new SkillStore(join(home, 'plugins', 'skills-ebisu.json'))
-    await restoreSkillsAtBoot(() => undefined, { state: 'applied', problems: [] }, store)
+    await restoreAtBoot(() => undefined, { state: 'applied', problems: [] }, store)
     expect(existsSync(join(home, 'library', 'skills', 'report', 'SKILL.md'))).toBe(true)
     expect((await store.read()).skills['lib:report']).toBeUndefined()
     expect((await store.read()).done).toEqual(['restore:0.28', 'restore:0.28.1'])

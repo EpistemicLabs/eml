@@ -66,7 +66,7 @@ const readJson = (file: string): unknown => { try { return JSON.parse(fs.readFil
  * it could not run): the skills an older cockpit kept in other folders restored into the library, once
  * (infrastructure/plugins/skill-restore.ts), with a snapshot in backups/skills/. What it did goes to the log.
  */
-export async function restoreSkillsAtBoot(log: (line: string) => void, migration: Pick<MigrationReport, 'state' | 'problems'> | null, store: SkillStore): Promise<void> {
+export async function restoreAtBoot(log: (line: string) => void, migration: Pick<MigrationReport, 'state' | 'problems'> | null, store: SkillStore): Promise<void> {
   if (!migration || !['applied', 'none'].includes(migration.state) || migration.problems.length > 0) return
   const config = await readCockpitConfig()
   if (!config) return
