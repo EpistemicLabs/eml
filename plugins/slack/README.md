@@ -25,13 +25,16 @@ A Slack workspace on your own Slack app. Off by default.
 
 `slack_download_file` takes a file id from a read tool (`F…`), one file per call, up to 50 MB. It asks Slack for the
 file's details first and refuses, with nothing saved, a file stored outside Slack (a Google Drive link, say), a deleted
-one or one hidden by the workspace's plan limit, and one over 50 MB. The bytes come only from a Slack host, with the
-token sent only there; a redirect is never followed, and an HTML page where a file was expected (Slack's sign-in page)
-is refused. The bytes are streamed to the cockpit as they come, and the cockpit stores them for the calling session:
-`<cockpit home>/chat-files/<session id>/<upload id>/<name>`, owner-only, removed with the session. The plugin's process
-never learns that folder; it hands the cockpit the caller assertion of the tool call, and the cockpit writes the file
-for that session and no other. The tool is offered only where the cockpit runs it (not when the server is started on
-its own on stdio).
+one or one hidden by the workspace's plan limit, an empty one, and one over 50 MB. The bytes come only from a Slack
+host, with the token sent only there; a redirect is never followed, and an HTML answer where a file was expected
+(Slack's sign-in page) is refused. The bytes are streamed to the cockpit as they come, and the cockpit stores them for
+the calling session: `<cockpit home>/chat-files/<session id>/<upload id>/<name>`, owner-only, removed with the session.
+The plugin's process cannot choose where the file goes: it hands the cockpit the caller assertion of the tool call, and
+the cockpit writes the file for that session and no other, then answers with its path. The upload starts while that
+assertion still holds (it lives 60 seconds); a step that would outlast it is not begun, and the tool asks for a new
+call instead. A download or upload that makes no progress for 30 seconds ends as a timeout, however long the whole file
+takes; when the cockpit refuses or fails, the download from Slack stops too. The answer says whether a retry can help.
+The tool is offered only where the cockpit runs it (not when the server is started on its own on stdio).
 
 ## What sending does
 

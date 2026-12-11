@@ -3,11 +3,11 @@ import { HostClient } from './host-client'
 import { LISTENING_PREFIX, serveShared, sharedSettingsFrom } from './http'
 import { ConfigError, createSlackServer, slackApiFrom } from './server'
 
-export { ConfigError, createSlackServer, slackApiFrom } from './server'
-export { LISTENING_PREFIX, PLUGIN_ID, serveShared, sharedSettingsFrom, type SharedHttpOptions, type SharedHttpServer, type SharedSettings } from './http'
+export { ConfigError, PLUGIN_ID, createSlackServer, slackApiFrom } from './server'
+export { LISTENING_PREFIX, serveShared, sharedSettingsFrom, type SharedHttpOptions, type SharedHttpServer, type SharedSettings } from './http'
 export { HostClient, type HostSettings, type SessionFiles, type StoreResult } from './host-client'
-export { SlackWebApi, DownloadTooLarge, refusalText, type ApiResult, type Download, type Refusal, type SlackMethod } from './slack-web-api'
-export { Workspace } from './tools'
+export { SlackWebApi, DownloadStalled, DownloadTooLarge, refusalText, type ApiResult, type Budget, type Download, type Refusal, type SlackMethod } from './slack-web-api'
+export { Workspace, type DownloadCaller, type DownloadOptions } from './tools'
 export { decodeText, fileLine, formatMessage, mentionedUserIds, permalinkOf, type SlackFile, type SlackMessage } from './mrkdwn'
 
 /**
@@ -25,7 +25,7 @@ async function run(env: NodeJS.ProcessEnv): Promise<void> {
   }
   const settings = sharedSettingsFrom(env)
   const files = new HostClient(settings.host)
-  const shared = await serveShared({ key: settings.key, publicKey: settings.publicKey, newServer: () => createSlackServer(env, slack, files) })
+  const shared = await serveShared({ key: settings.key, publicKey: settings.publicKey, newServer: () => createSlackServer(env, slack, { files, publicKey: settings.publicKey }) })
   process.stdout.write(`${LISTENING_PREFIX}${shared.port}\n`)
   const stop = () => { void shared.close().finally(() => process.exit(0)) }
   process.stdin.on('end', stop).on('error', stop).resume()

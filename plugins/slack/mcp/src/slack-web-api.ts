@@ -79,14 +79,26 @@ export class DownloadTooLarge extends Error {
   }
 }
 
+/** Slack sent nothing for the idle time in the middle of a download: the stream ends with this error. */
+export class DownloadStalled extends Error {
+  constructor() {
+    super('Slack sent nothing for too long')
+  }
+}
+
 /**
  * A file's bytes as Slack sends them, or why not: `foreign` an address that is no Slack host (no request was made),
  * `redirected` Slack pointed elsewhere (not followed: a valid download answers 200), `denied` Slack refused it
- * (401, 403, 404), `unreachable` anything else.
+ * (401, 403, 404), `timeout` no answer within the idle time, `unreachable` anything else.
  */
 export type Download =
   | { ok: true; contentType: string | null; body: ReadableStream<Uint8Array> }
-  | { ok: false; reason: 'foreign' | 'redirected' | 'denied' | 'unreachable' }
+  | { ok: false; reason: 'foreign' | 'redirected' | 'denied' | 'timeout' | 'unreachable' }
+
+/** How much time a caller has left for a call: rate-limit waits and requests that would outlast it are not started. */
+export interface Budget {
+  remainingMs(): number
+}
 
 /**
  * Slack's Web API on a user token. The token goes in the Authorization header and nowhere else. Every
@@ -103,7 +115,8 @@ export class SlackWebApi {
     private readonly sleep: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     private readonly timeoutMs = 15_000,
     private readonly uploadTimeoutMs = 120_000,
-    private readonly downloadTimeoutMs = 120_000,
+    /** How long a download may go without a byte from Slack. */
+    private readonly downloadIdleMs = 30_000,
   ) {}
 
   /** The scopes of the token, from the header of Slack's last answer; null while none has said. */
@@ -111,15 +124,19 @@ export class SlackWebApi {
     return this.lastScopes
   }
 
-  async call<T>(method: SlackMethod, params: Params, schema: z.ZodType<T>): Promise<ApiResult<T>> {
+  /** One method; with a budget, no request and no rate-limit wait is started that would outlast it. */
+  async call<T>(method: SlackMethod, params: Params, schema: z.ZodType<T>, budget?: Budget): Promise<ApiResult<T>> {
     const sending = SENDS.has(method)
     const unsure: Refusal = sending ? { ok: false, reason: 'unclear' } : { ok: false, reason: 'unreachable' }
     for (let attempt = 0; ; attempt++) {
-      const reply = await this.post(method, params)
+      const left = budget ? budget.remainingMs() : this.timeoutMs
+      if (left <= 0) return { ok: false, reason: 'unreachable' }
+      const reply = await this.post(method, params, Math.min(this.timeoutMs, left))
       if (reply === null) return unsure
       if (reply.status === 429) {
         const seconds = secondsIn(reply.retryAfter) ?? 30
-        if (seconds > MAX_WAIT_SECONDS || attempt >= MAX_RETRIES) return { ok: false, reason: 'rate_limited', seconds }
+        const outlasts = budget !== undefined && seconds * 1000 >= budget.remainingMs()
+        if (seconds > MAX_WAIT_SECONDS || attempt >= MAX_RETRIES || outlasts) return { ok: false, reason: 'rate_limited', seconds }
         await this.sleep(seconds * 1000)
         continue
       }
@@ -163,42 +180,74 @@ export class SlackWebApi {
 
   /**
    * Gets the bytes of a file from the address Slack gave for it, as a stream that ends with DownloadTooLarge once more
-   * than `capBytes` came. Only a Slack address (or the API's own, for a fake) is asked, and only it gets the token; a
-   * redirect is never followed, so the token and the request never reach another host. The timeout covers the whole
-   * transfer.
+   * than `capBytes` came, and with DownloadStalled when Slack sends nothing for the idle time while it is waited for.
+   * Only a Slack address (or the API's own, for a fake) is asked, and only it gets the token; a redirect is never
+   * followed, so the token and the request never reach another host. The answer and the first bytes are waited for
+   * no longer than `startWithinMs`. Cancelling the stream closes the connection to Slack.
    */
-  async download(address: string, capBytes: number): Promise<Download> {
+  async download(address: string, capBytes: number, startWithinMs: number = this.downloadIdleMs): Promise<Download> {
     if (!isSlackAddress(address, this.base)) return { ok: false, reason: 'foreign' }
+    const started = Date.now()
+    const controller = new AbortController()
+    let timer: NodeJS.Timeout | undefined
+    const wait = (ms: number) => { clearTimeout(timer); timer = setTimeout(() => controller.abort(), Math.max(0, ms)) }
+    const rest = () => clearTimeout(timer)
+    wait(Math.min(this.downloadIdleMs, startWithinMs))
     let response: Response
     try {
-      response = await fetch(address, {
-        method: 'GET',
-        headers: { authorization: `Bearer ${this.token}` },
-        redirect: 'manual',
-        signal: AbortSignal.timeout(this.downloadTimeoutMs),
-      })
+      response = await fetch(address, { method: 'GET', headers: { authorization: `Bearer ${this.token}` }, redirect: 'manual', signal: controller.signal })
     } catch {
-      return { ok: false, reason: 'unreachable' }
+      rest()
+      return { ok: false, reason: controller.signal.aborted ? 'timeout' : 'unreachable' }
     }
+    rest()
     if (response.status !== 200 || !response.body) {
       await response.body?.cancel().catch(() => undefined)
       if (response.status >= 300 && response.status < 400) return { ok: false, reason: 'redirected' }
       if (response.status === 401 || response.status === 403 || response.status === 404) return { ok: false, reason: 'denied' }
       return { ok: false, reason: 'unreachable' }
     }
+    const source = response.body.getReader()
+    const idle = this.downloadIdleMs
     let count = 0
-    const capped = new TransformStream<Uint8Array, Uint8Array>({
-      transform(chunk, controller) {
-        count += chunk.byteLength
-        if (count > capBytes) controller.error(new DownloadTooLarge(count))
-        else controller.enqueue(chunk)
+    let first = true
+    let cancelled = false
+    const body = new ReadableStream<Uint8Array>({
+      async pull(stream) {
+        // The idle time runs only while Slack is waited for, not while the reader of this stream is slow.
+        wait(first ? Math.min(idle, startWithinMs - (Date.now() - started)) : idle)
+        first = false
+        let chunk: Awaited<ReturnType<typeof source.read>>
+        try {
+          chunk = await source.read()
+        } catch (err) {
+          rest()
+          if (!cancelled) stream.error(controller.signal.aborted ? new DownloadStalled() : err)
+          return
+        }
+        rest()
+        if (cancelled) return
+        if (chunk.done) return stream.close()
+        count += chunk.value.byteLength
+        if (count > capBytes) {
+          stream.error(new DownloadTooLarge(count))
+          controller.abort()
+          return
+        }
+        stream.enqueue(chunk.value)
+      },
+      cancel(reason) {
+        cancelled = true
+        rest()
+        controller.abort()
+        return source.cancel(reason).catch(() => undefined)
       },
     })
-    return { ok: true, contentType: response.headers.get('content-type'), body: response.body.pipeThrough(capped) }
+    return { ok: true, contentType: response.headers.get('content-type'), body }
   }
 
   /** One request; null when Slack could not be reached or took too long. */
-  private async post(method: SlackMethod, params: Params): Promise<{ status: number; text: string; retryAfter: string | null } | null> {
+  private async post(method: SlackMethod, params: Params, timeoutMs: number): Promise<{ status: number; text: string; retryAfter: string | null } | null> {
     const body = new URLSearchParams()
     for (const [key, value] of Object.entries(params)) if (value !== undefined) body.set(key, String(value))
     try {
@@ -206,7 +255,7 @@ export class SlackWebApi {
         method: 'POST',
         headers: { authorization: `Bearer ${this.token}`, 'content-type': 'application/x-www-form-urlencoded; charset=utf-8' },
         body,
-        signal: AbortSignal.timeout(this.timeoutMs),
+        signal: AbortSignal.timeout(timeoutMs),
       })
       const header = response.headers.get('x-oauth-scopes')
       if (header !== null) this.lastScopes = header.split(',').map((scope) => scope.trim()).filter(Boolean)

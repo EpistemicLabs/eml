@@ -3,10 +3,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from 'net'
 import { CALLER_HEADER, McpHttpEndpoint, verifyCaller, type McpHttpServer } from '@engramprotocol/mcp-server'
 import type { HostSettings } from './host-client'
-import { ConfigError } from './server'
-
-/** This plugin's id: the audience a caller assertion must be made for. */
-export const PLUGIN_ID = 'slack'
+import { ConfigError, PLUGIN_ID } from './server'
 
 /** The line a shared server writes to stdout once it listens; the cockpit reads its port from it. */
 export const LISTENING_PREFIX = 'EML_MCP_LISTENING '

@@ -14,6 +14,12 @@ export interface FakeReply {
   destroy?: boolean
   /** Waits this long before answering (a slow Slack). */
   delayMs?: number
+  /** Sends the body as these pieces, one at a time, instead of `body`. */
+  chunks?: Buffer[]
+  /** Waits this long before each piece after the first. */
+  chunkDelayMs?: number
+  /** Closes the socket after the pieces, without ending the answer (a download that breaks off). */
+  breakAfterChunks?: boolean
 }
 
 /** One call the fake received. */
@@ -27,6 +33,10 @@ export interface FakeCall {
   rawBody: string
   /** The body as received, byte for byte (the file of an upload). */
   bytes: Buffer
+  /** How many pieces of a reply in `chunks` were written before it ended or the client went away. */
+  chunksWritten: number
+  /** The client closed the connection before the reply was complete. */
+  closedEarly: boolean
 }
 
 type Replier = FakeReply | ((call: FakeCall, index: number) => FakeReply)
@@ -69,7 +79,7 @@ export class FakeSlackWeb {
 
   /** Sets up the replies of a method, replacing what it had; a reply with `ok` fields only is a JSON answer. */
   on(method: string, ...replies: Array<Replier | Record<string, unknown>>): void {
-    this.repliers.set(method, replies.map((r) => (typeof r === 'function' || 'body' in r || 'status' in r || 'destroy' in r || 'delayMs' in r ? r as Replier : { body: r })))
+    this.repliers.set(method, replies.map((r) => (typeof r === 'function' || 'body' in r || 'status' in r || 'destroy' in r || 'delayMs' in r || 'chunks' in r ? r as Replier : { body: r })))
     this.used.set(method, 0)
   }
 
@@ -99,6 +109,8 @@ export class FakeSlackWeb {
       form: isUpload || isDownload ? {} : Object.fromEntries(new URLSearchParams(rawBody)),
       rawBody,
       bytes,
+      chunksWritten: 0,
+      closedEarly: false,
     }
     this.calls.push(call)
     const queue = this.repliers.get(method)
@@ -112,6 +124,22 @@ export class FakeSlackWeb {
     const headers: Record<string, string> = { 'content-type': 'application/json; charset=utf-8', ...reply.headers }
     if (this.scopes !== null) headers['x-oauth-scopes'] = this.scopes
     res.writeHead(reply.status ?? 200, headers)
+    if (reply.chunks) return this.writeChunks(req, res, call, reply)
     res.end(typeof reply.body === 'string' || Buffer.isBuffer(reply.body) ? reply.body : JSON.stringify(reply.body ?? { ok: true }))
+  }
+
+  private async writeChunks(req: IncomingMessage, res: ServerResponse, call: FakeCall, reply: FakeReply): Promise<void> {
+    res.on('close', () => { if (!res.writableFinished) call.closedEarly = true })
+    for (const [index, chunk] of (reply.chunks ?? []).entries()) {
+      if (index > 0 && reply.chunkDelayMs) await new Promise((resolve) => setTimeout(resolve, reply.chunkDelayMs))
+      if (res.destroyed || call.closedEarly) return
+      res.write(chunk)
+      call.chunksWritten++
+    }
+    if (reply.breakAfterChunks) {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      return void req.socket.destroy()
+    }
+    res.end()
   }
 }
