@@ -72,6 +72,19 @@ describe('where an install\'s cache entry sits', () => {
 })
 
 describe('the paths written into a subscription folder', () => {
+  it('an install below plugins/marketplaces/ points into the target folder\'s copy of that marketplace', () => {
+    const into = join('/home', 'subscriptions', 'sub-a', 'claude-config')
+    const carried = { scope: 'user', installPath: '/home/claude-config/plugins/marketplaces/official/plugins/review', version: '1.0.0' }
+    expect(rewritten(carried, into)).toEqual({ ...carried, installPath: join(into, 'plugins', 'marketplaces', 'official', 'plugins', 'review') })
+  })
+
+  it('reads an install below plugins/marketplaces/ by its marketplace path, not as kept in place', () => {
+    const source = fromHome({})
+    source.installs['review@official'] = [{ scope: 'user', installPath: join(source.dir, 'plugins', 'marketplaces', 'official', 'plugins', 'review'), version: '1.0.0' }]
+    const [carried] = plan([source], [target('sub-a')]).targets[0].plugins
+    expect(carried.installs.map((one) => [one.cache, one.marketplace])).toEqual([[null, ['official', 'plugins', 'review']]])
+  })
+
   it('an install below plugins/cache/ points into the target folder; one elsewhere stays as it was', () => {
     const into = join('/home', 'subscriptions', 'sub-a', 'claude-config')
     const carried = { scope: 'user', installPath: '/home/claude-config/plugins/cache/official/review/1.0.0', version: '1.0.0', gitCommitSha: 'abc' }
@@ -175,6 +188,13 @@ describe('the enabling carried', () => {
 })
 
 describe('the record of an agent\'s plugin', () => {
+  it('counts an agent whose install is of project or local scope as having it enabled', () => {
+    const source = fromAgent('atlas', {}, { enabled: {} })
+    source.installs['review@official'] = [install(source.dir, 'review@official', '1.0.0', { scope: 'project', projectPath: '/work/app' })]
+    source.marketplaces.official = marketplace(source.dir, 'official')
+    expect(plan([source], [target('sub-a')]).records).toEqual({ 'ccplugin:review@official': { on: ['main', 'work'], newSpaces: false } })
+  })
+
   it('keeps a plugin only agents with spaces had on in the spaces of those that had it enabled', () => {
     const result = plan([
       fromAgent('atlas', { 'review@official': '1.0.0' }),

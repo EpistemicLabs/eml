@@ -11,11 +11,12 @@ import { parseSkillId, type SkillRecord, type SpaceSkills } from './space-skills
  * agent's to the Claude subscriptions its spaces run on, or to every folder when it runs in no space. Per folder the
  * first source in that order that has a plugin gives all its installs; what a folder has already (an install, a
  * marketplace, a binding, an enabledPlugins key) stays. An agent's plugin gets a record (domain/space-skills.ts) that
- * keeps it on only in the spaces of the agents that had it enabled, so it does not turn on in another agent's spaces on
+ * keeps it on only in the spaces of the agents that had it enabled (or installed for a project), so it does not turn on in another agent's spaces on
  * the same subscription. Run once, marked by PLUGIN_RESTORE_STEP, by infrastructure/plugins/claude-plugin-restore.ts.
  *
  * Recorded paths are often stale (written under a folder that has moved since), so an install's cache entry and a
- * marketplace's folder are found by their path below plugins/cache/ or plugins/marketplaces/ inside the folder read;
+ * marketplace's folder (and an install inside a marketplace's clone) are found by their path below plugins/cache/ or
+ * plugins/marketplaces/ inside the folder read;
  * a path without one lies outside any config folder and is kept as it is.
  *
  * Domain layer: rules only, no I/O.
@@ -50,10 +51,15 @@ export interface PluginTargetFolder {
   enabled: string[]
 }
 
-/** An install carried: as recorded, with the path of its cache entry below plugins/cache/ (null: kept as it is, nothing copied). */
+/**
+ * An install carried: as recorded, with where it sits in a config folder: its cache entry below plugins/cache/, else
+ * its folder below plugins/marketplaces/ (in a marketplace's clone, which is copied with it). Neither: it lies outside
+ * any config folder and is kept as it is, nothing copied.
+ */
 export interface PluginInstall {
   install: Record<string, unknown>
   cache: string[] | null
+  marketplace: string[] | null
 }
 
 export interface PluginCarried {
@@ -92,6 +98,13 @@ export interface PluginRestorePlan {
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
 
+/**
+ * Whether a source had a plugin enabled: its settings.json enables it, or it has an install of scope project or local,
+ * which Claude Code loads in that project (as the catalogue's enabledSomewhere takes it).
+ */
+const enabledIn = (source: PluginSourceFolder, id: string): boolean =>
+  source.enabled[id] === true || installsOf(source.installs[id]).some(({ install }) => install.scope === 'project' || install.scope === 'local')
+
 /** The segments of a path after the last `<a>/<b>/` (either separator); null when there are none or one is empty, '.' or '..'. */
 function tailAfter(file: string, a: string, b: string): string[] | null {
   const parts = file.split(/[\\/]/)
@@ -108,10 +121,22 @@ export const cacheTailOf = (installPath: string): string[] | null => tailAfter(i
 /** Where a marketplace's folder sits below plugins/marketplaces/, or null. */
 export const marketplaceDirOf = (installLocation: string): string[] | null => tailAfter(installLocation, 'plugins', 'marketplaces')
 
-/** An install as it is written into `targetDir`: its installPath in that folder's cache, one outside any cache as it was. */
+/** Where an install sits in a config folder: below plugins/cache/, else below plugins/marketplaces/. */
+function placeOf(install: Record<string, unknown>): Pick<PluginInstall, 'cache' | 'marketplace'> {
+  if (typeof install.installPath !== 'string') return { cache: null, marketplace: null }
+  const cache = cacheTailOf(install.installPath)
+  return { cache, marketplace: cache ? null : marketplaceDirOf(install.installPath) }
+}
+
+/**
+ * An install as it is written into `targetDir`: its installPath in that folder's cache or marketplace folder, one
+ * outside any config folder as it was.
+ */
 export function rewritten(install: Record<string, unknown>, targetDir: string): Record<string, unknown> {
-  const tail = typeof install.installPath === 'string' ? cacheTailOf(install.installPath) : null
-  return tail ? { ...install, installPath: path.join(targetDir, 'plugins', 'cache', ...tail) } : install
+  const { cache, marketplace } = placeOf(install)
+  if (cache) return { ...install, installPath: path.join(targetDir, 'plugins', 'cache', ...cache) }
+  if (marketplace) return { ...install, installPath: path.join(targetDir, 'plugins', 'marketplaces', ...marketplace) }
+  return install
 }
 
 /** A marketplace entry as it is written into `targetDir`: its installLocation in that folder, one elsewhere as it was. */
@@ -122,7 +147,7 @@ export function rewrittenMarketplace(entry: Record<string, unknown>, targetDir: 
 
 /** The installs of a plugin as read: each object of its list, with its cache entry's path. */
 const installsOf = (value: unknown): PluginInstall[] =>
-  (Array.isArray(value) ? value : []).filter(isObject).map((install) => ({ install, cache: typeof install.installPath === 'string' ? cacheTailOf(install.installPath) : null }))
+  (Array.isArray(value) ? value : []).filter(isObject).map((install) => ({ install, ...placeOf(install) }))
 
 /**
  * What the carry does (`sources` in the restore's order, `targets` the subscription folders as they were): per Claude
@@ -179,7 +204,7 @@ export function pluginRestorePlan(sources: PluginSourceFolder[], targets: Plugin
     const had = offered.filter(({ plugins }) => plugins.some((plugin) => plugin.id === id)).map(({ source }) => source)
     const owners = had.map((one) => (one.source.kind === 'agent' ? agentOf(one.source.agent) : undefined))
     if (owners.some((agent) => !agent || agent.spaces.length === 0)) continue
-    const on = new Set(had.flatMap((one, i) => (one.enabled[id] === true ? owners[i]?.spaces ?? [] : [])))
+    const on = new Set(had.flatMap((one, i) => (enabledIn(one, id) ? owners[i]?.spaces ?? [] : [])))
     records[skillId] = { on: [...on].sort(), newSpaces: false }
   }
   return { targets: planned, skipped, records }
