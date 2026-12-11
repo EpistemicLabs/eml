@@ -13,7 +13,7 @@
   },
   "dependencies": {
     "@engramprotocol/channel-bridge-sdk": "workspace:*",
-    "baileys": "7.1.0",
+    "baileys": "7.1.1",
     "zod": "^4.6.7"
   }
 }
