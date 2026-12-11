@@ -10,7 +10,7 @@ export { Provenance } from './provenance'
 export { McpHttpEndpoint, type McpHttpCaller, type McpHttpEndpointOptions, type McpHttpServer } from './http-endpoint'
 export { CALLER_HEADER, CALLER_JWT_HEADER, CALLER_TTL_S, verifyCaller, type CallerClaims, type VerifiedCaller } from './caller-assertion'
 export {
-  LISTENING_PREFIX, SHARED_PLUGIN_ENV, serveSharedPlugin, sharedPluginSettingsFrom,
+  LISTENING_PREFIX, SHARED_PLUGIN_ENV, hostSettingsFrom, serveSharedPlugin, sharedPluginSettingsFrom,
   type PluginHostSettings, type SharedPluginOptions, type SharedPluginServer, type SharedPluginSettings,
 } from './plugin-http'
 

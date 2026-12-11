@@ -1,4 +1,4 @@
-import { serveSharedPlugin, sharedPluginSettingsFrom, type McpHttpServer, type SharedPluginServer, type SharedPluginSettings } from '@engramprotocol/mcp-server'
+import { hostSettingsFrom, serveSharedPlugin, sharedPluginSettingsFrom, type McpHttpServer, type PluginHostSettings, type SharedPluginServer, type SharedPluginSettings } from '@engramprotocol/mcp-server'
 
 export { LISTENING_PREFIX } from '@engramprotocol/mcp-server'
 
@@ -6,11 +6,12 @@ export { LISTENING_PREFIX } from '@engramprotocol/mcp-server'
 export const PLUGIN_ID = 'whatsapp'
 
 /** What the cockpit gives the process at start: its bearer key, the caller assertions' public key, the way back. */
-export type SharedSettings = SharedPluginSettings
+export type SharedSettings = SharedPluginSettings & { host: PluginHostSettings }
 
 /** The settings from the environment the cockpit starts the process with; without one of them it does not start. */
 export function sharedSettingsFrom(env: NodeJS.ProcessEnv): SharedSettings {
-  return sharedPluginSettingsFrom(env, (name) => new Error(`${name} must be set: the whatsapp tools run as the cockpit's shared server, which the cockpit starts`))
+  const missing = (name: string) => new Error(`${name} must be set: the whatsapp tools run as the cockpit's shared server, which the cockpit starts`)
+  return { ...sharedPluginSettingsFrom(env, missing), host: hostSettingsFrom(env, missing) }
 }
 
 export interface SharedHttpOptions {

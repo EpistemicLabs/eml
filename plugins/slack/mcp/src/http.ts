@@ -1,14 +1,15 @@
-import { serveSharedPlugin, sharedPluginSettingsFrom, type McpHttpServer, type SharedPluginServer, type SharedPluginSettings } from '@engramprotocol/mcp-server'
+import { hostSettingsFrom, serveSharedPlugin, sharedPluginSettingsFrom, type McpHttpServer, type PluginHostSettings, type SharedPluginServer, type SharedPluginSettings } from '@engramprotocol/mcp-server'
 import { ConfigError, PLUGIN_ID } from './server'
 
 export { LISTENING_PREFIX } from '@engramprotocol/mcp-server'
 
 /** What the cockpit gives a shared process at start beside the token: its bearer key, the caller assertions' public key, the way back. */
-export type SharedSettings = SharedPluginSettings
+export type SharedSettings = SharedPluginSettings & { host: PluginHostSettings }
 
 /** The settings from the environment the cockpit starts the shared process with; without one of them it does not start. */
 export function sharedSettingsFrom(env: NodeJS.ProcessEnv): SharedSettings {
-  return sharedPluginSettingsFrom(env, (name) => new ConfigError(`${name} must be set: the shared Slack tools run as the cockpit's shared server, which the cockpit starts`))
+  const missing = (name: string) => new ConfigError(`${name} must be set: the shared Slack tools run as the cockpit's shared server, which the cockpit starts`)
+  return { ...sharedPluginSettingsFrom(env, missing), host: hostSettingsFrom(env, missing) }
 }
 
 export interface SharedHttpOptions {

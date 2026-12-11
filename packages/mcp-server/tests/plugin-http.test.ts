@@ -3,7 +3,7 @@ import { generateKeyPairSync, randomUUID, sign, type KeyObject } from 'node:cryp
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
-import { LISTENING_PREFIX, serveSharedPlugin, sharedPluginSettingsFrom, type SharedPluginServer } from '../src/server'
+import { LISTENING_PREFIX, hostSettingsFrom, serveSharedPlugin, sharedPluginSettingsFrom, type SharedPluginServer } from '../src/server'
 
 // The shared server of a plugin that needs its caller (plugin-http.ts), as the EML cockpit runs one: the cockpit's
 // key on every request and a caller assertion made for this plugin, an MCP session bound to its caller. Every key and
@@ -88,14 +88,29 @@ describe('the settings the cockpit starts a shared plugin process with', () => {
   const env = { EML_MCP_HTTP_KEY: 'k', EML_CALLER_PUBLIC_KEY: 'c', EML_COCKPIT_URL: 'http://x', EML_PLUGIN_KEY: 'p' }
   const missing = (name: string) => new Error(`${name} is missing`)
 
-  it('are read from the environment', () => {
+  it('are read from the environment, the way back to the cockpit with them when both its values are set', () => {
     expect(sharedPluginSettingsFrom(env, missing)).toEqual({ key: 'k', publicKey: 'c', host: { url: 'http://x', pluginKey: 'p' } })
   })
 
-  it('refuse with the error the plugin makes for the first one missing', () => {
-    for (const name of Object.keys(env) as Array<keyof typeof env>) {
+  it('leave the way back out for a plugin the cockpit grants no routes, which gets neither value or only one', () => {
+    const { EML_COCKPIT_URL: _url, EML_PLUGIN_KEY: _pluginKey, ...bare } = env
+    expect(sharedPluginSettingsFrom(bare, missing)).toEqual({ key: 'k', publicKey: 'c' })
+    expect(sharedPluginSettingsFrom({ ...bare, EML_COCKPIT_URL: 'http://x' }, missing)).toEqual({ key: 'k', publicKey: 'c' })
+    expect(sharedPluginSettingsFrom({ ...bare, EML_PLUGIN_KEY: 'p' }, missing)).toEqual({ key: 'k', publicKey: 'c' })
+  })
+
+  it('refuse with the error the plugin makes for its key or public key missing', () => {
+    for (const name of ['EML_MCP_HTTP_KEY', 'EML_CALLER_PUBLIC_KEY'] as const) {
       const { [name]: _gone, ...rest } = env
       expect(() => sharedPluginSettingsFrom(rest, missing)).toThrow(`${name} is missing`)
+    }
+  })
+
+  it('give a plugin that needs the way back its values, or the error it makes for the first one missing', () => {
+    expect(hostSettingsFrom(env, missing)).toEqual({ url: 'http://x', pluginKey: 'p' })
+    for (const name of ['EML_COCKPIT_URL', 'EML_PLUGIN_KEY'] as const) {
+      const { [name]: _gone, ...rest } = env
+      expect(() => hostSettingsFrom(rest, missing)).toThrow(`${name} is missing`)
     }
   })
 

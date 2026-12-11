@@ -24,27 +24,41 @@ export interface PluginHostSettings {
   pluginKey: string
 }
 
-/** What the cockpit gives the process at start: its bearer key, the caller assertions' public key, the way back. */
+/**
+ * What the cockpit gives the process at start: its bearer key, the caller assertions' public key, and, for a plugin it
+ * grants host routes, the way back.
+ */
 export interface SharedPluginSettings {
   key: string
   publicKey: string
-  host: PluginHostSettings
+  host?: PluginHostSettings
+}
+
+/** A variable's value, or the plugin's error for it missing. */
+const reader = (env: NodeJS.ProcessEnv, missing: (name: string) => Error) => (name: string): string => {
+  const value = env[name]
+  if (!value) throw missing(name)
+  return value
 }
 
 /**
- * The settings from the environment the cockpit starts the process with. Without one of them it does not start: the
- * plugin's `missing` makes the error for the first one missing, in its own words.
+ * The settings from the environment the cockpit starts the process with. Without the key or the public key it does
+ * not start: the plugin's `missing` makes the error, in its own words. The way back is there when both its values are:
+ * the cockpit passes them only to a plugin it grants host routes (cockpit/host infrastructure/plugins/shared-mcp.ts).
  */
 export function sharedPluginSettingsFrom(env: NodeJS.ProcessEnv, missing: (name: string) => Error): SharedPluginSettings {
-  const read = (name: string): string => {
-    const value = env[name]
-    if (!value) throw missing(name)
-    return value
-  }
-  const key = read(SHARED_PLUGIN_ENV.key)
-  const publicKey = read(SHARED_PLUGIN_ENV.publicKey)
+  const read = reader(env, missing)
+  const settings: SharedPluginSettings = { key: read(SHARED_PLUGIN_ENV.key), publicKey: read(SHARED_PLUGIN_ENV.publicKey) }
+  const url = env[SHARED_PLUGIN_ENV.url]
+  const pluginKey = env[SHARED_PLUGIN_ENV.pluginKey]
+  return url && pluginKey ? { ...settings, host: { url, pluginKey } } : settings
+}
+
+/** The way back to the cockpit, for a plugin that calls it; without one of its values, the plugin's error for the first. */
+export function hostSettingsFrom(env: NodeJS.ProcessEnv, missing: (name: string) => Error): PluginHostSettings {
+  const read = reader(env, missing)
   const url = read(SHARED_PLUGIN_ENV.url)
-  return { key, publicKey, host: { url, pluginKey: read(SHARED_PLUGIN_ENV.pluginKey) } }
+  return { url, pluginKey: read(SHARED_PLUGIN_ENV.pluginKey) }
 }
 
 export interface SharedPluginOptions {
