@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
-const fx = vi.hoisted(() => ({ started: [] as unknown[], resumed: [] as unknown[], providers: [] as unknown[], models: [] as unknown[], fallback: false }));
+const fx = vi.hoisted(() => ({ older: 0, started: [] as unknown[], resumed: [] as unknown[], providers: [] as unknown[], models: [] as unknown[], fallback: false }));
 
 vi.mock('@/stores/usePaneStore', async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -17,7 +17,10 @@ vi.mock('@/stores/useSpaceStore', async (importOriginal) => ({
   useSpaces: () => [{ id: 'main', name: 'Main', main: true }],
 }));
 vi.mock('@/components/sidebar/useAllSessions', () => ({ useAllSessions: () => ({
-  sessions: [{ id: 's-ask', __projectId: 'bp-northwind', spaceId: 'main', lastActivity: '2026-11-20T09:00:00Z', summary: 'Northwind: Max reply check', attention: { kind: 'question' } }],
+  sessions: [
+    { id: 's-ask', __projectId: 'bp-northwind', spaceId: 'main', lastActivity: '2026-11-20T09:00:00Z', summary: 'Northwind: Max reply check', attention: { kind: 'question' } },
+    ...Array.from({ length: fx.older }, (_, i) => ({ id: `s-old-${i}`, __projectId: 'bp-cs', spaceId: 'main', lastActivity: `2026-11-1${9 - i}T09:00:00Z`, summary: `Older talk ${i}` })),
+  ],
   queued: [], refresh: () => {},
 }) }));
 
@@ -35,7 +38,7 @@ const agent = (id: string, label: string, over: object = {}) => ({
 });
 
 beforeEach(() => {
-  fx.started = []; fx.resumed = []; fx.fallback = false;
+  fx.older = 0; fx.started = []; fx.resumed = []; fx.fallback = false;
   fx.providers = [
     agent('claude', 'Claude Code', { isDefault: true }),
     agent('codex', 'Codex'),
@@ -79,5 +82,23 @@ describe('the empty pane\'s launcher', () => {
     expect(row.textContent).toContain('waits for you');
     fireEvent.click(row);
     expect(fx.resumed).toEqual([{ paneId: 'p1', projectId: 'bp-northwind', sessionId: 's-ask' }]);
+  });
+
+  it('lists the five newest, and every older one of the space once asked for', () => {
+    fx.older = 7;
+    mount();
+    const rows = () => within(screen.getByRole('region', { name: 'Continue a session' })).getAllByRole('button', { name: /Older talk|Max reply check/ });
+    expect(rows()).toHaveLength(5);
+    fireEvent.click(screen.getByRole('button', { name: 'Show 3 older sessions' }));
+    expect(rows()).toHaveLength(8);
+    expect(screen.queryByRole('button', { name: /older session/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Older talk 6/ }));
+    expect(fx.resumed).toEqual([{ paneId: 'p1', projectId: 'bp-cs', sessionId: 's-old-6' }]);
+  });
+
+  it('offers no older sessions where all are listed', () => {
+    fx.older = 4;
+    mount();
+    expect(screen.queryByRole('button', { name: /older session/ })).toBeNull();
   });
 });
