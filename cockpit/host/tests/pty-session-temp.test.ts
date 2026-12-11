@@ -29,7 +29,8 @@ const until = async (check: () => boolean) => {
 }
 
 afterEach(() => { for (const b of bridges.splice(0)) b.dispose() })
-afterAll(() => rmSync(home, { recursive: true, force: true }))
+// Windows holds the folder a moment longer while the killed sessions, which ran in it, end.
+afterAll(() => rmSync(home, { recursive: true, force: true, maxRetries: 10 }))
 
 const VARS = ['TMPDIR', 'TMP', 'TEMP', 'CLAUDE_CODE_TMPDIR', 'NODE_OPTIONS']
 // The agent's process as the terminal starts it: prints the variables it got, one a line, and the names of all of them.
@@ -106,19 +107,21 @@ describe('the PTY bridge and a session\'s own temp folder', () => {
 
 describe('the PTY bridge and a launch that names the environment it allows', () => {
   it('starts Qwen Code with only the names its launch allows: nothing of the host, nothing else the session gets', async () => {
-    const { QWEN_ENV } = await import('../src/infrastructure/providers/qwen/env.js')
+    // What Qwen Code's launch allows on this OS: on Windows also SystemRoot and the rest node needs to start.
+    const { qwenEnv } = await import('../src/infrastructure/providers/qwen/env.js')
+    const allowed = qwenEnv()
     process.env.RANDOM_PARENT_VAR = 'parent'
     process.env.OPENAI_API_KEY_FAKE = 'parent-key'
     try {
       const ws = start({
         launchEnv: { QWEN_HOME: '/agents/nova/qwen-config', OPENAI_API_KEY: 'endpoint-key', OPENAI_API_KEY_FAKE: 'launch-key', TMPDIR: '/agents/nova/tmp' },
         sessionEnv: { COCKPIT_URL: 'http://host', COCKPIT_SPAWN_TOKEN: 'spawn-token', RANDOM_PARENT_VAR: 'session' },
-        envOnly: QWEN_ENV,
+        envOnly: allowed,
       })
       await until(() => printed(ws, 'NAMES') !== null)
       const names = (printed(ws, 'NAMES') ?? '').split(',')
       // PWD is the terminal's own: node-pty sets it to the session's folder. macOS sets __CF_USER_TEXT_ENCODING in every process.
-      for (const name of names.filter((n) => n !== 'PWD' && n !== '__CF_USER_TEXT_ENCODING')) expect(QWEN_ENV).toContain(name)
+      for (const name of names.filter((n) => n !== 'PWD' && n !== '__CF_USER_TEXT_ENCODING')) expect(allowed).toContain(name)
       expect(names).toEqual(expect.arrayContaining(['QWEN_HOME', 'OPENAI_API_KEY', 'COCKPIT_URL', 'COCKPIT_SPAWN_TOKEN', 'COCKPIT_SESSION_ID', 'PATH', 'TMPDIR']))
       expect(names).not.toContain('RANDOM_PARENT_VAR')
       expect(names).not.toContain('OPENAI_API_KEY_FAKE')

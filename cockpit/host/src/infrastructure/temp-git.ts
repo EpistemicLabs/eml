@@ -1,5 +1,4 @@
 import { execFile } from 'node:child_process'
-import * as os from 'node:os'
 import * as path from 'node:path'
 import type { Unsaved } from '../domain/temp-cleanup.js'
 
@@ -15,7 +14,9 @@ import type { Unsaved } from '../domain/temp-cleanup.js'
 
 const TIMEOUT_MS = 10_000
 const MAX_OUTPUT = 16 * 1024 * 1024
-const SAFE = ['--no-optional-locks', '-c', 'core.fsmonitor=', '-c', `core.hooksPath=${os.devNull}`]
+/** No file, for git on every OS: Git for Windows maps /dev/null to NUL, and refuses os.devNull there (\\.\nul). */
+const GIT_NULL = '/dev/null'
+const SAFE = ['--no-optional-locks', '-c', 'core.fsmonitor=', '-c', `core.hooksPath=${GIT_NULL}`]
 /** The variables of a driver that name a program, blanked for every driver the repository names. */
 const DRIVER_PROGRAMS: Record<string, string[]> = {
   filter: ['clean=', 'smudge=', 'process=', 'required=false'],
@@ -27,7 +28,7 @@ const gitEnv = (repo: string): NodeJS.ProcessEnv => ({
   ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_'))),
   GIT_CEILING_DIRECTORIES: path.dirname(path.resolve(repo)),
   GIT_CONFIG_NOSYSTEM: '1',
-  GIT_CONFIG_GLOBAL: os.devNull,
+  GIT_CONFIG_GLOBAL: GIT_NULL,
   GIT_TERMINAL_PROMPT: '0',
 })
 

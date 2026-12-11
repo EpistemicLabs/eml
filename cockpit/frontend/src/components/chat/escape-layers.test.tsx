@@ -5,7 +5,7 @@
 // rewinds, the empty message box is a layer of its own: one Esc leaves it, a second one soon after
 // opens the rewind menu, and only a later one closes the panel.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { useRef, useState } from 'react';
 
 import { Sheet } from '@/shared/view/ui/Sheet';
@@ -115,8 +115,9 @@ describe('Esc in a task panel chat', () => {
     range.selectNodeContents(screen.getByText(/runner starts/));
     window.getSelection()!.removeAllRanges();
     window.getSelection()!.addRange(range);
-    await act(async () => { fireEvent.mouseUp(document); await new Promise((resolve) => setTimeout(resolve, 0)); });
-    expect(screen.getByRole('button', { name: 'Explain this' })).toBeTruthy();
+    fireEvent.mouseUp(document);
+    // It shows a tick after the mouse-up: waited for, not raced with a timer of the test's own.
+    expect(await screen.findByRole('button', { name: 'Explain this' })).toBeTruthy();
 
     // A selection in the conversation took the focus out of the input: the press lands on the page.
     fireEvent.keyDown(document.body, { key: 'Escape' });
