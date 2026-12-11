@@ -5,6 +5,7 @@ import { type ReactNode, useEffect, useMemo } from 'react';
 
 import { StateIcon } from '@/components/task-tree/StateIcon';
 import { switchTasksKeepingOpen } from '@/components/top-bar/taskPages';
+import { missionBoard } from '@/lib/missions';
 import { projectNameOf } from '@/lib/open-task';
 import { agentsOf, type Board, type BoardCol, type BoardColumn, BOARD_COLUMNS, boardColumns, boardTime, type BoardTask, cardStatus, COLUMN_META, doneOf, parkedUntil, cardWaiting, readableTimes, resolveFilter, routineRows, stuckHelp, stuckNote, type TaskFilter, type TasksTab, taskName, workerOf } from '@/lib/task-board';
 import { cn } from '@/lib/utils';
@@ -160,15 +161,20 @@ function Row({ task, column, shared }: { task: BoardTask; column: BoardColumn; s
  * The window's left column (decision bc4bd937, mockup TasksOpenModern): the tab's list in compact rows under the grey
  * state bands, the open task picked. Its head is the page header's: "‹" back to the tab, "Tasks" and the tabs
  * Mine · Team · Routines, which switch the list and keep the task open.
+ * Opened from a mission, it lists that mission's tasks as the Missions page does (everyone's, no people or space
+ * filter, sub-missions included), names the mission and has no tabs (Dominik 2026-12-11).
  */
-export function TaskWindowList({ board, now, tab, current, onOpen, onBack }: { board: Board; now: number; tab: TasksTab; current: BoardTask | undefined; onOpen: (task: BoardTask) => void; onBack: () => void }) {
-  const filter = resolveFilter(useTaskFilter(), board.spaces);
-  const cols = useMemo(() => (tab === 'routines' ? [] : boardColumns(board, filter, tab, now)), [board, filter, tab, now]);
-  const routines = useMemo(() => (tab === 'routines' ? routineRows(board, filter, now) : []), [board, filter, tab, now]);
-  const name = tab === 'mine' ? 'Mine' : tab === 'team' ? 'Team' : 'Routines';
+export function TaskWindowList({ board: all, now, tab: ownTab, current, onOpen, onBack }: { board: Board; now: number; tab: TasksTab; current: BoardTask | undefined; onOpen: (task: BoardTask) => void; onBack: () => void }) {
   // Opened from a mission: "‹" goes back to it, and the head names it. The way back ends when the window closes.
   const origin = useTaskOrigin();
   useEffect(() => () => setTaskOrigin(null), []);
+  const stored = resolveFilter(useTaskFilter(), all.spaces);
+  const board = useMemo(() => (origin ? missionBoard(all, origin.keys) : all), [all, origin]);
+  const filter = useMemo<TaskFilter>(() => (origin ? { spaceId: null, people: null, layout: stored.layout } : stored), [origin, stored]);
+  const tab: TasksTab = origin ? 'team' : ownTab;
+  const cols = useMemo(() => (tab === 'routines' ? [] : boardColumns(board, filter, tab, now)), [board, filter, tab, now]);
+  const routines = useMemo(() => (tab === 'routines' ? routineRows(board, filter, now) : []), [board, filter, tab, now]);
+  const name = tab === 'mine' ? 'Mine' : tab === 'team' ? 'Team' : 'Routines';
   const back = origin ? () => { onBack(); origin.back(); } : onBack;
   const backTo = origin ? origin.name : name;
   const isCurrent = (t: BoardTask) => current?.id === t.id && current.spaceId === t.spaceId;
@@ -193,7 +199,7 @@ export function TaskWindowList({ board, now, tab, current, onOpen, onBack }: { b
         : <BoardTimeLabel time={boardTime(t, column, now, parkedUntil(t, board.snoozed))} />);
   };
   return (
-    <section aria-label={name} className="flex min-h-0 w-(--container-window-list) shrink-0 flex-col border-r border-border bg-card">
+    <section aria-label={origin ? origin.name : name} className="flex min-h-0 w-(--container-window-list) shrink-0 flex-col border-r border-border bg-card">
       {/* The head is the Tasks page header's, with "‹" before "Tasks" back to the overview. Its tabs switch the
           list and keep the task open; only "‹" goes back (Dominik 2026-12-03). */}
       <div className="flex h-11 shrink-0 items-center gap-4 border-b border-border px-5">
@@ -202,7 +208,7 @@ export function TaskWindowList({ board, now, tab, current, onOpen, onBack }: { b
             className={cn('-ml-1.5 grid h-5.5 w-4.5 place-items-center rounded-md text-heading text-muted-foreground hover:bg-(--color-v2-hover) hover:text-foreground', FOCUS)}>‹</button>
           <h1 className="m-0 truncate text-heading font-semibold text-foreground">{origin ? origin.name : 'Tasks'}</h1>
         </span>
-        <TasksTabs view={tab} onPick={switchTasksKeepingOpen} />
+        {!origin && <TasksTabs view={tab} onPick={switchTasksKeepingOpen} />}
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto pb-2">
         {tab === 'routines'

@@ -103,7 +103,8 @@ export function useTaskPanelRequest(): string | null {
 
 // Where a task opened from another page goes back to: the Missions page names its mission, and the open-task window's
 // "‹" returns there instead of to the tab's list. Cleared once the window closes.
-export interface TaskOrigin { name: string; back: () => void }
+/** `keys`: the mission's and its sub-missions' keys; the window's left column lists only their tasks. */
+export interface TaskOrigin { name: string; keys: ReadonlySet<string>; back: () => void }
 let origin: TaskOrigin | null = null;
 const originListeners = new Set<() => void>();
 
