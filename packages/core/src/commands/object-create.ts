@@ -172,7 +172,7 @@ function createRun(ctx: CommandContext, input: Record<string, unknown>): Run {
     created_at: at, updated_at: at,
   }
   insertRunRow(ctx.db, run)
-  appendTaskChange(ctx, run.task_id, `run ${id} started (${run.origin}, ${run.driver}${run.agent ? `, ${run.agent}` : ''})${run.state === 'ended' ? ` and ended${run.end_reason ? ` (${run.end_reason})` : ''}` : ''}`)
+  appendTaskChange(ctx, run.task_id, { field: 'run', to: { id, event: 'started', origin: run.origin, driver: run.driver, agent: run.agent, ended: run.state === 'ended', end_reason: run.end_reason } })
   return ctx.eml.runs.get(id)!
 }
 

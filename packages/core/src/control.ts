@@ -73,7 +73,7 @@ export const CURRENT_CONTROL_SCHEMA_VERSION = 1
  *   waits on nobody. The migration renames every project and its scope.
  * The brain migration runner (Phase A.5) brings brain files up to it.
  */
-export const CURRENT_BRAIN_SCHEMA_VERSION = 28
+export const CURRENT_BRAIN_SCHEMA_VERSION = 29
 
 /**
  * The oldest brain schema this release can migrate forward: brains at 12 or

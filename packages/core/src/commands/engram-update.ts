@@ -3,7 +3,8 @@ import { validateFormat, validateNoTemplateLeak } from '../validate'
 import { TYPE_FIELDS, validateFields, normalizeTimestampFields, fieldProblem, unknownFieldsError, isBlank } from '../fields'
 import { appendEntry, bumpRev } from '../entries'
 import { reindexEngram } from '../write/insert'
-import { learningState, LEARNING_SHARPENED } from '../learning'
+import { learningState } from '../learning'
+import type { Change } from '../changes'
 import { addDays } from '../env'
 import { REVIEWABLE_TYPES } from '../review-due'
 import { renderLogContent, hasStartHere, UPDATE_PATCH_KEYS, LEARNING_CONTENT_MAX_CHARS, type EngramPatch } from '../engrams'
@@ -134,12 +135,12 @@ function update(ctx: CommandContext, id: string, patch: EngramPatch): StoredEngr
   }
   // A log's START HERE fields are correctable from any session; a correction
   // from another session is noted on the log (decision v0.19-log-corrections-any-session).
-  let logCorrection: string | null = null
+  let logCorrection: Change | null = null
   if (type === 'log') {
     const own = !!actor.session_id && actor.session_id === existing.session_id
     const startHere = ['what', 'landed', 'next', 'open_threads'].filter(k => fieldPatch[k] !== undefined)
     if (startHere.length > 0 && !own) {
-      logCorrection = `${startHere.join(', ')} corrected from session ${actor.session_id ?? '(unknown)'}`
+      logCorrection = { field: 'corrected', to: { fields: startHere, session: actor.session_id ?? null } }
     }
   }
   if (patch.content !== undefined) {
@@ -266,13 +267,13 @@ function update(ctx: CommandContext, id: string, patch: EngramPatch): StoredEngr
   if (patch.review_note !== undefined) appendEntry(db, id, { kind: 'review', text: patch.review_note }, stamp)
   // a decision's or note's status change goes into its journal (a reopen of its task reads the last one)
   if ((type === 'decision' || type === 'note') && newStatus !== existing.status) {
-    appendEntry(db, id, { kind: 'change', text: `status ${existing.status} → ${newStatus}` }, stamp)
+    appendEntry(db, id, { kind: 'change', change: { field: 'status', from: existing.status, to: newStatus } }, stamp)
   }
   // the supersede is undone: its edge goes, so the engram can be superseded again
   if (reactivatesSuperseded) db.prepare(`DELETE FROM relations WHERE target_id = ? AND relation = 'supersedes'`).run(id)
-  if (logCorrection) appendEntry(db, id, { kind: 'change', text: logCorrection }, stamp)
+  if (logCorrection) appendEntry(db, id, { kind: 'change', change: logCorrection }, stamp)
   if (type === 'learning' && patch.content !== undefined && patch.content !== existing.content) {
-    appendEntry(db, id, { kind: 'change', text: LEARNING_SHARPENED }, stamp)
+    appendEntry(db, id, { kind: 'change', change: { field: 'sharpened' } }, stamp)
   }
 
   if (wikilinks.unresolved.length > 0) {

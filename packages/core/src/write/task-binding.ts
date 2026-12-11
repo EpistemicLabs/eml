@@ -1,7 +1,7 @@
 import { TYPE_REVIEW_DEFAULTS, TASK_OPEN_STATUSES, type EngramType, type OpenSubtask, type BoundItem } from '../types'
 import { appendEntry, bumpRev, type Entry } from '../entries'
+import type { Change } from '../changes'
 import { addDays } from '../env'
-import { CLOSED_WITH_TASK } from '../engrams'
 import { propsOf, type WriteContext } from './context'
 import { dropWikilinkEcho } from './wikilinks'
 import { insertRelation } from './insert'
@@ -87,10 +87,10 @@ export function openSubtasksOf(ctx: WriteContext, parentId: string): OpenSubtask
 // === v0.19: the task lifecycle (eml_track_task) ===
 
 /** A server-written change entry in a task's journal (at the task's current stage). */
-export function appendTaskChange(ctx: WriteContext, taskId: string, text: string): Entry {
+export function appendTaskChange(ctx: WriteContext, taskId: string, change: Change): Entry {
   const row = ctx.db.prepare('SELECT properties FROM engrams WHERE id = ?').get(taskId) as { properties: string | null } | undefined
   const stage = row?.properties ? JSON.parse(row.properties).stage ?? null : null
-  const entry = appendEntry(ctx.db, taskId, { kind: 'change', text, stage }, ctx.stamp)
+  const entry = appendEntry(ctx.db, taskId, { kind: 'change', change, stage }, ctx.stamp)
   return entry
 }
 
@@ -101,7 +101,7 @@ export function moveBoundItems(ctx: WriteContext, oldTaskId: string, newTaskId: 
     const rel = item.type === 'decision' ? 'derived_from' : 'refines'
     ctx.db.prepare(`DELETE FROM relations WHERE source_id = ? AND target_id = ? AND relation = ?`).run(item.id, oldTaskId, rel)
     insertRelation(ctx, { source_id: item.id, target_id: newTaskId, relation: rel, detection_method: 'agent_declared' })
-    appendTaskChange(ctx, newTaskId, `${item.type} moved here from ${oldTaskId}: ${item.title ?? item.id} (${item.id})`)
+    appendTaskChange(ctx, newTaskId, { field: 'bound_moved', from: oldTaskId, to: { type: item.type, id: item.id, title: item.title ?? null } })
   }
 }
 
@@ -120,15 +120,15 @@ export function closeBoundItems(ctx: WriteContext, taskId: string, taskStatus: '
       if (reviewDays !== undefined) props.review_due_at = addDays(stamp.at, reviewDays)
       db.prepare(`UPDATE engrams SET properties = ?, updated_at = ? WHERE id = ?`).run(JSON.stringify(props), stamp.at, item.id)
       bumpRev(db, stamp, item.id)
-      entries.push(appendTaskChange(ctx, taskId, `kept as standing: ${item.type} ${item.title ?? item.id} (${item.id})`))
+      entries.push(appendTaskChange(ctx, taskId, { field: 'bound_kept', to: { type: item.type, id: item.id, title: item.title ?? null } }))
       kept.push({ ...item })
     } else {
       const status = item.type === 'decision' ? taskStatus : 'invalidated'
       db.prepare(`UPDATE engrams SET status = ?, updated_at = ? WHERE id = ?`).run(status, stamp.at, item.id)
       bumpRev(db, stamp, item.id)
       // the item's own journal says why it closed; a reopen of the task offers it back by this entry
-      appendEntry(db, item.id, { kind: 'change', text: `${CLOSED_WITH_TASK} ${taskId}` }, stamp)
-      entries.push(appendTaskChange(ctx, taskId, `closed with the task: ${item.type} ${item.title ?? item.id} (${item.id})`))
+      appendEntry(db, item.id, { kind: 'change', change: { field: 'status', from: item.status, to: status, cause: `with:${taskId}` } }, stamp)
+      entries.push(appendTaskChange(ctx, taskId, { field: 'bound_closed', to: { type: item.type, id: item.id, title: item.title ?? null } }))
       closed.push({ ...item, status })
     }
   }

@@ -22,7 +22,7 @@ import { OPEN_TASKS_IN_SCOPE_SQL, OPEN_TASKS_COUNT_SQL, BACKLOG_COUNT_SQL, inact
 // v0.9 Cluster 1: namespace concept removed entirely (Phase 1.3 code, Phase 1.4 DB).
 
 /** v0.19.1: the change entry on a bound item that closed with its task (followed by the task id). */
-export const CLOSED_WITH_TASK = 'closed with task'
+export { CLOSED_WITH_TASK } from './changes'
 
 /**
  * v0.14 Cluster C: parse `[[target]]` wikilinks out of engram content into a
@@ -220,6 +220,12 @@ export interface TrackTaskInput {
   provider?: string | null
   /** v0.23: everyone the task waits on ({ id, who, kind?, why?, since?, session_id?, snoozed_until?, due? }); waiting_on follows the most urgent; null or [] clears both. */
   waits?: Array<Record<string, string>> | null
+  /** v0.29: the kind of the note `text` writes (entries.ts AGENT_NOTE_KINDS for an agent, COCKPIT_NOTE_KINDS for the cockpit). */
+  kind?: string
+  /** v0.29: how an agent knows what `text` says (observed · inferred · told · decided); required on an agent's note. */
+  how?: string
+  /** v0.29: the note's parts (a handoff's result, checked, claimed …; a cockpit line's facts). */
+  data?: Record<string, unknown>
 }
 /** What a track takes besides the task's id and base_rev. */
 export const TRACK_TASK_KEYS: ReadonlySet<string> = new Set(Object.keys(CALL_KEYS['task.track']).filter(k => k !== 'id' && k !== 'base_rev'))

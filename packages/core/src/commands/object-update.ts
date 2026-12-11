@@ -132,8 +132,8 @@ function updateObject(ctx: CommandContext, object: unknown, id: string, patch: R
       // its end (and a resume after it) is journaled on its task; the other states change often and are not
       // (unless the task has left this brain since)
       const journaled = !!ctx.db.prepare('SELECT 1 FROM engrams WHERE id = ?').get(after.task_id)
-      if (journaled && ending) appendTaskChange(ctx, after.task_id, `run ${id} ended${after.end_reason ? ` (${after.end_reason})` : ''}`)
-      if (journaled && resuming) appendTaskChange(ctx, after.task_id, `run ${id} resumed`)
+      if (journaled && ending) appendTaskChange(ctx, after.task_id, { field: 'run', to: { id, event: 'ended', end_reason: after.end_reason } })
+      if (journaled && resuming) appendTaskChange(ctx, after.task_id, { field: 'run', to: { id, event: 'resumed' } })
       return { object: after, diff: diffOf(before as never, after as never) }
     }
   }

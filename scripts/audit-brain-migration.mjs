@@ -78,6 +78,10 @@ function stats(file) {
       integrity: db.pragma('integrity_check', { simple: true }),
       fkViolations: db.pragma('foreign_key_check').length,
       comparableHash: stateHash(comparable(stateDump(db), db.prepare('SELECT MAX(version) AS v FROM _eml_migrations').get().v === 20)),
+      // schema 29: the journal's columns; every entry keeps its words and its place
+      entriesText: stateHash({ entries: db.prepare('SELECT id, engram_id, kind, at, text, ord FROM entries ORDER BY ord').all() }),
+      entriesWithoutWriter: has('entries') && db.prepare(`SELECT 1 FROM pragma_table_info('entries') WHERE name = 'writer'`).get()
+        ? db.prepare('SELECT COUNT(*) AS n FROM entries WHERE writer IS NULL').get().n : null,
       sizes: sizes(db, file),
     }
   } finally { db.close() }
@@ -185,6 +189,10 @@ try {
     if ((after.scopes.project ?? 0) > 0) problems.push(`${after.scopes.project} engrams still in a project.<id> scope`)
     const want = (before.scopes.project ?? 0) + (before.scopes.mission ?? 0)
     if ((after.scopes.mission ?? 0) !== want) problems.push(`${after.scopes.mission ?? 0} engrams in a mission scope, expected ${want}`)
+  }
+  if (after.schema >= 29 && before.schema < 29) {
+    if (after.entriesText !== before.entriesText) problems.push('an entry\'s text, time or order changed in the step to 29')
+    if (after.entriesWithoutWriter !== 0) problems.push(`${after.entriesWithoutWriter} entries without a writer`)
   }
   if (after.labels) problems.push('labels tables still there')
   if (after.expired > 0) problems.push(`${after.expired} engrams still expired`)

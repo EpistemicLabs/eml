@@ -80,7 +80,7 @@ function write(): Frozen {
     ['engram.retag', { ids: [decision.id], add: ['unregistered'], remove: [] }],
     ['engram.rescope', { ids: [decision.id], scope: 'mission.nowhere' }],
     // a key the call does not take is refused, never ignored (schema 22): top level, envelope, nested, a null value, an inherited name
-    ['task.track', { id: task.id, text: 'progress', done_when: 'it ships' }],
+    ['task.track', { id: task.id, text: 'progress', kind: 'progress', how: 'observed', done_when: 'it ships' }],
     ['engram.update', { id: decision.id, patch: { content: 'changed' }, note: 'x' }],
     ['engram.update', { id: decision.id, patch: { properties: { toString: 'x' } } }],
     ['engram.create', { ...validNote({ scope: 'mission.q', title: 'null-field' }), properties: { verdict: null } }],
@@ -160,6 +160,13 @@ function write(): Frozen {
     ['object.create', { object: 'run', fields: { id: 'old-state', task_id: task.id, member: 'juno', origin: 'user', driver: 'human', state: 'awaiting_input' } }],
     ['object.create', { object: 'run', fields: { id: 'with-lease', task_id: task.id, member: 'juno', origin: 'user', driver: 'human', heartbeat_at: '2026-11-19T09:00:00Z' } }],
     ['object.create', { object: 'run', fields: { id: 'bad-reason', task_id: task.id, member: 'juno', origin: 'user', driver: 'human', state: 'ended', end_reason: 'bored' } }],
+    // v0.29: an agent's note names its kind and how it knows; the cockpit's kinds are not an agent's
+    ['task.track', { id: task.id, text: 'no kind', how: 'observed' }],
+    ['task.track', { id: task.id, text: 'no how', kind: 'progress' }],
+    ['task.track', { id: task.id, text: 'a cockpit kind', kind: 'parked', how: 'observed' }],
+    ['task.track', { id: task.id, text: 'an unknown how', kind: 'progress', how: 'guessed' }],
+    ['task.track', { id: task.id, kind: 'progress', how: 'observed' }],
+    ['task.track', { id: task.id, text: 'data not an object', kind: 'progress', how: 'observed', data: ['x'] }],
   ]
   const refused = tries.map(([name, input]) => ({ name, input, actor, error: refusalOf(eml, name, input, actor) }))
 

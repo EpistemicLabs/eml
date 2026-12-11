@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3'
+import { ENTRY_COLUMNS } from '../entries'
 import { CommandError } from '../commands/types'
 import { scopeObject } from '../validate'
 import { canonicalJson, sha256Hex } from '@engramprotocol/protocol/log'
@@ -47,7 +48,7 @@ export const MOVED_COLUMNS = {
   tags: ['id', 'name', 'description', 'status', 'created_at'],
   subjects: ['id', 'name', 'description', 'status', 'created_at', 'updated_at'],
   engrams: ['id', 'type', 'scope', 'title', 'content', 'status', 'significance', 'properties', 'origin', 'ingested_by', 'agent', 'ingestion_method', 'session_id', 'model', 'harness', 'created_at', 'updated_at', 'rev'],
-  entries: ['id', 'engram_id', 'kind', 'at', 'author', 'agent', 'session_id', 'model', 'stage', 'text', 'source', 'stance', 'quote', 'rule_id'],
+  entries: [...ENTRY_COLUMNS],
   relations: ['id', 'source_id', 'target_id', 'relation', 'detection_method', 'strength', 'explanation', 'metadata', 'created_at', 'source_brain', 'target_brain'],
   engram_tags: ['engram_id', 'tag_id', 'created_at'],
   engram_subjects: ['engram_id', 'subject_id', 'created_at'],

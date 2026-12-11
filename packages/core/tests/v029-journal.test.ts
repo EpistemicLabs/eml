@@ -1,0 +1,192 @@
+import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { mkdtempSync, readFileSync, rmSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
+import Database from 'better-sqlite3'
+import { EML, CURRENT_BRAIN_SCHEMA_VERSION } from '../src'
+import { applyMigration } from '../src/database'
+import { verify } from '../src/log/rebuild'
+import { stateDump, stateHash } from '../src/log/snapshot'
+import { renderChange } from '../src/changes'
+import { before29, createObject, validNote, validTask, writes } from './fixtures'
+
+// Schema 29 (the journal; task brain-journal-layer): every entry names its
+// writer, a change is data rendered into words at read time, a note has its
+// kind and an agent's note says how it knows. The migration keeps every old
+// entry's words and gives the changes the readers look for their field.
+
+const NOW = '2026-12-11T12:00:00.000Z'
+const AT = '2026-12-10T09:00:00.000Z'
+const BRAIN = '1d6f5c2a-9b1e-4c3d-8e7f-a1b2c3d4e5f6'
+
+/** A brain at schema 28 with a task whose journal holds the change and note lines the readers parsed before 29. */
+function brainAt28(file: string): void {
+  const db = new Database(file)
+  const rows: string[] = []
+  rows.push(`INSERT INTO missions (id, name, mode, created_at, updated_at) VALUES ('m', 'M', 'grows', '${AT}', '${AT}');`)
+  rows.push(`INSERT INTO engrams (id, type, scope, title, content, status, properties, created_at, updated_at, rev, ord)
+    VALUES ('t', 'task', 'mission.m', 't', 'the task', 'active', '{"mode":"with_you"}', '${AT}', '${AT}', 9, 1),
+           ('d', 'decision', 'mission.m', 'd', 'the decision', 'resolved', '{}', '${AT}', '${AT}', 2, 2);`)
+  const lines: Array<[string, string, string]> = [
+    ['t', 'change', 'created (planned · stage planning)'],
+    ['t', 'change', 'stage none → planning'],
+    ['t', 'change', 'status planned → active'],
+    ['t', 'change', 'waits → lara · review, juno · go'],
+    ['t', 'change', 'waits → none'],
+    ['t', 'change', 'waiting on lara · which way? → nobody'],
+    ['t', 'change', 'resolved: shipped: it works'],
+    ['t', 'change', 'reopened (active)'],
+    ['t', 'change', 'superseded by abc'],
+    ['t', 'change', 'priority none → high'],
+    ['t', 'note', '### Handoff\nResult: done'],
+    ['t', 'note', 'Parked by the owner until 2026-12-12.'],
+    ['t', 'note', 'Turn end: juno set the wake-up for Fri 12 Dec 10:00.'],
+    ['t', 'note', 'Go answered by lara: "yes"'],
+    ['t', 'note', 'lara got it: the review.'],
+    ['t', 'note', 'Started by the task runner.'],
+    ['t', 'note', 'I read the code.'],
+    ['d', 'change', 'closed with task t'],
+  ]
+  lines.forEach(([engram, kind, text], i) => {
+    rows.push(`INSERT INTO entries (id, engram_id, kind, at, text, ord) VALUES ('e${i + 1}', '${engram}', '${kind}', '${AT}', '${text.replace(/'/g, "''")}', ${i + 1});`)
+  })
+  applyMigration(db, 28, readFileSync(join(__dirname, 'fixtures', 'brain-v28.sql'), 'utf-8') + '\n' + rows.join('\n'), () => AT, BRAIN, true)
+  db.close()
+}
+
+type Row = { id: string, text: string | null, writer: string, note_kind: string | null, how: string | null, field: string | null, from_value: string | null, to_value: string | null, cause: string | null }
+
+describe('v0.29 migration — the journal', () => {
+  let dir: string
+  let eml: EML
+  let db: Database.Database
+  let before: string
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'eml-v029-mig-'))
+    const file = join(dir, 'v28.db')
+    brainAt28(file)
+    const at28 = new Database(file, { readonly: true })
+    before = JSON.stringify(at28.prepare('SELECT id, engram_id, kind, at, text, ord FROM entries ORDER BY ord').all())
+    at28.close()
+    eml = new EML({ namespace: 'test', dbPath: file, clock: () => NOW, brainId: BRAIN })
+    db = (eml as any).db as Database.Database
+  })
+  afterEach(() => {
+    eml.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const row = (id: string) => db.prepare('SELECT id, text, writer, note_kind, how, field, from_value, to_value, cause FROM entries WHERE id = ?').get(id) as Row
+
+  it('brings the brain to the current schema; every entry keeps its words, time and place', () => {
+    expect((db.prepare('SELECT MAX(version) AS v FROM _eml_migrations').get() as { v: number }).v).toBe(CURRENT_BRAIN_SCHEMA_VERSION)
+    expect(JSON.stringify(db.prepare('SELECT id, engram_id, kind, at, text, ord FROM entries ORDER BY ord').all())).toBe(before)
+  })
+
+  it('a change is the brain\'s; the lines the readers looked for get their field and values', () => {
+    expect(row('e1')).toMatchObject({ writer: 'brain', field: 'created' })
+    expect(row('e2')).toMatchObject({ field: 'stage', from_value: null, to_value: '"planning"' })
+    expect(row('e3')).toMatchObject({ field: 'status', from_value: '"planned"', to_value: '"active"' })
+    expect(JSON.parse(row('e4').to_value!)).toEqual([{ who: 'lara', kind: 'review' }, { who: 'juno', kind: 'go' }])
+    expect(row('e5')).toMatchObject({ field: 'waits', to_value: '[]' })
+    expect(row('e6')).toMatchObject({ field: 'waiting_on' })
+    expect(JSON.parse(row('e7').to_value!)).toEqual({ status: 'resolved', outcome: 'shipped: it works' })
+    expect(row('e7')).toMatchObject({ field: 'closed' })
+    expect(row('e8')).toMatchObject({ field: 'reopened', to_value: '"active"' })
+    expect(row('e9')).toMatchObject({ field: 'superseded_by', to_value: '"abc"' })
+    expect(row('e10')).toMatchObject({ field: null, text: 'priority none → high' })
+    expect(row('e18')).toMatchObject({ writer: 'brain', field: 'status', cause: 'with:t' })
+  })
+
+  it('the cockpit\'s own lines are the cockpit\'s with their kind; a handoff and every other note are an agent\'s, how unknown', () => {
+    expect(row('e11')).toMatchObject({ writer: 'agent', note_kind: 'handoff', how: null })
+    expect(row('e12')).toMatchObject({ writer: 'cockpit', note_kind: 'parked' })
+    expect(row('e13')).toMatchObject({ writer: 'cockpit', note_kind: 'wake_up' })
+    expect(row('e14')).toMatchObject({ writer: 'cockpit', note_kind: 'go_answered' })
+    expect(row('e15')).toMatchObject({ writer: 'cockpit', note_kind: 'got_it' })
+    expect(row('e16')).toMatchObject({ writer: 'cockpit', note_kind: 'started' })
+    expect(row('e17')).toMatchObject({ writer: 'agent', note_kind: null, how: null })
+  })
+
+  it('the readers find the close and the reopen by field; the checkpoint of 29 names the migrated state; the log verifies and goes on', () => {
+    const entries = eml.engrams.entries('t', ['change'])
+    expect(entries.filter(e => e.field === 'closed').map(e => e.at)).toEqual([AT])
+    expect(entries.find(e => e.field === 'reopened')?.text).toBe('reopened (active)')
+    const log = db.prepare('SELECT seq, payload FROM op_log ORDER BY seq').all() as Array<{ seq: number, payload: string }>
+    const payloads = log.map(e => JSON.parse(e.payload))
+    expect(payloads[payloads.length - 1]).toMatchObject({ schema: 29, call: 'brain.checkpoint', args: { state_hash: stateHash(stateDump(db)) } })
+    expect(payloads.find(p => p.schema === 28)).toMatchObject({ args: { state_hash: stateHash(before29(stateDump(db))) } })
+    writes(eml).store(validNote({ scope: 'mission.m', title: 'after-29' }), eml.env({ handle: 'lara' }))
+    expect(verify(db)).toMatchObject({ ok: true, entries: log.length + 1 })
+    expect(db.pragma('foreign_key_check')).toEqual([])
+  })
+})
+
+describe('the journal of schema 29', () => {
+  let dir: string
+  let eml: EML
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'eml-v029-'))
+    eml = new EML({ namespace: 'test', dbPath: join(dir, 'b.db') })
+    createObject(eml, 'mission', { id: 'm', name: 'M' })
+  })
+  afterEach(() => {
+    eml.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const agent = () => eml.env({ handle: 'lara', agent: 'juno', session_id: 's', ingestion_method: 'mcp' })
+  const cockpit = () => eml.env({ handle: 'lara', ingestion_method: 'direct' })
+  const track = (id: string, input: Record<string, unknown>, env = agent()) => eml.apply({ name: 'task.track', input: { id, ...input } }, env)
+  const refusal = (fn: () => unknown) => { try { fn() } catch (e) { return (e as Error).message } return null }
+
+  it('an agent\'s note names its kind and how it knows; without them the brain refuses it', () => {
+    const t = writes(eml).store(validTask({ scope: 'mission.m' }), agent())
+    expect(refusal(() => track(t.id, { text: 'x', kind: 'progress' }))).toMatch(/a note needs how — how you know what text says: observed/)
+    expect(refusal(() => track(t.id, { text: 'x', how: 'observed' }))).toMatch(/a note needs its kind — progress, decision, blocker, handoff, correction/)
+    expect(refusal(() => track(t.id, { text: 'x', kind: 'parked', how: 'observed' }))).toMatch(/a note needs its kind/)
+    expect(refusal(() => track(t.id, { kind: 'progress', how: 'observed' }))).toMatch(/pass them with text/)
+    track(t.id, { text: 'the tests pass', kind: 'progress', how: 'observed' })
+    const note = eml.engrams.entries(t.id, ['note']).at(-1)!
+    expect(note).toMatchObject({ writer: 'agent', note_kind: 'progress', how: 'observed', text: 'the tests pass' })
+  })
+
+  it('the cockpit\'s lines are the cockpit\'s, with their kind and parts and no how; a handoff is the agent\'s, whoever carries it', () => {
+    const t = writes(eml).store(validTask({ scope: 'mission.m' }), cockpit())
+    track(t.id, { text: 'Named after its session.' }, cockpit())
+    track(t.id, { text: 'Parked by the owner until 2026-12-12.', kind: 'parked', data: { until: '2026-12-12' } }, cockpit())
+    expect(refusal(() => track(t.id, { text: 'x', how: 'observed' }, cockpit()))).toMatch(/the cockpit's own lines take none/)
+    track(t.id, { text: 'Result: done', kind: 'handoff', data: { result: 'done', checked: ['the build'] } }, cockpit())
+    const notes = eml.engrams.entries(t.id, ['note'])
+    expect(notes.map(n => [n.writer, n.note_kind])).toEqual([['cockpit', 'note'], ['cockpit', 'parked'], ['agent', 'handoff']])
+    expect(notes[1].data).toEqual({ until: '2026-12-12' })
+  })
+
+  it('a change is data, written by the brain, and reads as the words it always had', () => {
+    const t = writes(eml).store(validTask({ scope: 'mission.m', status: 'planned' }), agent())
+    track(t.id, { status: 'active', stage: 'implementation', priority: 'high', text: 'go', kind: 'progress', how: 'decided' })
+    track(t.id, { waits: [{ id: 'w', who: 'lara', kind: 'review', why: 'look' }] }, cockpit())
+    track(t.id, { status: 'resolved', outcome: 'done', text: 'finished', kind: 'handoff' }, cockpit())
+    track(t.id, { status: 'active', text: 'again' }, cockpit())
+    const changes = eml.engrams.entries(t.id, ['change'])
+    expect(changes.every(c => c.writer === 'brain' && c.field !== null)).toBe(true)
+    expect(changes.map(c => c.text)).toEqual([
+      'created (planned)', 'status planned → active', 'stage none → implementation', 'priority none → high',
+      'waiting on nobody → lara · look', 'waits → lara · review', 'resolved: done', 'waiting on lara · look → nobody', 'reopened (active)',
+    ])
+    expect(changes.find(c => c.field === 'closed')?.to).toEqual({ status: 'resolved', outcome: 'done' })
+    const raw = (eml as any).db.prepare(`SELECT COUNT(*) AS n FROM entries WHERE kind = 'change' AND text IS NOT NULL`).get()
+    expect(raw).toEqual({ n: 0 })
+  })
+
+  it('renders every change field as the words the journal had before 29', () => {
+    expect(renderChange({ field: 'waiting_on', from: { who: 'lara', why: 'which way?' }, to: null })).toBe('waiting on lara · which way? → nobody')
+    expect(renderChange({ field: 'goal', from: null, to: true })).toBe('goal set')
+    expect(renderChange({ field: 'goal', from: true, to: true })).toBe('goal changed')
+    expect(renderChange({ field: 'goal', from: true, to: null })).toBe('goal cleared')
+    expect(renderChange({ field: 'start_request', to: true })).toBe('start requested')
+    expect(renderChange({ field: 'schedule', from: null, to: { crons: ['0 8 * * *'], time_zone: 'UTC' } })).toBe('schedule none → crons 0 8 * * * (UTC)')
+    expect(renderChange({ field: 'bound', to: { type: 'decision', id: 'd', label: 'x' } })).toBe('decision taken: x (d)')
+    expect(renderChange({ field: 'run', to: { id: 'r', event: 'started', origin: 'runner', driver: 'agent', agent: 'juno', ended: false } })).toBe('run r started (runner, agent, juno)')
+    expect(renderChange({ field: 'status', from: 'active', to: 'invalidated', cause: 'with:t' })).toBe('closed with task t')
+    expect(renderChange({ field: 'corrected', to: { fields: ['what', 'next'], session: 's2' } })).toBe('what, next corrected from session s2')
+  })
+})

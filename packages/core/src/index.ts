@@ -210,7 +210,8 @@ export {
   TYPE_FIELDS, ORIGINS, SEED_ORIGIN, BINDINGS, CHANGE_TYPES, RULE_TYPES, APPLIES, TASK_PRIORITIES, TASK_PROVIDERS, STAGES,
   validateFields, splitFields, unknownFieldsError, type FieldSpec, type FieldKind, type Binding,
 } from './fields'
-export { listEntries, ENTRY_KINDS, EVIDENCE_SOURCES, EVIDENCE_STANCES, type EntryInput, type EvidenceSource, type EvidenceStance } from './entries'
+export { listEntries, ENTRY_KINDS, EVIDENCE_SOURCES, EVIDENCE_STANCES, WRITERS, HOWS, AGENT_NOTE_KINDS, COCKPIT_NOTE_KINDS, type EntryInput, type EvidenceSource, type EvidenceStance, type Writer, type How, type NoteKind } from './entries'
+export { renderChange, scheduleText, CLOSED_STATUSES, OPEN_STATUSES, type Change, type ChangeCause } from './changes'
 export { RelayOrderError, snapshotSchemaOf, type RelayedEntry } from './log/log'
 export type { Taken } from './log/apply-op'
 export { systemClock, randomId, NO_ACTOR, DEFAULT_ENV, beginWrite, addDays, type Actor, type Env, type Clock, type IdSource, type Stamp } from './env'

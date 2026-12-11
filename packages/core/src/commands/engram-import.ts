@@ -1,6 +1,6 @@
 import Database from 'better-sqlite3'
 import { currentSchemaSql } from '../database'
-import type { Entry } from '../entries'
+import type { EntryRow } from '../entries'
 import { insertEntryRow } from '../entries'
 import { scopeObject, validateScopePattern } from '../validate'
 import { insertEngramRow, insertRelationRow, type EngramRow, type RelationRow } from '../write/insert'
@@ -72,7 +72,7 @@ export const engramImport: CommandModule<EngramImportInput, EngramImportResult> 
       })
     }
     rows.engrams.forEach((row, i) => insert('engrams', i, row, () => insertEngramRow(ctx.db, row as unknown as EngramRow)))
-    rows.entries.forEach((row, i) => insert('entries', i, row, () => insertEntryRow(ctx.db, row as unknown as Entry)))
+    rows.entries.forEach((row, i) => insert('entries', i, row, () => insertEntryRow(ctx.db, row as unknown as EntryRow)))
     rows.relations.forEach((row, i) => insert('relations', i, row, () => {
       if (!insertRelationRow(ctx.db, row as unknown as RelationRow)) {
         throw new CommandError('CONFLICT', `engram.import refused: relation ${row.id} (${row.source_id} ${row.relation} ${row.target_id}) is already in this brain under another id.`)

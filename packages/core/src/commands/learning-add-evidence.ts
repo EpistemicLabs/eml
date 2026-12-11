@@ -1,5 +1,5 @@
 import type { Engram } from '../types'
-import { learningState, LEARNING_SHARPENED, type LearningState } from '../learning'
+import { learningState, type LearningState } from '../learning'
 import { appendEntry, bumpRev } from '../entries'
 import { reindexEngram } from '../write/insert'
 import { LEARN_KEYS, type LearnInput } from '../engrams'
@@ -51,7 +51,7 @@ function addEvidence(ctx: CommandContext, input: LearnInput & { id: string }): {
     db.prepare(`UPDATE engrams SET content = ?, updated_at = ? WHERE id = ?`).run(input.content, stamp.at, input.id)
     bumpRev(db, stamp, input.id!)
     reindexEngram(db, input.id!)
-    appendEntry(db, input.id!, { kind: 'change', text: LEARNING_SHARPENED }, stamp)
+    appendEntry(db, input.id!, { kind: 'change', change: { field: 'sharpened' } }, stamp)
   } else {
     db.prepare(`UPDATE engrams SET updated_at = ? WHERE id = ?`).run(stamp.at, input.id)
     bumpRev(db, stamp, input.id!)

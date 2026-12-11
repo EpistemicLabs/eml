@@ -62,6 +62,7 @@ export const CALL_KEYS = {
     parent_id: 'value', scope: 'value', supersedes: 'value', tags: 'value', subjects: 'value',
     depends_on: 'value', checkpoint: 'value', waiting_on: 'value', goal: 'value', display_title: 'value',
     agent: 'value', mode: 'value', requested_at: 'value', start: 'value', schedule: 'value', waits: 'value', provider: 'value',
+    kind: 'value', how: 'value', data: 'map',
   },
   'learning.add_evidence': { id: 'value', ...EVIDENCE_KEYS, content: 'value' },
   'engram.confirm_review': { id: 'value', text: 'value' },

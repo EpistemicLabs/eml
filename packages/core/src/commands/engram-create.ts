@@ -221,8 +221,7 @@ function store(ctx: CommandContext, input: EngramInput): StoredEngram {
     superseded.push(...autoSupersedeStatusEngrams(ctx, id, input.scope))
   }
   if (type === 'task') {
-    const stage = typeof props.stage === 'string' ? ` · stage ${props.stage}` : ''
-    appendEntry(db, id, { kind: 'change', text: `created (${status}${stage})`, stage: (props.stage as string) ?? null }, stamp)
+    appendEntry(db, id, { kind: 'change', change: { field: 'created', to: { status, ...(typeof props.stage === 'string' ? { stage: props.stage } : {}) } }, stage: (props.stage as string) ?? null }, stamp)
   }
 
   const replaced = applySupersedes(ctx, id, supersedePlan)
@@ -239,8 +238,7 @@ function store(ctx: CommandContext, input: EngramInput): StoredEngram {
   if (input.task_id !== undefined && taskLink) {
     insertRelation(ctx, { source_id: id, target_id: input.task_id, relation: taskLink, detection_method: 'agent_declared' })
     const label = input.title ?? (input.content.length > 80 ? `${input.content.slice(0, 80)}…` : input.content)
-    const verb = type === 'decision' ? 'taken' : type === 'event' ? 'recorded' : 'written'
-    appendTaskChange(ctx, input.task_id, `${type} ${verb}: ${label} (${id})`)
+    appendTaskChange(ctx, input.task_id, { field: 'bound', to: { type, id, label } })
   }
 
   if (tagSlugs && tagSlugs.length > 0) insertEngramTags(ctx, id, tagSlugs)

@@ -35,13 +35,13 @@ export interface LearningState {
 }
 
 /** The change entry the server writes when a learning's content is sharpened. */
-export const LEARNING_SHARPENED = 'content sharpened'
+export { LEARNING_SHARPENED } from './changes'
 
 export const LEARNING_RIPE_SESSIONS = 2
 
 export function learningState(entries: readonly Entry[]): LearningState {
   const evidence = entries.filter(e => e.kind === 'evidence')
-  const sharpenedAt = entries.filter(e => e.kind === 'change' && e.text.startsWith(LEARNING_SHARPENED)).map(e => e.at).pop() ?? ''
+  const sharpenedAt = entries.filter(e => e.kind === 'change' && e.field === 'sharpened').map(e => e.at).pop() ?? ''
   const supporting = evidence.filter(e => (e.stance ?? 'supports') === 'supports')
   const sessionsOf = (entries: readonly Entry[]) => new Set(entries.map(e => e.session_id).filter((s): s is string => !!s))
   const sessions = sessionsOf(supporting)

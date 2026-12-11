@@ -115,9 +115,9 @@ export function applySupersedes(ctx: WriteContext, newId: string, plan: Map<stri
     if (mode === 'replace') supersede(ctx, newId, oldId)
     else {
       linkSupersede(ctx, newId, oldId, 'agent_declared')
-      if (oldIsTask) appendTaskChange(ctx, oldId, `superseded by ${newId}`)
+      if (oldIsTask) appendTaskChange(ctx, oldId, { field: 'superseded_by', to: newId })
     }
-    if (newIsTask) appendTaskChange(ctx, newId, `supersedes ${oldId}`)
+    if (newIsTask) appendTaskChange(ctx, newId, { field: 'supersedes', to: oldId })
     if (mode === 'replace' && oldIsTask) {
       moveBoundItems(ctx, oldId, newId)
       openSubtasks.push(...openSubtasksOf(ctx, oldId))
@@ -130,7 +130,7 @@ export function applySupersedes(ctx: WriteContext, newId: string, plan: Map<stri
 export function supersede(ctx: WriteContext, newId: string, oldId: string): void {
   linkSupersede(ctx, newId, oldId, 'agent_declared')
   if ((ctx.db.prepare('SELECT type FROM engrams WHERE id = ?').get(oldId) as { type: string }).type === 'task') {
-    appendTaskChange(ctx, oldId, `superseded by ${newId}`)
+    appendTaskChange(ctx, oldId, { field: 'superseded_by', to: newId })
   }
 }
 
