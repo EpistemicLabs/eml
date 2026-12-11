@@ -8,7 +8,6 @@ export type EngramType =
   | "status"
   | "task"
   | "event"
-  | "log"
   | "reference"
   | "note"
   | "learning"; // v0.19
@@ -124,7 +123,6 @@ export const TYPE_FIELD_ORDER: Record<EngramType, readonly string[]> = {
   status: ["state", "next_step", "blockers", "detail"],
   task: ["intent", "context", "priority", "assignee_ids", "due_date", "blockers", "stage", "outcome", "checkpoint", "depends_on", "goal", "waiting_on", "waits"],
   event: ["occurred_at", "change_type", "source_url", "detail"],
-  log: ["what", "landed", "next", "open_threads", "detail"],
   reference: ["source", "source_name", "checked_at", "detail"],
   note: ["binding", "detail"],
   learning: [],
@@ -246,7 +244,6 @@ export interface ProjectBrainState {
   current_status: Engram[];
   open_tasks: Engram[];
   recent_decisions: Engram[];
-  recent_logs: Engram[];
   rules?: Engram[];
   relations?: Relation[];
 }

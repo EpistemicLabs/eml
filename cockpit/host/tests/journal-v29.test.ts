@@ -3,6 +3,7 @@ import { handoffBlock, handoffEntry, handoffEntryOf } from '../src/domain/turn-e
 import { parseHandoff } from '../src/domain/handoff.js'
 import { latestResultOf } from '../src/domain/step-tree.js'
 import { reopenedAt, journalEndsWith } from '../src/application/task-router.js'
+import { standingOf } from '../src/application/session-task.js'
 
 // Brain schema 29 (the journal): the cockpit writes a handoff as an entry of kind handoff with its parts, and reads
 // changes by their field, not their words.
@@ -37,5 +38,20 @@ describe('the journal of schema 29 in the cockpit', () => {
     const note = { kind: 'note', at: 't', text: 'a' }
     expect(journalEndsWith({ entries: [note, { kind: 'change', at: 't', text: 'anything', field: 'waits' }, { kind: 'change', at: 't', text: 'x', field: 'waiting_on' }] }, 'a')).toBe(true)
     expect(journalEndsWith({ entries: [note, { kind: 'change', at: 't', text: 'waits → none', field: 'priority' }] }, 'a')).toBe(false)
+  })
+
+  it('the task block carries where the task stands: its newest handoff, by its parts; one from before 29 by its words', () => {
+    const entries = [
+      { kind: 'note', note_kind: 'handoff', at: '2026-12-10T08:00:00.000Z', text: 'old', data: { result: 'older result' } },
+      { kind: 'note', note_kind: 'progress', at: '2026-12-11T07:00:00.000Z', text: 'a progress note' },
+      { kind: 'note', note_kind: 'handoff', at: '2026-12-11T08:00:00.000Z', text: 'x', data: { result: 'built it', decided: 'keep A', ask: '[lara] review · review', check: 'none', questions: ['[lara] ship?'] } },
+    ]
+    expect(standingOf({ entries })).toEqual([
+      'Where it stands — its newest handoff (2026-12-11 08:00 UTC):',
+      '- Result: built it', '- Decided: keep A', '- Ask: [lara] review · review', '- Check: none', '- Questions: [lara] ship?',
+    ])
+    expect(standingOf({ entries: [{ kind: 'note', note_kind: 'handoff', at: '2026-12-01T08:00:00.000Z', text: 'session-x\n\n## START HERE\n**WHAT:** w', data: null }] }))
+      .toEqual(['Where it stands — its newest handoff (2026-12-01 08:00 UTC):', 'session-x\n\n## START HERE\n**WHAT:** w'])
+    expect(standingOf({ entries: [{ kind: 'note', note_kind: 'progress', text: 'x' }] })).toEqual([])
   })
 })

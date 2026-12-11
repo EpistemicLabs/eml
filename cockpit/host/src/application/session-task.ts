@@ -61,6 +61,35 @@ interface Task extends OwnedTask {
   status: string
   properties?: { stage?: string; checkpoint?: string; depends_on?: string[]; goal?: string; agent?: string; mode?: string; display_title?: string; outcome?: string; waits?: unknown; waiting_on?: unknown; assignee_ids?: string[] }
   relations?: Array<{ relation: string; source_id: string; target_id: string }>
+  entries?: JournalLine[]
+}
+
+/** A line of the task's journal as the brain gives it (v0.29: a handoff with its kind and parts). */
+interface JournalLine { kind?: string; at?: string; text?: string | null; note_kind?: string | null; data?: Record<string, unknown> | null }
+
+/** The most a handoff written before its parts existed (schema 29) shows of its words. */
+const STANDING_MAX = 1200
+
+/**
+ * Where the task stands: its newest handoff (decision task-block-carries-task-standing) — result, failed, decided,
+ * whose move, next check; one written before schema 29 by its words. Empty without one.
+ */
+export function standingOf(task: Pick<Task, 'entries'>): string[] {
+  const handoff = (task.entries ?? []).filter((e) => e.kind === 'note' && e.note_kind === 'handoff').at(-1)
+  if (!handoff) return []
+  const when = handoff.at ? ` (${handoff.at.slice(0, 16).replace('T', ' ')} UTC)` : ''
+  const d = handoff.data
+  if (!d) {
+    const words = (handoff.text ?? '').trim()
+    return words ? [`Where it stands — its newest handoff${when}:`, words.length > STANDING_MAX ? `${words.slice(0, STANDING_MAX - 1)}…` : words] : []
+  }
+  const part = (label: string, v: unknown) => (typeof v === 'string' && v.trim() ? [`- ${label}: ${v.trim()}`] : [])
+  const list = (label: string, v: unknown) => (Array.isArray(v) && v.length > 0 ? [`- ${label}: ${v.map(String).join(' · ')}`] : [])
+  return [
+    `Where it stands — its newest handoff${when}:`,
+    ...part('Result', d.result), ...part('Failed', d.failed), ...part('Decided', d.decided),
+    ...part('Ask', d.ask), ...part('Check', d.check), ...list('Questions', d.questions),
+  ]
 }
 
 /**
@@ -152,6 +181,7 @@ export function taskContext(task: Task, placeholder: boolean, turn: TurnParty, u
     task.properties?.goal
       ? `Goal: ${task.properties.goal}`
       : 'Goal: not set yet. Propose one checkable sentence for when this task is done and set it (eml_track_task goal).',
+    ...standingOf(task),
     ...(parent ? [`Sub-task of **${parent.properties?.display_title ?? parent.title ?? parent.id}** (${parent.id}).${parent.properties?.goal ? ` Parent goal: ${parent.properties.goal}` : ''}`] : []),
     ...steps,
     ...(task.properties?.display_title && !placeholder ? [] : [

@@ -10,7 +10,7 @@ import { FOCUS } from './styles';
 
 /** The order types are listed in (filters, legends). */
 export const TYPE_ORDER: EngramType[] = [
-  'status', 'task', 'note', 'reference', 'decision', 'rule', 'learning', 'event', 'profile', 'log',
+  'status', 'task', 'note', 'reference', 'decision', 'rule', 'learning', 'event', 'profile',
 ];
 
 /** The CSS colour of a type (--type-*, one value per theme). */

@@ -8,9 +8,9 @@ import type { EngramType } from '@/lib/types';
 export type BrainView = 'day' | 'type' | 'graph';
 
 /** The types the page offers, in the chips' order. Tasks live on Tasks and Missions, profiles in Settings. */
-export const BRAIN_TYPES: readonly EngramType[] = ['decision', 'rule', 'note', 'reference', 'event', 'learning', 'status', 'log'];
-/** Off until switched on: session logs would drown the timeline. */
-const HIDDEN_BY_DEFAULT: readonly EngramType[] = ['log'];
+export const BRAIN_TYPES: readonly EngramType[] = ['decision', 'rule', 'note', 'reference', 'event', 'learning', 'status'];
+/** Off until switched on (v0.29: none since the session log went into the journal). */
+const HIDDEN_BY_DEFAULT: readonly EngramType[] = [];
 
 /** A mission id, NO_MISSION (the space's global scope), or null for every mission. */
 export const NO_MISSION = '__none__';

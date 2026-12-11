@@ -31,7 +31,6 @@ vi.mock('@/lib/api', () => ({
     if (path === '/list') return { count: 4, engrams: [
       entry('brain-page-purpose', 'decision', '2026-12-07T03:00:00Z'),
       entry('a-task', 'task', '2026-12-07T02:00:00Z'),
-      entry('session-log', 'log', '2026-12-06T10:00:00Z'),
       entry('inbox-row-layout', 'decision', '2026-12-05T10:00:00Z'),
     ] };
     return {};
@@ -52,7 +51,7 @@ beforeEach(() => { fx.calls = []; try { localStorage.clear(); } catch { /* none 
 afterEach(() => cleanup());
 
 describe('the Brain page', () => {
-  it('shows Due for review first, then a column per day; tasks never, logs only when switched on', async () => {
+  it('shows Due for review first, then a column per day; tasks never; no log chip (v0.29: logs went into the journal)', async () => {
     show();
     const needs = await screen.findByRole('region', { name: 'Due for review' });
     expect(await within(needs).findByText('old-rule')).toBeTruthy();
@@ -61,9 +60,7 @@ describe('the Brain page', () => {
     expect(columns[0]).toBe('Due for review');
     expect(columns.slice(1)).toEqual(['7 Dec', '5 Dec']);
     expect(screen.queryByText('a-task')).toBeNull();
-    expect(screen.queryByText('session-log')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'log' }));
-    expect(await screen.findByText('session-log')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'log' })).toBeNull();
   });
 
   it('asks the brain once per scope of a mission and its sub-missions', async () => {
@@ -85,7 +82,7 @@ describe('the Brain page', () => {
 
   it('offers older days when a full page held nothing to show', async () => {
     fx.full = true;
-    setBrainFilter({ hidden: ['decision', 'rule', 'note', 'reference', 'event', 'learning', 'status', 'log'] });
+    setBrainFilter({ hidden: ['decision', 'rule', 'note', 'reference', 'event', 'learning', 'status'] });
     show();
     expect(await screen.findByRole('button', { name: 'Older days ›' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Older days ›' }));
@@ -110,6 +107,6 @@ describe('the Brain page', () => {
     expect(saved).toMatchObject({ view: 'type', status: 'all' });
     expect(saved.q).toBeUndefined();
     resetBrainFilter();
-    expect(getBrainFilter()).toMatchObject({ view: 'day', status: 'active', mission: null, hidden: ['log'] });
+    expect(getBrainFilter()).toMatchObject({ view: 'day', status: 'active', mission: null, hidden: [] });
   });
 });
