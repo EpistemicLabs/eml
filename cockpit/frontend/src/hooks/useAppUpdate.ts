@@ -3,11 +3,15 @@
 // then waits for /api/about to report the new version and reloads the page.
 import { useCallback, useEffect, useState } from 'react';
 
-export type UpdateChannel = 'stable' | 'alpha';
+export type UpdateChannel = 'stable' | 'beta' | 'alpha';
 
 export type AppUpdateStatus = {
   managed: boolean;
   channel: UpdateChannel;
+  /** The channels this account may pick. */
+  channels: UpdateChannel[];
+  /** Why a check moved the channel; null until it did, cleared by a pick. */
+  notice: string | null;
   current: string;
   previous: string | null;
   latest: { version: string; publishedAt: string | null } | null;

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useAppUpdate, type AppUpdateStatus } from '@/hooks/useAppUpdate';
 import AboutTab from './AboutTab';
 
-// Settings › About › Updates: the update channel, stable or alpha (experimental).
+// Settings › About › Updates: the update channel, stable, beta or alpha (internal), the ones the account may use.
 
 vi.mock('@/hooks/useAboutInfo', () => ({ useAboutInfo: () => ({ info: null, failed: false }) }));
 let providers: unknown[] = [];
@@ -20,6 +20,8 @@ vi.mock('@/hooks/useAppUpdate', () => ({ useAppUpdate: vi.fn() }));
 const status = (patch: Partial<AppUpdateStatus> = {}): AppUpdateStatus => ({
   managed: true,
   channel: 'stable',
+  channels: ['stable', 'beta'],
+  notice: null,
   current: '0.21.5',
   previous: null,
   latest: { version: '0.21.5', publishedAt: null },
@@ -54,23 +56,59 @@ afterEach(() => {
 describe('AboutTab › Updates › Channel', () => {
   it('is on stable, with releases only and no warning', () => {
     render(<AboutTab />);
-    expect(channel('Stable').getAttribute('aria-checked')).toBe('true');
-    expect(channel('Alpha (experimental)').getAttribute('aria-checked')).toBe('false');
+    expect(channel('Stable (recommended)').getAttribute('aria-checked')).toBe('true');
+    expect(channel('Beta (earlier updates)').getAttribute('aria-checked')).toBe('false');
+    expect(screen.getByText('Releases only.')).toBeTruthy();
     expect(screen.queryByText(/Things may break/)).toBeNull();
   });
 
-  it('switches to alpha', () => {
+  it('offers only the channels the account may use', () => {
     render(<AboutTab />);
-    fireEvent.click(channel('Alpha (experimental)'));
+    expect(screen.getAllByRole('radio').map((radio) => radio.textContent)).toEqual(['Stable (recommended)', 'Beta (earlier updates)']);
+    cleanup();
+    mockHook(status({ channels: ['stable', 'beta', 'alpha'] }));
+    render(<AboutTab />);
+    expect(screen.getAllByRole('radio').map((radio) => radio.textContent)).toEqual(['Stable (recommended)', 'Beta (earlier updates)', 'Alpha (internal, daily)']);
+  });
+
+  it('switches to beta', () => {
+    render(<AboutTab />);
+    fireEvent.click(channel('Beta (earlier updates)'));
+    expect(setChannel).toHaveBeenCalledWith('beta');
+  });
+
+  it('switches to alpha when the account may use it', () => {
+    mockHook(status({ channels: ['stable', 'beta', 'alpha'] }));
+    render(<AboutTab />);
+    fireEvent.click(channel('Alpha (internal, daily)'));
     expect(setChannel).toHaveBeenCalledWith('alpha');
   });
 
-  it('warns on alpha that the builds are experimental and a shared space needs the same alpha', () => {
-    mockHook(status({ channel: 'alpha', latest: { version: '0.22.0-alpha.3', publishedAt: null } }));
+  it('says what beta brings', () => {
+    mockHook(status({ channel: 'beta', latest: { version: '0.28.0-beta.1', publishedAt: null } }));
     render(<AboutTab />);
-    expect(channel('Alpha (experimental)').getAttribute('aria-checked')).toBe('true');
+    expect(channel('Beta (earlier updates)').getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByText('New features before they reach Stable, built from alpha builds that passed every test.')).toBeTruthy();
+    expect(screen.getByText(/Latest: v0\.28\.0-beta\.1/)).toBeTruthy();
+  });
+
+  it('warns on alpha that the builds are experimental and a shared space needs the same alpha', () => {
+    mockHook(status({ channel: 'alpha', channels: ['stable', 'beta', 'alpha'], latest: { version: '0.22.0-alpha.3', publishedAt: null } }));
+    render(<AboutTab />);
+    expect(channel('Alpha (internal, daily)').getAttribute('aria-checked')).toBe('true');
     expect(screen.getByText(/Early builds for testing\. Things may break; your brain stays compatible only while everyone in a shared space runs the same alpha\./)).toBeTruthy();
     expect(screen.getByText(/Latest: v0\.22\.0-alpha\.3/)).toBeTruthy();
+  });
+
+  it('shows why a check moved the cockpit to beta', () => {
+    mockHook(status({ channel: 'beta', notice: 'Alpha is for internal accounts only. This cockpit now gets beta updates.' }));
+    render(<AboutTab />);
+    expect(screen.getByRole('status').textContent).toBe('Alpha is for internal accounts only. This cockpit now gets beta updates.');
+  });
+
+  it('shows no notice when nothing moved', () => {
+    render(<AboutTab />);
+    expect(screen.queryByRole('status')).toBeNull();
   });
 });
 
