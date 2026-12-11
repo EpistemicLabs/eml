@@ -63,7 +63,11 @@ import { turnContextOf } from './turn-context.js'
 export interface TaskRouterDeps {
   ledger: Pick<SessionLedger, 'get'>
   spaces: Pick<BrainSpaces, 'resolve'>
-  brain(space: BrainSpace): Pick<EmlApi, 'get' | 'post'> | null
+  /**
+   * The space's brain; with `sessionId`, as that session writes: what the router writes for it (its handoff, its wait,
+   * the answer to its go) carries its id, so its own words are no news to it (domain/journal-news.ts).
+   */
+  brain(space: BrainSpace, sessionId?: string): Pick<EmlApi, 'get' | 'post'> | null
   /** The handle of the person whose turn it becomes (config handle). */
   owner: string
   /** The handles of the space's users and agents (application/turn-context.ts); absent: any other handle reads as outside. */
@@ -260,7 +264,7 @@ export function createTaskRouter(deps: TaskRouterDeps): TaskRouter {
     const entry = deps.ledger.get(sessionId)
     if (!entry?.taskId) return
     const space = deps.spaces.resolve(entry.spaceId)
-    const brain = deps.brain(space)
+    const brain = deps.brain(space, sessionId)
     if (!brain) return
 
     // The call stands for the turn; a block in the same reply says the same in other words.
@@ -373,7 +377,7 @@ export function createTaskRouter(deps: TaskRouterDeps): TaskRouter {
         const entry = deps.ledger.get(sessionId)
         if (!entry?.taskId) return
         const space = deps.spaces.resolve(entry.spaceId)
-        const brain = deps.brain(space)
+        const brain = deps.brain(space, sessionId)
         if (!brain) return
         let next: Wait | undefined
         const { task, patch } = await serial(entry.taskId, () => trackWaits(brain, entry.taskId!, (task) => {

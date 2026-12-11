@@ -71,19 +71,22 @@ describe('task runner', () => {
     const brain = brainOf(list, runs)
     const started: Array<{ id: string; projectId: string; checkpoint: string }> = []
     const logs: string[] = []
+    // What is written as a session (brain-mcp.ts sessionWriter), with the session.
+    const writes: Array<[string, string]> = []
+    const writer = (_space: unknown, sessionId: string) => ({ post: async (path: string, body: Record<string, unknown>) => { writes.push([path, sessionId]); return brain.post(path, body) } })
     const runner = mod.createTaskRunner({ stepQuestions: { check: async () => {} },
-      spaces: { list: () => [space as never] }, brain: () => brain, me: 'lara', log: (l) => logs.push(l), busy, ...more,
+      spaces: { list: () => [space as never] }, brain: () => brain, writer, me: 'lara', log: (l) => logs.push(l), busy, ...more,
       start: (_space, step) => { const problem = start(step); if (!problem) started.push(step); return problem },
     })
     await runner.tick()
-    return { started, brain, logs, runner }
+    return { started, brain, logs, runner, writes }
   }
 
   it('a space\'s closes are handed back before its main tasks are asked about, and not asked about when that failed', async () => {
     const order: string[] = []
     let fails = false
     const runner = mod.createTaskRunner({ stepQuestions: { check: async () => { order.push('questions') } },
-      spaces: { list: () => [{ shared: false, name: 'Main' } as never] }, brain: () => brainOf([]), me: 'lara', log: () => {}, start: () => null,
+      spaces: { list: () => [{ shared: false, name: 'Main' } as never] }, brain: () => brainOf([]), writer: () => null, me: 'lara', log: () => {}, start: () => null,
       handBacks: { check: async () => { order.push('closes'); if (fails) throw new Error('down') }, tick: async () => { order.push('deliver') } },
       stepsDone: { check: async () => { order.push('asked') } },
     })
@@ -98,7 +101,7 @@ describe('task runner', () => {
     const checked: string[] = []
     const brain = brainOf([])
     const runner = mod.createTaskRunner({ stepQuestions: { check: async () => {} },
-      spaces: { list: () => [{ id: 'a', shared: false, name: 'A' }, { id: 'b', shared: true, name: 'B' }] as never }, brain: () => brain, me: 'lara', log: () => {},
+      spaces: { list: () => [{ id: 'a', shared: false, name: 'A' }, { id: 'b', shared: true, name: 'B' }] as never }, brain: () => brain, writer: () => brain, me: 'lara', log: () => {},
       start: () => null, stepsDone: { check: async (space) => { checked.push(space.id) } },
     })
     await runner.tick()
@@ -108,7 +111,7 @@ describe('task runner', () => {
   it('continues the task\'s own session with the start prompt instead of starting a new one, once per request', async () => {
     const list: T[] = [{ id: 'solo', status: 'active', checkpoint: 'after', delegate: 'atlas', delegation: { agent: 'atlas', checkpoint: 'after', requested_at: '2026-11-25T10:00:00.000Z' } }]
     const resumed: Array<{ sessionId: string; id: string; question?: string }> = []
-    const { started, brain, runner } = await run(list, undefined, undefined, undefined, {
+    const { started, brain, runner, writes } = await run(list, undefined, undefined, undefined, {
       ownSession: (id) => (id === 'solo' ? 'desk-1' : null),
       question: () => 'Count it?',
       resume: async (sessionId, step) => { resumed.push({ sessionId, id: step.id, question: (step as { question?: string }).question }); return { kind: 'continued' } },
@@ -116,6 +119,8 @@ describe('task runner', () => {
     expect(resumed).toEqual([{ sessionId: 'desk-1', id: 'solo', question: 'Count it?' }])
     expect(started).toEqual([])
     expect(brain.posts.map((p) => p.body.text)).toEqual(['Continued in its own session by the task runner.'])
+    // Written as that session: its status change is no news to it.
+    expect(writes).toEqual([['/task/solo/track', 'desk-1']])
     // its run is not in the brain yet: the request counts as started here, so the prompt is not sent again
     await runner.tick()
     expect(resumed).toHaveLength(1)
@@ -378,7 +383,7 @@ describe('task runner', () => {
         const brain = brainOf(list)
         const started: string[] = []
         const runner = mod.createTaskRunner({ stepQuestions: { check: async () => {} },
-          spaces: { list: () => [{ shared: false, name: 'Main' } as never] }, brain: () => brain, me: 'lara', log: () => {},
+          spaces: { list: () => [{ shared: false, name: 'Main' } as never] }, brain: () => brain, writer: () => brain, me: 'lara', log: () => {},
           working: (id) => id.startsWith('w-'),
           start: (_space, step) => { started.push(step.id); return null },
         })
@@ -462,7 +467,7 @@ describe('the delegation request (v0.23)', () => {
   beforeAll(async () => { mod = await import('../src/application/task-runner.js') })
   const REQUESTED = '2026-11-24T10:00:00.000Z'
   const runnerOf = (brain: ReturnType<typeof brainOf>, started: string[]) => mod.createTaskRunner({ stepQuestions: { check: async () => {} },
-    spaces: { list: () => [{ shared: false, name: 'Main' } as never] }, brain: () => brain, me: 'lara', log: () => {},
+    spaces: { list: () => [{ shared: false, name: 'Main' } as never] }, brain: () => brain, writer: () => brain, me: 'lara', log: () => {},
     start: (_space, step) => { started.push(step.id); return null },
   })
 
@@ -556,7 +561,7 @@ describe('the owner\'s own session and a switch to autonomous (B3)', () => {
     const started: string[] = []
     const { createTaskRunner } = await import('../src/application/task-runner.js')
     const runner = createTaskRunner({ stepQuestions: { check: async () => {} },
-      spaces: { list: () => [{ shared: false, name: 'Main' } as never] }, brain: () => brain, me: 'lara', log: () => {},
+      spaces: { list: () => [{ shared: false, name: 'Main' } as never] }, brain: () => brain, writer: () => brain, me: 'lara', log: () => {},
       // As index.ts wires it.
       busy: (id) => busy.sessionsBlockRunner(ledger.list().filter((e) => e.taskId === id).map((e) => ({ createdAt: e.createdAt, archived: Boolean(e.archivedAt), working: false })), commands.autonomousAt(id), false),
       held: (id) => commands.held(id) || commands.together(id),
@@ -575,7 +580,7 @@ describe('the sign-in check before a start', () => {
     const started: Array<{ id: string }> = []
     const logs: string[] = []
     const runner = mod.createTaskRunner({ stepQuestions: { check: async () => {} },
-      spaces: { list: () => [{ shared: false, name: 'A', id: 'space-a' } as never] }, brain: () => brain, me: 'lara', log: (l) => logs.push(l),
+      spaces: { list: () => [{ shared: false, name: 'A', id: 'space-a' } as never] }, brain: () => brain, writer: () => brain, me: 'lara', log: (l) => logs.push(l),
       signIn: signIn as never,
       start: (_space, step) => { started.push(step); return null },
     })

@@ -36,6 +36,11 @@ export interface SessionTaskDeps {
   spaces: Pick<BrainSpaces, 'resolve'>
   /** The brain as the space's sessions see it (brain-mcp.ts sessionClient); null when the space has no agent. */
   brain(space: BrainSpace): Pick<EmlApi, 'get' | 'post'> | null
+  /**
+   * The brain as a session writes to it (brain-mcp.ts sessionWriter): the names the cockpit gives a session's task for it
+   * carry the session's id, so they are no news to it (domain/journal-news.ts); null when the space has no agent.
+   */
+  writer(space: BrainSpace, sessionId: string): Pick<EmlApi, 'post'> | null
   /** The task a job is attached to (domain/job.ts taskId): a run of the job works on it. */
   jobTask?: (jobId: string) => string | null
   /** This cockpit's member: the owner of a session's task when the task it comes from names none. */
@@ -129,7 +134,7 @@ const STEPS_LISTED = 30
 
 /**
  * The steps of a main task, as they are now: the open ones, then the closed ones with their outcome. In the chat their
- * results come with each prompt (application/step-reads.ts); a terminal session reads them itself.
+ * results come with each prompt (application/task-reads.ts); a terminal session reads them itself.
  */
 export function stepsContext(steps: readonly Task[], chat = true): string[] {
   if (steps.length === 0) return []
@@ -255,7 +260,8 @@ export function createSessionTask(deps: SessionTaskDeps): SessionTask {
     if (!entry) return null
     const space = deps.spaces.resolve(entry.spaceId)
     const brain = deps.brain(space)
-    return brain ? { entry, brain } : null
+    const writer = deps.writer(space, sessionId)
+    return brain && writer ? { entry, brain, writer } : null
   }
 
   const create = async (sessionId: string, brain: Pick<EmlApi, 'get' | 'post'>): Promise<string | null> => {
@@ -339,7 +345,7 @@ export function createSessionTask(deps: SessionTaskDeps): SessionTask {
       // A session that has a name already (it named itself before its task was made) lends it now.
       const name = t.entry.title ?? t.entry.agentTitle
       if (name && isPlaceholder(task) && deps.ledger.get(sessionId)?.taskAuto) {
-        await rename(task, name, sessionId, t.brain)
+        await rename(task, name, sessionId, t.writer)
         task = await t.brain.get(`/engram/${taskId}`, { with_relations: 'true' }) as Task
       }
       // A step reads its parent's name and goal; a parent it cannot read is left out.
@@ -365,7 +371,7 @@ export function createSessionTask(deps: SessionTaskDeps): SessionTask {
       const anchor = isPlaceholder(task) ? kebabTitle(title) : null
       // The same name again (a second click, a retry after a timeout) writes nothing.
       if (!anchor && task.properties?.display_title === display) return true
-      await t.brain.post(`/task/${task.id}/track`, { display_title: display, ...(anchor ? { title: anchor } : {}), text: 'Renamed from its session\'s heading in the cockpit.' })
+      await t.writer.post(`/task/${task.id}/track`, { display_title: display, ...(anchor ? { title: anchor } : {}), text: 'Renamed from its session\'s heading in the cockpit.' })
       return true
     },
 
@@ -375,7 +381,7 @@ export function createSessionTask(deps: SessionTaskDeps): SessionTask {
       const task = await t.brain.get(`/engram/${t.entry.taskId}`) as Task
       // The session or the user named it already: theirs stays, and the session's own name is not used.
       if (!isPlaceholder(task)) return
-      await rename(task, title, sessionId, t.brain)
+      await rename(task, title, sessionId, t.writer)
     },
   }
 }

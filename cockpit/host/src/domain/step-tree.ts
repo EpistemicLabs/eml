@@ -9,7 +9,7 @@ import { waitsOf } from './task-waits.js'
  * before it changes something live. Read from the steps themselves, at every level: a main task in between may be at
  * rest, and its journal then says nothing of what its steps did since.
  *
- * A step shows while it is open, and for CLOSED_SHOWN_MS after its close. Pure: application/step-reads.ts does the reads.
+ * A step shows while it is open, and for CLOSED_SHOWN_MS after its close. Pure: application/task-reads.ts does the reads.
  */
 
 /** A step's latest result: what its last turn left, and when. */

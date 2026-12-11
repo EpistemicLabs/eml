@@ -4,12 +4,17 @@ import {
   CLOSED_SHOWN_MS, fingerprintOf, stepLines, stepTree, stepsChanged, stepsSame, STEPS_UNREAD, treeText,
   type TreeRow, type TreeStep, type UnroutedTurn,
 } from '../domain/step-tree.js'
+import type { JournalEntry } from '../domain/journal-news.js'
 import { childrenOf, parentOf, type TaskRelations } from '../domain/task-relations.js'
+import type { JournalNews } from './journal-news.js'
 import type { ToolAnswer } from './session-tools.js'
 
 /**
- * The reads of a task's steps (domain/step-tree.ts): what goes with a prompt to a session on a main task, and the whole
- * tree for a step that asks for it (the read_tree tool).
+ * The reads of a session's task for a prompt: where its steps stand (domain/step-tree.ts), and what is new in its journal
+ * (application/journal-news.ts); and the whole tree for a step that asks for it (the read_tree tool).
+ *
+ * The task itself is read for every prompt, beside the lists of the tree when it has steps: its links say whether it has
+ * steps, its journal holds the news. Without that read the steps still go, and no news.
  *
  * A prompt waits at most READ_MS for its read. Without an answer it goes all the same, and says that the steps could not
  * be read. What a session read last is kept in memory while its conversation holds it: after a compaction, a turn that
@@ -29,7 +34,20 @@ export interface StepsRead {
   at: number
 }
 
-export interface StepReadsDeps {
+/** What news of the task's journal went with a prompt: the task it was read of, the text the agent reads, and the entries it names. */
+export interface JournalNewsRead {
+  taskId: string
+  text: string
+  ids: string[]
+}
+
+/** What a read for a prompt found: where the steps stand (null: no steps), and what is new in the journal (null: nothing). */
+export interface TaskRead {
+  steps: StepsRead | null
+  news: JournalNewsRead | null
+}
+
+export interface TaskReadsDeps {
   taskOf(sessionId: string): { taskId: string; space: BrainSpace } | null
   brain(space: BrainSpace): Brain | null
   /** The board holds steps of the task; false: it does not say, so the task's own links are read. */
@@ -40,12 +58,14 @@ export interface StepReadsDeps {
   zoned(at: string): string
   now(): number
   log(line: string): void
+  /** The news in the task's journal the session has not seen. */
+  news: Pick<JournalNews, 'unseen'>
   readMs?: number
 }
 
-export interface StepReads {
-  /** Read for a prompt the session is given now; null: its task has no steps. `whole`: all of it, also when nothing changed. Never rejects. */
-  forPrompt(sessionId: string, whole?: boolean): Promise<StepsRead | null>
+export interface TaskReads {
+  /** Read for a prompt the session is given now; steps null: its task has no steps. `whole`: all of it, also when nothing changed. Never rejects. */
+  forPrompt(sessionId: string, whole?: boolean): Promise<TaskRead>
   /** The session's conversation no longer holds what it read (compacted, stopped, failed). */
   forget(sessionId: string): void
   /** The whole tree of the session's task, from the root. */
@@ -139,7 +159,7 @@ export async function ancestors(brain: Brain, rows: readonly TreeRow[], cache = 
   return found
 }
 
-export function createStepReads(deps: StepReadsDeps): StepReads {
+export function createTaskReads(deps: TaskReadsDeps): TaskReads {
   /** Grows when a session's conversation no longer holds what it read: a read that runs meanwhile does not count as read. */
   const forgotten = new Map<string, number>()
   /** Tasks that had steps when they were read: should the brain not answer, their agent is told. */
@@ -155,37 +175,52 @@ export function createStepReads(deps: StepReadsDeps): StepReads {
     return Promise.race([work, late]).finally(() => clearTimeout(timer))
   }
 
+  type Task = TaskRelations & { entries?: JournalEntry[] }
+
+  /** Where the steps stand; `task`: the read of the task itself, which says whether it has steps where the board does not. */
+  const stepsFor = async (sessionId: string, on: { taskId: string }, brain: Brain, task: Promise<Task>, whole: boolean): Promise<StepsRead | null> => {
+    const at = deps.now()
+    const before = last.get(sessionId)
+    const generation = forgotten.get(sessionId) ?? 0
+    let hasSteps = withSteps.has(on.taskId) || deps.hasSteps(on.taskId)
+    try {
+      const steps = await within((async () => {
+        // Most tasks have no steps: their own links say so, without a list.
+        if (!hasSteps) hasSteps = childrenOf(await task).length > 0
+        return hasSteps ? below(brain, on.taskId) : []
+      })())
+      if (steps.length === 0) return null
+      withSteps.add(on.taskId)
+      const lines = stepLines(steps, deps.zoned)
+      const print = fingerprintOf(steps)
+      const held = (forgotten.get(sessionId) ?? 0) === generation
+      const same = !whole && held && before?.taskId === on.taskId && before.print === print
+      if (!same && held) last.set(sessionId, { taskId: on.taskId, print, at, lines })
+      return { text: same ? stepsSame(deps.zoned(new Date(before!.at).toISOString())) : stepsChanged(lines), count: steps.length, lines, same, at }
+    } catch (err) {
+      deps.log(`[steps] of ${on.taskId.slice(0, 8)} not read for ${sessionId.slice(0, 8)}: ${(err as Error).message}`)
+      last.delete(sessionId)
+      // Whether it has steps is not known: the agent is not sent after some that may not be there.
+      if (!hasSteps) return null
+      return { text: STEPS_UNREAD, count: 0, lines: [], same: false, at }
+    }
+  }
+
   return {
     async forPrompt(sessionId, whole = false) {
       const on = deps.taskOf(sessionId)
-      if (!on) return null
-      const at = deps.now()
-      const before = last.get(sessionId)
-      const generation = forgotten.get(sessionId) ?? 0
-      let hasSteps = withSteps.has(on.taskId) || deps.hasSteps(on.taskId)
-      try {
-        const brain = deps.brain(on.space)
-        if (!brain) return null
-        const steps = await within((async () => {
-          // Most tasks have no steps: their own links say so, without a list.
-          if (!hasSteps) hasSteps = childrenOf(await brain.get(`/engram/${encodeURIComponent(on.taskId)}`, { with_relations: 'true' }) as TaskRelations).length > 0
-          return hasSteps ? below(brain, on.taskId) : []
-        })())
-        if (steps.length === 0) return null
-        withSteps.add(on.taskId)
-        const lines = stepLines(steps, deps.zoned)
-        const print = fingerprintOf(steps)
-        const held = (forgotten.get(sessionId) ?? 0) === generation
-        const same = !whole && held && before?.taskId === on.taskId && before.print === print
-        if (!same && held) last.set(sessionId, { taskId: on.taskId, print, at, lines })
-        return { text: same ? stepsSame(deps.zoned(new Date(before!.at).toISOString())) : stepsChanged(lines), count: steps.length, lines, same, at }
-      } catch (err) {
-        deps.log(`[steps] of ${on.taskId.slice(0, 8)} not read for ${sessionId.slice(0, 8)}: ${(err as Error).message}`)
-        last.delete(sessionId)
-        // Whether it has steps is not known: the agent is not sent after some that may not be there.
-        if (!hasSteps) return null
-        return { text: STEPS_UNREAD, count: 0, lines: [], same: false, at }
-      }
+      const brain = on ? deps.brain(on.space) : null
+      if (!on || !brain) return { steps: null, news: null }
+      const task = within(brain.get(`/engram/${encodeURIComponent(on.taskId)}`, { with_relations: 'true' }) as Promise<Task>)
+      const [steps, read] = await Promise.all([
+        stepsFor(sessionId, on, brain, task, whole),
+        task.catch((err: unknown) => {
+          deps.log(`[news] journal of ${on.taskId.slice(0, 8)} not read for ${sessionId.slice(0, 8)}: ${(err as Error).message}`)
+          return null
+        }),
+      ])
+      const news = read ? deps.news.unseen(sessionId, on.taskId, read.entries ?? []) : null
+      return { steps, news: news ? { taskId: on.taskId, text: news.text, ids: news.ids } : null }
     },
 
     forget(sessionId) {

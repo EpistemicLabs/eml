@@ -14,7 +14,7 @@ import { answeredSince, closedAtOf, type TakesOver } from './steps-done.js'
 /**
  * Hand-backs (domain/hand-back.ts): a main task's last open step closed, and its agent checks the goal. One level up, one
  * level at a time. Every other close and everything a step reports is only state, which the main task's agent reads with
- * the next prompt it gets (application/step-reads.ts).
+ * the next prompt it gets (application/task-reads.ts).
  *
  *   recorded   from the close, whoever closed the step and wherever: found in the brain on the runner's tick
  *   journaled  one entry on the main task, written with the row and tried again until it is there

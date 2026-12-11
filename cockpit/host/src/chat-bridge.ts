@@ -23,7 +23,8 @@ import { promptOrigin, unattended, type SpawnRequest } from './domain/spawn-requ
 import { chatSessionShouldStop, IDLE_MS, sessionToStopForRoom } from './domain/session-lifecycle.js'
 import { ceilingNotice, heapCapEnv, type SessionLimits, type SessionMemory } from './domain/session-memory.js'
 import type { DeliveryOutcome } from './domain/session-delivery.js'
-import type { StepsRead } from './application/step-reads.js'
+import type { StepsRead, TaskRead } from './application/task-reads.js'
+import type { JournalNews } from './application/journal-news.js'
 import type { StepsReadStore } from './steps-read-store.js'
 import { attentionAfterTurn, missingReply, shouldAskForStatus, stillRunning, type WorkerStatus } from './domain/session-attention.js'
 import { END_TURN_TOOL, reminder, type EndTurn, type EndTurnAccess, type Missing, type TurnContext, type WakeEdit } from './domain/turn-end.js'
@@ -239,6 +240,8 @@ interface ChatEntry {
   reading?: TakenPrompt | null
   /** The prompt the agent took up last. */
   taken?: TakenPrompt | null
+  /** A hand-over in this turn was refused for the news of its task's journal: once a turn (application/record-end-turn.ts). */
+  newsRefused?: boolean
   /** What was stopped before the agent read it, oldest first: it goes with its next prompt. */
   unread: Unread[]
   /** The memory ceiling its process started with, and the kills at it already reported; null: none. */
@@ -280,6 +283,8 @@ interface TakenPrompt {
   texts: string[]
   unread: Unread[]
   notes: string | null
+  /** The entries of its task's journal that went with it as news: should it be dropped unread, they are news again. */
+  news?: { taskId: string; ids: string[] }
 }
 
 export interface ChatContext {
@@ -311,9 +316,9 @@ export interface ChatContext {
   handBacks?: {
     sessionTurnEnded(sessionId: string, how: 'success' | 'interrupted' | 'error'): void
   }
-  /** Where the steps of the session's task stand, read for each prompt it is given (application/step-reads.ts). */
-  stepReads: {
-    forPrompt(sessionId: string, whole: boolean): Promise<StepsRead | null>
+  /** Where the steps of the session's task stand and what is new in its journal, read for each prompt it is given (application/task-reads.ts). */
+  taskReads: {
+    forPrompt(sessionId: string, whole: boolean): Promise<TaskRead>
     forget(sessionId: string): void
     tree(sessionId: string): Promise<{ text: string; isError: boolean }>
   }
@@ -327,6 +332,11 @@ export interface ChatContext {
   addMcp?: (sessionId: string, input: Record<string, unknown>) => Promise<{ text: string; isError: boolean }>
   /** Keeps the line of each read, for a conversation that is read back. */
   stepsRead: Pick<StepsReadStore, 'add' | 'insert'>
+  /**
+   * What a session has seen of its task's journal (application/journal-news.ts): the news that went with a prompt is
+   * seen, given back when the prompt is dropped unread, and a hand-over is checked against it. Absent: nothing is marked.
+   */
+  journalNews?: Pick<JournalNews, 'unseen' | 'seen' | 'takeBack'>
   /** A turn finished with this text: the task router reads its end_turn call, else its handoff (application/task-router.ts). */
   turnDone?: (sessionId: string, text: string, turn: TurnEndFacts) => void
   /** Whether the session works on its own, by its task as the brain has it now (domain/session-attention.ts worksAlone). */
@@ -1257,7 +1267,7 @@ export class ChatBridge {
       launch, space: sessionSpace,
       worker: this.reporting(entry),
       ...(this.ctx.jobs ? { jobs: (input: Record<string, unknown>) => this.ctx.jobs!(entry.sessionId, input) } : {}),
-      readTree: () => this.ctx.stepReads.tree(entry.sessionId),
+      readTree: () => this.ctx.taskReads.tree(entry.sessionId),
       ...(this.ctx.sendFeedback ? { sendFeedback: (draft: FeedbackDraft) => this.ctx.sendFeedback!(entry.sessionId, draft) } : {}),
       ...(this.ctx.taskHold ? { taskHold: (request: TaskHoldRequest) => this.ctx.taskHold!(entry.sessionId, request) } : {}),
       ...(this.ctx.linkFolder ? { linkFolder: (request: LinkFolderRequest) => this.ctx.linkFolder!(entry.sessionId, request) } : {}),
@@ -1288,6 +1298,22 @@ export class ChatBridge {
     entry.ceiling = memory.place(entry.sessionId, pid, session) ? { limits: session, kills: memory.oomKills(entry.sessionId) } : null
   }
 
+  /**
+   * The news of the task's journal a hand-over in this turn has not read (application/record-end-turn.ts): seen once
+   * the call is refused for it, and refused for once a turn. Both ways a call arrives ask it: the runtime's own
+   * process, and the cockpit MCP endpoint (cockpit-mcp.ts). Null also for a session the bridge does not run.
+   */
+  unseenNews(sessionId: string, turn: SessionTurn): string[] | null {
+    const entry = this.entries.get(sessionId)
+    const journalNews = this.ctx.journalNews
+    if (!entry || entry.newsRefused || !journalNews || !turn.task || !turn.journal) return null
+    const news = journalNews.unseen(entry.sessionId, turn.task.id, turn.journal)
+    if (!news) return null
+    journalNews.seen(entry.sessionId, turn.task.id, news.ids)
+    entry.newsRefused = true
+    return news.lines
+  }
+
   /** A message's turn starts: nothing said yet, and what the message makes of the turn. */
   private startTurn(entry: ChatEntry, turn: TurnStart): void {
     entry.nextTurn = undefined
@@ -1313,6 +1339,7 @@ export class ChatBridge {
     entry.replyText = ''
     entry.reminded = false
     entry.alone = null
+    entry.newsRefused = false
   }
 
   /** Whom the session's call is read against. Without the host's word on it: the space's agent, and nobody else known. */
@@ -1357,13 +1384,19 @@ export class ChatBridge {
         if (!(prompt ? prompt.reads : !entry.aboutStop) || !this.ctx.ledger.get(entry.sessionId)?.taskId) return added
         const reading = taken
         entry.reading = reading
-        return this.ctx.stepReads.forPrompt(entry.sessionId, entry.forgetsUnseen === true).then((read) => {
-          // Stopped meanwhile: nothing of it reaches the agent, so the chat shows no read for it.
+        return this.ctx.taskReads.forPrompt(entry.sessionId, entry.forgetsUnseen === true).then(({ steps: read, news }) => {
+          // Stopped meanwhile: nothing of it reaches the agent, so the chat shows no read for it, and its news stays unseen.
           const stopped = entry.reading !== reading
           if (!stopped) entry.reading = null
-          if (!read) return added
-          if (prompt && !stopped) this.showRead(entry, prompt.id, read)
-          return [added, read.text].filter(Boolean).join('\n\n')
+          // Seen on the task it was read of: the session may have moved to another meanwhile.
+          if (news && !stopped) {
+            this.ctx.journalNews?.seen(entry.sessionId, news.taskId, news.ids)
+            reading.news = { taskId: news.taskId, ids: news.ids }
+          }
+          if (read && prompt && !stopped) this.showRead(entry, prompt.id, read)
+          if (!read && !news) return added
+          // The news after where the steps stand: the steps say what the agent works on, the news what changed on it.
+          return [added, read?.text, news?.text].filter(Boolean).join('\n\n')
         }, () => {
           if (entry.reading === reading) entry.reading = null
           return added
@@ -1381,6 +1414,7 @@ export class ChatBridge {
         ...(this.ctx.callTime ? { callTime: () => this.ctx.callTime!() } : {}),
         keep: (sessionId, said) => { this.said(sessionId, said) },
         ...(this.ctx.turnWake ? { turnWake: this.ctx.turnWake } : {}),
+        unseenNews: (sessionId, turn) => this.unseenNews(sessionId, turn),
       }, entry.sessionId, call),
       onTurnEnding: async () => {
         // Read now: its task may have been switched to autonomous or with you during the turn. The turn's end reads it from here.
@@ -1436,6 +1470,7 @@ export class ChatBridge {
   private dropped(entry: ChatEntry, taken: TakenPrompt): void {
     entry.reading = null
     entry.taken = null
+    if (taken.news) this.ctx.journalNews?.takeBack(entry.sessionId, taken.news.taskId, taken.news.ids)
     entry.unread.unshift(...taken.unread, ...(taken.notes ? [{ text: null, added: taken.notes }] : []), ...taken.texts.map((text) => ({ text })))
   }
 
@@ -1524,7 +1559,7 @@ export class ChatBridge {
         else void this.refusedLate(entry)
         return
       case 'conversation_reset':
-        this.ctx.stepReads.forget(entry.sessionId)
+        this.ctx.taskReads.forget(entry.sessionId)
         this.ctx.ledger.bindProviderSession(entry.sessionId, event.conversationId)
         break
       case 'activity': {
@@ -1569,7 +1604,7 @@ export class ChatBridge {
       }
       case 'compaction':
         // What it read of its steps is no longer in its conversation: the next prompt brings all of it.
-        this.ctx.stepReads.forget(entry.sessionId)
+        this.ctx.taskReads.forget(entry.sessionId)
         break
       case 'tool_call':
         // The reply comes after the call: what was written before it is not it.
@@ -1618,7 +1653,7 @@ export class ChatBridge {
         }
         // A host going down: what the turn said stays unrouted in the ledger and is routed once the host is back.
         if (entry.closing && this.ctx.ledger.get(entry.sessionId)?.unrouted) this.log(`turn of ${entry.sessionId} ended while it closed: routed after the restart`)
-        if (event.reason !== 'success') this.ctx.stepReads.forget(entry.sessionId)
+        if (event.reason !== 'success') this.ctx.taskReads.forget(entry.sessionId)
         // What this turn was given is done with before the router runs.
         if (!entry.closing) this.ctx.handBacks?.sessionTurnEnded(entry.sessionId, event.reason === 'interrupted' ? 'interrupted' : event.reason === 'error' || entry.aboutStop ? 'error' : 'success')
         // An interrupted turn left nothing to look at, and a host going down is not its end.
@@ -1647,7 +1682,7 @@ export class ChatBridge {
         entry.active = false
         entry.prompts = []
         entry.nextTurn = undefined
-        this.ctx.stepReads.forget(entry.sessionId)
+        this.ctx.taskReads.forget(entry.sessionId)
         entry.openRequests.clear()
         entry.backgroundTasks.clear()
         entry.runningAgents.clear()
@@ -1861,7 +1896,7 @@ export class ChatBridge {
     entry.reading = null
     entry.taken = null
     entry.answerEndsRewind = false
-    this.ctx.stepReads.forget(entry.sessionId)
+    this.ctx.taskReads.forget(entry.sessionId)
   }
 
   /** The session's process starts at the rewind point (null: plainly). `refused`: the agent CLI refused the point. */

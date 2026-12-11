@@ -8,6 +8,7 @@ import { JOB_LIMITS } from '../domain/job.js'
 import { childrenOf, parentOf } from '../domain/task-relations.js'
 import { taskProjectId } from '../project-registry.js'
 import { CHECKPOINT_STOP } from '../domain/turn-end.js'
+import { RUNNER_CONTINUED, RUNNER_STARTED } from '../domain/journal-news.js'
 import type { ResumeOutcome } from './continue-session.js'
 import type { StepsDone } from './steps-done.js'
 import { asksSignIn } from './sign-in-gate.js'
@@ -52,6 +53,12 @@ const STANDALONE = '(standalone)'
 export interface TaskRunnerDeps {
   spaces: { list(): BrainSpace[] }
   brain(space: BrainSpace): Pick<EmlApi, 'get' | 'post'> | null
+  /**
+   * The brain as a session writes to it (brain-mcp.ts sessionWriter): a step continued in its own session is set going
+   * as that session, so it is no news to it (domain/journal-news.ts). A new session sees its task first after the
+   * note, so that one is written as the space's. Null when the space has no agent.
+   */
+  writer(space: BrainSpace, sessionId: string): Pick<EmlApi, 'post'> | null
   /** This cockpit's member (the config handle): in a shared space it starts only their steps. */
   me: string
   /** A session works on this task already (a worker started on it by hand or by a session), here or in another member's run. */
@@ -275,7 +282,8 @@ export function createTaskRunner(deps: TaskRunnerDeps): TaskRunner {
       // Its run is written once the session runs (application/run-records.ts); until then this request counts as started here.
       startedFor.set(step.id, requestOf(step))
       startedAt.set(step.id, Date.now())
-      await brain.post(`/task/${step.id}/track`, { ...(step.status === 'planned' ? { status: 'active' } : {}), text: continued ? 'Continued in its own session by the task runner.' : 'Started by the task runner.', kind: 'started' })
+      const writer = (continued && own ? deps.writer(space, own) : null) ?? brain
+      await writer.post(`/task/${step.id}/track`, { ...(step.status === 'planned' ? { status: 'active' } : {}), text: continued ? RUNNER_CONTINUED : RUNNER_STARTED, kind: 'started' })
       started.set(group, started.get(group)! + 1)
       deps.log(`[runner] ${continued ? `continued step ${step.id.slice(0, 8)} in session ${own!.slice(0, 8)}` : `started step ${step.id.slice(0, 8)}`} (approval ${approvalOf(step)})`)
     }
