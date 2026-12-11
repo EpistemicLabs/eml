@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest'
 import { z } from 'zod'
-import { SlackWebApi, isUploadAddress, refusalText } from '../src/slack-web-api'
+import { SlackWebApi, isSlackAddress, refusalText } from '../src/slack-web-api'
 import { FakeSlackWeb, SENTINEL } from './support/fake-slack-web'
 
 // The Slack Web API client against a local fake. The token is a sentinel: it may appear in one
@@ -264,11 +264,11 @@ describe('uploading bytes', () => {
 
   it('names which addresses it would send to: https Slack hosts, and the address of the API it talks to', () => {
     const base = 'http://127.0.0.1:1234/api'
-    expect(isUploadAddress('https://files.slack.com/upload/v1/x', base)).toBe(true)
-    expect(isUploadAddress('https://a.b.slack.com/upload/v1/x?y=1', base)).toBe(true)
-    expect(isUploadAddress('http://127.0.0.1:1234/upload/F1', base)).toBe(true)
-    expect(isUploadAddress('http://127.0.0.1:4321/upload/F1', base)).toBe(false)
-    expect(isUploadAddress('https://files.slack.com.example.com/x', base)).toBe(false)
+    expect(isSlackAddress('https://files.slack.com/upload/v1/x', base)).toBe(true)
+    expect(isSlackAddress('https://a.b.slack.com/upload/v1/x?y=1', base)).toBe(true)
+    expect(isSlackAddress('http://127.0.0.1:1234/upload/F1', base)).toBe(true)
+    expect(isSlackAddress('http://127.0.0.1:4321/upload/F1', base)).toBe(false)
+    expect(isSlackAddress('https://files.slack.com.example.com/x', base)).toBe(false)
   })
 
   it.each([

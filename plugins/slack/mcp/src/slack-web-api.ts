@@ -49,8 +49,8 @@ const MAX_WAIT_SECONDS = 10
 const MAX_RETRIES = 2
 const SLACK_HOST_SUFFIX = '.slack.com'
 
-/** Whether bytes may be sent to this address: an https Slack host, or the address of the API itself (a fake in tests). */
-export function isUploadAddress(address: string, base: string): boolean {
+/** Whether this address may be sent bytes or the token: an https Slack host, or the address of the API itself (a fake in tests). */
+export function isSlackAddress(address: string, base: string): boolean {
   try {
     const url = new URL(address)
     if (url.protocol === 'https:' && url.hostname.toLowerCase().endsWith(SLACK_HOST_SUFFIX)) return true
@@ -127,7 +127,7 @@ export class SlackWebApi {
    * refusal; nothing has been posted at this point, so the caller may try again.
    */
   async upload(address: string, bytes: Buffer): Promise<{ ok: true } | Refusal> {
-    if (!isUploadAddress(address, this.base)) return { ok: false, reason: 'bad_answer' }
+    if (!isSlackAddress(address, this.base)) return { ok: false, reason: 'bad_answer' }
     try {
       const response = await fetch(address, {
         method: 'POST',
