@@ -28,8 +28,15 @@ const until = async (check: () => boolean) => {
   expect(check()).toBe(true)
 }
 
-afterEach(() => { for (const b of bridges.splice(0)) b.dispose() })
-// Windows holds the folder a moment longer while the killed sessions, which ran in it, end.
+const ended = (pid: number) => { try { process.kill(pid, 0); return false } catch { return true } }
+// The sessions run in the home: on Windows a folder stays in use until the processes in it have ended, so each
+// test waits for its killed sessions to be gone before the next starts and the home is removed.
+afterEach(async () => {
+  const done = bridges.splice(0)
+  const pids = done.flatMap((b) => [...b.processes().keys()])
+  for (const b of done) b.dispose()
+  await until(() => pids.every(ended))
+})
 afterAll(() => rmSync(home, { recursive: true, force: true, maxRetries: 10 }))
 
 const VARS = ['TMPDIR', 'TMP', 'TEMP', 'CLAUDE_CODE_TMPDIR', 'NODE_OPTIONS']
