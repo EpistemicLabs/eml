@@ -18,13 +18,14 @@ const PHONE_TOP = '[.peer:empty~*_&]:pt-[env(safe-area-inset-top)]';
 /** Whether something in the screen is scrolled: the header draws its divider then. */
 const Scrolled = React.createContext(false);
 
-export function PhoneScreen({ header, footer, children, label, id }: {
+export function PhoneScreen({ header, footer, children, label, id, ref }: {
   header: React.ReactNode;
   /** Pinned under the content, above the home indicator. */
   footer?: React.ReactNode;
   children: React.ReactNode;
   label: string;
   id?: string;
+  ref?: React.Ref<HTMLElement>;
 }) {
   const [scrolled, setScrolled] = React.useState(false);
   // Scroll events don't bubble, but they pass the screen while capturing: whichever scroller moved last decides.
@@ -34,7 +35,7 @@ export function PhoneScreen({ header, footer, children, label, id }: {
   };
   return (
     // Full height in a block parent too (a desk's pane), not only as a flex child.
-    <section aria-label={label} id={id} className={cn('flex h-full min-h-0 min-w-0 flex-1 flex-col bg-card', PHONE_TOP)}>
+    <section aria-label={label} id={id} ref={ref} className={cn('flex h-full min-h-0 min-w-0 flex-1 flex-col bg-card', PHONE_TOP)}>
       <Scrolled.Provider value={scrolled}>{header}</Scrolled.Provider>
       <div className="relative flex min-h-0 flex-1 flex-col" onScrollCapture={onScroll}>{children}</div>
       {footer && <div className="shrink-0" style={{ paddingBottom: 'var(--bottom-inset, 0px)' }}>{footer}</div>}

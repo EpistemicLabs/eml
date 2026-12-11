@@ -4,7 +4,7 @@
 // The header (ChatHeader): what leads (‹ back in the Inbox, ☰ on a desk), the agent's tile, its name over
 // "agent · <mode> ⌄" (the mode menu), then Open on desk and ⋯ where the caller gives them.
 // ChatBar is the task screen's way into this chat: pinned at its bottom, with the chat's last line.
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 import { ChevronRight } from 'lucide-react';
 
 import { ModeTitle, useModeMenu } from '@/components/task-board/ModeChip';
@@ -44,14 +44,15 @@ export function ChatHeader({ leading, agent, working, name, subtitle, taskId, se
   );
 }
 
-export function PhoneChat({ id, children, ...header }: ChatHeaderProps & {
-  /** The chat's surface id (focusReply finds its composer by it). */
+export function PhoneChat({ id, ref, children, ...header }: ChatHeaderProps & {
   id?: string;
+  /** The screen, for putting the cursor in its composer (focusReply). */
+  ref?: Ref<HTMLElement>;
   /** The conversation (SessionChat), or what stands in for it when there is none. */
   children: ReactNode;
 }) {
   return (
-    <PhoneScreen label="Session" id={id} header={<ChatHeader {...header} />}>
+    <PhoneScreen label="Session" id={id} ref={ref} header={<ChatHeader {...header} />}>
       {children}
     </PhoneScreen>
   );

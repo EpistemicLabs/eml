@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
+import { type ComponentProps, createRef, type ReactNode } from 'react';
 
 import type { Board, BoardTask, InboxItem } from '@/lib/task-board';
 import { DAY_MS } from '@/lib/time';
@@ -16,7 +17,7 @@ vi.mock('@/components/task-sections', () => ({
 }));
 vi.mock('@/components/ui/session-chat', () => ({ SessionChat: ({ composer }: { composer?: React.ReactNode }) => <div data-testid="session-chat">{composer}</div> }));
 
-import { TaskPanel } from './TaskPanel';
+import { focusReply, TaskPanel, type TaskSurface } from './TaskPanel';
 
 const NOW = Date.now();
 const task = (patch: Partial<BoardTask>): BoardTask => ({
@@ -507,4 +508,38 @@ describe('a task without a schedule', () => {
     panel(task({ status: 'resolved', turn: null, group: undefined, schedule: { crons: ['0 8 * * 1-5'] } }));
     expect(screen.queryByRole('region', { name: 'Schedule' })).toBeNull();
   });
+});
+
+describe('the task panel on a second surface', () => {
+  const noSession = task({ id: 'bare', title: 'bare-task', turn: 'waiting_on_others' });
+  const surface = (name: string, setChatOpen: (on: boolean) => void = () => {}): TaskSurface => ({
+    titleId: `${name}-title`, chatId: `${name}-chat`, paneId: name, backLabel: 'Search', chatOpen: false, setChatOpen,
+  });
+  const panel = (t: BoardTask, props: Partial<ComponentProps<typeof TaskPanel>> = {}) => (
+    <TaskPanel {...acts} task={t} board={{ ...board(parent), tasks: [t] }} now={NOW} sessions={[]} spaces={[]} onClose={() => {}} onOpenTask={() => {}} onSwitchMode={() => {}} onDrop={() => {}} onReopen={() => {}} onContinue={async () => true} {...props} />
+  );
+  const show = (node: ReactNode) => render(<MemoryRouter><QueryClientProvider client={client}>{node}</QueryClientProvider></MemoryRouter>);
+
+  it('has ids of its own, and focusReply puts the cursor in the box of the panel it is given', () => {
+    const inbox = createRef<HTMLElement>();
+    const search = createRef<HTMLElement>();
+    show(<>{panel(noSession, { chatRef: inbox })}{panel(noSession, { surface: surface('search-task'), chatRef: search })}</>);
+    const ids = [...document.querySelectorAll('[id]')].map((el) => el.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    focusReply(search);
+    expect(document.activeElement?.tagName).toBe('TEXTAREA');
+    expect(search.current?.contains(document.activeElement)).toBe(true);
+    focusReply(inbox);
+    expect(inbox.current?.contains(document.activeElement)).toBe(true);
+  });
+
+  it('names where its phone screens go back to, and keeps the chat screen in the surface', () => {
+    const setChatOpen = vi.fn();
+    show(panel(noSession, { phone: true, surface: surface('search-task', setChatOpen) }));
+    expect(screen.getByRole('button', { name: 'Search' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Inbox' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Open the chat with/ }));
+    expect(setChatOpen).toHaveBeenCalledWith(true);
+  });
+
 });

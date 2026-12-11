@@ -8,7 +8,7 @@
 // writing in the chat; without a session the message box starts one. When the task comes back is said and changed in
 // Details' Schedule block (ScheduleSection, decision f06cea3c), the owner by Take it. A closed task keeps its chat: writing there reopens it or starts a follow-up, and
 // Reopen still reopens without a message. On a phone (mockup v4) the task and its chat are two full screens: the task with "‹ Inbox" and a Chat bar at its bottom, the chat (PhoneChat, as on a desk) with "‹" back.
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { type RefObject, useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { Check, ChevronDown, Flag } from 'lucide-react';
 
@@ -45,6 +45,19 @@ export const TASK_TITLE_ID = 'task-board-title';
 export const TASK_BOARD_PANE_ID = 'tasks';
 export const CHAT_ID = 'task-board-chat';
 
+/** Where a panel is shown. Two panels can be on screen at once, so each has its own ids, chat surface and phone state. */
+export interface TaskSurface {
+  titleId: string;
+  chatId: string;
+  /** The surface id its chat goes by (scroll and draft are kept per surface). */
+  paneId: string;
+  /** Where "‹" on the phone's task screen leads. */
+  backLabel: string;
+  /** On a phone: the chat screen is in front of the task. */
+  chatOpen: boolean;
+  setChatOpen: (on: boolean) => void;
+}
+
 /**
  * Looking at a session here is looking at it, as on its desk: its finished turn counts as seen.
  * Opening it counts at once; a turn that finishes while it is shown only with the window in front.
@@ -62,22 +75,21 @@ export function useSeenWhileShown(sessionId: string | null): void {
   }, [sessionId, since]);
 }
 
-/** Put the cursor in the chat's composer: answering is typing to the session. */
-export function focusReply(): void {
-  document.querySelector<HTMLTextAreaElement>(`#${CHAT_ID} textarea`)?.focus();
+/** Put the cursor in that chat's composer: answering is typing to the session. */
+export function focusReply(chat: RefObject<HTMLElement | null>): void {
+  chat.current?.querySelector('textarea')?.focus();
 }
 
 /**
  * On a phone the chat is a screen of its own over the task: show it, then put the cursor in its reply box. It is mounted
  * already, so both happen in the same tap and iOS raises the keyboard.
  */
-export function showReply(): void {
-  flushSync(() => setOpenChat(true));
-  focusReply();
+export function showReply(chat: RefObject<HTMLElement | null>, setChatOpen: (on: boolean) => void): void {
+  flushSync(() => setChatOpen(true));
+  focusReply(chat);
 }
 
-
-export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, spaces, sessionId, ask: openedAsk, openedAt, acting = false, phone = false, onClose, onOpenTask, onSwitchMode, onBar, onTell, onTake, onRemoveWait, onPark, onAddStep, desk, onCloseDone, onDrop, onSchedule, onReopen, onContinue }: {
+export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, spaces, sessionId, ask: openedAsk, openedAt, acting = false, phone = false, onClose, onOpenTask, onSwitchMode, onBar, onTell, onTake, onRemoveWait, onPark, onAddStep, desk, onCloseDone, onDrop, onSchedule, onReopen, onContinue, surface, chatRef }: {
   task: BoardTask;
   board: Board;
   now: number;
@@ -125,12 +137,20 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
   onReopen: (task: BoardTask, reason: string) => void;
   /** Writing in a closed task's chat: reopen it with the message, or start a follow-up. False: the text stays in the input. */
   onContinue: (task: BoardTask, text: string, how: ContinueHow, restore: () => void) => Promise<boolean>;
+  /** Left out: the task board's own. */
+  surface?: TaskSurface;
+  /** The chat column, for putting the cursor in its reply box (focusReply). */
+  chatRef?: RefObject<HTMLElement | null>;
 }) {
   const [reason, setReason] = useState('');
   // ⋯ › Park › Pick a date…: the date and time fields under the Owner · Agent · Mode row.
   const [parkPicking, setParkPicking] = useState(false);
   const taskMenuButton = useRef<HTMLButtonElement>(null);
-  const chatOpen = useTaskBoardPage().chat;
+  const boardChatOpen = useTaskBoardPage().chat;
+  const { titleId, chatId, paneId, backLabel, chatOpen, setChatOpen } = surface
+    ?? { titleId: TASK_TITLE_ID, chatId: CHAT_ID, paneId: TASK_BOARD_PANE_ID, backLabel: 'Inbox', chatOpen: boardChatOpen, setChatOpen: setOpenChat };
+  const ownChat = useRef<HTMLElement>(null);
+  const chat = chatRef ?? ownChat;
   const { hrefFor, go } = useEngramPanel();
   const spaceKey = (id: string) => { const space = spaces.find((s) => s.id === id); return space ? paneSpaceKey(space) : null; };
   const engram = useEngram(task.id);
@@ -200,8 +220,8 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
     lastShown.current = { ask: shownAsk, openedAt };
     // What was just opened says itself which session it shows.
     if (before.openedAt !== openedAt || before.ask === shownAsk) return;
-    if (askSession && !document.getElementById(CHAT_ID)?.contains(document.activeElement)) setPick(askSession);
-  }, [shownAsk, askSession, openedAt]);
+    if (askSession && !chat.current?.contains(document.activeElement)) setPick(askSession);
+  }, [shownAsk, askSession, openedAt, chat]);
   // The question's session is gone (archived, deleted, or its record lost) while the question is still open: answering
   // starts a new one. Only once the list of sessions is there, else it may only not be known yet.
   const sessionEnded = !closed && sessionsLoaded && ask?.item.kind === 'question' && Boolean(askSession)
@@ -312,10 +332,10 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
       footer={menuNote ? <p className="px-2 pt-1 pb-1.5 text-caption text-muted-foreground">{menuNote}</p> : undefined} />
   );
   // On a phone the question's one filled button opens the chat with the cursor in its reply box.
-  const answerInChat = phone && !elsewhere ? showReply : undefined;
+  const answerInChat = phone && !elsewhere ? () => showReply(chat, setChatOpen) : undefined;
   const taskBody = (
     <>
-      <h2 id={TASK_TITLE_ID} tabIndex={-1} data-autofocus className={cn('m-0 text-title font-semibold tracking-title text-balance break-words', FOCUS)}>{taskName(task)}</h2>
+      <h2 id={titleId} tabIndex={-1} data-autofocus className={cn('m-0 text-title font-semibold tracking-title text-balance break-words', FOCUS)}>{taskName(task)}</h2>
       <div aria-label="Owner, agent and mode" className="-mt-1.5 flex flex-wrap items-baseline gap-x-1.5 gap-y-1 text-ui text-muted-foreground">
         <span className="flex flex-wrap items-baseline gap-x-1.5">
           Owner{' '}
@@ -363,7 +383,7 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
   );
   const deskTool = current && <DeskTool onDesk={onDesk} onOpen={() => desk.open(current)} onBack={() => desk.back(current.id)} />;
   const chatBody = current ? (
-    <SessionChat key={current.id} paneId={TASK_BOARD_PANE_ID} projectId={current.__projectId ?? null} sessionId={current.id} session={current} spaceId={spaceKey(current.spaceId)} placeholder={hint} {...(closed ? { composer: composer || <ClosedNote task={task} pending={Boolean(task.pending)} /> } : {})} />
+    <SessionChat key={current.id} paneId={paneId} projectId={current.__projectId ?? null} sessionId={current.id} session={current} spaceId={spaceKey(current.spaceId)} placeholder={hint} {...(closed ? { composer: composer || <ClosedNote task={task} pending={Boolean(task.pending)} /> } : {})} />
   ) : (
     <>
     <div aria-label="No session" className="m-4 mb-auto flex flex-col gap-2 rounded-lg bg-(--color-v2-band) p-3 text-ui text-muted-foreground">
@@ -390,13 +410,13 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
       <div className="relative flex min-h-0 flex-1">
         <PhoneLayer shown={!chatOpen}>
           <PhoneScreen label="Task"
-            header={<PhoneHeader leading={<PhoneBack label="Inbox" onClick={onClose} />} trailing={taskMenu}>{missionNav}</PhoneHeader>}
-            footer={<ChatBar agent={partnerName} working={partnerWorks} line={chatLine} onOpen={() => setOpenChat(true)} />}>
+            header={<PhoneHeader leading={<PhoneBack label={backLabel} onClick={onClose} />} trailing={taskMenu}>{missionNav}</PhoneHeader>}
+            footer={<ChatBar agent={partnerName} working={partnerWorks} line={chatLine} onOpen={() => setChatOpen(true)} />}>
             <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4">{taskBody}</div>
           </PhoneScreen>
         </PhoneLayer>
         <PhoneLayer shown={chatOpen}>
-          <PhoneChat id={CHAT_ID} leading={<PhoneBack ariaLabel="Back to the task" onClick={() => setOpenChat(false)} />}
+          <PhoneChat id={chatId} ref={chat} leading={<PhoneBack ariaLabel="Back to the task" onClick={() => setChatOpen(false)} />}
             agent={partnerName} working={partnerWorks} name={partnerName} subtitle={`agent · ${shownSession}`}
             taskId={task.id} sessionId={current?.id ?? null} desk={deskTool}
             menu={switcher && <Menu label="Sessions on this task" items={sessionItems} className={PHONE_ICON}
@@ -421,7 +441,7 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
           </div>
         </section>
 
-        <section aria-label="Session" id={CHAT_ID} className="flex min-h-0 min-w-0 flex-col">
+        <section aria-label="Session" id={chatId} ref={chat} className="flex min-h-0 min-w-0 flex-col">
           <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border pl-4 pr-2">
             <AgentTile name={agentName(partner)} working={partnerWorks} />
             <span className="truncate text-body font-semibold">{agentName(partner)}</span>
