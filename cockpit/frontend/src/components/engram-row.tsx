@@ -36,7 +36,7 @@ export function EngramRow({
   subtasks?: { open: number; total: number };
 }) {
   const { hrefFor, setSource } = useEngramPanel();
-  const dimmed = engram.status !== "active" && engram.status !== "planned";
+  const dimmed = engram.status !== "active" && engram.status !== "planned" && engram.status !== "proposed";
   const stage = dimmed ? null : taskStage(engram);
   return (
     <Link
