@@ -82,7 +82,7 @@ function stats(file) {
       entryRows: Object.fromEntries(db.prepare(`SELECT id, ${db.prepare(`SELECT 1 FROM pragma_table_info('entries') WHERE name = 'object_id'`).get() ? 'object_id' : 'engram_id'} AS owner, kind, at, text, ord FROM entries`).all().map(r => [r.id, r])),
       entriesWithoutWriter: db.prepare(`SELECT 1 FROM pragma_table_info('entries') WHERE name = 'writer'`).get()
         ? db.prepare('SELECT COUNT(*) AS n FROM entries WHERE writer IS NULL').get().n : null,
-      logs: db.prepare(`SELECT id, type, status FROM engrams WHERE type = 'log'`).all(),
+      logs: db.prepare(`SELECT id, type, status, scope FROM engrams WHERE type = 'log'`).all(),
       engramTypes: Object.fromEntries(db.prepare('SELECT id, type FROM engrams').all().map(r => [r.id, r.type])),
       handoffsFromLogs: db.prepare(`SELECT 1 FROM pragma_table_info('entries') WHERE name = 'cause'`).get()
         ? db.prepare(`SELECT id FROM entries WHERE cause = 'migration:29' AND note_kind = 'handoff'`).all().map(r => r.id) : [],
@@ -187,8 +187,8 @@ try {
   const after = stats(copy)
 
   const problems = []
-  // schema 29 moves the logs into journals: the engrams, entries, relations and memberships of the moved logs are counted below
   const step29 = after.schema >= 29 && before.schema < 29
+  // schema 29 moves the logs into journals: the engrams, entries, relations and memberships of the moved logs are counted below
   for (const t of ROW_TABLES) {
     if (step29 && ['engrams', 'entries', 'relations', 'engram_tags', 'engram_subjects'].includes(t)) continue
     if (before.rows[t] !== after.rows[t]) problems.push(`${t}: ${before.rows[t]} rows before, ${after.rows[t]} after`)
@@ -196,7 +196,9 @@ try {
   if (after.schema !== CURRENT_BRAIN_SCHEMA_VERSION) problems.push(`schema ${after.schema}, expected ${CURRENT_BRAIN_SCHEMA_VERSION}`)
   if (after.schema >= 28) {
     if ((after.scopes.project ?? 0) > 0) problems.push(`${after.scopes.project} engrams still in a project.<id> scope`)
-    const want = (before.scopes.project ?? 0) + (before.scopes.mission ?? 0)
+    // schema 29: a log in a mission scope that went into a journal is no engram any more
+    const movedInMissions = step29 ? before.logs.filter(l => /^(project|mission)\./.test(l.scope) && after.engramTypes[l.id] === undefined).length : 0
+    const want = (before.scopes.project ?? 0) + (before.scopes.mission ?? 0) - movedInMissions
     if ((after.scopes.mission ?? 0) !== want) problems.push(`${after.scopes.mission ?? 0} engrams in a mission scope, expected ${want}`)
   }
   if (step29) {
