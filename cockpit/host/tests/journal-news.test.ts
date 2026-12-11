@@ -22,6 +22,7 @@ describe('which entries of a task\'s journal are news to a session', () => {
     'superseded by 01JNEW', 'goal set', 'goal changed', 'goal cleared', 'content rewritten', 'checkpoint none → before the release',
     'mode with_you → autonomous', 'agent none → atlas', 'priority medium → high', 'due_date none → 2026-12-24',
     'decision taken: Use the queue (01JDEC)', 'note written: The customer prefers mail (01JNOTE)',
+    'intent set', 'intent changed', 'intent cleared', 'context changed', 'assignee_ids lara → lara, dominik',
   ])('the change "%s" is shown', (text) => {
     expect(shown(entry(text))).toBe(true)
   })

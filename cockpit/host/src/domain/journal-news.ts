@@ -6,7 +6,7 @@ import { flat } from './hand-back.js'
  * with each prompt, and record-end-turn.ts refuses a hand-over once while there is some.
  *
  * News is a note of another session, of the board or of the cockpit, and the changes the server writes for what the
- * task is about, where it stands and who works on it (CHANGES). The rest is bookkeeping (stage, runs, waits, the
+ * task is about, where it stands, whose it is and who works on it (CHANGES). The rest is bookkeeping (stage, runs, waits, the
  * schedule, title, tags …), and the cockpit's own notes say nothing new: the runner's (RUNNER_STARTED,
  * RUNNER_CONTINUED) and a step's hand-back, which reaches the session on its own (domain/hand-back.ts).
  */
@@ -32,9 +32,10 @@ const CHANGES: readonly RegExp[] = [
   /^(?:resolved|invalidated): /,
   /^reopened \(/,
   /^superseded by /,
-  /^goal (?:set|changed|cleared)$/,
+  /^(?:goal|intent) (?:set|changed|cleared)$/,
+  /^context changed$/,
   /^content rewritten$/,
-  /^(?:checkpoint|mode|agent|priority|due_date) .* → /,
+  /^(?:checkpoint|mode|agent|assignee_ids|priority|due_date) .* → /,
   /^decision taken: /,
   /^note written: /,
 ]
