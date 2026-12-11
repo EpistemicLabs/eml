@@ -184,7 +184,7 @@ export function boundItemsBanner(result: unknown): string | null {
     const items = r.reopen_candidates.filter(i => i.type !== 'task')
     const subs = r.reopen_candidates.filter(i => i.type === 'task')
     if (items.length) parts.push(['closed with the task before — reactivate the ones that hold again with eml_update(id, status=active):', ...items.map(show)].join('\n'))
-    if (subs.length) parts.push(['sub-tasks invalidated with it before — reopen the ones that are still work with eml_track_task(id, status=planned, text):', ...subs.map(show)].join('\n'))
+    if (subs.length) parts.push(['sub-tasks invalidated with it before — reopen the ones that are still work with eml_track_task(id, status=planned, text, kind, how):', ...subs.map(show)].join('\n'))
   }
   return parts.length > 0 ? parts.join('\n\n') : null
 }

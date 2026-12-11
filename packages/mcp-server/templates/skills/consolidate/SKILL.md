@@ -45,7 +45,7 @@ Scan THIS session's conversation for store-worthy moments, grouped by type:
   stage (ideation → planning → ready → implementation), its decisions and plan
   linked via task_id, progress in its journal; closed with an outcome.
 - **entry** — progress on an existing task (what happened, what's next, a step
-  back) → eml_track_task with text on that task, not a content rewrite, not a
+  back) → eml_track_task with text (and its kind and how) on that task, not a content rewrite, not a
   new engram.
 - **learning** — the user corrected you or confirmed a non-obvious approach,
   turned down a proposal or redirected you, or you noticed a mistake or a hit
@@ -78,10 +78,10 @@ session:
   them) and pass keep=[ids that still hold] or keep=[]. A parent closes only
   once its sub-tasks are closed or moved.
 - Started this session → **ADVANCE** (status=active).
-- Progress worth keeping → **ENTRY** (eml_track_task with text).
-- Stage moved → **STAGE** (eml_track_task with stage and text).
+- Progress worth keeping → **ENTRY** (eml_track_task with text, kind progress and how).
+- Stage moved → **STAGE** (eml_track_task with stage, text, kind and how).
 - Newly blocked → set blockers; the status stays planned. Scope changed
-  materially → eml_track_task with content and text.
+  materially → eml_track_task with content, text, kind and how.
 - Untouched → leave it.
 
 Also look for ripe learnings (`eml_list type=learning state=ripe`): each is a
@@ -137,13 +137,13 @@ End with a short report and go on with what the user asked for:
 
 **undo** takes back one write of this run:
 - NEW, LEARNING new → `eml_update status=invalidated` (a new status: see below); a task you created →
-  `eml_track_task` status=invalidated, outcome "undone", text "undone", keep=[].
+  `eml_track_task` status=invalidated, outcome "undone", text "undone", kind correction, how decided, keep=[].
 - SUPERSEDE → invalidate the new engram; if the old one was open before this
   run, reactivate it (`eml_update status=active`).
 - a new status → set the previous state again (`eml_set_status`), so the scope
   keeps a current status.
 - RESOLVE, INVALIDATE, ADVANCE, STAGE → back to what it was before
-  (`eml_track_task` with status or stage and text "undone"); a reopen lists the
+  (`eml_track_task` with status or stage and text "undone", kind correction, how decided); a reopen lists the
   items that closed with the task — reactivate them.
 - ENTRY, `+ evidence` → a journal only grows; the entry stays. Say so.
 
@@ -164,7 +164,7 @@ session).
 
 - **In the EML cockpit** (`COCKPIT_SESSION_ID` is set): the next session is a
   task, never a session you start. When the next work is an open task, let its
-  agent work on it (`eml_track_task` with `mode: "autonomous"` — it needs a
+  agent work on it (`eml_track_task` with `mode: "autonomous"` and a text with its kind and how — it needs a
   goal and keeps its checkpoint, after when it has none — or `start: true` when
   it is autonomous already); otherwise create it (`eml_create_task` in the
   mission, a sub-task with `parent_id` when it belongs to this session's task, with

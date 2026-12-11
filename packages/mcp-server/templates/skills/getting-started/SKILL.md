@@ -152,7 +152,7 @@ space, which belongs to no mission.
      mission, and create it with their yes.
    - Agree on its goal in one checkable sentence, then hand it over:
      `eml_track_task` with `mode: "autonomous"`, `checkpoint: "after"`
-     (level 2) and the `goal`, and in `text` what the task needs. The cockpit
+     (level 2) and the `goal`, and in `text` what the task needs (`kind: "progress"`, `how: "told"`). The cockpit
      starts it in a session of its own; you don't start anything yourself.
    - Tell them: it shows in Tasks as running; when it is done, it lands in
      their **Inbox** as a result to review. They open it there, read it, and
@@ -236,7 +236,7 @@ space, which belongs to no mission.
    7. *Cockpit:* the tour is done, so close its task yourself — the user
       finishing the tour is their word for it: `eml_track_task` on "Get
       started with EML" with `status: "resolved"`, an `outcome` (one line: the
-      first mission and what was set up) and `text`. Don't hand it over for
+      first mission and what was set up) and `text` (`kind: "handoff"`, `how: "observed"`). Don't hand it over for
       review and don't explain the closing.
 
 ## Guardrails
