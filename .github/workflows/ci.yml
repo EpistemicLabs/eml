@@ -13,10 +13,6 @@ on:
       all-os:
         type: boolean
         default: false
-      # The commit to test: the beta release tests the alpha commit it promotes. Empty: the caller's.
-      ref:
-        type: string
-        default: ''
   # "Run workflow": every OS on any branch, e.g. before a stable release.
   workflow_dispatch:
     inputs:
@@ -32,15 +28,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.ref }}
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-          # No cache when testing another commit (the beta release): a run must not restore a
-          # cache written by other code than it tests.
-          cache: ${{ !inputs.ref && 'pnpm' || '' }}
+          cache: pnpm
       # A release branch vX.Y.Z needs docs/release-notes/vX.Y.Z.md with a "What's new".
       - name: Release notes
         if: startsWith(github.head_ref, 'v')
@@ -92,15 +84,11 @@ jobs:
       # Keep LF line endings: tests compare file contents byte for byte.
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.ref }}
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-          # No cache when testing another commit (the beta release): a run must not restore a
-          # cache written by other code than it tests.
-          cache: ${{ !inputs.ref && 'pnpm' || '' }}
+          cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       # Every package's tests and both bundles, each even after an earlier step
@@ -124,15 +112,11 @@ jobs:
     steps:
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.ref }}
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-          # No cache when testing another commit (the beta release): a run must not restore a
-          # cache written by other code than it tests.
-          cache: ${{ !inputs.ref && 'pnpm' || '' }}
+          cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - run: pnpm -F @engramprotocol/cockpit-frontend build

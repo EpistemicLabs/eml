@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 // The betas: a tested alpha build promoted (.github/workflows/beta-release.yml).
 //
-//   node scripts/beta-release.mjs resolve [<alpha tag>]
-//                                            prints tag=, sha= and version= of the beta to build
+//   node scripts/beta-release.mjs resolve   prints the alpha tag to promote and the command that runs
+//                                            beta-release.yml on it
+//   node scripts/beta-release.mjs resolve <alpha tag>
+//                                            prints tag=, sha= and version= of the beta to build (the workflow)
 //   node scripts/beta-release.mjs notes <version> <alpha tag> <sha> <file>
 //                                            writes the beta's notes to <file>
 //
@@ -11,13 +13,13 @@
 // no number. Semver puts X.Y.Z-alpha.N below X.Y.Z-beta.M, so a beta of the base
 // alpha still builds on would be offered to alpha cockpits as an update and hide
 // that base's later alphas: only an alpha of a base below the newest alpha base
-// is promoted. Without a tag, resolve takes the newest alpha of X.Y.Z only when
-// the newest alpha base is X.Y.(Z+1): alpha was just bumped one patch. The tag
-// must be on alpha, published as a GitHub pre-release and new enough to know the
-// beta channel (its commit has this script); its base must not be stable yet, and
-// its commit must come after the base's last beta. The notes list what came in since the previous beta (or since main, for
-// the first): the pull requests merged into alpha by their title, other commits
-// by their subject.
+// is promoted. Without a tag, resolve suggests the newest alpha of X.Y.Z, only
+// when the newest alpha base is X.Y.(Z+1): alpha was just bumped one patch. The
+// tag must be on alpha, published as a GitHub pre-release and new enough to know
+// the beta channel (its commit has this script); its base must not be stable yet,
+// and its commit must come after the base's last beta. The notes list what came
+// in since the previous beta (or since main, for the first): the pull requests
+// merged into alpha by their title, other commits by their subject.
 import { execFileSync } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
 import { noteLines, prTitleFromGh } from './alpha-release.mjs'
@@ -135,7 +137,13 @@ export function renderBetaNotes(version, alphaTag, lines) {
 function main() {
   const [command, ...args] = process.argv.slice(2)
   if (command === 'resolve') {
-    const { tag, sha, version } = resolveBeta(args[0] ?? '', git('tag', '-l', 'v*').split('\n').filter(Boolean), liveRepo)
+    const requested = args[0] ?? ''
+    const { tag, sha, version } = resolveBeta(requested, git('tag', '-l', 'v*').split('\n').filter(Boolean), liveRepo)
+    if (!requested) {
+      console.log(`Promote ${tag} (${git('log', '-1', '--format=%cr', sha)}) as v${version}:`)
+      console.log(`  gh workflow run beta-release.yml --ref ${tag}`)
+      return
+    }
     console.log(`tag=${tag}`)
     console.log(`sha=${sha}`)
     console.log(`version=${version}`)
