@@ -1493,7 +1493,7 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
               if (!OPEN.has(fresh.status)) return null
               const waits = waitsOf(fresh.properties)
               const left = withoutWaits(waits, command.approves ?? reviewsOn(waits, deps.viewer))
-              return left.length === waits.length ? null : { ...waitsBody(left), text: command.keepCheck && !isRoutine(task) ? APPROVED_CHECK_STAYS : RUN_REVIEWED }
+              return left.length === waits.length ? null : { ...waitsBody(left), text: command.keepCheck && !isRoutine(task) ? APPROVED_CHECK_STAYS : RUN_REVIEWED, kind: 'reviewed' }
             })
           } else {
             // A wake-up alone ends with the task, as the button said.

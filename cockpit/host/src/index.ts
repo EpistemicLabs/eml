@@ -1380,10 +1380,10 @@ async function main() {
     sessionsOf: (taskId) => sessionsOnTask(ledger.list(), taskId, inTurn, (sessionId) => turns.get(sessionId)?.since ?? null),
     contextTokensOf,
     toolProfileOf: (sessionId) => ledger.get(sessionId)?.toolProfile ?? null,
-    editSchedule: async (space, taskId, edit, text) => {
+    editSchedule: async (space, taskId, edit, text, line) => {
       const brain = brainOfRunnerSpace(space)
       if (!brain) throw new Error('its space has no agent')
-      await editTaskSchedule(brain, taskId, edit, text ? { text } : {})
+      await editTaskSchedule(brain, taskId, edit, text ? { text, ...line } : {})
       void taskBoard.refresh().catch(() => {})
     },
     remind: async (space, taskId, reminder) => {
