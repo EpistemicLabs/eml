@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest'
 import { z } from 'zod'
-import { DownloadStalled, DownloadTooLarge, SlackWebApi, isSlackAddress, refusalText } from '../src/slack-web-api'
+import { DownloadLate, DownloadStalled, DownloadTooLarge, SlackWebApi, isSlackAddress, refusalText } from '../src/slack-web-api'
 import { FakeSlackWeb, SENTINEL } from './support/fake-slack-web'
 
 // The Slack Web API client against a local fake. The token is a sentinel: it may appear in one
@@ -374,13 +374,25 @@ describe('downloading a file', () => {
     expect((await read(result.body)).length).toBe(8000)
   })
 
-  it('waits for its first bytes no longer than it is told to', async () => {
+  it('waits for its first bytes no longer than it is told to, and says so apart from Slack going quiet', async () => {
     fake.on('download', { delayMs: 300, body: bytes })
-    expect(await api(5000, 5000, 5000).download(fake.downloadUrl('F1'), 1024, 50)).toEqual({ ok: false, reason: 'timeout' })
+    expect(await api(5000, 5000, 5000).download(fake.downloadUrl('F1'), 1024, 50)).toEqual({ ok: false, reason: 'late' })
+    expect(await api(5000, 5000, 50).download(fake.downloadUrl('F1'), 1024, 5000)).toEqual({ ok: false, reason: 'timeout' })
+    fake.on('download', { chunks: [Buffer.from('a'), Buffer.from('b')], chunkDelayMs: 300, delayMs: 0 })
+    const lateBody = await api(5000, 5000, 5000).download(fake.downloadUrl('F1'), 1024, 5000)
+    if (!lateBody.ok) throw new Error(`expected a stream, got ${lateBody.reason}`)
+    expect((await read(lateBody.body)).toString()).toBe('ab')
     fake.on('download', { chunks: [Buffer.from('a'), Buffer.from('b')], chunkDelayMs: 300 })
     const slowSecond = await api(5000, 5000, 5000).download(fake.downloadUrl('F1'), 1024, 100)
     if (!slowSecond.ok) throw new Error(`expected a stream, got ${slowSecond.reason}`)
     expect((await read(slowSecond.body)).toString()).toBe('ab')
+  })
+
+  it('ends the stream with DownloadLate when the first bytes after the answer do not come in time', async () => {
+    fake.on('download', { headers: { 'content-type': 'application/pdf' }, chunks: [Buffer.alloc(0), Buffer.from('late')], chunkDelayMs: 400 })
+    const result = await api(5000, 5000, 5000).download(fake.downloadUrl('F1'), 1024, 100)
+    if (!result.ok) throw new Error(`expected a stream, got ${result.reason}`)
+    await expect(read(result.body)).rejects.toBeInstanceOf(DownloadLate)
   })
 
   it('closes the connection to Slack when the stream is cancelled', async () => {

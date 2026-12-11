@@ -294,6 +294,21 @@ describe('the shared server', () => {
     }
   })
 
+  it('asks for a new call when the assertion has run out by the time the download starts', async () => {
+    const files = new HostClient({ url: 'http://127.0.0.1:1', pluginKey: 'placeholder-plugin-key' })
+    const slack = api()
+    const shared = await serveShared({ key, publicKey, newServer: () => createSlackServer({}, slack, { files, publicKey, now: () => Date.now() + 120_000 }) })
+    try {
+      const client = await connect(`http://127.0.0.1:${shared.port}/mcp`, key)
+      const result = await client.callTool({ name: 'slack_download_file', arguments: { file_id: 'F0123ABCD' } })
+      expect(texts(result)).toBe('This call ran out of time before the file could be stored; call the tool again. Nothing was saved.')
+      expect(fake.calls).toHaveLength(0)
+      await client.close()
+    } finally {
+      await shared.close()
+    }
+  })
+
   it('hands the cockpit the caller assertion of the download\'s own request', async () => {
     const received: Array<{ caller: string; pluginKey: string; bytes: Buffer }> = []
     const host = createServer((req, res) => {

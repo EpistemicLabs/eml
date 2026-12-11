@@ -6,7 +6,7 @@ import {
 } from './download'
 import type { SessionFiles, StoreResult } from './host-client'
 import { decodeText, fileLine, formatMessage, mentionedUserIds, permalinkOf, utcTime, type NameOf, type SlackMessage } from './mrkdwn'
-import { DownloadStalled, DownloadTooLarge, refusalText, type ApiResult, type Budget, type Refusal, type SlackMethod, type SlackWebApi } from './slack-web-api'
+import { DownloadLate, DownloadStalled, DownloadTooLarge, refusalText, type ApiResult, type Budget, type Refusal, type SlackMethod, type SlackWebApi } from './slack-web-api'
 
 // The shapes of the Slack answers the tools read; Slack may add fields, so reads are loose. Only
 // what a send needs to name its message is strict.
@@ -290,8 +290,9 @@ export class Workspace {
     const budget: Budget = { remainingMs: () => caller.expiresAt - ASSERTION_MARGIN_MS - now() }
     if (budget.remainingMs() <= 0) return EXPIRED_TEXT
     const found = await this.api.call('files.info', { file: args.file_id }, fileInfoSchema, budget)
-    if (budget.remainingMs() <= 0) return EXPIRED_TEXT
     if (!found.ok) {
+      // A call the budget cut short says nothing about the file.
+      if (found.reason === 'unreachable' && budget.remainingMs() <= 0) return EXPIRED_TEXT
       if (found.reason === 'not_found' || (found.reason === 'refused' && FILE_NOT_VISIBLE.has(found.error))) return NOT_VISIBLE_TEXT
       return refusalText(found)
     }
@@ -299,6 +300,7 @@ export class Workspace {
     const refusal = downloadRefusal(file, capBytes)
     const address = file.url_private_download
     if (refusal !== null || !address) return refusal ?? GONE_TEXT
+    if (budget.remainingMs() <= 0) return EXPIRED_TEXT
     const got = await this.api.download(address, capBytes, budget.remainingMs())
     if (budget.remainingMs() <= 0) {
       if (got.ok) await got.body.cancel().catch(() => undefined)
@@ -308,15 +310,21 @@ export class Workspace {
       if (got.reason === 'redirected') return SIGN_IN_PAGE_TEXT
       if (got.reason === 'denied') return NOT_VISIBLE_TEXT
       if (got.reason === 'timeout') return SLACK_STALLED_TEXT
+      if (got.reason === 'late') return EXPIRED_TEXT
       return refusalText({ ok: false, reason: got.reason === 'foreign' ? 'bad_answer' : 'unreachable' })
     }
     const reader = got.body.getReader()
-    const slackFailed = (err: unknown) => (err instanceof DownloadTooLarge ? tooLargeText(err.bytes) : err instanceof DownloadStalled ? SLACK_STALLED_TEXT : `${refusalText({ ok: false, reason: 'unreachable' })} Nothing was saved.`)
+    const slackFailed = (err: unknown) => {
+      if (err instanceof DownloadTooLarge) return tooLargeText(err.bytes)
+      if (err instanceof DownloadStalled) return SLACK_STALLED_TEXT
+      if (err instanceof DownloadLate) return EXPIRED_TEXT
+      return `${refusalText({ ok: false, reason: 'unreachable' })} Nothing was saved.`
+    }
     let first: Awaited<ReturnType<typeof reader.read>>
     try {
       first = await reader.read()
     } catch (err) {
-      return err instanceof DownloadTooLarge || err instanceof DownloadStalled ? slackFailed(err) : refusalText({ ok: false, reason: 'unreachable' })
+      return err instanceof DownloadTooLarge || err instanceof DownloadStalled || err instanceof DownloadLate ? slackFailed(err) : refusalText({ ok: false, reason: 'unreachable' })
     }
     const stopSlack = () => reader.cancel().catch(() => undefined)
     if (budget.remainingMs() <= 0) {
@@ -356,7 +364,7 @@ export class Workspace {
         return reader.cancel(reason)
       },
     })
-    const stored = await files.save(file.name || file.title || args.file_id, body, caller.assertion)
+    const stored = await files.save(file.name?.trim() || file.title?.trim() || args.file_id, body, caller.assertion)
     await stopSlack()
     if (transfer.failed !== null) return slackFailed(transfer.failed)
     return stored.ok ? savedText(stored.name, file.mimetype || got.contentType || 'unknown type', stored.size, stored.path) : this.notStored(stored, file.size ?? transfer.bytes)
@@ -366,8 +374,9 @@ export class Workspace {
   private notStored(result: Exclude<StoreResult, { ok: true }>, bytes: number): string {
     if (result.status === null) return result.reason === 'timeout' ? COCKPIT_STALLED_TEXT : NOT_STORED_TEXT
     if (result.status === 413) return tooLargeText(bytes)
-    if (result.status === 400 && result.code === 'INVALID_INPUT') return EMPTY_TEXT
-    if (result.status >= 500) return NOT_STORED_TEXT
+    if (result.status === 400 && result.code === 'EMPTY_FILE') return EMPTY_TEXT
+    // A 2xx without a readable answer, another bad request (the upload broke off) or a failure of the cockpit.
+    if (result.status < 300 || result.status === 400 || result.status >= 500) return NOT_STORED_TEXT
     return REFUSED_TEXT
   }
 

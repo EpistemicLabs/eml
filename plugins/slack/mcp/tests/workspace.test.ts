@@ -583,7 +583,7 @@ describe('slack_download_file', () => {
   /** What reached the fake cockpit: one entry per request, with what was received before it ended or broke off. */
   let received: Array<{ url: string; headers: Record<string, string | string[] | undefined>; bytes: Buffer; complete: boolean }>
   /** How the fake cockpit answers: after the whole body, at once (an early refusal, as the route refuses), or never. */
-  let hostReply: { status: number; code?: string; early?: boolean } | 'hang'
+  let hostReply: { status: number; code?: string; early?: boolean; raw?: string; endless?: boolean } | 'hang'
   let host: Server
   let hostUrl: string
   let files: HostClient
@@ -598,6 +598,11 @@ describe('slack_download_file', () => {
         if (reply === 'hang') return
         const name = new URL(req.url ?? '/', 'http://x').searchParams.get('name') ?? ''
         res.writeHead(reply.status, { 'content-type': 'application/json' })
+        if (reply.raw !== undefined) {
+          res.write(reply.raw)
+          if (!reply.endless) res.end()
+          return
+        }
         res.end(JSON.stringify(reply.status === 200 ? { path: `/home/chat-files/s-1/u-1/${name}`, name, size: entry.bytes.length } : { error: { code: reply.code ?? 'NO', message: 'refused' } }))
       }
       req.on('data', (chunk: Buffer) => { chunks.push(chunk); entry.bytes = Buffer.concat(chunks) })
@@ -751,6 +756,22 @@ describe('slack_download_file', () => {
     expect(received.map((entry) => entry.bytes.toString())).toEqual(['<html><body>an example page as text</body></html>', '<!doctype html><p>page</p>'])
   })
 
+  it('names the file by its title or id when its name is blank', async () => {
+    fake.on('files.info', info({ name: '   ', title: ' Plan ' }))
+    fake.on('download', { headers: { 'content-type': 'application/pdf' }, body: pdf })
+    await download()
+    fake.on('files.info', info({ name: ' ', title: '' }))
+    await download()
+    expect(received.map((entry) => new URL(entry.url, 'http://x').searchParams.get('name'))).toEqual(['Plan', 'F0123ABCD'])
+  })
+
+  it('refuses an HTML answer of a generic content type for a file that is no HTML', async () => {
+    fake.on('files.info', info())
+    fake.on('download', { headers: { 'content-type': 'application/octet-stream' }, body: '<!DOCTYPE html><html><body>Sign in</body></html>' })
+    expect(await download()).toBe(SIGN_IN)
+    expect(received).toHaveLength(0)
+  })
+
   it('refuses a file outside Slack and one Slack no longer hands out, before any GET', async () => {
     fake.on('files.info', info({ is_external: true, external_type: 'gdrive' }))
     expect(await download()).toBe('This file is not stored in Slack (it lives in gdrive): open its link instead. Nothing was saved.')
@@ -763,7 +784,10 @@ describe('slack_download_file', () => {
     ['403 FORBIDDEN', { status: 403, code: 'FORBIDDEN' }, 'The cockpit does not accept this call (it does not know this session or this plugin): a retry will not help. Nothing was saved.'],
     ['403 REPLAYED', { status: 403, code: 'REPLAYED' }, 'The cockpit does not accept this call (it does not know this session or this plugin): a retry will not help. Nothing was saved.'],
     ['403 UNKNOWN_SESSION', { status: 403, code: 'UNKNOWN_SESSION' }, 'The cockpit does not accept this call (it does not know this session or this plugin): a retry will not help. Nothing was saved.'],
-    ['400 INVALID_INPUT', { status: 400, code: 'INVALID_INPUT' }, 'The file is empty: there is nothing to save.'],
+    ['400 EMPTY_FILE', { status: 400, code: 'EMPTY_FILE' }, 'The file is empty: there is nothing to save.'],
+    ['400 INVALID_INPUT', { status: 400, code: 'INVALID_INPUT' }, TRY_AGAIN],
+    ['200 without a valid answer', { status: 200, raw: '{"stored":' }, TRY_AGAIN],
+    ['200 whose answer never ends', { status: 200, raw: '{"path":"/x",', endless: true }, TRY_AGAIN],
     ['413 FILE_TOO_LARGE', { status: 413, code: 'FILE_TOO_LARGE' }, `The file is larger than 50 MB (${pdf.length} bytes): nothing was saved.`],
     ['500', { status: 500, code: 'INTERNAL' }, TRY_AGAIN],
     ['503', { status: 503 }, TRY_AGAIN],
@@ -840,6 +864,23 @@ describe('slack_download_file', () => {
       fake.on('download', { headers: { 'content-type': 'application/pdf' }, body: pdf })
       expect(await download(clock + 60_000)).toContain('Saved "plan.pdf"')
       expect(slept).toEqual([2000])
+    })
+
+    it('still reports what files.info refused, also when it took the time', async () => {
+      fake.on('files.info', () => { clock += 58_000; return { body: { ok: false, error: 'file_not_found' } } })
+      expect(await download(clock + 60_000)).toBe(NOT_VISIBLE)
+      fake.on('files.info', () => { clock += 58_000; return { body: info({ is_external: true, external_type: 'gdrive' }) } })
+      expect(await download(clock + 60_000)).toBe('This file is not stored in Slack (it lives in gdrive): open its link instead. Nothing was saved.')
+      fake.on('files.info', () => { clock += 58_000; return { body: info({ size: 0 }) } })
+      expect(await download(clock + 60_000)).toBe('The file is empty: there is nothing to save.')
+      expect(fake.callsTo('download')).toHaveLength(0)
+    })
+
+    it('asks for a new call, not Slack again, when the first bytes do not come within what is left of it', async () => {
+      fake.on('files.info', info())
+      fake.on('download', { delayMs: 600, body: pdf })
+      expect(await download(clock + 5_000 + 100)).toBe(expired)
+      expect(received).toHaveLength(0)
     })
 
     it('does not start the upload once Slack took too long for it', async () => {

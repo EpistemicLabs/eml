@@ -6,7 +6,7 @@ import { ConfigError, createSlackServer, slackApiFrom } from './server'
 export { ConfigError, PLUGIN_ID, createSlackServer, slackApiFrom } from './server'
 export { LISTENING_PREFIX, serveShared, sharedSettingsFrom, type SharedHttpOptions, type SharedHttpServer, type SharedSettings } from './http'
 export { HostClient, type HostSettings, type SessionFiles, type StoreResult } from './host-client'
-export { SlackWebApi, DownloadStalled, DownloadTooLarge, refusalText, type ApiResult, type Budget, type Download, type Refusal, type SlackMethod } from './slack-web-api'
+export { SlackWebApi, DownloadLate, DownloadStalled, DownloadTooLarge, refusalText, type ApiResult, type Budget, type Download, type Refusal, type SlackMethod } from './slack-web-api'
 export { Workspace, type DownloadCaller, type DownloadOptions } from './tools'
 export { decodeText, fileLine, formatMessage, mentionedUserIds, permalinkOf, type SlackFile, type SlackMessage } from './mrkdwn'
 

@@ -79,6 +79,13 @@ export class DownloadTooLarge extends Error {
   }
 }
 
+/** The first bytes of a download did not come within the time the caller gave, shorter than the idle time. */
+export class DownloadLate extends Error {
+  constructor() {
+    super('The first bytes did not come in time')
+  }
+}
+
 /** Slack sent nothing for the idle time in the middle of a download: the stream ends with this error. */
 export class DownloadStalled extends Error {
   constructor() {
@@ -89,11 +96,12 @@ export class DownloadStalled extends Error {
 /**
  * A file's bytes as Slack sends them, or why not: `foreign` an address that is no Slack host (no request was made),
  * `redirected` Slack pointed elsewhere (not followed: a valid download answers 200), `denied` Slack refused it
- * (401, 403, 404), `timeout` no answer within the idle time, `unreachable` anything else.
+ * (401, 403, 404), `timeout` no answer within the idle time, `late` none within the shorter time the caller gave,
+ * `unreachable` anything else.
  */
 export type Download =
   | { ok: true; contentType: string | null; body: ReadableStream<Uint8Array> }
-  | { ok: false; reason: 'foreign' | 'redirected' | 'denied' | 'timeout' | 'unreachable' }
+  | { ok: false; reason: 'foreign' | 'redirected' | 'denied' | 'timeout' | 'late' | 'unreachable' }
 
 /** How much time a caller has left for a call: rate-limit waits and requests that would outlast it are not started. */
 export interface Budget {
@@ -180,7 +188,8 @@ export class SlackWebApi {
 
   /**
    * Gets the bytes of a file from the address Slack gave for it, as a stream that ends with DownloadTooLarge once more
-   * than `capBytes` came, and with DownloadStalled when Slack sends nothing for the idle time while it is waited for.
+   * than `capBytes` came, with DownloadStalled when Slack sends nothing for the idle time while it is waited for, and
+   * with DownloadLate when the first bytes do not come within `startWithinMs` where that is shorter.
    * Only a Slack address (or the API's own, for a fake) is asked, and only it gets the token; a redirect is never
    * followed, so the token and the request never reach another host. The answer and the first bytes are waited for
    * no longer than `startWithinMs`. Cancelling the stream closes the connection to Slack.
@@ -192,13 +201,15 @@ export class SlackWebApi {
     let timer: NodeJS.Timeout | undefined
     const wait = (ms: number) => { clearTimeout(timer); timer = setTimeout(() => controller.abort(), Math.max(0, ms)) }
     const rest = () => clearTimeout(timer)
+    // Whether the wait running now is the caller's shorter limit, not the idle time.
+    let limited = startWithinMs < this.downloadIdleMs
     wait(Math.min(this.downloadIdleMs, startWithinMs))
     let response: Response
     try {
       response = await fetch(address, { method: 'GET', headers: { authorization: `Bearer ${this.token}` }, redirect: 'manual', signal: controller.signal })
     } catch {
       rest()
-      return { ok: false, reason: controller.signal.aborted ? 'timeout' : 'unreachable' }
+      return { ok: false, reason: controller.signal.aborted ? (limited ? 'late' : 'timeout') : 'unreachable' }
     }
     rest()
     if (response.status !== 200 || !response.body) {
@@ -215,14 +226,16 @@ export class SlackWebApi {
     const body = new ReadableStream<Uint8Array>({
       async pull(stream) {
         // The idle time runs only while Slack is waited for, not while the reader of this stream is slow.
-        wait(first ? Math.min(idle, startWithinMs - (Date.now() - started)) : idle)
+        const left = startWithinMs - (Date.now() - started)
+        limited = first && left < idle
+        wait(limited ? left : idle)
         first = false
         let chunk: Awaited<ReturnType<typeof source.read>>
         try {
           chunk = await source.read()
         } catch (err) {
           rest()
-          if (!cancelled) stream.error(controller.signal.aborted ? new DownloadStalled() : err)
+          if (!cancelled) stream.error(controller.signal.aborted ? (limited ? new DownloadLate() : new DownloadStalled()) : err)
           return
         }
         rest()

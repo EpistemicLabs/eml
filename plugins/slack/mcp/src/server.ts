@@ -2,6 +2,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { CALLER_HEADER, verifyCaller } from '@engramprotocol/mcp-server'
 import { MAX_ATTACHMENTS } from './attachments'
+import { EXPIRED_TEXT } from './download'
 import type { SessionFiles } from './host-client'
 import { SlackWebApi } from './slack-web-api'
 import { MAX_MESSAGE_LENGTH, Workspace } from './tools'
@@ -52,9 +53,9 @@ const limit = (max: number, fallback: number) => z.number().int().min(1).max(max
  * answer are a contract the cockpit follows a sent thread by (host: domain/sent-thread.ts). With `download`
  * (the cockpit, in shared mode) it also offers slack_download_file; on stdio no caller is known, so it does not.
  */
-export function createSlackServer(env: NodeJS.ProcessEnv, api?: SlackWebApi, download?: { files: SessionFiles; publicKey: string }): McpServer {
+export function createSlackServer(env: NodeJS.ProcessEnv, api?: SlackWebApi, download?: { files: SessionFiles; publicKey: string; now?: () => number }): McpServer {
   const slack = api ?? slackApiFrom(env)
-  const workspace = workspaces.get(slack) ?? new Workspace(slack, undefined, download ? { files: download.files } : null)
+  const workspace = workspaces.get(slack) ?? new Workspace(slack, undefined, download ? { files: download.files, now: download.now } : null)
   workspaces.set(slack, workspace)
   const server = new McpServer({ name: 'eml-slack', version: '0.1.0' })
 
@@ -134,8 +135,10 @@ export function createSlackServer(env: NodeJS.ProcessEnv, api?: SlackWebApi, dow
       // kept from before; read again here for when it runs out.
       const given = extra.requestInfo?.headers[CALLER_HEADER]
       const assertion = Array.isArray(given) ? given[0] : given
-      const caller = verifyCaller(assertion, download.publicKey, PLUGIN_ID)
-      if (!assertion || !caller) return { content: [{ type: 'text' as const, text: 'The cockpit did not say which session calls; try again.' }], isError: true }
+      if (!assertion) return { content: [{ type: 'text' as const, text: 'The cockpit did not say which session calls; try again.' }], isError: true }
+      // http.ts verified it on arrival: one that fails now has run out since.
+      const caller = verifyCaller(assertion, download.publicKey, PLUGIN_ID, (download.now ?? Date.now)())
+      if (!caller) return { content: [{ type: 'text' as const, text: EXPIRED_TEXT }], isError: true }
       return answer(() => workspace.downloadFile(args, { assertion, expiresAt: caller.expiresAt }))
     })
   }

@@ -47,19 +47,21 @@ export function downloadRefusal(file: FileInfo, capBytes: number): string | null
 }
 
 const HTML_TYPES = new Set(['text/html', 'application/xhtml+xml'])
+// Content types that say nothing about the content: the bytes decide.
+const GENERIC_TYPES = new Set(['', 'application/octet-stream', 'binary/octet-stream'])
 const HTML_START = /^(<!doctype html|<html)/i
 
 const baseType = (type: string | null | undefined): string => (type ?? '').split(';')[0].trim().toLowerCase()
 
 /**
  * Whether Slack answered with an HTML page (its sign-in page) instead of the file: an HTML content type, or, when
- * Slack names no content type, bytes that start like HTML. Never for a file Slack itself says is HTML, and never for
- * an answer of another content type, whatever its text starts with.
+ * Slack names no content type or a generic one, bytes that start like HTML. Never for a file Slack itself says is
+ * HTML, and never for an answer of another specific content type (text/plain, say), whatever its text starts with.
  */
 export function looksLikeHtml(contentType: string | null, firstBytes: Uint8Array, mimetype: string | undefined): boolean {
   if (HTML_TYPES.has(baseType(mimetype))) return false
   const answered = baseType(contentType)
-  if (answered !== '') return HTML_TYPES.has(answered)
+  if (!GENERIC_TYPES.has(answered)) return HTML_TYPES.has(answered)
   const start = Buffer.from(firstBytes.subarray(0, 512)).toString('utf8').replace(/^﻿/, '').trimStart()
   return HTML_START.test(start)
 }

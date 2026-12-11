@@ -57,17 +57,19 @@ describe('looksLikeHtml', () => {
     expect(looksLikeHtml('TEXT/HTML', bytes(''), undefined)).toBe(true)
   })
 
-  it('looks at the bytes only when Slack names no content type', () => {
+  it('looks at the bytes when Slack names no content type or a generic one', () => {
+    expect(looksLikeHtml('application/octet-stream', bytes('<HTML><head>'), undefined)).toBe(true)
+    expect(looksLikeHtml('binary/octet-stream; charset=binary', bytes('<!doctype html>'), 'application/pdf')).toBe(true)
+    expect(looksLikeHtml('application/octet-stream', bytes('%PDF-1.7'), 'application/pdf')).toBe(false)
     expect(looksLikeHtml(null, bytes('﻿ \n  <html lang="en">'), 'image/png')).toBe(true)
     expect(looksLikeHtml('', bytes('<!DOCTYPE html><html>'), 'application/pdf')).toBe(true)
     expect(looksLikeHtml(null, bytes('%PDF-1.7'), 'application/pdf')).toBe(false)
     expect(looksLikeHtml(null, Buffer.alloc(0), 'application/pdf')).toBe(false)
   })
 
-  it('lets a real file through whose content type is not HTML, also when its text starts like HTML', () => {
+  it('lets a real file through whose content type is a specific one other than HTML, also when its text starts like HTML', () => {
     expect(looksLikeHtml('application/pdf', bytes('%PDF-1.7'), 'application/pdf')).toBe(false)
     expect(looksLikeHtml('text/plain', bytes('<html><body>an example page as text</body></html>'), 'text/plain')).toBe(false)
-    expect(looksLikeHtml('application/octet-stream', bytes('<HTML><head>'), undefined)).toBe(false)
   })
 
   it('lets an HTML file through when Slack says it is HTML', () => {

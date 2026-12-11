@@ -8,8 +8,9 @@ export interface HostSettings {
 }
 
 /**
- * A file the cockpit stored; or the status and error code it refused with; or why it gave no answer: `timeout` it
- * made no progress for the idle time, `unreachable` it could not be reached or the body broke off.
+ * A file the cockpit stored; or the status and error code it answered with instead (a 2xx without a readable answer
+ * among them); or why it gave no answer: `timeout` it made no progress for the idle time, `unreachable` it could not
+ * be reached or the body broke off.
  */
 export type StoreResult =
   | { ok: true; path: string; name: string; size: number }
@@ -84,7 +85,11 @@ export class HostClient implements SessionFiles {
       await stop()
       return { ok: false, status: null, reason: timedOut ? 'timeout' : 'unreachable' }
     }
+    // The answer came: what is left is reading it, guarded on its own, so a slow answer is no refusal.
+    rest()
+    const guard = setTimeout(() => controller.abort(), this.idleMs)
     const answer: unknown = await response.json().catch(() => null)
+    clearTimeout(guard)
     await stop()
     const stored = storedSchema.safeParse(answer)
     if (response.ok && stored.success) return { ok: true, ...stored.data }
