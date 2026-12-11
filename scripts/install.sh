@@ -155,8 +155,7 @@ main() {
     [[ -z "$session" ]] || return 0
     if [[ -n "$install_code" ]]; then redeem_install_code; return 0; fi
     { : </dev/tty; } 2>/dev/null || fail "the installer needs a terminal to ask for your EML account email. Without one, set EML_ACCOUNT_SESSION to an account login (the \"session\" in <home>/account of a signed-in cockpit)."
-    say "Sign in with your EML account."
-    echo "EML is in a closed beta: only invited email addresses get a sign-in code."
+    say "Sign in with your EML account: your email, then the code from the mail."
     local reply
     while :; do
       read -r -p "  Email: " email </dev/tty
@@ -166,7 +165,7 @@ main() {
     done
     reply="$(account_post /v1/signin "$(signin_body email "$email")")"
     [[ "${reply%% *}" == 202 ]] || fail "the EML account service has a problem right now (error ${reply%% *}). Try again in a few minutes."
-    echo "  If $email is invited, a 6-digit code is on its way (check the spam folder too)."
+    echo "  A 6-digit code is on its way to $email (check the spam folder too)."
     local code tries=0
     while :; do
       read -r -p "  Code: " code </dev/tty
