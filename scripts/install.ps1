@@ -284,6 +284,7 @@ function Install-EmlCockpit {
       if (-not $tag) {
         try { $list = Get-FromAccount "/v1/releases?channel=$channel" $null }
         catch {
+          if ($_.Exception.Message -like 'Installation stopped:*') { throw }
           if ((StatusOf $_) -eq 403) { Fail (ChannelRefusal $channel $_.ErrorDetails.Message) }
           Fail 'could not get the list of versions from the EML account service. Try again in a few minutes.'
         }
@@ -308,7 +309,10 @@ function Install-EmlCockpit {
         } else {
           Write-Host "  downloading $name"
           try { Get-FromAccount "/v1/releases/$tag/assets/$name" $target | Out-Null }
-          catch { Fail "the download of $name stopped. Check your internet connection and run the command again." }
+          catch {
+            if ($_.Exception.Message -like 'Installation stopped:*') { throw }
+            Fail "the download of $name stopped. Check your internet connection and run the command again."
+          }
         }
       }
       $sums = @{}

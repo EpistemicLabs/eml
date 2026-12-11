@@ -53,6 +53,14 @@ if ((ChannelRefusal 'alpha' '{"error":"channel_not_allowed"}') -ne 'the alpha ch
 if ((ChannelRefusal 'beta' '{"error":"channel_not_allowed","message":"no"}') -ne 'the EML account service refused the beta channel: no') { throw "a refused beta channel does not say the service's message" }
 if ((ChannelRefusal 'alpha' 'not json') -ne 'the EML account service refused the alpha channel.') { throw 'a refusal without a body does not name the channel' }
 
+# install.ps1 in a child that is expected to stop: its stderr is captured as text, not thrown (with 'Stop' a native
+# command's stderr redirected by 2>&1 is a terminating NativeCommandError). Returns the exit code and the output.
+function Invoke-InstallerExpectingStop {
+  $ErrorActionPreference = 'Continue'
+  $lines = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'scripts\install.ps1') 2>&1 | ForEach-Object { "$_" }
+  return @{ Code = $LASTEXITCODE; Out = ($lines -join "`n") }
+}
+
 try {
   # A machine without Node: nothing node-like on PATH for the installer.
   $fullPath = $env:PATH
@@ -100,39 +108,40 @@ try {
 
     # A login the service does not know gets no download.
     $env:EML_ACCOUNT_SESSION = 'emla_wrong'
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'scripts\install.ps1')
-    if ($LASTEXITCODE -eq 0) { throw 'install.ps1 installed with a login the account service refused' }
+    $run = Invoke-InstallerExpectingStop
+    if ($run.Code -eq 0) { throw 'install.ps1 installed with a login the account service refused' }
+    if ($run.Out -notmatch [regex]::Escape('your EML sign-in is no longer valid')) { throw "a refused login does not say so: $($run.Out)" }
     if (Test-Path (Join-Path $homeDir 'app\current')) { throw 'a refused login left a version behind' }
 
     $env:EML_ACCOUNT_SESSION = 'emla_test'
     # A channel the installer does not know is refused, and nothing is installed.
     $env:EML_CHANNEL = 'next'
-    $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'scripts\install.ps1') 2>&1 | Out-String
-    if ($LASTEXITCODE -eq 0) { throw 'install.ps1 installed on the channel next' }
-    if ($out -notmatch [regex]::Escape("EML_CHANNEL is stable, beta or alpha, not 'next'")) { throw "an unknown channel does not say which there are: $out" }
+    $run = Invoke-InstallerExpectingStop
+    if ($run.Code -eq 0) { throw 'install.ps1 installed on the channel next' }
+    if ($run.Out -notmatch [regex]::Escape("EML_CHANNEL is stable, beta or alpha, not 'next'")) { throw "an unknown channel does not say which there are: $($run.Out)" }
     if (Test-Path (Join-Path $homeDir 'app\current')) { throw 'an unknown channel left a version behind' }
 
     # The alpha channel is not open to this account (the service answers 403): the run stops and names beta.
     $env:EML_CHANNEL = 'alpha'
-    $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'scripts\install.ps1') 2>&1 | Out-String
-    if ($LASTEXITCODE -eq 0) { throw 'install.ps1 installed from a channel the account service refused' }
-    if ($out -notmatch [regex]::Escape('the alpha channel is not open to your account; run again with EML_CHANNEL=beta')) { throw "a refused alpha channel does not point to beta: $out" }
+    $run = Invoke-InstallerExpectingStop
+    if ($run.Code -eq 0) { throw 'install.ps1 installed from a channel the account service refused' }
+    if ($run.Out -notmatch [regex]::Escape('the alpha channel is not open to your account; run again with EML_CHANNEL=beta')) { throw "a refused alpha channel does not point to beta: $($run.Out)" }
     if (Test-Path (Join-Path $homeDir 'app\current')) { throw 'a refused alpha channel left a version behind' }
 
     # Any other refusal of the release list says what the service said, without the beta hint.
     $env:EML_ACCOUNT_SESSION = 'emla_refused'
     $env:EML_CHANNEL = 'beta'
-    $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'scripts\install.ps1') 2>&1 | Out-String
-    if ($LASTEXITCODE -eq 0) { throw 'install.ps1 installed with a release list the account service refused' }
-    if ($out -notmatch [regex]::Escape('the EML account service refused the beta channel: releases are not open to this account')) { throw "another refusal does not pass on the service's message: $out" }
-    if ($out -match [regex]::Escape('EML_CHANNEL=beta')) { throw "another refusal points to beta: $out" }
+    $run = Invoke-InstallerExpectingStop
+    if ($run.Code -eq 0) { throw 'install.ps1 installed with a release list the account service refused' }
+    if ($run.Out -notmatch [regex]::Escape('the EML account service refused the beta channel: releases are not open to this account')) { throw "another refusal does not pass on the service's message: $($run.Out)" }
+    if ($run.Out -match [regex]::Escape('EML_CHANNEL=beta')) { throw "another refusal points to beta: $($run.Out)" }
     $env:EML_ACCOUNT_SESSION = 'emla_test'
 
     # The channel's name is lower case: BETA is refused, as by install.sh.
     $env:EML_CHANNEL = 'BETA'
-    $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'scripts\install.ps1') 2>&1 | Out-String
-    if ($LASTEXITCODE -eq 0) { throw 'install.ps1 installed on the channel BETA' }
-    if ($out -notmatch [regex]::Escape("EML_CHANNEL is stable, beta or alpha, not 'BETA'")) { throw "BETA is not refused: $out" }
+    $run = Invoke-InstallerExpectingStop
+    if ($run.Code -eq 0) { throw 'install.ps1 installed on the channel BETA' }
+    if ($run.Out -notmatch [regex]::Escape("EML_CHANNEL is stable, beta or alpha, not 'BETA'")) { throw "BETA is not refused: $($run.Out)" }
 
     $env:EML_CHANNEL = 'beta'
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'scripts\install.ps1')
