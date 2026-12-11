@@ -48,7 +48,7 @@ function brainAt28(file: string): void {
     ['t', 'note', 'All sub-tasks done: its last sub-task closed, so the task comes back to lara for review.'],
     ['t', 'note', 'All steps done: its last step closed, and the task has a check-back of its own, so nobody is asked.'],
     ['t', 'note', 'Run reviewed by the owner: looks good. The check still to come stays.'],
-    ['t', 'note', 'From sub-task Build (s1): closed: done [hand-back hb-7]'],
+    ['t', 'note', 'From step Build (s1): closed: done [hand-back hb-7]'],
     ['t', 'note', 'Was set to end after 3 more runs. That limit no longer exists: its repeating times go on.'],
     ['d', 'change', 'closed with task t'],
   ]

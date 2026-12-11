@@ -161,7 +161,7 @@ SELECT id,
     WHEN text = 'All sub-tasks done: its last sub-task closed, and the task has a check-back of its own, so nobody is asked.'
       OR text = 'All steps done: its last step closed, and the task has a check-back of its own, so nobody is asked.' THEN 'left_to_check'
     WHEN text LIKE 'Run reviewed by the owner: looks good.%' THEN 'reviewed'
-    WHEN text LIKE 'From sub-task %[hand-back %]%' THEN 'hand_back'
+    WHEN text LIKE 'From %[hand-back %]%' THEN 'hand_back'   -- "From sub-task …", before 0.28 "From step …"
     WHEN text LIKE 'Was set to end after % more run%. That limit no longer exists%' THEN 'run_limit'
   END AS note_kind
 FROM entries WHERE kind = 'note';
