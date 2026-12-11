@@ -116,6 +116,7 @@ export function ExplainSelection({ root, onSend, hidden, onComment, onCollect }:
       ref={groupRef}
       role="group"
       aria-label="Selected text"
+      data-escape="anywhere"
       // Pressing a button must not clear the selection it is about.
       onPointerDown={(event) => event.preventDefault()}
       onMouseDown={(event) => event.preventDefault()}

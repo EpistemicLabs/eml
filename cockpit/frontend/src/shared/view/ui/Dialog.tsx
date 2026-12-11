@@ -171,7 +171,13 @@ export const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps
         const ours = !focused || focused === document.body || panelRef.current?.contains(focused);
         if (!ours) return;
         if (event.key === 'Escape') {
+          // One Esc, one layer: what is open inside takes it first, and only the next one closes the dialog. Such a
+          // layer marks its element with data-escape. "within": it handles the keys pressed in that element, so the
+          // press travels on to it. "anywhere": it listens on the document in the capture phase, which runs although
+          // the press is stopped here; one that listened earlier has marked it handled already.
+          if (event.target instanceof Element && event.target.closest('[data-escape="within"]')) return;
           event.stopPropagation();
+          if (event.defaultPrevented || panelRef.current?.querySelector('[data-escape="anywhere"]')) return;
           onEscapeKeyDown?.();
           onOpenChange(false);
           return;

@@ -160,6 +160,7 @@ export function RewindMenu({ load, preview, queued, initial, busy, error, onRest
       ref={root}
       role="dialog"
       aria-label="Rewind"
+      data-escape="within"
       onKeyDown={onKeyDown}
       className={cn(POPOVER, 'absolute right-0 bottom-full left-0 mb-1 flex max-h-(--size-rewind-menu) flex-col gap-1 p-2')}
     >

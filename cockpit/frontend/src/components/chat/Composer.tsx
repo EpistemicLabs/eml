@@ -38,6 +38,7 @@ function ChipMenu({
 }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
+  // In the capture phase: it takes Esc wherever the focus is, also in a dialog that holds the chat.
   useEffect(() => {
     if (!open) return undefined;
     const outside = (event: MouseEvent) => {
@@ -45,14 +46,14 @@ function ChipMenu({
     };
     const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.preventDefault(); setOpen(false); } };
     document.addEventListener('mousedown', outside);
-    document.addEventListener('keydown', escape);
+    document.addEventListener('keydown', escape, true);
     return () => {
       document.removeEventListener('mousedown', outside);
-      document.removeEventListener('keydown', escape);
+      document.removeEventListener('keydown', escape, true);
     };
   }, [open]);
   return (
-    <div ref={root} className="relative min-w-0">
+    <div ref={root} data-escape={open ? 'anywhere' : undefined} className="relative min-w-0">
       <button
         type="button"
         title={title}
@@ -645,6 +646,7 @@ export function Composer({
         {imagesNote && <div role="status" className="px-3 pt-2 text-muted-foreground">{imagesNote}</div>}
         <textarea
           ref={input}
+          data-escape={matches.length > 0 || menuNote ? 'within' : undefined}
           aria-label="Message"
           aria-describedby={describedBy}
           rows={1}

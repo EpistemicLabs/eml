@@ -110,6 +110,7 @@ export function ChatSearch({
         ref={input}
         type="text"
         aria-label="Search the conversation"
+        data-escape="within"
         placeholder="Search the conversation"
         value={query}
         onChange={(event) => setQuery(event.target.value)}
