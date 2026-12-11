@@ -23,7 +23,8 @@ import { SHARED_CHAT_DIRS, subscriptionFolderOf } from './subscription-folders.j
  * The layout run (planSubscriptionFolders) then makes <home>/subscriptions/<sub>/<cli>-config for every subscription a
  * space runs on, shares the chats of every old folder (domain/subscription-folders.ts) and gives each space without a
  * choice one. Old folders are not rearranged (their chats are hard-linked where possible, so an old chat continued
- * on a subscription also grows in its old folder); no sign-in and no config is carried.
+ * on a subscription also grows in its old folder); no sign-in and no config is carried (the restores at boot bring back
+ * the skills and the Claude Code plugins, skill-restore-host.ts).
  *
  * This is the only place that knows logins: the ids in the ledger and the config of 0.26/0.27 (read for it by
  * infrastructure/runtime-migration-legacy.ts). Runs of 0.26/0.27 and of the alpha.1 step to account folders may hold
@@ -167,7 +168,10 @@ export type MigrationOp =
   | { op: 'account-folder'; agent: string; provider: ProviderId; subscription: string; from: string; to: string }
   /** A fresh main folder, owner-only; for Claude Code the real skills folder goes back into it from the account folder. */
   | { op: 'main-folder'; agent: string; provider: ProviderId; dir: string; account: string }
-  /** A subscription's folder (domain/subscription-folders.ts) with its chat links; nothing is carried into it. */
+  /**
+   * A subscription's folder (domain/subscription-folders.ts) with its chat links; the migration carries nothing into it
+   * (the restores at boot bring back the skills and the Claude Code plugins, skill-restore-host.ts).
+   */
   | { op: 'subscription-folder'; subscription: string; provider: ProviderId; dir: string }
   /** Every chat of an old folder hard-linked into the shared chat folder of its CLI; nothing is moved out of the old folder. */
   | { op: 'share-chats'; provider: ProviderId; from: string }
