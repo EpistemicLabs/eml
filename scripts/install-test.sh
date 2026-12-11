@@ -103,6 +103,15 @@ out="$(EML_CHANNEL=alpha EML_ACCOUNT_SESSION=emla_test bash "$root/scripts/insta
 grep -q "the alpha channel is not open to your account; run again with EML_CHANNEL=beta" <<<"$out" || { echo "a refused alpha channel does not point to beta:"; echo "$out"; exit 1; }
 [[ -z "$(ls -A "$home_dir/app/versions" 2>/dev/null)" ]] || { echo "a refused alpha channel left a version behind"; exit 1; }
 
+# Any other refusal of the release list says what the service said, without the beta hint.
+out="$(EML_CHANNEL=beta EML_ACCOUNT_SESSION=emla_refused bash "$root/scripts/install.sh" </dev/null 2>&1)" && { echo "install.sh installed with a release list the account service refused"; exit 1; }
+grep -q "the EML account service refused the beta channel: releases are not open to this account" <<<"$out" || { echo "another refusal does not pass on the service's message:"; echo "$out"; exit 1; }
+if grep -q "EML_CHANNEL=beta" <<<"$out"; then echo "another refusal points to beta:"; echo "$out"; exit 1; fi
+
+# The channel's name is lower case: BETA is refused.
+out="$(EML_CHANNEL=BETA EML_ACCOUNT_SESSION=emla_test bash "$root/scripts/install.sh" </dev/null 2>&1)" && { echo "install.sh installed on the channel BETA"; exit 1; }
+grep -q "EML_CHANNEL is stable, beta or alpha, not 'BETA'" <<<"$out" || { echo "BETA is not refused:"; echo "$out"; exit 1; }
+
 # Email and code typed in, on the beta channel. Without EML_INVITE the sign-in bodies hold the email and the code only.
 : > "$bodies"
 printf 'tester@example.com\n123456\n' | EML_CHANNEL=beta script -qec "bash '$root/scripts/install.sh'" /dev/null

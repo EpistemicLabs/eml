@@ -89,6 +89,16 @@ function InstallCodeRefusal($status) {
   return 'this install command has expired or was already used. Get a new one at https://eml-cockpit.com/install and run that.'
 }
 
+# Why the account service refused the channel's release list (403), from its answer's body: alpha for an account
+# that is not internal points to beta; any other refusal says the service's message.
+function ChannelRefusal($channel, $body) {
+  $reply = $null
+  try { $reply = $body | ConvertFrom-Json } catch { $reply = $null }
+  if ($reply -and $reply.error -ceq 'channel_not_allowed' -and $channel -ceq 'alpha') { return 'the alpha channel is not open to your account; run again with EML_CHANNEL=beta.' }
+  if ($reply -and $reply.message -is [string] -and $reply.message) { return "the EML account service refused the $channel channel: $($reply.message)" }
+  return "the EML account service refused the $channel channel."
+}
+
 # Everything runs inside the function, so a download cut off halfway through runs nothing.
 function Install-EmlCockpit {
   $ErrorActionPreference = 'Stop'
@@ -269,12 +279,12 @@ function Install-EmlCockpit {
       if (-not $tarball) { Fail "no eml-cockpit-<version>.tgz in $from" }
       $tag = 'v' + ($tarball.Name -replace '^eml-cockpit-(.+)\.tgz$', '$1')
     } else {
-      if ($channel -ne 'stable' -and $channel -ne 'beta' -and $channel -ne 'alpha') { Fail "EML_CHANNEL is stable, beta or alpha, not '$channel'." }
+      if ($channel -cne 'stable' -and $channel -cne 'beta' -and $channel -cne 'alpha') { Fail "EML_CHANNEL is stable, beta or alpha, not '$channel'." }
       Connect-Account
       if (-not $tag) {
         try { $list = Get-FromAccount "/v1/releases?channel=$channel" $null }
         catch {
-          if ((StatusOf $_) -eq 403) { Fail 'the alpha channel is not open to your account; run again with EML_CHANNEL=beta.' }
+          if ((StatusOf $_) -eq 403) { Fail (ChannelRefusal $channel $_.ErrorDetails.Message) }
           Fail 'could not get the list of versions from the EML account service. Try again in a few minutes.'
         }
         if ($list.releases -and $list.releases.Count -gt 0) { $tag = [string]$list.releases[0].tag } else { $tag = '' }
@@ -342,7 +352,7 @@ function Install-EmlCockpit {
       Move-Item -LiteralPath $tmp -Destination (Join-Path $homeDir 'account') -Force
       # A beta or alpha channel stays the cockpit's update channel; an update.json already there wins.
       $updateJson = Join-Path $app 'update.json'
-      if ($channel -ne 'stable' -and -not (Test-Path $updateJson)) { [System.IO.File]::WriteAllText($updateJson, "{ `"channel`": `"$channel`" }", $utf8) }
+      if ($channel -cne 'stable' -and -not (Test-Path $updateJson)) { [System.IO.File]::WriteAllText($updateJson, "{ `"channel`": `"$channel`" }", $utf8) }
     }
   }
 

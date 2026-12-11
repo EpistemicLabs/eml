@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // CI: a stand-in for the EML account service's sign-in and release routes, for
 // the install tests. It serves the release assets of one folder to the account
-// login `emla_test` only:
+// login `emla_test` only (`emla_refused` gets a 403 with another error on the release list):
 //
 //   node scripts/fake-account-service.mjs <assets dir> <port> [<body log>]
 //
@@ -31,6 +31,7 @@ if (!dir || !port) {
   process.exit(2)
 }
 const LOGIN = 'emla_test'
+const REFUSED = 'emla_refused'
 const CODE = '123456'
 
 const names = readdirSync(dir)
@@ -72,6 +73,9 @@ createServer((req, res) => {
       else send(401, { error: 'code_invalid' })
     })
     return
+  }
+  if (req.headers.authorization === `Bearer ${REFUSED}` && pathname === '/v1/releases') {
+    return send(403, { error: 'releases_not_open', message: 'releases are not open to this account' })
   }
   if (req.headers.authorization !== `Bearer ${LOGIN}`) return send(401, { error: 'unauthorized' })
   if (pathname === '/v1/releases') {

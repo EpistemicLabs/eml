@@ -297,8 +297,17 @@ main() {
         local list
         list="$(mktemp)"
         if ! account_get "/v1/releases?channel=$channel" "$list" 30; then
+          local refusal=""
+          # A refused list (403): alpha for an account that is not internal points to beta; any other says the service's words.
+          [[ "$account_status" != 403 ]] || refusal="$(node -e '
+            const [file, channel] = process.argv.slice(1)
+            let body = {}
+            try { body = JSON.parse(require("fs").readFileSync(file, "utf8")) || {} } catch { /* not JSON */ }
+            if (body.error === "channel_not_allowed" && channel === "alpha") process.stdout.write("the alpha channel is not open to your account; run again with EML_CHANNEL=beta.")
+            else process.stdout.write(`the EML account service refused the ${channel} channel` + (typeof body.message === "string" && body.message ? `: ${body.message}` : "."))
+          ' "$list" "$channel")"
           rm -f "$list"
-          [[ "$account_status" != 403 ]] || fail "the alpha channel is not open to your account; run again with EML_CHANNEL=beta."
+          [[ -z "$refusal" ]] || fail "$refusal"
           fail "could not get the list of versions from the EML account service. Try again in a few minutes."
         fi
         tag="$(node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).releases;process.stdout.write(r&&r[0]?r[0].tag:"")' "$list")"
