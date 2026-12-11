@@ -245,7 +245,8 @@ export interface DiskRunsOptions {
   spaceIdOf: (token: string) => string | null
 }
 
-const snapshotPath = (run: string, home: string, file: string) => {
+/** Where a run's snapshot keeps a file: under its path relative to `home`, one outside it under _outside/. */
+export const snapshotPath = (run: string, home: string, file: string): string => {
   const rel = path.relative(home, file)
   const inside = rel && !rel.startsWith('..') && !path.isAbsolute(rel)
   return path.join(run, 'snapshot', inside ? rel : path.join('_outside', file.replace(/^[/\\]+/, '').replace(/[:\\]/g, '_')))
