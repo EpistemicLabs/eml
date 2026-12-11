@@ -1,7 +1,7 @@
 // The small icon buttons at the right of a chat header, one style on a desk pane and in a task window
 // (mockups ChatHeaderVariants, ChatHeaderDesk) and in the phone's chat header (full touch targets there): close, and
 // moving a session onto a desk and back.
-import { SquareArrowDownLeft, SquareArrowOutUpRight, X } from 'lucide-react';
+import { type LucideIcon, SquareArrowDownLeft, SquareArrowOutUpRight, X } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
 import { buttonVariants } from '@/shared/view/ui';
@@ -22,10 +22,13 @@ export function CloseTool({ label, onClick, pane = false }: { label: string; onC
   );
 }
 
-/** Open on desk, or, when the session is on a desk already, Bring back here. */
-export function DeskTool({ onDesk, onOpen, onBack, openLabel = 'Open on desk' }: { onDesk: string | null; onOpen: () => void; onBack: () => void; openLabel?: string }) {
+/**
+ * Open on desk, or, when the session is on a desk already, Bring back here. `openLabel` and `openIcon`: another way onto
+ * the desk (starting a session there).
+ */
+export function DeskTool({ onDesk, onOpen, onBack, openLabel = 'Open on desk', openIcon = SquareArrowOutUpRight }: { onDesk: string | null; onOpen: () => void; onBack: () => void; openLabel?: string; openIcon?: LucideIcon }) {
   const label = onDesk !== null ? `Bring back here (also on desk ${onDesk})` : openLabel;
-  const Icon = onDesk !== null ? SquareArrowDownLeft : SquareArrowOutUpRight;
+  const Icon = onDesk !== null ? SquareArrowDownLeft : openIcon;
   return (
     <Tooltip content={label} position="bottom">
       <button type="button" onClick={onDesk !== null ? onBack : onOpen} aria-label={onDesk !== null ? 'Bring back here' : openLabel} className={TOOL}>

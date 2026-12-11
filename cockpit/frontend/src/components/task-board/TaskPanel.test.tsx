@@ -547,8 +547,14 @@ describe('the task panel on a second surface', () => {
     const desk = { ...acts.desk, start };
     const button = () => screen.queryByRole('button', { name: 'Start on desk' });
     show(panel(noSession, { desk }));
+    expect(button()!.querySelector('svg')!.classList).toContain('lucide-square-play');
     fireEvent.click(button()!);
     expect(start).toHaveBeenCalledWith(noSession);
+    cleanup();
+
+    // Moving a session that is there onto a desk looks different from starting one.
+    show(panel(task({ id: 'busy', sessionIds: ['s1'] }), { desk, sessions: [{ id: 's1', spaceId: 'main' }] as never }));
+    expect(screen.getByRole('button', { name: 'Open on desk' }).querySelector('svg')!.classList).not.toContain('lucide-square-play');
     cleanup();
 
     show(panel(task({ id: 'done', status: 'resolved', turn: null, closedAt: new Date(NOW).toISOString() }), { desk }));

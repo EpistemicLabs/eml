@@ -10,7 +10,7 @@
 // Reopen still reopens without a message. On a phone (mockup v4) the task and its chat are two full screens: the task with "‹" back to where it came from (Inbox, Search) and a Chat bar at its bottom, the chat (PhoneChat, as on a desk) with "‹" back.
 import { type RefObject, useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { Check, ChevronDown, Flag } from 'lucide-react';
+import { Check, ChevronDown, Flag, SquarePlay } from 'lucide-react';
 
 import { CloseTool, DeskTool } from '@/components/ui/pane-tools';
 import { SessionChat } from '@/components/ui/session-chat';
@@ -389,7 +389,7 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
   // No session here or elsewhere: where the desk can start one, the tool says so.
   const start = !closed && !current && remote.length === 0 && (sessionsLoaded || task.sessionIds.length === 0) ? desk.start : undefined;
   const deskTool = current ? <DeskTool onDesk={onDesk} onOpen={() => desk.open(current)} onBack={() => desk.back(current.id)} />
-    : start && <DeskTool onDesk={null} onOpen={() => start(task)} onBack={() => {}} openLabel="Start on desk" />;
+    : start && <DeskTool onDesk={null} onOpen={() => start(task)} onBack={() => {}} openLabel="Start on desk" openIcon={SquarePlay} />;
   const chatBody = current ? (
     <SessionChat key={current.id} paneId={paneId} projectId={current.__projectId ?? null} sessionId={current.id} session={current} spaceId={spaceKey(current.spaceId)} placeholder={hint} {...(closed ? { composer: composer || <ClosedNote task={task} pending={Boolean(task.pending)} /> } : {})} />
   ) : (
