@@ -683,6 +683,12 @@ export class EngramStore {
     return (this.db.prepare('SELECT COUNT(*) AS n FROM engrams WHERE scope = ?').get(scope) as { n: number }).n
   }
 
+  /** The ids that start with `prefix`, at most `limit` of them (a short id's lookup: server id-prefix.ts). */
+  idsWithPrefix(prefix: string, limit: number): string[] {
+    return (this.db.prepare('SELECT id FROM engrams WHERE id >= ? AND id < ? ORDER BY id LIMIT ?')
+      .all(prefix, prefix + '\uffff', limit) as Array<{ id: string }>).map(r => r.id)
+  }
+
   /** Does an engram with this id exist? (for relate-target validation) */
   exists(id: string): boolean {
     return !!this.db.prepare('SELECT 1 FROM engrams WHERE id = ?').get(id)

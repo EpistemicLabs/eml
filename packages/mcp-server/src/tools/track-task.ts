@@ -31,7 +31,7 @@ export function registerTrackTaskTool(server: McpServer, http: EmlApi): void {
       'Waiting on someone (a question, a review, someone outside) is not a field you set: say it when you end the ' +
       'turn (end_turn ask), and the cockpit records the wait.',
     inputSchema: z.object({
-      task_id: z.string().describe('Full id of the task.'),
+      task_id: z.string().describe('The task\'s id: the full id, or its first 8 characters or more.'),
       text: z.string().optional().describe('Journal note, 1-3 sentences: what happened and what\'s next; required for progress, stage change, closing, reopening, content rewrite.'),
       status: z.enum(['planned', 'active', 'resolved', 'invalidated']).optional().describe('planned · active · resolved · invalidated.'),
       outcome: z.string().optional().describe('One line, required when closing.'),

@@ -36,8 +36,8 @@ export function registerRelateTool(server: McpServer, http: EmlApi): void {
         'the task it came from): the relation is kept in your agent brain as a reference to the space. Both ends in ' +
         'two different spaces is not possible.',
       inputSchema: z.object({
-        source_id: z.string().describe('The engram the edge points FROM (full id).'),
-        target_id: z.string().describe('The engram the edge points TO (full id). Must differ from source_id.'),
+        source_id: z.string().describe('The engram the edge points FROM (its id, or the first 8 characters or more).'),
+        target_id: z.string().describe('The engram the edge points TO (its id, or the first 8 characters or more). Must differ from source_id.'),
         relation: z.enum(RELATION_VERBS).describe(
           'Directed verb source→target: supports · contradicts · derived_from · refines · ' +
           'related_to (generic) · blocks · distinct_from (a dismissed conflict candidate).',

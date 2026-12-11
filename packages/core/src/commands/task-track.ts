@@ -30,7 +30,7 @@ export const taskTrack: CommandModule<TaskTrackInput, StoredEngram> = {
     const { id, base_rev, ...track } = input
     assertBaseRev(ctx, id, base_rev)
     const r = trackTask(ctx, id, track)
-    if (!r) throw new CommandError('NOT_FOUND', 'task not found')
+    if (!r) throw new CommandError('NOT_FOUND', `task ${id} not found — give its full id, or the first 8 characters or more of it`)
     return r
   },
 }

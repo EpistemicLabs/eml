@@ -111,6 +111,7 @@ import { ConnectionPool, openBrain } from './pool'
 import { parseQuery, type Query } from './query'
 import { authenticate as authMiddleware, type AuthContext } from './middleware/auth'
 import { route as routeMiddleware } from './middleware/routing'
+import { resolveCommandIds, resolveId, NOT_FOUND_TEXT } from './id-prefix'
 import { applyWrite, defaultAgentTaskOwner, SharedWriteError, commandStatus, readOnly, spaceMembers } from './write'
 import { HeadReadError, headFailure, headQuery, logHead, waitForHead } from './head'
 import { HygieneReports } from './hygiene-reports'
@@ -784,7 +785,8 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       if (body.origin === SEED_ORIGIN) return json(res, 400, { error: `Invalid engram: origin ${SEED_ORIGIN} is set by the brain's own seed only.` })
       const { fields, rest } = splitFields(type, body)
       const input = { ...rest, type, properties: fields } as unknown as EngramInput
-      const command = { name: 'engram.create' as const, input }
+      // short ids resolved first: the owner default reads the parent (id-prefix.ts)
+      const command = resolveCommandIds(eml, { name: 'engram.create' as const, input })
       // A task an agent creates without an owner gets one: the parent's, else the person it works for.
       const ownerSet = defaultAgentTaskOwner(eml, command, env, sync)
       let engram = await applyWrite(eml, command, env, sync, held)
@@ -844,6 +846,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       }
       const reviewDue = reviewDueParam(q)
       if (reviewDue instanceof Error) return json(res, 400, { error: reviewDue.message })
+      if (q.task_id !== undefined) q.task_id = resolveId(eml, q.task_id)
 
       return await read('list', { q, reviewDue })
     }
@@ -859,7 +862,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       const q = parseQuery(req.url)
       if (rejectUnknownParams(res, q, ALLOWED_RELATIONS_PARAMS)) return
       if (!q.engram) return json(res, 400, { error: 'engram required' })
-      const relations = eml.engrams.relationsOf(q.engram)
+      const relations = eml.engrams.relationsOf(resolveId(eml, q.engram))
       return json(res, 200, { count: relations.length, relations })
     }
 
@@ -871,8 +874,8 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       const id = url.slice('/engram/'.length).split('/')[0]
       if (!id) return json(res, 400, { error: 'engram id required' })
 
-      const engram = eml.engrams.get(id)
-      if (!engram) return json(res, 404, { error: 'engram not found' })
+      const engram = eml.engrams.get(resolveId(eml, id))
+      if (!engram) return json(res, 404, { error: NOT_FOUND_TEXT })
 
       // ?with_relations=true → with the relations array; otherwise engram fields only
       if (q.with_relations === 'true') {
@@ -889,8 +892,9 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       const body = await readBody(req)
       if (!body.id) return json(res, 400, { error: 'id required' })
       if (!body.patch || typeof body.patch !== 'object') return json(res, 400, { error: 'patch object required' })
+      body.id = resolveId(eml, String(body.id))
       const current = eml.engrams.get(body.id)
-      if (!current) return json(res, 404, { error: 'engram not found' })
+      if (!current) return json(res, 404, { error: NOT_FOUND_TEXT })
       rejectNestedProperties(current.type, body.patch)
       const { fields, rest } = splitFields(current.type, body.patch)
       const patch = Object.keys(fields).length > 0 ? { ...rest, properties: fields } : rest
