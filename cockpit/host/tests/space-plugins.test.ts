@@ -926,11 +926,16 @@ describe('the slack plugin\'s two parts', () => {
   const vars = { NODE: '/bin/node', COCKPIT_DIST: '/dist', RELAY: 'http://127.0.0.1:4317/mcp-relay' }
   const on = setPlugin(emptySpacePlugins(), 'main', 'slack', { connections: ['slack-1'] })
 
-  it('gives a sign-in without parts a slack server, reached through the relay with no token in its config', () => {
+  it('gives a sign-in without parts a slack server, reached through the relay with no token in its config, marked to carry the caller', () => {
     const { servers, problems } = mcpServersFor('main', on, [slack], [connection], vars, (id) => `key-${id}`)
     expect(problems).toEqual([])
-    expect(servers).toEqual({ slack: { type: 'http', url: 'http://127.0.0.1:4317/mcp-relay/slack-1', headers: { 'x-eml-relay-key': 'key-slack-1' } } })
+    expect(servers).toEqual({ slack: { type: 'http', url: 'http://127.0.0.1:4317/mcp-relay/slack-1', headers: { 'x-eml-relay-key': 'key-slack-1' }, caller: true } })
     expect(JSON.stringify(servers)).not.toContain(sentinel)
+  })
+
+  it('asks for files:read beside its other user scopes, to download files', () => {
+    expect(slack.auth?.scopes).toContain('files:read')
+    expect(slack.auth?.scopes).toContain('files:write')
   })
 
   it('starts the process with the user token only, never the app token', () => {

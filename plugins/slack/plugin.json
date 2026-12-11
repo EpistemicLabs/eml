@@ -8,6 +8,7 @@
     "mcp": {
       "transport": "stdio",
       "shared": true,
+      "caller": true,
       "command": "${NODE}",
       "args": [
         "${COCKPIT_DIST}/slack-mcp.cjs"
@@ -36,6 +37,7 @@
       "users:read",
       "search:read",
       "chat:write",
+      "files:read",
       "files:write",
       "connections:write"
     ]
