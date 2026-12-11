@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest'
+import { normalize } from 'node:path'
 import {
   matchMemoryFiles,
   migrationReport,
@@ -17,10 +18,10 @@ import { DEFAULT_CHOICES, DEFAULT_CODEX, type AgentRecordV1, type AgentRecordV2 
 // subscriptions per space, which moves the sign-ins into account folders.
 
 const H = '/h'
-const homeLogin: HomeLogin = { id: 'home', label: 'My login', configDirs: { claude: `${H}/claude-config`, codex: `${H}/codex-config`, qwen: `${H}/qwen-config` }, signedIn: ['claude', 'codex'] }
-const added = (id: string): HomeLogin => ({ id, label: id[0].toUpperCase() + id.slice(1), configDirs: { claude: `${H}/logins/${id}/claude-config`, codex: `${H}/logins/${id}/codex-config`, qwen: `${H}/logins/${id}/qwen-config` }, signedIn: ['claude'] })
+const homeLogin: HomeLogin = { id: 'home', label: 'My login', configDirs: { claude: normalize(`${H}/claude-config`), codex: normalize(`${H}/codex-config`), qwen: normalize(`${H}/qwen-config`) }, signedIn: ['claude', 'codex'] }
+const added = (id: string): HomeLogin => ({ id, label: id[0].toUpperCase() + id.slice(1), configDirs: { claude: normalize(`${H}/logins/${id}/claude-config`), codex: normalize(`${H}/logins/${id}/codex-config`), qwen: normalize(`${H}/logins/${id}/qwen-config`) }, signedIn: ['claude'] })
 const v1 = (id: string, mcp: string[] = []): AgentRecordV1 => ({
-  version: 1, ...DEFAULT_CHOICES, codex: DEFAULT_CODEX, agentId: id, login: null, mcpServers: mcp, skills: ['x'], chrome: true, tempDir: `${H}/agents/${id}/tmp`, harnesses: { claude: { configDir: `${H}/agents/${id}/claude-config` } },
+  version: 1, ...DEFAULT_CHOICES, codex: DEFAULT_CODEX, agentId: id, login: null, mcpServers: mcp, skills: ['x'], chrome: true, tempDir: normalize(`${H}/agents/${id}/tmp`), harnesses: { claude: { configDir: normalize(`${H}/agents/${id}/claude-config`) } },
 })
 const agent = (id: string, extra: Partial<HomeAgent> = {}): HomeAgent => ({ id, name: id[0].toUpperCase() + id.slice(1), runtime: false, record: null, ...extra })
 const space = (id: string, agentId: string | null, extra: Partial<HomeSpace> = {}): HomeSpace => ({ id, name: id.toUpperCase(), main: false, agent: agentId, login: null, ...extra })
@@ -30,7 +31,7 @@ function home(extra: Partial<MigrationHome>): MigrationHome {
   const logins = extra.logins ?? [homeLogin]
   return {
     os: 'linux',
-    agentsDir: `${H}/agents`,
+    agentsDir: normalize(`${H}/agents`),
     logins,
     defaultLogin: 'home',
     agents: [],
@@ -67,10 +68,10 @@ describe('the runtime migration plan', () => {
       sessions: [session('s1', null), session('s2', 'notes', { loginId: 'home' })],
     }))
     expect(plan.problems).toEqual([])
-    expect(plan.agents).toEqual([expect.objectContaining({ id: 'ada', kind: 'A', login: 'home', signInNeeded: [], claude: { before: `${H}/claude-config`, after: `${H}/claude-config` } })])
+    expect(plan.agents).toEqual([expect.objectContaining({ id: 'ada', kind: 'A', login: 'home', signInNeeded: [], claude: { before: normalize(`${H}/claude-config`), after: normalize(`${H}/claude-config`) } })])
     const record = (opsOf(plan.ops, 'record')[0] as { record: AgentRecordV2 }).record
     expect(record).toMatchObject({ version: 2, agentId: 'ada', login: 'home', skills: 'all', chrome: true, use: { claude: 'own', codex: 'own', qwen: null }, start: 'claude', ask: true })
-    expect(record.harnesses).toEqual({ claude: { configDir: `${H}/claude-config` }, codex: { configDir: `${H}/codex-config` }, qwen: { configDir: `${H}/qwen-config` } })
+    expect(record.harnesses).toEqual({ claude: { configDir: normalize(`${H}/claude-config`) }, codex: { configDir: normalize(`${H}/codex-config`) }, qwen: { configDir: normalize(`${H}/qwen-config`) } })
     // Its chats stay where they are, and the ledger as it is: nothing reads a chat's login any more. The record first,
     // then the config's mark.
     expect(plan.ops).toEqual([
@@ -94,7 +95,7 @@ describe('the runtime migration plan', () => {
     expect(opsOf(plan.ops, 'ledger')).toEqual([])
     // kira gets the empty folders its record names; nothing is copied into them
     expect(opsOf(plan.ops, 'copy-config')).toEqual([])
-    expect(opsOf(plan.ops, 'mkdir').map((o) => (o as { dir: string }).dir)).toEqual((['claude', 'codex', 'qwen'] as const).map((p) => `${H}/agents/kira/${p}-config`))
+    expect(opsOf(plan.ops, 'mkdir').map((o) => (o as { dir: string }).dir)).toEqual((['claude', 'codex', 'qwen'] as const).map((p) => normalize(`${H}/agents/kira/${p}-config`)))
     // The folders come before the records.
     const kinds = plan.ops.map((o) => o.op)
     expect(kinds.lastIndexOf('mkdir')).toBeLessThan(kinds.indexOf('record'))
@@ -126,16 +127,16 @@ describe('the runtime migration plan', () => {
     }))
     expect(plan.agents.map((a) => [a.id, a.kind, a.signInNeeded])).toEqual([['ada', 'B', []], ['juno', 'B', []]])
     expect(opsOf(plan.ops, 'mkdir')).toEqual([
-      { op: 'mkdir', agent: 'juno', provider: 'claude', dir: `${H}/agents/juno/claude-config`, giveBackTo: `${H}/claude-config`, login: 'home' },
-      { op: 'mkdir', agent: 'juno', provider: 'codex', dir: `${H}/agents/juno/codex-config`, giveBackTo: `${H}/codex-config`, login: 'home' },
-      { op: 'mkdir', agent: 'juno', provider: 'qwen', dir: `${H}/agents/juno/qwen-config`, giveBackTo: `${H}/qwen-config`, login: 'home' },
+      { op: 'mkdir', agent: 'juno', provider: 'claude', dir: normalize(`${H}/agents/juno/claude-config`), giveBackTo: normalize(`${H}/claude-config`), login: 'home' },
+      { op: 'mkdir', agent: 'juno', provider: 'codex', dir: normalize(`${H}/agents/juno/codex-config`), giveBackTo: normalize(`${H}/codex-config`), login: 'home' },
+      { op: 'mkdir', agent: 'juno', provider: 'qwen', dir: normalize(`${H}/agents/juno/qwen-config`), giveBackTo: normalize(`${H}/qwen-config`), login: 'home' },
     ])
     // Every chat stays in the login's folders, juno's too: the layout run shares them (planSubscriptionFolders).
     expect(opsOf(plan.ops, 'copy-config')).toEqual([])
     expect(opsOf(plan.ops, 'move-session')).toEqual([])
     const records = new Map(opsOf(plan.ops, 'record').map((o) => [(o as { record: AgentRecordV2 }).record.agentId, (o as { record: AgentRecordV2 }).record]))
-    expect(records.get('ada')?.harnesses.claude).toEqual({ configDir: `${H}/claude-config` })
-    expect(records.get('juno')).toMatchObject({ login: 'home', harnesses: { claude: { configDir: `${H}/agents/juno/claude-config` } } })
+    expect(records.get('ada')?.harnesses.claude).toEqual({ configDir: normalize(`${H}/claude-config`) })
+    expect(records.get('juno')).toMatchObject({ login: 'home', harnesses: { claude: { configDir: normalize(`${H}/agents/juno/claude-config`) } } })
     expect(opsOf(plan.ops, 'runtime')).toEqual([{ op: 'runtime', agent: 'ada' }, { op: 'runtime', agent: 'juno' }])
   })
 
@@ -163,12 +164,12 @@ describe('the runtime migration plan', () => {
     expect(bo).toMatchObject({ kind: 'C', login: 'home', signInNeeded: [], v1McpServers: ['gmail'] })
     const record = (opsOf(plan.ops, 'record').find((o) => (o as { record: AgentRecordV2 }).record.agentId === 'bo') as { record: AgentRecordV2 }).record
     expect(record).toEqual({
-      version: 2, use: { claude: 'own', codex: 'own', qwen: null }, start: 'claude', ask: true, codex: { sandboxNetwork: false, reasoningEffort: 'default' }, agentId: 'bo', login: 'home', skills: ['x'], chrome: false, tempDir: `${H}/agents/bo/tmp`,
-      harnesses: { claude: { configDir: `${H}/agents/bo/claude-config` }, codex: { configDir: `${H}/agents/bo/codex-config` }, qwen: { configDir: `${H}/agents/bo/qwen-config` } },
+      version: 2, use: { claude: 'own', codex: 'own', qwen: null }, start: 'claude', ask: true, codex: { sandboxNetwork: false, reasoningEffort: 'default' }, agentId: 'bo', login: 'home', skills: ['x'], chrome: false, tempDir: normalize(`${H}/agents/bo/tmp`),
+      harnesses: { claude: { configDir: normalize(`${H}/agents/bo/claude-config`) }, codex: { configDir: normalize(`${H}/agents/bo/codex-config`) }, qwen: { configDir: normalize(`${H}/agents/bo/qwen-config`) } },
     })
     expect(opsOf(plan.ops, 'mkdir').filter((o) => (o as { agent: string }).agent === 'bo')).toEqual([
-      { op: 'mkdir', agent: 'bo', provider: 'codex', dir: `${H}/agents/bo/codex-config` },
-      { op: 'mkdir', agent: 'bo', provider: 'qwen', dir: `${H}/agents/bo/qwen-config` },
+      { op: 'mkdir', agent: 'bo', provider: 'codex', dir: normalize(`${H}/agents/bo/codex-config`) },
+      { op: 'mkdir', agent: 'bo', provider: 'qwen', dir: normalize(`${H}/agents/bo/qwen-config`) },
     ])
     // Nothing of its folder moves, its config entry is marked already, and it carries no connectors.
     expect(plan.ops.filter((o) => 'agent' in o && o.agent === 'bo' && o.op === 'runtime')).toEqual([])
@@ -212,13 +213,13 @@ describe('the runtime migration plan', () => {
 
   it('refuses when a new folder is there already, and plans nothing', () => {
     const plan = planRuntimeMigration(home({
-      existing: [...Object.values(homeLogin.configDirs), `${H}/agents/juno/claude-config`, `${H}/agents/juno/notes.txt`],
+      existing: [...Object.values(homeLogin.configDirs), normalize(`${H}/agents/juno/claude-config`), normalize(`${H}/agents/juno/notes.txt`)],
       agents: [agent('ada'), agent('juno')],
       spaces: [space('m', 'ada', { main: true }), space('life', 'juno')],
     }))
     expect(plan.problems).toEqual([
-      `${H}/agents/juno/claude-config is there already; the migration makes new folders in a free place only.`,
-      `${H}/agents/juno holds more than its temp folder; the migration makes new folders in a free place only.`,
+      `${normalize(`${H}/agents/juno/claude-config`)} is there already; the migration makes new folders in a free place only.`,
+      `${normalize(`${H}/agents/juno`)} holds more than its temp folder; the migration makes new folders in a free place only.`,
     ])
     expect(plan.ops).toEqual([])
     expect(plan.agents).toEqual([])
@@ -261,7 +262,7 @@ describe('the runtime migration plan', () => {
     expect(after.ops).toEqual([])
     expect(after.agents).toEqual([])
     expect(after.held).toEqual([])
-    const fresh: AgentRecordV2 = { version: 2, use: { claude: 'own', codex: 'own', qwen: null }, start: 'claude', ask: true, codex: { sandboxNetwork: false, reasoningEffort: 'default' }, agentId: 'ada', login: 'home', skills: 'all', chrome: true, tempDir: `${H}/agents/ada/tmp`, harnesses: { claude: { configDir: `${H}/agents/ada/claude-config` } } }
+    const fresh: AgentRecordV2 = { version: 2, use: { claude: 'own', codex: 'own', qwen: null }, start: 'claude', ask: true, codex: { sandboxNetwork: false, reasoningEffort: 'default' }, agentId: 'ada', login: 'home', skills: 'all', chrome: true, tempDir: normalize(`${H}/agents/ada/tmp`), harnesses: { claude: { configDir: normalize(`${H}/agents/ada/claude-config`) } } }
     expect(planRuntimeMigration(home({ agents: [agent('ada', { runtime: true, record: fresh })], spaces: [space('m', 'ada', { main: true })] })).ops).toEqual([])
   })
 })
@@ -290,8 +291,8 @@ describe('the migration report', () => {
       state: 'applied',
       at: '2026-12-06T10:00:00.000Z',
       agents: [
-        { id: 'ada', name: 'Ada', kind: 'B', from: 'login "My login"', to: `${H}/agents/ada`, signInNeeded: [] },
-        { id: 'juno', name: 'Juno', kind: 'B', from: 'login "My login"', to: `${H}/agents/juno`, signInNeeded: [] },
+        { id: 'ada', name: 'Ada', kind: 'B', from: 'login "My login"', to: normalize(`${H}/agents/ada`), signInNeeded: [] },
+        { id: 'juno', name: 'Juno', kind: 'B', from: 'login "My login"', to: normalize(`${H}/agents/juno`), signInNeeded: [] },
       ],
       held: [],
       accounts: [],

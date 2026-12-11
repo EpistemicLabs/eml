@@ -50,7 +50,12 @@ runtime_migration_applied() {
     ' "$root/state.json"
     return
   fi
-  compgen -G "$root/*/plan.json" >/dev/null
+  # A run without a summary yet: one of its plans. The home's path stays quoted, so no character in it reads as a glob.
+  local plan
+  for plan in "$root"/*/plan.json; do
+    [[ -f "$plan" ]] && return 0
+  done
+  return 1
 }
 
 # Whether v<version> may be installed into this home (the rule of the way back in app-update.ts): below 0.26 never on

@@ -36,7 +36,7 @@ async function crashed(configUse: SpaceUse | undefined) {
   }
   const intents = fileSpaceSwitchIntents()
   intents.write(intent)
-  expect(statSync(spaceSwitchFile()).mode & 0o077).toBe(0)
+  if (process.platform !== 'win32') expect(statSync(spaceSwitchFile()).mode & 0o077).toBe(0)
   const ledger = {
     list: () => [
       { sessionId: 's1', provider: 'claude' as const, providerSessionId: 'c1' },

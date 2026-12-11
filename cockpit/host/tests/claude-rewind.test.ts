@@ -144,7 +144,7 @@ describe('a start, as the CLI gets it', () => {
     await flush()
     const fresh = sdk.options.at(-1)!.sessionId as string
     expect(located).toHaveLength(1)
-    expect(String(located[0]())).toContain(`/${fresh}/subagents/workflows/run-1`)
+    expect(String(located[0]())).toContain(join(fresh, 'subagents', 'workflows', 'run-1'))
   })
 
   it('offers rewind', async () => {
