@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 
-vi.mock('@/components/command-palette/paletteSearch', async (importOriginal) => ({ ...(await importOriginal<object>()), detectMac: () => true }));
+vi.mock('@/components/search/paletteSearch', async (importOriginal) => ({ ...(await importOriginal<object>()), detectMac: () => true }));
 
 import { Composer } from './Composer';
 import { EMPTY_CHAT } from './chat-state';

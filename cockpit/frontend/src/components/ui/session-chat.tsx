@@ -5,7 +5,7 @@ import { ChatPane } from '@/components/chat/ChatPane';
 import MainContentTabSwitcher from '@/components/main-content/view/subcomponents/MainContentTabSwitcher';
 import SessionStatusBar from '@/components/main-content/view/subcomponents/SessionStatusBar';
 import TerminalPane from '@/components/shell/view/TerminalPane';
-import { tellOnDesk } from '@/components/command-palette/openTask';
+import { tellOnDesk } from '@/components/search/openTask';
 import { cn } from '@/lib/utils';
 import { buttonVariants, LABEL } from '@/shared/view/ui';
 import type { ProjectSession } from '@/types/app';

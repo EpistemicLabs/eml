@@ -11,7 +11,7 @@ import { Loader2 } from 'lucide-react';
 
 import { useAgentChoice } from '@/components/agent-picker/AgentPicker';
 import { choiceValue, entryOf, parseChoice } from '@/components/agent-picker/agent-options';
-import { tellStartProblem } from '@/components/command-palette/openTask';
+import { tellStartProblem } from '@/components/search/openTask';
 import {
   actionLabel, CHECKPOINTS, createBody, type Checkpoint, doneText, type Draft, existingMode, fieldsFor, kindOf, missing,
   modeLine, modesFor, NEW_TASK_EVENT, NO_MISSION, type NewTaskMode, type NewTaskPrefill, type Picked, PRIORITIES, type Priority, RELATION_WORD,

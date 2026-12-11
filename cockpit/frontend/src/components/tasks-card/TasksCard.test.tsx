@@ -37,7 +37,7 @@ vi.mock('@/stores/useTopViewStore', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   setTopView: (view: string) => { live.panels.push(['view', view]); },
 }));
-vi.mock('@/components/command-palette/openTask', async (importOriginal) => ({
+vi.mock('@/components/search/openTask', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   tellOnDesk: (text: string) => { live.told.push(text); },
 }));

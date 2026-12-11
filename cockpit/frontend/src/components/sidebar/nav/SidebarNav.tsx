@@ -7,7 +7,7 @@
 // `onNavigate` runs after a pick, so the phone's drawer closes.
 import { ChevronRight, Pencil, Pin, PinOff, Plus, Search, Settings, ThumbsDown, ThumbsUp, UserPlus, X } from 'lucide-react';
 
-import { openTaskSearch } from '@/components/command-palette/openTask';
+import { openTaskSearch } from '@/components/search/openTask';
 import { MOD } from '@/components/top-bar/shortcuts';
 import { useAboutInfo } from '@/hooks/useAboutInfo';
 import { useReferral } from '@/lib/referral';

@@ -1,6 +1,6 @@
-// The search window's rules (components/command-palette/CommandPalette.tsx): which missions it lists, which task and
+// The search window's rules (components/search/CommandPalette.tsx): which missions it lists, which task and
 // mission a file belongs to, and what a kept pick is now. Pure, so they are tested without a browser.
-import { matchesWords } from '@/components/command-palette/paletteSearch';
+import { matchesWords } from '@/components/search/paletteSearch';
 import type { RecentFile } from '@/components/media/files';
 import { count } from '@/lib/count';
 import { projectIdOfBrain } from '@/lib/project-lead';

@@ -16,7 +16,7 @@ import { BAND } from '@/components/task-board/parts';
 import { lineOf, TaskNodeContent } from '@/components/task-tree/TaskNodeContent';
 import { DoneRow } from '@/components/task-tree/DoneRow';
 import { Search } from 'lucide-react';
-import { openTaskSearch, tellOnDesk } from '@/components/command-palette/openTask';
+import { openTaskSearch, tellOnDesk } from '@/components/search/openTask';
 import { MOD } from '@/components/top-bar/shortcuts';
 import { openSessionInSpace, useActiveDesk, useActivePane, type DeskState } from '@/stores/usePaneStore';
 import { paneSpaceKey, useSpaces } from '@/stores/useSpaceStore';

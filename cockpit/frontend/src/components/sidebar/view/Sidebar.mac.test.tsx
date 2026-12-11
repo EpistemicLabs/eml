@@ -13,7 +13,7 @@ const fx = vi.hoisted(() => ({
   turns: {} as Record<string, { state: string; since: string }>,
 }));
 
-vi.mock('@/components/command-palette/paletteSearch', async (importOriginal) => ({ ...(await importOriginal<object>()), detectMac: () => true }));
+vi.mock('@/components/search/paletteSearch', async (importOriginal) => ({ ...(await importOriginal<object>()), detectMac: () => true }));
 vi.mock('@/stores/usePaneStore', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   useDesks: () => [

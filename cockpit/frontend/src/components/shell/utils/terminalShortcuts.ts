@@ -1,4 +1,4 @@
-import { detectMac } from '@/components/command-palette/paletteSearch';
+import { detectMac } from '@/components/search/paletteSearch';
 
 export type TerminalShortcut = 'find' | 'zoom-in' | 'zoom-out' | 'zoom-reset';
 

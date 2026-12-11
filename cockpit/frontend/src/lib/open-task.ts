@@ -1,4 +1,4 @@
-// Finding an existing task (the search window, components/command-palette/CommandPalette.tsx): which tasks a search
+// Finding an existing task (the search window, components/search/CommandPalette.tsx): which tasks a search
 // shows, in what groups. Pure, so the rules are tested without a browser.
 import { type Board, type BoardTask, closedAsTask, isYourMove, OPEN_STATUSES, readable, taskName } from '@/lib/task-board';
 
