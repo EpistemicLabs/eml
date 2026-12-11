@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { decodeText, formatMessage, mentionedUserIds, permalinkOf } from '../src/mrkdwn'
+import { decodeText, fileLine, formatMessage, mentionedUserIds, permalinkOf } from '../src/mrkdwn'
 import { sentMessage } from '../../../../cockpit/host/src/domain/sent-thread'
 
 // Slack's message text format, decoded for an agent. Every name and id is a placeholder.
@@ -67,6 +67,26 @@ describe('formatMessage', () => {
     const text = formatMessage({ user: 'U1', text: 'here', ts: '1764504000.000100', files: [{ name: 'plan.pdf', permalink: 'https://team.slack.com/files/U1/F1/plan.pdf', url_private: 'https://files.slack.com/secret' }] }, nameOf)
     expect(text).toContain('[file: plan.pdf https://team.slack.com/files/U1/F1/plan.pdf]')
     expect(text).not.toContain('files.slack.com')
+  })
+
+  it('names a file with its id, type and size, so it can be downloaded, and never its private addresses', () => {
+    const file = {
+      id: 'F0123ABCD', name: 'plan.pdf', mimetype: 'application/pdf', size: 48213, permalink: 'https://team.slack.com/files/U1/F0123ABCD/plan.pdf',
+      url_private: 'https://files.slack.com/files-pri/T1-F0123ABCD/plan.pdf', url_private_download: 'https://files.slack.com/files-pri/T1-F0123ABCD/download/plan.pdf',
+    }
+    const text = formatMessage({ user: 'U1', text: 'here', ts: '1764504000.000100', files: [file] }, nameOf)
+    expect(text).toContain('[file: plan.pdf id=F0123ABCD type=application/pdf size=48213 https://team.slack.com/files/U1/F0123ABCD/plan.pdf]')
+    expect(text).not.toContain('files-pri')
+  })
+
+  it('leaves out the parts Slack did not send', () => {
+    expect(fileLine({ id: 'F1', name: 'notes.txt' })).toBe('[file: notes.txt id=F1]')
+    expect(fileLine({ title: 'Notes', size: 0 })).toBe('[file: Notes size=0]')
+    expect(fileLine({})).toBe('[file: unnamed]')
+  })
+
+  it('shows a file of another organisation that Slack only names by its id as a stub', () => {
+    expect(fileLine({ id: 'F0123ABCD', file_access: 'check_file_info' })).toBe('[file: id=F0123ABCD (details on download)]')
   })
 })
 
