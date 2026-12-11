@@ -152,12 +152,16 @@ describe('the carry on a home of 0.21', () => {
     expect((await store.read()).skills[`ccplugin:review@${OFFICIAL}`]).toEqual({ on: ['main'], newSpaces: false })
   })
 
-  it('snapshots each subscription folder\'s files as they were before the merge', async () => {
-    oldPlugins(homeFolder(), THREE)
+  it('snapshots skills.json and each subscription folder\'s files as they were before the merge', async () => {
+    oldPlugins(agentFolder('atlas'), THREE)
+    await store.update((state) => ({ ...state, done: [...RESTORE_STEPS] }))
+    const skills = fs.readFileSync(store.file, 'utf8')
     writeJson(join(subFolder('sub-a'), 'settings.json'), { model: 'opus' })
-    await restoreClaudePlugins(input())
+    await restoreClaudePlugins(input({ agents: [agent('atlas', ['main'])] }))
     expect(readJson(join(run(), 'snapshot', 'subscriptions', 'sub-a', 'claude-config', 'settings.json'))).toEqual({ model: 'opus' })
-    expect(JSON.parse(fs.readFileSync(join(run(), 'snapshot', 'files.json'), 'utf8'))).toEqual([join(subFolder('sub-a'), 'settings.json')])
+    expect(fs.readFileSync(join(run(), 'snapshot', 'plugins', 'skills.json'), 'utf8')).toBe(skills)
+    expect(fs.readFileSync(store.file, 'utf8')).not.toBe(skills)
+    expect(JSON.parse(fs.readFileSync(join(run(), 'snapshot', 'files.json'), 'utf8'))).toEqual([store.file, join(subFolder('sub-a'), 'settings.json')])
     expect(readJson(join(run(), 'run.json'))).toEqual({ kind: 'claude-plugins-restore' })
   })
 

@@ -264,8 +264,9 @@ skill list. A space without one behaves as described above; the main space keeps
                                       (its marker), snapshot/ (plugins/skills.json as it was, files.json) and
                                       journal.jsonl
 <home>/backups/claude-plugins/<stamp>/   the one-time carry of the old folders' Claude Code plugins into the Claude
-                                         subscription folders: run.json (its marker), snapshot/ (each folder's
-                                         settings.json and plugin json files as they were, files.json) and journal.jsonl
+                                         subscription folders: run.json (its marker), snapshot/ (plugins/skills.json
+                                         and each folder's settings.json and plugin json files as they were,
+                                         files.json) and journal.jsonl
 <home>/chats/<cli>/…                  the chats of every subscription folder of a CLI: claude projects and file-history,
                                       codex sessions, qwen projects, each a link (a junction on Windows) from every
                                       subscription folder; chats/<cli>/conflicts/ keeps two copies that went apart

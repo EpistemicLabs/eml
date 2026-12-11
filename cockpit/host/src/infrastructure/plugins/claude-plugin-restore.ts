@@ -20,9 +20,10 @@ import type { SkillStore } from './skill-store.js'
  * (domain/claude-plugin-restore.ts) on a home:
  *
  *   <backups>/<stamp>/run.json       { kind: 'claude-plugins-restore' }: the folder is the carry's run
- *   <backups>/<stamp>/snapshot/      each subscription folder's settings.json, plugins/installed_plugins.json,
- *                                    known_marketplaces.json and plugin-directory-bindings.json as they were, under
- *                                    their path relative to the home
+ *   <backups>/<stamp>/snapshot/      plugins/skills.json (the records and the marker go there) and each subscription
+ *                                    folder's settings.json, plugins/installed_plugins.json, known_marketplaces.json
+ *                                    and plugin-directory-bindings.json as they were, under their path relative to
+ *                                    the home
  *   <backups>/<stamp>/snapshot/files.json   the files kept there
  *   <backups>/<stamp>/journal.jsonl  the files the snapshot looked at, the plan, each plugin carried or skipped, and
  *                                    { mark: 'done' } at the end
@@ -265,7 +266,7 @@ export async function restoreClaudePlugins(input: PluginRestoreInput): Promise<P
   }
   const run = openDir ?? (() => {
     const files = claude.flatMap(({ dir }) => Object.values(filesOf(dir)))
-    const dir = newRun(input.backupsDir, RUN_KIND, (input.now ?? (() => new Date()))(), input.home, files)
+    const dir = newRun(input.backupsDir, RUN_KIND, (input.now ?? (() => new Date()))(), input.home, [input.store.file, ...files])
     appendJournal(path.join(dir, 'journal.jsonl'), { before: files } satisfies JournalLine)
     return dir
   })()
