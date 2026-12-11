@@ -518,6 +518,45 @@ describe('the second step, on a home that ran the first', () => {
     expect(state.done).toEqual([...RESTORE_STEPS])
     expect(fs.readdirSync(library).sort()).toEqual(['deploy', 'report', 'review', 'sweep', 'tidy'])
   })
+
+  const addToFirstJournal = (line: Record<string, unknown>) => {
+    const file = join(home, firstRun, 'journal.jsonl')
+    const lines = fs.readFileSync(file, 'utf8').trim().split('\n')
+    fs.writeFileSync(file, [...lines.slice(0, -1), JSON.stringify(line), lines.at(-1)].map((one) => `${one}\n`).join(''))
+  }
+
+  it.runIf(posix)('brings back no skill the first step linked into a subscription folder that the user removed since', async () => {
+    ranFirstStep()
+    fs.rmSync(join(home, 'backups'), { recursive: true, force: true })
+    fs.mkdirSync(subSkills('sub-a'), { recursive: true })
+    fs.symlinkSync(join(library, 'shared'), join(subSkills('sub-a'), 'shared'))
+    skill(join(loginFolder('old'), 'skills'), 'shared')
+    const report = await secondStep()
+    expect(report?.adopted.map((one) => one.name)).toEqual(['report'])
+    expect(fs.existsSync(join(library, 'shared'))).toBe(false)
+    expect(fs.readlinkSync(join(subSkills('sub-a'), 'shared'))).toBe(join(library, 'shared'))
+  })
+
+  it('adopts a skill the first step could not read or copy from a folder it never read', async () => {
+    ranFirstStep()
+    skill(agentSkills('atlas'), 'stuck')
+    addToFirstJournal({ skipped: join(agentSkills('atlas'), 'stuck'), why: 'it could not be copied into the library — disk full' })
+    skill(join(home, 'agents', 'atlas', 'codex-config', 'skills'), 'stuck')
+    const report = await secondStep()
+    expect(report?.adopted).toEqual([
+      { name: 'report', from: join(loginFolder('work'), 'skills', 'report') },
+      { name: 'stuck', from: join(home, 'agents', 'atlas', 'codex-config', 'skills', 'stuck') },
+    ])
+  })
+
+  it('brings back no skill a finished run adopted that the library lacks: its run folder keeps the name out', async () => {
+    ranFirstStep()
+    addToFirstJournal({ adopted: join(library, 'gone'), from: join(home, 'elsewhere', 'gone') })
+    skill(join(loginFolder('work'), 'skills'), 'gone')
+    const report = await secondStep()
+    expect(report?.adopted.map((one) => one.name)).toEqual(['report'])
+    expect(fs.existsSync(join(library, 'gone'))).toBe(false)
+  })
 })
 
 describe('the restore\'s log', () => {

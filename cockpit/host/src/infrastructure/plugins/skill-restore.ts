@@ -125,6 +125,21 @@ const contentOf = (entry: string, stat: fs.Stats) => (stat.isSymbolicLink() ? `l
 
 const NAME_RULE = 'a skill\'s folder name is a letter or digit and up to 63 of letters, digits, . _ -'
 
+/** Whether a path leads into the library, by its path or its real one. */
+function leadsIntoLibrary(libraryDir: string): (target: string) => boolean {
+  const realLibrary = (() => { try { return fs.realpathSync(libraryDir) } catch { return path.resolve(libraryDir) } })()
+  return (target) => within(libraryDir, target) || within(realLibrary, target)
+}
+
+/** The names of the links of a skills folder that lead into the library, whether or not their entry is still there. */
+function libraryLinksIn(dir: string, libraryDir: string): string[] {
+  const intoLibrary = leadsIntoLibrary(libraryDir)
+  return folderEntries(dir).flatMap((entry) => {
+    if (!lstatOf(entry)?.isSymbolicLink()) return []
+    try { return intoLibrary(linkTarget(entry)) ? [path.basename(entry)] : [] } catch { return [] }
+  })
+}
+
 /**
  * The skills of one skills folder the restore may adopt: real folders with a SKILL.md, and (`links`) links to one,
  * none of them the cockpit's (the managed marker) or the library's; never synced/, .trash, .before-link or a copy on its
@@ -133,7 +148,7 @@ const NAME_RULE = 'a skill\'s folder name is a letter or digit and up to 63 of l
 function skillsIn(dir: string, source: RestoreSource, libraryDir: string, links: boolean, firstStep: boolean, unreadable: RestoreSkipped[]): RestoreCandidate[] {
   let names: string[]
   try { names = fs.readdirSync(dir).sort() } catch { return [] }
-  const realLibrary = (() => { try { return fs.realpathSync(libraryDir) } catch { return path.resolve(libraryDir) } })()
+  const intoLibrary = leadsIntoLibrary(libraryDir)
   return names.flatMap((name): RestoreCandidate[] => {
     if (name.startsWith('.') || NOT_SKILLS.has(name)) return []
     const entry = path.join(dir, name)
@@ -141,8 +156,7 @@ function skillsIn(dir: string, source: RestoreSource, libraryDir: string, links:
     if (!stat) return []
     if (stat.isSymbolicLink()) {
       if (!links) return []
-      const target = linkTarget(entry)
-      if (within(libraryDir, target) || within(realLibrary, target)) return []
+      if (intoLibrary(linkTarget(entry))) return []
     } else if (!stat.isDirectory()) return []
     if (!statOf(path.join(entry, 'SKILL.md'))?.isFile() || managed(entry)) return []
     try {
@@ -170,9 +184,10 @@ interface SkillsRead {
  * folders, the old home's, and the login folders no agent claims (as the old home's). On a clash of a name the agent's
  * own version wins. A folder read twice under one source is read once; read under two, it gives the same content to
  * both. Each skill says whether the first step read its folder too. A skill whose folder cannot be read is in
- * `unreadable` instead.
+ * `unreadable` instead. `linked`: the names the subscription folders link into the library, only to tell which skills
+ * the user removed from it; such a link is never adopted.
  */
-export function restoreCandidates(input: Pick<RestoreInput, 'home' | 'libraryDir' | 'subscriptions' | 'agents'>): { found: RestoreCandidate[]; unreadable: RestoreSkipped[] } {
+export function restoreCandidates(input: Pick<RestoreInput, 'home' | 'libraryDir' | 'subscriptions' | 'agents'>): { found: RestoreCandidate[]; unreadable: RestoreSkipped[]; linked: string[] } {
   const agentsDir = path.join(input.home, 'agents')
   const loginsDir = path.join(input.home, LOGINS)
   const cliFolders = (dir: string) => PROVIDER_IDS.map((cli) => path.join(dir, `${cli}-config`))
@@ -207,7 +222,8 @@ export function restoreCandidates(input: Pick<RestoreInput, 'home' | 'libraryDir
     seen.add(key)
     return skillsIn(read.dir, read.source, input.libraryDir, read.links, firstStep.has(dir), unreadable)
   })
-  return { found, unreadable: unreadable.filter((one, i) => unreadable.findIndex((other) => other.path === one.path) === i) }
+  const linked = [...new Set(subscriptionReads.flatMap((read) => libraryLinksIn(read.dir, input.libraryDir)))]
+  return { found, unreadable: unreadable.filter((one, i) => unreadable.findIndex((other) => other.path === one.path) === i), linked }
 }
 
 /**
@@ -251,15 +267,17 @@ function openRun(backupsDir: string): string | null {
 
 /**
  * What the runs of the restore before did, out of their journals: the names the finished ones copied into the
- * library, and the records any of them wrote (the open run's too). Nothing when backups/skills is gone.
+ * library, the records any of them wrote and the skills any of them skipped (the open run's too). Nothing when
+ * backups/skills is gone.
  */
-function earlierRuns(backupsDir: string): RestoreEarlier {
-  const earlier: RestoreEarlier = { adopted: [], records: [] }
+function earlierRuns(backupsDir: string): Omit<RestoreEarlier, 'linked'> {
+  const earlier: Omit<RestoreEarlier, 'linked'> = { adopted: [], records: [], skipped: [] }
   for (const run of restoreRuns(backupsDir)) {
     const journal = journalOf(run)
     for (const line of journal) {
       if ('adopted' in line && finished(journal)) earlier.adopted.push(path.basename(line.adopted))
       if ('records' in line) earlier.records.push(...line.records)
+      if ('skipped' in line) earlier.skipped.push(line.skipped)
     }
   }
   return earlier
@@ -334,7 +352,7 @@ export async function restoreSkills(input: RestoreInput): Promise<RestoreReport 
   const open = openRun(input.backupsDir)
   const ours = new Set(open ? journalOf(open).flatMap((line) => ('adopting' in line ? [line.adopting] : [])) : [])
   const candidates = restoreCandidates(input)
-  const plan = restorePlan(candidates.found, input.agents, input.spaces, libraryContents(input.libraryDir, ours), state, earlierRuns(input.backupsDir))
+  const plan = restorePlan(candidates.found, input.agents, input.spaces, libraryContents(input.libraryDir, ours), state, { ...earlierRuns(input.backupsDir), linked: candidates.linked })
   const report: RestoreReport = {
     snapshot: open,
     adopted: [],

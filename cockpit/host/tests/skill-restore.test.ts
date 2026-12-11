@@ -20,8 +20,10 @@ const fromHome = (name: string, content = `c-${name}`): RestoreCandidate =>
   ({ name, path: `/home/claude-config/skills/${name}`, source: { kind: 'home' }, content, firstStep: true })
 const fromLogin = (agent: string, name: string, content = `c-${name}`): RestoreCandidate =>
   ({ name, path: `/home/logins/work/claude-config/skills/${name}`, source: { kind: 'agent', agent }, content, firstStep: false })
+const fromCodex = (agent: string, name: string, content = `c-${name}`): RestoreCandidate =>
+  ({ name, path: `/home/agents/${agent}/codex-config/skills/${name}`, source: { kind: 'agent', agent }, content, firstStep: false })
 const ranFirstStep: SpaceSkills = { ...emptySpaceSkills(), done: ['restore:0.28'] }
-const nothingEarlier: RestoreEarlier = { adopted: [], records: [] }
+const nothingEarlier: RestoreEarlier = { adopted: [], records: [], skipped: [], linked: [] }
 const plan = (found: RestoreCandidate[], agents: RestoreAgent[], library: Record<string, string> = {}, state: SpaceSkills = emptySpaceSkills(), earlier = nothingEarlier) =>
   restorePlan(found, agents, spaces, library, state, earlier)
 const ebisu = (skills: RestoreAgent['skills'], ebisuSpaces: string[] = []): RestoreAgent => ({ id: 'ebisu', skills, spaces: ebisuSpaces })
@@ -144,6 +146,18 @@ describe('the second step, on a home that ran the first', () => {
     expect(result.clashes).toEqual([])
   })
 
+  it('takes a name a subscription folder links into the library as removed when the library lacks it', () => {
+    const result = plan([fromLogin('atlas', 'notes')], [atlas('all')], {}, ranFirstStep, { ...nothingEarlier, linked: ['notes'] })
+    expect(result.adopt).toEqual([])
+  })
+
+  it('adopts a name the first step could not read or copy from a folder it never read', () => {
+    const skipped = fromAgent('atlas', 'notes', 'one')
+    const result = plan([skipped, fromCodex('atlas', 'notes', 'one')], [atlas('all')], {}, ranFirstStep, { ...nothingEarlier, skipped: [skipped.path] })
+    expect(result.adopt.map((one) => one.path)).toEqual(['/home/agents/atlas/codex-config/skills/notes'])
+    expect(result.state.skills['lib:notes']).toEqual({ on: ['main', 'work'], newSpaces: false })
+  })
+
   it('still reads the first step\'s folders for clashes', () => {
     const result = plan([fromAgent('atlas', 'deploy', 'mine')], [atlas('all')], { deploy: 'theirs' }, ranFirstStep)
     expect(result.clashes).toEqual([{ name: 'deploy', kept: 'the library', left: '/home/agents/atlas/claude-config/skills/deploy' }])
@@ -189,7 +203,7 @@ describe('what stays', () => {
   })
 
   it('a name an earlier run adopted that the library no longer has: the user removed it, it is not adopted again', () => {
-    const result = plan([fromAgent('atlas', 'deploy'), fromSub('sub-a', 'deploy'), fromAgent('atlas', 'review')], [atlas('all')], {}, emptySpaceSkills(), { adopted: ['deploy'], records: ['lib:deploy'] })
+    const result = plan([fromAgent('atlas', 'deploy'), fromSub('sub-a', 'deploy'), fromAgent('atlas', 'review')], [atlas('all')], {}, emptySpaceSkills(), { ...nothingEarlier, adopted: ['deploy'], records: ['lib:deploy'] })
     expect(result.adopt.map((one) => one.name)).toEqual(['review'])
     expect(result.relink).toEqual([])
     expect(result.clashes).toEqual([])
@@ -199,7 +213,7 @@ describe('what stays', () => {
 
 describe('a record an earlier run left off everywhere', () => {
   const offEverywhere = { on: [], newSpaces: false }
-  const earlier: RestoreEarlier = { adopted: ['deploy'], records: ['lib:deploy'] }
+  const earlier: RestoreEarlier = { ...nothingEarlier, adopted: ['deploy'], records: ['lib:deploy'] }
   const before: SpaceSkills = { ...ranFirstStep, skills: { 'lib:deploy': offEverywhere } }
   const reopened = (agents: RestoreAgent[], state = before, given = earlier, more: RestoreCandidate[] = []) =>
     plan([fromAgent('ebisu', 'deploy', 'same'), ...more], agents, { deploy: 'same' }, state, given)
@@ -209,6 +223,12 @@ describe('a record an earlier run left off everywhere', () => {
     expect(result.adopt).toEqual([])
     expect(result.reopen).toEqual([{ id: 'lib:deploy', name: 'deploy' }])
     expect(result.state.skills).toEqual({})
+  })
+
+  it('decided from the first step\'s folders alone: a copy in a folder it never read by an agent in no space opens nothing', () => {
+    const result = plan([fromCodex('ebisu', 'deploy', 'same')], [ebisu('all')], { deploy: 'same' }, before, earlier)
+    expect(result.reopen).toEqual([])
+    expect(result.state.skills).toEqual({ 'lib:deploy': offEverywhere })
   })
 
   it('of an agent that has spaces: the user turned it off in the last one, it stays off', () => {
@@ -240,7 +260,7 @@ describe('a record an earlier run left off everywhere', () => {
   })
 
   it('that no restore run wrote: stays off', () => {
-    const result = reopened([ebisu('all')], before, { adopted: ['deploy'], records: [] })
+    const result = reopened([ebisu('all')], before, { ...nothingEarlier, adopted: ['deploy'] })
     expect(result.reopen).toEqual([])
     expect(result.state.skills).toEqual({ 'lib:deploy': offEverywhere })
   })

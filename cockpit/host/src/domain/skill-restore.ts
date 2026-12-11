@@ -54,12 +54,16 @@ export interface RestoreClash {
   left: string
 }
 
-/** What earlier runs of the restore did, out of their journals. */
+/** What earlier runs of the restore left: out of their journals, and the links they made. */
 export interface RestoreEarlier {
   /** The names a finished run copied into the library. */
   adopted: string[]
   /** The ids of the records any run wrote. */
   records: string[]
+  /** The paths of skills a run could not read or copy. */
+  skipped: string[]
+  /** The names a subscription folder the first step read links into the library (its relinks, the link sync's). */
+  linked: string[]
 }
 
 export interface RestorePlan {
@@ -71,8 +75,8 @@ export interface RestorePlan {
   /** Paths of skills whose name breaks the rule (SKILL_NAME_RULE). */
   skipped: string[]
   /**
-   * Records an earlier run wrote that are still off everywhere, of a skill found only in agents' folders whose agents
-   * that had it run in no space: each goes, the skill is on everywhere and in new spaces.
+   * Records an earlier run wrote that are still off everywhere, of a skill the first step's folders hold only in agents'
+   * folders, whose agents that had it run in no space: each goes, the skill is on everywhere and in new spaces.
    */
   reopen: Array<{ id: string; name: string }>
   /** The state with a record for each skill adopted that has none, and without those of `reopen`. */
@@ -106,22 +110,27 @@ function spacesOf(found: RestoreCandidate[], agents: RestoreAgent[], spaces: Res
  * a clash (reported, its source gets nothing). A skill the library holds already keeps its switches; one an earlier
  * run adopted that the library no longer holds was removed and is not adopted again. On a home that ran the first
  * step (`state`), nothing is adopted or relinked from a folder that step read, and no skill of a name such a folder
- * holds that the library lacks: the user removed it. An adopted skill is on in the spaces of the agents that had it,
+ * holds or links into the library that the library lacks: the user removed it (unless that step could not read or copy
+ * it). An adopted skill is on in the spaces of the agents that had it,
  * else in the spaces on the subscriptions whose folder had it, newly made spaces not; one of the old home folder, or
  * whose agents run in no space, is on everywhere. A record there is already stays, but one an earlier run wrote that
- * is still off everywhere goes when the skill is found only in agents' folders and the agents that had it run in no
- * space: the first step's mistake, which no switch of the user's leaves. Pure.
+ * is still off everywhere goes when the first step's folders hold the skill only in agents' folders and the agents
+ * that had it run in no space: that step's mistake, which no switch of the user's leaves. Two switches look the same
+ * and go too: a skill the user turned off in every space whose agents have lost all their spaces since, and a Qwen
+ * Code skills.disabled entry carried into such a record. Pure.
  */
 export function restorePlan(found: RestoreCandidate[], agents: RestoreAgent[], spaces: RestoreSpaces, library: Record<string, string>, state: SpaceSkills, earlier: RestoreEarlier): RestorePlan {
   const plan: RestorePlan = { adopt: [], relink: [], clashes: [], skipped: [], reopen: [], state }
   const kept = new Map<string, { content: string; path: string; adopted: boolean }>(Object.entries(library).map(([name, content]) => [name, { content, path: 'the library', adopted: false }]))
   const same = new Map<string, RestoreCandidate[]>()
   const secondStep = state.done.includes(RESTORE_STEPS[0])
-  const removed = new Set(secondStep ? found.filter((one) => one.firstStep && !Object.hasOwn(library, one.name)).map((one) => one.name) : [])
+  const removed = new Set(secondStep
+    ? [...found.filter((one) => one.firstStep && !earlier.skipped.includes(one.path)).map((one) => one.name), ...earlier.linked].filter((name) => !Object.hasOwn(library, name))
+    : [])
   for (const one of found) {
     if (!isSkillName(one.name)) { plan.skipped.push(one.path); continue }
     const first = kept.get(one.name)
-    if (!first && (earlier.adopted.includes(one.name) || removed.has(one.name))) continue
+    if (!first && (earlier.adopted.includes(one.name) || removed.has(one.name) || (secondStep && one.firstStep))) continue
     if (!first) {
       kept.set(one.name, { content: one.content, path: one.path, adopted: true })
       plan.adopt.push(one)
@@ -142,8 +151,8 @@ export function restorePlan(found: RestoreCandidate[], agents: RestoreAgent[], s
     const record = state.skills[id]
     const skill = parseSkillId(id)
     if (!record || !isOffEverywhere(record) || skill?.kind !== 'lib' || !Object.hasOwn(library, skill.name)) continue
-    const all = found.filter((one) => one.name === skill.name)
-    if (all.length > 0 && all.every((one) => one.source.kind === 'agent') && spacesOf(all, agents, spaces) === null) plan.reopen.push({ id, name: skill.name })
+    const seen = found.filter((one) => one.name === skill.name && one.firstStep)
+    if (seen.length > 0 && seen.every((one) => one.source.kind === 'agent') && spacesOf(seen, agents, spaces) === null) plan.reopen.push({ id, name: skill.name })
   }
   const skills = { ...state.skills, ...records }
   for (const { id } of plan.reopen) delete skills[id]
