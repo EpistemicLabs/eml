@@ -3,9 +3,12 @@ rem Install the EML Cockpit on Windows: double-click this file. It runs the
 rem installer of the newest release (install.ps1) in PowerShell, which needs
 rem nothing installed and no admin rights. With EML_FROM set (a folder with
 rem release assets, as in CI) it runs the install.ps1 next to this file instead.
+rem With EML_CHANNEL set, the installer of that channel's newest release.
 title EML Cockpit installer
 if defined EML_FROM (
   powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0install.ps1"
+) else if defined EML_CHANNEL (
+  powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "irm 'https://account.eml-cockpit.com/install.ps1?channel=%EML_CHANNEL%' | iex"
 ) else (
   powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "irm https://account.eml-cockpit.com/install.ps1 | iex"
 )

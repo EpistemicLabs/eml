@@ -21,7 +21,7 @@
 #
 # Env overrides: EML_COCKPIT_HOME (default ~/.eml-cockpit), COCKPIT_PORT (4317),
 # EML_VERSION (default: newest release of the channel), EML_CHANNEL (stable, the
-# default, or alpha: the experimental pre-releases), EML_NO_OPEN=1 (don't open
+# default; beta: earlier updates; alpha: the daily builds, for internal accounts), EML_NO_OPEN=1 (don't open
 # the browser), EML_ACCOUNT_SESSION (an account login from another cockpit's
 # <home>/account, for an install without a terminal to ask in),
 # EML_ACCOUNT_URL (the account service, default https://account.eml-cockpit.com),
@@ -236,11 +236,14 @@ main() {
     echo "  signed in as $email"
   }
   # GET from the account service with the account login; a 401 means it is no longer valid.
+  # Any other answer than 200 returns 1, its status in account_status.
+  local account_status=""
   account_get() {
     local status
     status="$(curl -sS -m "${3:-60}" -L --retry 2 -o "$2" -w '%{http_code}' -H "Authorization: Bearer $session" "$account_url$1")" \
       || fail "could not reach the EML account service. Check your internet connection and run the command again."
     [[ "$status" != 401 ]] || fail "your EML sign-in is no longer valid. Get a new install command at https://eml-cockpit.com/install and run that."
+    account_status="$status"
     [[ "$status" == 200 ]] || return 1
   }
   # <home>/account: what the cockpit signs in with, owner-only from the first byte.
@@ -288,12 +291,16 @@ main() {
       [[ -n "$tarball" ]] || fail "no eml-cockpit-<version>.tgz in $from"
       tag="v${tarball#eml-cockpit-}"; tag="${tag%.tgz}"
     else
-      [[ "$channel" == stable || "$channel" == alpha ]] || fail "EML_CHANNEL is stable or alpha, not '$channel'."
+      [[ "$channel" == stable || "$channel" == beta || "$channel" == alpha ]] || fail "EML_CHANNEL is stable, beta or alpha, not '$channel'."
       account_signin
       if [[ -z "$tag" ]]; then
         local list
         list="$(mktemp)"
-        account_get "/v1/releases?channel=$channel" "$list" 30 || { rm -f "$list"; fail "could not get the list of versions from the EML account service. Try again in a few minutes."; }
+        if ! account_get "/v1/releases?channel=$channel" "$list" 30; then
+          rm -f "$list"
+          [[ "$account_status" != 403 ]] || fail "the alpha channel is not open to your account; run again with EML_CHANNEL=beta."
+          fail "could not get the list of versions from the EML account service. Try again in a few minutes."
+        fi
         tag="$(node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).releases;process.stdout.write(r&&r[0]?r[0].tag:"")' "$list")"
         rm -f "$list"
       fi
@@ -341,8 +348,8 @@ main() {
     ln -sfn "versions/$v" "$app/current"
     if [[ -n "$session" ]]; then
       write_account_file
-      # The alpha channel stays the cockpit's update channel; an update.json already there wins.
-      [[ "$channel" != alpha || -e "$app/update.json" ]] || echo '{ "channel": "alpha" }' > "$app/update.json"
+      # A beta or alpha channel stays the cockpit's update channel; an update.json already there wins.
+      [[ "$channel" == stable || -e "$app/update.json" ]] || echo "{ \"channel\": \"$channel\" }" > "$app/update.json"
     fi
   fi
 

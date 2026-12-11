@@ -101,13 +101,27 @@ try {
     if (Test-Path (Join-Path $homeDir 'app\current')) { throw 'a refused login left a version behind' }
 
     $env:EML_ACCOUNT_SESSION = 'emla_test'
+    # A channel the installer does not know is refused, and nothing is installed.
+    $env:EML_CHANNEL = 'next'
+    $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'scripts\install.ps1') 2>&1 | Out-String
+    if ($LASTEXITCODE -eq 0) { throw 'install.ps1 installed on the channel next' }
+    if ($out -notmatch [regex]::Escape("EML_CHANNEL is stable, beta or alpha, not 'next'")) { throw "an unknown channel does not say which there are: $out" }
+    if (Test-Path (Join-Path $homeDir 'app\current')) { throw 'an unknown channel left a version behind' }
+
+    # The alpha channel is not open to this account (the service answers 403): the run stops and names beta.
     $env:EML_CHANNEL = 'alpha'
+    $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'scripts\install.ps1') 2>&1 | Out-String
+    if ($LASTEXITCODE -eq 0) { throw 'install.ps1 installed from a channel the account service refused' }
+    if ($out -notmatch [regex]::Escape('the alpha channel is not open to your account; run again with EML_CHANNEL=beta')) { throw "a refused alpha channel does not point to beta: $out" }
+    if (Test-Path (Join-Path $homeDir 'app\current')) { throw 'a refused alpha channel left a version behind' }
+
+    $env:EML_CHANNEL = 'beta'
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'scripts\install.ps1')
     if ($LASTEXITCODE -ne 0) { throw 'install.ps1 through the account service failed' }
     $account = Get-Content -LiteralPath (Join-Path $homeDir 'account') -Raw | ConvertFrom-Json
     if ($account.session -ne 'emla_test' -or $account.url -ne $env:EML_ACCOUNT_URL) { throw 'the account file does not hold the login and the service' }
     $update = Get-Content -LiteralPath (Join-Path $homeDir 'app\update.json') -Raw | ConvertFrom-Json
-    if ($update.channel -ne 'alpha') { throw 'the alpha install did not keep the alpha update channel' }
+    if ($update.channel -ne 'beta') { throw 'the beta install did not keep the beta update channel' }
     $status = & $node $entry service status | Out-String
     if ($status -notmatch 'port 4399: responds') { throw 'the cockpit installed through the account service does not respond' }
     & $node $entry service uninstall

@@ -14,7 +14,9 @@
 //
 // With a body log, each sign-in or redeem request's path and raw body is appended to it,
 // one line each, so a test can check what the installer sent byte for byte.
-//   GET /v1/releases[?channel=…]           the one release the folder holds; 401 without the login
+//   GET /v1/releases[?channel=…]           the one release the folder holds, for stable and beta; 401 without
+//                                          the login, 403 channel_not_allowed for alpha (an account that is not
+//                                          internal), 400 for any other channel
 //   GET /v1/releases/<tag>/assets/<name>   302 to the file on another host name (localhost instead
 //                                          of 127.0.0.1), like the real service's redirect to GitHub
 //   GET /files/<name>                      the file; 400 when an Authorization header arrives, so an
@@ -72,7 +74,12 @@ createServer((req, res) => {
     return
   }
   if (req.headers.authorization !== `Bearer ${LOGIN}`) return send(401, { error: 'unauthorized' })
-  if (pathname === '/v1/releases') return send(200, { releases: [release] })
+  if (pathname === '/v1/releases') {
+    const channel = new URL(req.url ?? '/', 'http://fake').searchParams.get('channel')
+    if (channel === 'alpha') return send(403, { error: 'channel_not_allowed', message: 'the alpha channel is not open to this account; use beta' })
+    if (channel !== null && channel !== 'stable' && channel !== 'beta') return send(400, { error: 'bad_request' })
+    return send(200, { releases: [release] })
+  }
   const asset = /^\/v1\/releases\/([^/]+)\/assets\/([^/]+)$/.exec(pathname)
   if (asset && asset[1] === release.tag && names.includes(asset[2])) {
     return send(302, undefined, { location: `http://localhost:${port}/files/${asset[2]}` })
