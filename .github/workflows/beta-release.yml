@@ -1,0 +1,109 @@
+name: Beta release
+
+# On demand, a tested alpha build is promoted to a beta v<X.Y.Z>-beta.<N>: the
+# alpha commit is built again with the beta's version stamped, gated by CI on
+# Linux, macOS and Windows, and published as a pre-release with the assets
+# pack-release.sh builds and notes since the previous beta. Cockpits on the
+# Beta (earlier updates) channel are offered it, alpha cockpits too; GitHub
+# never marks a pre-release as the latest release.
+# Only an alpha of a base below the newest alpha base is promoted (semver puts
+# X.Y.Z-alpha.N below X.Y.Z-beta.N): bump alpha a patch and publish one alpha
+# first (scripts/beta-release.mjs). Without an alpha tag, the newest alpha of
+# the highest such base is promoted; the run summary names it and its age.
+# GitHub reads the button from the default branch (main), so this file lives on
+# main as well; every step runs on alpha, in alpha's own context. The button:
+# gh workflow run beta-release.yml --ref alpha [-f alpha-tag=vX.Y.Z-alpha.N]
+on:
+  workflow_dispatch:
+    inputs:
+      alpha-tag:
+        description: 'The alpha tag to promote (vX.Y.Z-alpha.N); empty: the newest alpha of the highest base below the newest alpha base'
+        type: string
+        default: ''
+
+# One release at a time: N comes from the existing tags.
+concurrency:
+  group: beta-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  # The alpha tag to promote, its commit and the beta's version.
+  resolve:
+    if: github.ref == 'refs/heads/alpha'
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+      sha: ${{ steps.resolve.outputs.sha }}
+      version: ${{ steps.resolve.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the tags pick the alpha and count N
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - id: resolve
+        env:
+          ALPHA_TAG: ${{ inputs.alpha-tag }}
+        run: node scripts/beta-release.mjs resolve "$ALPHA_TAG" | tee -a "$GITHUB_OUTPUT"
+      - name: Summary
+        env:
+          TAG: ${{ steps.resolve.outputs.tag }}
+          SHA: ${{ steps.resolve.outputs.sha }}
+          VERSION: ${{ steps.resolve.outputs.version }}
+        run: echo "Promoting $TAG (commit $SHA, from $(git log -1 --format=%cr "$SHA")) as v$VERSION." >> "$GITHUB_STEP_SUMMARY"
+
+  # Every job a pull request into main passes (ci.yml), on the alpha commit.
+  gates:
+    needs: resolve
+    if: github.ref == 'refs/heads/alpha'
+    uses: ./.github/workflows/ci.yml
+    with:
+      all-os: true
+      ref: ${{ needs.resolve.outputs.sha }}
+
+  release:
+    needs: [resolve, gates]
+    if: github.ref == 'refs/heads/alpha'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the release and its tag
+      pull-requests: read # titles of the merged pull requests for the notes
+    env:
+      TAG: ${{ needs.resolve.outputs.tag }}
+      SHA: ${{ needs.resolve.outputs.sha }}
+      VERSION: ${{ needs.resolve.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the previous beta tag and main's history make the notes
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          # No cache: this job builds another commit than the one it runs on.
+      # Written with alpha's script before the checkout of the older alpha commit.
+      - name: Release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/beta-release.mjs notes "$VERSION" "$TAG" "$SHA" "$RUNNER_TEMP/notes.md"
+      # The version is stamped into this checkout only; alpha keeps its X.Y.Z-alpha.<floor>.
+      - name: The alpha commit as the beta
+        run: |
+          git checkout --detach "$SHA"
+          bash scripts/bump-version.sh "$VERSION"
+          cp "$RUNNER_TEMP/notes.md" "docs/release-notes/v$VERSION.md"
+      - run: bash scripts/pack-release.sh
+      - name: Publish the pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v$VERSION" release/"$VERSION"/* \
+            --target "$SHA" \
+            --prerelease \
+            --latest=false \
+            --title "v$VERSION (Beta)" \
+            --notes-file "docs/release-notes/v$VERSION.md"
