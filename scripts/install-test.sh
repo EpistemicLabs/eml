@@ -40,6 +40,8 @@ trap on_exit EXIT
 bash "$root/scripts/install.sh"
 
 grep -q "Restart=always" "$unit" || { echo "the unit does not restart the host"; exit 1; }
+# The unit runs the installer's own Node, not the runner's.
+grep -q "$home_dir/node/current/bin/node" "$unit" || { echo "the unit does not run the cockpit's own Node:"; cat "$unit"; exit 1; }
 status="$(node "$entry" service status)"
 echo "$status"
 grep -q "installed: yes" <<<"$status" || { echo "the unit is not installed"; exit 1; }
@@ -59,10 +61,72 @@ done
 echo "restarted after a crash: pid $pid -> $new_pid"
 
 # Again: an installed and registered cockpit is left as it is.
-bash "$root/scripts/install.sh" | grep -q "already installed" || { echo "a second install.sh run did not see the installed cockpit"; exit 1; }
+# The output is read whole: `grep -q` in a pipe exits at the first match and closes
+# the pipe, so install.sh'"'"'s next echo fails with "Broken pipe" (a race under pipefail).
+out="$(bash "$root/scripts/install.sh")" || { echo "a second install.sh run failed:"; echo "$out"; exit 1; }
+grep -q "already installed" <<<"$out" || { echo "a second install.sh run did not see the installed cockpit:"; echo "$out"; exit 1; }
 
 node "$entry" service uninstall
 sleep 2
 if curl -fs -o /dev/null "http://127.0.0.1:$port/health"; then echo "the host still runs after service uninstall"; exit 1; fi
 [[ ! -e "$unit" ]] || { echo "the unit file is still there after service uninstall"; exit 1; }
+
+# The account path: release list and downloads through the account service
+# (scripts/fake-account-service.mjs serves the same assets to the login emla_test).
+account_port=4390
+bodies="$(mktemp)"
+node "$root/scripts/fake-account-service.mjs" "$assets" "$account_port" "$bodies" &
+account_pid=$!
+trap 'kill "$account_pid" 2>/dev/null || true; on_exit' EXIT
+for _ in $(seq 1 20); do curl -s -o /dev/null "http://127.0.0.1:$account_port/v1/releases" && break; sleep 0.5; done
+unset EML_FROM
+export EML_ACCOUNT_URL="http://127.0.0.1:$account_port"
+home_dir="$(mktemp -d)/eml-home"
+export EML_COCKPIT_HOME="$home_dir"
+entry="$home_dir/app/current/node_modules/eml-cockpit/dist/index.js"
+
+# A login the service does not know gets no download.
+if EML_ACCOUNT_SESSION=emla_wrong bash "$root/scripts/install.sh" </dev/null; then echo "install.sh installed with a login the account service refused"; exit 1; fi
+[[ -z "$(ls -A "$home_dir/app/versions" 2>/dev/null)" ]] || { echo "a refused login left a version behind"; exit 1; }
+
+# A wrong code, three times: no download either. The questions go to a terminal, so `script` gives the run one.
+if printf 'tester@example.com\n000000\n000000\n000000\n' | script -qec "bash '$root/scripts/install.sh'" /dev/null; then echo "install.sh installed after three wrong codes"; exit 1; fi
+[[ -z "$(ls -A "$home_dir/app/versions" 2>/dev/null)" ]] || { echo "three wrong codes left a version behind"; exit 1; }
+
+# Email and code typed in, on the alpha channel. Without EML_INVITE the sign-in bodies hold the email and the code only.
+: > "$bodies"
+printf 'tester@example.com\n123456\n' | EML_CHANNEL=alpha script -qec "bash '$root/scripts/install.sh'" /dev/null
+expected='/v1/signin {"email":"tester@example.com"}
+/v1/signin/verify {"email":"tester@example.com","code":"123456"}'
+[[ "$(cat "$bodies")" == "$expected" ]] || { echo "the sign-in bodies without an invite hold more than email and code:"; cat "$bodies"; exit 1; }
+version="$(node -p "require('$home_dir/app/current/node_modules/eml-cockpit/package.json').version")"
+echo "installed v$version through the account service"
+node -e '
+  const fs = require("fs"), [file, url, update] = process.argv.slice(1)
+  const account = JSON.parse(fs.readFileSync(file, "utf8"))
+  if (account.session !== "emla_test" || account.url !== url || account.email !== "tester@example.com") throw new Error("the account file does not hold the login, the service and the email")
+  if ((fs.statSync(file).mode & 0o077) !== 0) throw new Error("the account file is readable by others")
+  if (JSON.parse(fs.readFileSync(update, "utf8")).channel !== "alpha") throw new Error("the alpha install did not keep the alpha update channel")
+' "$home_dir/account" "$EML_ACCOUNT_URL" "$home_dir/app/update.json"
+curl -fs -o /dev/null "http://127.0.0.1:$port/health" || { echo "the cockpit installed through the account service does not respond"; exit 1; }
+node "$entry" service uninstall
+
+# An invite link: EML_INVITE goes into both sign-in bodies. A version that does not exist stops the run right after
+# the sign-in, so nothing is installed twice.
+: > "$bodies"
+if printf 'friend@example.com\n123456\n' | EML_INVITE=K7M2Q9XA EML_VERSION=0.0.0 EML_COCKPIT_HOME="$(mktemp -d)/eml-home" script -qec "bash '$root/scripts/install.sh'" /dev/null; then echo "install.sh installed a version that does not exist"; exit 1; fi
+expected='/v1/signin {"email":"friend@example.com","invite":"K7M2Q9XA"}
+/v1/signin/verify {"email":"friend@example.com","code":"123456","invite":"K7M2Q9XA"}'
+[[ "$(cat "$bodies")" == "$expected" ]] || { echo "the sign-in bodies with an invite are not as expected:"; cat "$bodies"; exit 1; }
+# A used-up or unknown invite (403 at verify) says so and how to go on.
+out="$(printf 'friend@example.com\n123456\n' | EML_INVITE=USEDUP00 EML_COCKPIT_HOME="$(mktemp -d)/eml-home" script -qec "bash '$root/scripts/install.sh'" /dev/null || true)"
+grep -q "this invite is used up or not valid" <<<"$out" || { echo "a used-up invite does not say so:"; echo "$out"; exit 1; }
+
+# The install code from the website (EML_INSTALL): no questions and no terminal; one redeem request with the code.
+: > "$bodies"
+if EML_INSTALL=INSTALL1 EML_VERSION=0.0.0 EML_COCKPIT_HOME="$(mktemp -d)/eml-home" bash "$root/scripts/install.sh" </dev/null; then echo "install.sh installed a version that does not exist"; exit 1; fi
+[[ "$(cat "$bodies")" == '/v1/install/redeem {"code":"INSTALL1"}' ]] || { echo "the install code was not redeemed as expected:"; cat "$bodies"; exit 1; }
+# An expired or used install code says so and where to get a new one.
+out="$(EML_INSTALL=OLDCODE0 EML_COCKPIT_HOME="$(mktemp -d)/eml-home" bash "$root/scripts/install.sh" </dev/null 2>&1 || true)"
+grep -q "this install command has expired or was already used" <<<"$out" || { echo "an expired install code does not say so:"; echo "$out"; exit 1; }
 echo "install test passed"

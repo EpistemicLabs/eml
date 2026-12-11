@@ -11,7 +11,7 @@ sessions next to your brain, with everything it is built from.
 
 ## Quick start
 
-**New to the Terminal or GitHub?** Follow [INSTALL.md](INSTALL.md): install Node.js, paste one line,
+**New to the Terminal or GitHub?** Follow [INSTALL.md](INSTALL.md): paste one line,
 done. No GitHub account needed.
 
 For developers: you need macOS or Linux, Node ≥ 22 and pnpm 10 (`corepack enable`).

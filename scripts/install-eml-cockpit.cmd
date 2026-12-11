@@ -7,7 +7,7 @@ title EML Cockpit installer
 if defined EML_FROM (
   powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0install.ps1"
 ) else (
-  powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "irm https://github.com/EpistemicLabs/eml/releases/latest/download/install.ps1 | iex"
+  powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "irm https://account.eml-cockpit.com/install.ps1 | iex"
 )
 set EML_RESULT=%ERRORLEVEL%
 echo.

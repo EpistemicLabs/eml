@@ -27,6 +27,28 @@ $env:EML_NO_OPEN = '1'
 $env:EML_NO_PAUSE = '1'
 $node = Join-Path $homeDir 'node\current\node.exe'
 $entry = Join-Path $homeDir 'app\current\node_modules\eml-cockpit\dist\index.js'
+
+# The sign-in bodies (install.ps1 SignInBody): without EML_INVITE just email (and code), with it the invite too.
+# The CI has no console to type into, so the installer's functions are loaded without running it.
+$EmlInstallDefineOnly = $true
+. (Join-Path $root 'scripts\install.ps1')
+$EmlInstallDefineOnly = $false
+if ((SignInBody (@{ email = 'tester@example.com' }) $null) -ne (@{ email = 'tester@example.com' } | ConvertTo-Json -Compress)) { throw 'the signin body without an invite is not just the email' }
+if ((SignInBody (@{ email = 'tester@example.com'; code = '123456' }) $null) -ne (@{ email = 'tester@example.com'; code = '123456' } | ConvertTo-Json -Compress)) { throw 'the verify body without an invite is not just email and code' }
+$withInvite = SignInBody (@{ email = 'friend@example.com'; code = '123456' }) 'K7M2Q9XA' | ConvertFrom-Json
+if ($withInvite.invite -ne 'K7M2Q9XA' -or $withInvite.email -ne 'friend@example.com' -or $withInvite.code -ne '123456') { throw 'the verify body does not carry the invite' }
+if ((SignInBody (@{ email = 'friend@example.com' }) 'K7M2Q9XA' | ConvertFrom-Json).invite -ne 'K7M2Q9XA') { throw 'the signin body does not carry the invite' }
+# A refused code check (install.ps1 VerifyRefusal): a wrong code is typed again, a 403 with an invite says the
+# invite is used up or not valid, any other status ends the install with it.
+if ($null -ne (VerifyRefusal 401 'K7M2Q9XA')) { throw 'a wrong code ends the install instead of asking again' }
+if ((VerifyRefusal 403 'K7M2Q9XA') -notmatch '^this invite is used up or not valid\. Ask the person who invited you for a new link') { throw 'a used-up or unknown invite does not say so' }
+if ((VerifyRefusal 403 $null) -notmatch 'error 403') { throw 'a 403 without an invite is not reported as the status' }
+if ((VerifyRefusal 500 'K7M2Q9XA') -notmatch 'error 500') { throw 'another status is not reported' }
+# A refused install code (install.ps1 InstallCodeRefusal): expired or used says where to get a new one; a server
+# error says to try again.
+if ((InstallCodeRefusal 410) -notmatch '^this install command has expired or was already used') { throw 'an expired install code does not say so' }
+if ((InstallCodeRefusal 503) -notmatch 'error 503') { throw 'a server error on the install code is not reported as one' }
+
 try {
   # A machine without Node: nothing node-like on PATH for the installer.
   $fullPath = $env:PATH
@@ -59,6 +81,39 @@ try {
   if ($stillUp) { throw 'the host still runs after service uninstall' }
   $left = Get-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'EML Cockpit 4399' -ErrorAction SilentlyContinue
   if ($left) { throw 'the Run key value is still there after service uninstall' }
+
+  # The account path: release list and downloads through the account service
+  # (scripts/fake-account-service.mjs serves the same assets to the login emla_test).
+  $fake = Start-Process -FilePath 'node' -ArgumentList "`"$(Join-Path $root 'scripts\fake-account-service.mjs')`"", "`"$assets`"", '4390' -NoNewWindow -PassThru
+  try {
+    Start-Sleep -Seconds 2
+    Remove-Item Env:\EML_FROM
+    $env:EML_ACCOUNT_URL = 'http://127.0.0.1:4390'
+    $homeDir = Join-Path ([System.IO.Path]::GetTempPath()) ('eml-home-' + [System.IO.Path]::GetRandomFileName())
+    $env:EML_COCKPIT_HOME = $homeDir
+    $node = Join-Path $homeDir 'node\current\node.exe'
+    $entry = Join-Path $homeDir 'app\current\node_modules\eml-cockpit\dist\index.js'
+
+    # A login the service does not know gets no download.
+    $env:EML_ACCOUNT_SESSION = 'emla_wrong'
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'scripts\install.ps1')
+    if ($LASTEXITCODE -eq 0) { throw 'install.ps1 installed with a login the account service refused' }
+    if (Test-Path (Join-Path $homeDir 'app\current')) { throw 'a refused login left a version behind' }
+
+    $env:EML_ACCOUNT_SESSION = 'emla_test'
+    $env:EML_CHANNEL = 'alpha'
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'scripts\install.ps1')
+    if ($LASTEXITCODE -ne 0) { throw 'install.ps1 through the account service failed' }
+    $account = Get-Content -LiteralPath (Join-Path $homeDir 'account') -Raw | ConvertFrom-Json
+    if ($account.session -ne 'emla_test' -or $account.url -ne $env:EML_ACCOUNT_URL) { throw 'the account file does not hold the login and the service' }
+    $update = Get-Content -LiteralPath (Join-Path $homeDir 'app\update.json') -Raw | ConvertFrom-Json
+    if ($update.channel -ne 'alpha') { throw 'the alpha install did not keep the alpha update channel' }
+    $status = & $node $entry service status | Out-String
+    if ($status -notmatch 'port 4399: responds') { throw 'the cockpit installed through the account service does not respond' }
+    & $node $entry service uninstall
+  } finally {
+    Stop-Process -Id $fake.Id -Force -ErrorAction SilentlyContinue
+  }
   Write-Host 'install test passed'
 } catch {
   # What a failed run needs to be understood: the autostart's files, and the host run in the foreground.
