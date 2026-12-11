@@ -9,7 +9,7 @@ import { AccountApiError, fetchWithLogin } from './account.js'
 import { platform } from './infrastructure/platform/index.js'
 import { SERVICE_ENV } from './domain/autostart.js'
 import { FS_RETRY, renameWithRetry } from './fs-retry.js'
-import { compareVersions, isAppVersion, isPrerelease, isUpdateChannel, minorOf, type UpdateChannel } from './domain/app-version.js'
+import { FALLBACK_CHANNEL, compareVersions, inUpdateChannel, isAppVersion, isUpdateChannel, minorOf, offeredChannels, type UpdateChannel } from './domain/app-version.js'
 
 /**
  * The cockpit's own updater (decisions app-update-flow, cockpit-update-source).
@@ -24,8 +24,10 @@ import { compareVersions, isAppVersion, isPrerelease, isUpdateChannel, minorOf, 
  * out (tag v<X.Y.Z>; assets: the eml-cockpit and mcp-server tarballs +
  * SHA256SUMS). Without an account login there are no updates. The channel
  * picks which: stable (the default) takes the highest release, never a
- * pre-release; alpha takes the highest of the releases and pre-releases
- * (v<X.Y.Z>-alpha.<N>). Nothing installs on its own: the host only
+ * pre-release; beta also the betas (v<X.Y.Z>-beta.<N>); alpha also the alpha
+ * builds (v<X.Y.Z>-alpha.<N>). The account names the channels it may use
+ * (/v1/me); a check on one the service refuses moves the cockpit to beta, with
+ * a notice. Nothing installs on its own: the host only
  * checks; the user clicks Update. An update downloads and verifies both
  * tarballs, installs them into their own version folder, switches `current` in
  * one rename and exits — the service starts the new version, whose brain server
@@ -65,12 +67,19 @@ interface UpdateState {
   latest: { version: string; publishedAt: string | null } | null
   lastError: string | null
   lastResult: UpdateResult | null
+  /** The channels the account may use, as /v1/me last named them; null until it did. */
+  allowedChannels: UpdateChannel[] | null
+  /** Why a check moved the channel; cleared when the user picks one. */
+  notice: string | null
 }
 
 export interface AppUpdateStatus {
   /** This host runs from <home>/app/versions/<v> — only then can it update itself. */
   managed: boolean
   channel: UpdateChannel
+  /** The channels the user may pick. */
+  channels: UpdateChannel[]
+  notice: string | null
   current: string
   previous: string | null
   latest: UpdateState['latest']
@@ -83,7 +92,9 @@ export interface AppUpdateStatus {
   busy: boolean
 }
 
-const DEFAULT_STATE: UpdateState = { channel: 'stable', previous: null, skipVersion: null, lastCheckAt: null, latest: null, lastError: null, lastResult: null }
+const DEFAULT_STATE: UpdateState = { channel: 'stable', previous: null, skipVersion: null, lastCheckAt: null, latest: null, lastError: null, lastResult: null, allowedChannels: null, notice: null }
+
+const MOVED_TO_BETA_NOTICE = 'Alpha is for internal accounts only. This cockpit now gets beta updates.'
 
 // --- versions -----------------------------------------------------------------
 
@@ -116,7 +127,12 @@ export function isManaged(): boolean {
 function readState(): UpdateState {
   try {
     const state = { ...DEFAULT_STATE, ...(JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')) as Partial<UpdateState>) }
-    return isUpdateChannel(state.channel) ? state : { ...state, channel: DEFAULT_STATE.channel }
+    return {
+      ...state,
+      channel: isUpdateChannel(state.channel) ? state.channel : DEFAULT_STATE.channel,
+      allowedChannels: Array.isArray(state.allowedChannels) ? state.allowedChannels.filter(isUpdateChannel) : null,
+      notice: typeof state.notice === 'string' ? state.notice : null,
+    }
   } catch {
     return { ...DEFAULT_STATE }
   }
@@ -157,7 +173,22 @@ function updateError(err: unknown): Error {
   return err instanceof Error ? err : new Error(String(err))
 }
 
-/** The channel's releases as the account service lists them; entries that are no release are left out. */
+/** The account service refused the channel's releases (403 channel_not_allowed): the account may not use it. */
+class ChannelNotAllowedError extends Error {
+  constructor(readonly channel: UpdateChannel) {
+    super(`The ${channel} channel is not open to your account.`)
+  }
+}
+
+async function refusesChannel(res: Response): Promise<boolean> {
+  try {
+    return ((await res.json()) as { error?: unknown }).error === 'channel_not_allowed'
+  } catch {
+    return false
+  }
+}
+
+/** The channel's releases as the account service lists them; entries that are no release of the channel are left out. */
 async function listReleases(channel: UpdateChannel): Promise<Release[]> {
   let res: Response
   try {
@@ -165,13 +196,14 @@ async function listReleases(channel: UpdateChannel): Promise<Release[]> {
   } catch (err) {
     throw updateError(err)
   }
+  if (res.status === 403 && await refusesChannel(res)) throw new ChannelNotAllowedError(channel)
   if (!res.ok) throw new Error(`The account service answered ${res.status} for the releases.`)
   const body = await res.json() as { releases?: unknown }
   if (!Array.isArray(body.releases)) throw new Error('The account service sent no release list.')
   return body.releases.flatMap((raw: unknown) => {
     const r = raw as { version?: unknown; published_at?: unknown; assets?: unknown; body?: unknown }
     if (!isAppVersion(r.version)) return []
-    if (channel === 'stable' && isPrerelease(r.version)) return []
+    if (!inUpdateChannel(r.version, channel)) return []
     const assets = Array.isArray(r.assets) ? r.assets.flatMap((a: { name?: unknown; size?: unknown }) =>
       typeof a?.name === 'string' ? [{ name: a.name, size: typeof a.size === 'number' ? a.size : 0 }] : []) : []
     return [{ version: r.version, publishedAt: typeof r.published_at === 'string' ? r.published_at : null, assets, body: typeof r.body === 'string' ? r.body : '' }]
@@ -203,7 +235,7 @@ export function extractReleaseHighlights(body: string): string[] {
 
 /**
  * The notes of the releases an update went through: after `from`, up to and
- * including `to`, newest first; pre-releases only on the alpha channel. Read on
+ * including `to`, newest first; only those the channel offers. Read on
  * demand when the user opens them after an update; nothing is stored.
  */
 export async function releaseNotesBetween(from: string, to: string): Promise<ReleaseNotes[]> {
@@ -376,8 +408,8 @@ export function readAppUpdateStatus(): AppUpdateStatus {
   const state = readState()
   const current = ownVersion()
   const managed = isManaged()
-  // A check that was still running when the user switched to stable may have stored an alpha build.
-  const latest = state.channel === 'stable' && state.latest && isPrerelease(state.latest.version) ? null : state.latest
+  // A check that was still running when the user switched channels may have stored a build of the other one.
+  const latest = state.latest && !inUpdateChannel(state.latest.version, state.channel) ? null : state.latest
   const previousInstalled = !!state.previous && fs.existsSync(path.join(VERSIONS_DIR, state.previous, 'node_modules', 'eml-cockpit'))
   // What the guard refuses is said before the click, before the schema: it names the way back there is.
   let rollbackBlocked: string | null = previousInstalled && state.previous ? rollbackRefusal(state.previous) : null
@@ -387,6 +419,8 @@ export function readAppUpdateStatus(): AppUpdateStatus {
   return {
     managed,
     channel: state.channel,
+    channels: offeredChannels(state.allowedChannels, state.channel),
+    notice: state.notice,
     current,
     previous: previousInstalled ? state.previous : null,
     latest,
@@ -401,29 +435,71 @@ export function readAppUpdateStatus(): AppUpdateStatus {
   }
 }
 
-/** Ask the account service for the newest release of the channel. Records the result; never installs. */
+/** The channels the account may use, as /v1/me names them; null when the service did not say. */
+async function readAllowedChannels(): Promise<UpdateChannel[] | null> {
+  try {
+    const res = await fetchWithLogin('/v1/me', { timeoutMs: 30_000 })
+    if (res.status !== 200) return null
+    const body = await res.json() as { channels?: unknown }
+    return Array.isArray(body.channels) ? body.channels.filter(isUpdateChannel) : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Ask the account service which channels the account may use and for the
+ * newest release of the channel. Records the result; never installs. A channel
+ * the account may not use moves the cockpit to beta, with a notice, and beta is
+ * listed in the same check; a refused beta stays an error. A check whose channel
+ * the user left while it ran records nothing: the result belongs to another channel.
+ */
 export async function checkForUpdate(): Promise<AppUpdateStatus> {
   if (!isManaged()) return readAppUpdateStatus()
+  const allowed = await readAllowedChannels()
+  if (allowed) writeState({ allowedChannels: allowed })
+  let listed = readState().channel
   try {
-    const release = await findLatestRelease(readState().channel)
+    let release: Release
+    try {
+      release = await findLatestRelease(listed)
+    } catch (err) {
+      if (!(err instanceof ChannelNotAllowedError) || listed === FALLBACK_CHANNEL) throw err
+      if (readState().channel !== listed) return readAppUpdateStatus()
+      writeState({ channel: FALLBACK_CHANNEL, latest: null, notice: MOVED_TO_BETA_NOTICE })
+      listed = FALLBACK_CHANNEL
+      release = await findLatestRelease(listed)
+    }
+    if (readState().channel !== listed) return readAppUpdateStatus()
     writeState({
       lastCheckAt: new Date().toISOString(),
       latest: { version: release.version, publishedAt: release.publishedAt },
       lastError: null,
     })
   } catch (err) {
+    if (readState().channel !== listed) return readAppUpdateStatus()
     writeState({ lastCheckAt: new Date().toISOString(), lastError: (err as Error).message })
   }
   return readAppUpdateStatus()
 }
 
+export interface ChannelRefusal {
+  code: 'INVALID_INPUT' | 'CHANNEL_NOT_ALLOWED'
+  message: string
+}
+
 /**
- * Switch the update channel. The release found on the other channel is
- * forgotten; the next check finds this channel's.
+ * Switch the update channel, one of those offered to the account. The release
+ * found on the other channel and the notice of a move are forgotten; the next
+ * check finds this channel's.
  */
-export function setUpdateChannel(channel: unknown): string | null {
-  if (!isUpdateChannel(channel)) return 'The update channel is stable or alpha.'
-  writeState({ channel, latest: null })
+export function setUpdateChannel(channel: unknown): ChannelRefusal | null {
+  if (!isUpdateChannel(channel)) return { code: 'INVALID_INPUT', message: 'The update channel is stable, beta or alpha.' }
+  const state = readState()
+  if (!offeredChannels(state.allowedChannels, state.channel).includes(channel)) {
+    return { code: 'CHANNEL_NOT_ALLOWED', message: new ChannelNotAllowedError(channel).message }
+  }
+  writeState({ channel, latest: null, notice: null })
   return null
 }
 

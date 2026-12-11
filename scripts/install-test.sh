@@ -93,9 +93,28 @@ if EML_ACCOUNT_SESSION=emla_wrong bash "$root/scripts/install.sh" </dev/null; th
 if printf 'tester@example.com\n000000\n000000\n000000\n' | script -qec "bash '$root/scripts/install.sh'" /dev/null; then echo "install.sh installed after three wrong codes"; exit 1; fi
 [[ -z "$(ls -A "$home_dir/app/versions" 2>/dev/null)" ]] || { echo "three wrong codes left a version behind"; exit 1; }
 
-# Email and code typed in, on the alpha channel. Without EML_INVITE the sign-in bodies hold the email and the code only.
+# A channel the installer does not know is refused, and nothing is installed.
+out="$(EML_CHANNEL=next EML_ACCOUNT_SESSION=emla_test bash "$root/scripts/install.sh" </dev/null 2>&1)" && { echo "install.sh installed on the channel next"; exit 1; }
+grep -q "EML_CHANNEL is stable, beta or alpha, not 'next'" <<<"$out" || { echo "an unknown channel does not say which there are:"; echo "$out"; exit 1; }
+[[ -z "$(ls -A "$home_dir/app/versions" 2>/dev/null)" ]] || { echo "an unknown channel left a version behind"; exit 1; }
+
+# The alpha channel is not open to this account (the service answers 403): the run stops and names beta.
+out="$(EML_CHANNEL=alpha EML_ACCOUNT_SESSION=emla_test bash "$root/scripts/install.sh" </dev/null 2>&1)" && { echo "install.sh installed from a channel the account service refused"; exit 1; }
+grep -q "the alpha channel is not open to your account; run again with EML_CHANNEL=beta" <<<"$out" || { echo "a refused alpha channel does not point to beta:"; echo "$out"; exit 1; }
+[[ -z "$(ls -A "$home_dir/app/versions" 2>/dev/null)" ]] || { echo "a refused alpha channel left a version behind"; exit 1; }
+
+# Any other refusal of the release list says what the service said, without the beta hint.
+out="$(EML_CHANNEL=beta EML_ACCOUNT_SESSION=emla_refused bash "$root/scripts/install.sh" </dev/null 2>&1)" && { echo "install.sh installed with a release list the account service refused"; exit 1; }
+grep -q "the EML account service refused the beta channel: releases are not open to this account" <<<"$out" || { echo "another refusal does not pass on the service's message:"; echo "$out"; exit 1; }
+if grep -q "EML_CHANNEL=beta" <<<"$out"; then echo "another refusal points to beta:"; echo "$out"; exit 1; fi
+
+# The channel's name is lower case: BETA is refused.
+out="$(EML_CHANNEL=BETA EML_ACCOUNT_SESSION=emla_test bash "$root/scripts/install.sh" </dev/null 2>&1)" && { echo "install.sh installed on the channel BETA"; exit 1; }
+grep -q "EML_CHANNEL is stable, beta or alpha, not 'BETA'" <<<"$out" || { echo "BETA is not refused:"; echo "$out"; exit 1; }
+
+# Email and code typed in, on the beta channel. Without EML_INVITE the sign-in bodies hold the email and the code only.
 : > "$bodies"
-printf 'tester@example.com\n123456\n' | EML_CHANNEL=alpha script -qec "bash '$root/scripts/install.sh'" /dev/null
+printf 'tester@example.com\n123456\n' | EML_CHANNEL=beta script -qec "bash '$root/scripts/install.sh'" /dev/null
 expected='/v1/signin {"email":"tester@example.com"}
 /v1/signin/verify {"email":"tester@example.com","code":"123456"}'
 [[ "$(cat "$bodies")" == "$expected" ]] || { echo "the sign-in bodies without an invite hold more than email and code:"; cat "$bodies"; exit 1; }
@@ -106,7 +125,7 @@ node -e '
   const account = JSON.parse(fs.readFileSync(file, "utf8"))
   if (account.session !== "emla_test" || account.url !== url || account.email !== "tester@example.com") throw new Error("the account file does not hold the login, the service and the email")
   if ((fs.statSync(file).mode & 0o077) !== 0) throw new Error("the account file is readable by others")
-  if (JSON.parse(fs.readFileSync(update, "utf8")).channel !== "alpha") throw new Error("the alpha install did not keep the alpha update channel")
+  if (JSON.parse(fs.readFileSync(update, "utf8")).channel !== "beta") throw new Error("the beta install did not keep the beta update channel")
 ' "$home_dir/account" "$EML_ACCOUNT_URL" "$home_dir/app/update.json"
 curl -fs -o /dev/null "http://127.0.0.1:$port/health" || { echo "the cockpit installed through the account service does not respond"; exit 1; }
 node "$entry" service uninstall

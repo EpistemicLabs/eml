@@ -148,12 +148,14 @@ function Mono({ children, className }: { children: React.ReactNode; className?: 
 }
 
 const CHANNELS: ReadonlyArray<{ value: UpdateChannel; label: string }> = [
-  { value: 'stable', label: 'Stable' },
-  { value: 'alpha', label: 'Alpha (experimental)' },
+  { value: 'stable', label: 'Stable (recommended)' },
+  { value: 'beta', label: 'Beta (earlier updates)' },
+  { value: 'alpha', label: 'Alpha (internal, daily)' },
 ];
 
 const CHANNEL_DESCRIPTION: Record<UpdateChannel, string> = {
   stable: 'Releases only.',
+  beta: 'New features before they reach Stable, built from alpha builds that passed every test.',
   alpha: 'Early builds for testing. Things may break; your brain stays compatible only while everyone in a shared space runs the same alpha.',
 };
 
@@ -162,10 +164,10 @@ function formatTime(iso: string | null): string {
 }
 
 /**
- * Settings › About › Updates: the channel (stable, or alpha with the
- * experimental pre-releases), the release the host last saw through the EML
- * account, check now, install and go back. A dev cockpit runs from source and
- * has no updater.
+ * Settings › About › Updates: the channel (stable, beta with earlier updates,
+ * or alpha with the daily builds; only those the account may use) and why a
+ * check moved it, the release the host last saw through the EML account, check
+ * now, install and go back. A dev cockpit runs from source and has no updater.
  */
 function UpdatesCard() {
   const { status, phase, error, check, apply, rollback, setChannel } = useAppUpdate();
@@ -195,12 +197,17 @@ function UpdatesCard() {
       <SettingsRow label="Channel" description={CHANNEL_DESCRIPTION[status.channel]}>
         <SettingsSegmented
           value={status.channel}
-          options={CHANNELS}
+          options={CHANNELS.filter((option) => status.channels.includes(option.value))}
           onChange={(channel) => void setChannel(channel)}
           ariaLabel="Update channel"
           disabled={busy}
         />
       </SettingsRow>
+      {status.notice && (
+        <div role="status" className="py-2.5 text-ui leading-4.5 text-(--color-v2-faint)">
+          {status.notice}
+        </div>
+      )}
       <SettingsRow
         label="Release"
         description={

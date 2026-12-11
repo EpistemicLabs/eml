@@ -49,11 +49,38 @@ export function minorOf(version: string): string {
 
 /**
  * Which releases an installed cockpit is offered: stable sees releases only,
- * alpha also sees the pre-releases built from the alpha branch (experimental).
+ * beta also the betas (v<X.Y.Z>-beta.<N>, a tested alpha commit promoted),
+ * alpha also the daily pre-releases of the alpha branch. Each channel offers its
+ * own versions and those of the channels before it.
  */
-export const UPDATE_CHANNELS = ['stable', 'alpha'] as const
+export const UPDATE_CHANNELS = ['stable', 'beta', 'alpha'] as const
 
 export type UpdateChannel = (typeof UPDATE_CHANNELS)[number]
 
 export const isUpdateChannel = (value: unknown): value is UpdateChannel =>
   typeof value === 'string' && (UPDATE_CHANNELS as readonly string[]).includes(value)
+
+/** Where a cockpit goes when its channel is not open to its account. */
+export const FALLBACK_CHANNEL: UpdateChannel = 'beta'
+
+const BETA_RE = /^\d+\.\d+\.\d+-beta\.\d+$/
+
+/** The channel a version belongs to: no pre-release is stable, -beta.<N> is beta, any other pre-release is alpha. */
+export function channelOfVersion(version: string): UpdateChannel {
+  if (!isPrerelease(version)) return 'stable'
+  return BETA_RE.test(version) ? 'beta' : 'alpha'
+}
+
+/** True when the channel offers the version: it belongs to that channel or one before it. */
+export function inUpdateChannel(version: string, channel: UpdateChannel): boolean {
+  return UPDATE_CHANNELS.indexOf(channelOfVersion(version)) <= UPDATE_CHANNELS.indexOf(channel)
+}
+
+/**
+ * The channels a cockpit may pick: those the account allows; while that is not
+ * known yet, stable and beta, and alpha only for a cockpit already on it.
+ */
+export function offeredChannels(allowed: readonly UpdateChannel[] | null, current: UpdateChannel): UpdateChannel[] {
+  if (allowed) return UPDATE_CHANNELS.filter((channel) => allowed.includes(channel))
+  return UPDATE_CHANNELS.filter((channel) => channel !== 'alpha' || current === 'alpha')
+}
