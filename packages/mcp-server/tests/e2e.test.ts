@@ -149,10 +149,11 @@ describe('eml-mcp-server E2E (built server + MCP client via stdio)', () => {
       for (const t of result.tools) {
         expect((t.inputSchema as Record<string, unknown>).additionalProperties, t.name).toBe(false)
         const props = Object.keys((t.inputSchema.properties ?? {}) as Record<string, unknown>)
-        // relate's source_id is the edge's start and an entity's kind is person/org/asset — not the removed fields
+        // relate's source_id is the edge's start, an entity's kind is person/org/asset and a note's kind (v0.29) is
+        // what the note is — not the removed fields
         const removed = ['significance', 'properties', 'source_type']
           .concat(t.name === 'eml_relate' ? [] : ['source_id'])
-          .concat(t.name.endsWith('_object') ? [] : ['kind'])
+          .concat(t.name.endsWith('_object') || t.name === 'eml_track_task' ? [] : ['kind'])
         for (const key of removed) expect(props, `${t.name}.${key}`).not.toContain(key)
       }
     })
@@ -256,22 +257,22 @@ describe('eml-mcp-server E2E (built server + MCP client via stdio)', () => {
       const noGoal = await call('eml_track_task', { task_id: t.id, mode: 'autonomous' })
       expect(noGoal.isError).toBe(true)
       expect(textOf(noGoal)).toContain('mode autonomous needs a goal')
-      const handed = jsonOf(await call('eml_track_task', { task_id: t.id, mode: 'autonomous', goal: 'it is done', text: 'the agent works on it on its own' }))
+      const handed = jsonOf(await call('eml_track_task', { task_id: t.id, mode: 'autonomous', goal: 'it is done', text: 'the agent works on it on its own', kind: 'progress', how: 'observed' }))
       expect(handed.properties).toMatchObject({ agent: 'mcp', mode: 'autonomous', checkpoint: 'after' })
       const requested = handed.properties.requested_at
       expect(requested).toMatch(/^\d{4}-\d{2}-\d{2}T/)
       // changing only the checkpoint keeps the request as it was; start=true is a new one
       expect(jsonOf(await call('eml_track_task', { task_id: t.id, checkpoint: 'before' })).properties.requested_at).toBe(requested)
-      const again = jsonOf(await call('eml_track_task', { task_id: t.id, start: true, text: 'one more round' }))
+      const again = jsonOf(await call('eml_track_task', { task_id: t.id, start: true, text: 'one more round', kind: 'progress', how: 'observed' }))
       expect(again.properties.requested_at >= requested).toBe(true)
-      const back = jsonOf(await call('eml_track_task', { task_id: t.id, mode: 'with_you', text: 'with its owner' }))
+      const back = jsonOf(await call('eml_track_task', { task_id: t.id, mode: 'with_you', text: 'with its owner', kind: 'progress', how: 'observed' }))
       expect(back.properties).toMatchObject({ agent: 'mcp', mode: 'with_you', checkpoint: 'before' })
       expect(back.properties.requested_at).toBeUndefined()
       const notAutonomous = await call('eml_track_task', { task_id: t.id, start: true })
       expect(textOf(notAutonomous)).toContain('set mode autonomous')
       expect(textOf(await call('eml_list', { type: 'task', agent: 'mcp' }))).toContain(t.id)
       expect(textOf(await call('eml_list', { type: 'task', agent: 'nobody' }))).not.toContain(t.id)
-      const unknown = await call('eml_track_task', { task_id: t.id, agent: 'nobody', text: 'typo' })
+      const unknown = await call('eml_track_task', { task_id: t.id, agent: 'nobody', text: 'typo', kind: 'progress', how: 'observed' })
       expect(unknown.isError).toBe(true)
       expect(textOf(unknown)).toContain('is not an agent of this brain')
     })
@@ -289,28 +290,30 @@ describe('eml-mcp-server E2E (built server + MCP client via stdio)', () => {
       const d = jsonOf(await call('eml_decide', validDecideArgs({ scope: 'project.eml', title: 'keep-me', task_id: parent.id, binding: 'task' })))
       const n = jsonOf(await call('eml_note', { scope: 'project.eml', title: 'plan', content: 'the plan', task_id: parent.id, binding: 'task' }))
 
-      const progress = await call('eml_track_task', { task_id: parent.id, text: 'options settled', stage: 'ready' })
+      const progress = await call('eml_track_task', { task_id: parent.id, text: 'options settled', kind: 'progress', how: 'observed', stage: 'ready' })
       expect(progress.isError).toBeFalsy()
       expect(jsonOf(progress).properties.stage).toBe('ready')
 
+      // v0.29: a note without how it knows is refused
+      expect(textOf(await call('eml_track_task', { task_id: parent.id, text: 'no how', kind: 'progress' }))).toContain('a note needs how')
       const noText = await call('eml_track_task', { task_id: parent.id, stage: 'implementation' })
       expect(noText.isError).toBe(true)
       expect(textOf(noText)).toContain('needs text')
 
       // the open sub-task blocks resolving
-      expect((await call('eml_track_task', { task_id: parent.id, status: 'resolved', outcome: 'done', text: 'x', keep: [] })).isError).toBe(true)
-      expect((await call('eml_track_task', { task_id: child.id, status: 'resolved', outcome: 'done', text: 'child done' })).isError).toBeFalsy()
+      expect((await call('eml_track_task', { task_id: parent.id, status: 'resolved', outcome: 'done', text: 'x', kind: 'progress', how: 'observed', keep: [] })).isError).toBe(true)
+      expect((await call('eml_track_task', { task_id: child.id, status: 'resolved', outcome: 'done', text: 'child done', kind: 'progress', how: 'observed' })).isError).toBeFalsy()
 
-      const noKeep = await call('eml_track_task', { task_id: parent.id, status: 'resolved', outcome: 'released', text: 'shipped' })
+      const noKeep = await call('eml_track_task', { task_id: parent.id, status: 'resolved', outcome: 'released', text: 'shipped', kind: 'progress', how: 'observed' })
       expect(noKeep.isError).toBe(true)
       expect(textOf(noKeep)).toContain('keep=')
 
-      const close = await call('eml_track_task', { task_id: parent.id, status: 'resolved', outcome: 'released', text: 'shipped', keep: [d.id] })
+      const close = await call('eml_track_task', { task_id: parent.id, status: 'resolved', outcome: 'released', text: 'shipped', kind: 'progress', how: 'observed', keep: [d.id] })
       expect(close.isError).toBeFalsy()
       expect(textOf(close)).toContain('kept as standing:')
       expect(textOf(close)).toContain('closed with the task:')
 
-      const reopen = await call('eml_track_task', { task_id: parent.id, status: 'active', text: 'one more fix' })
+      const reopen = await call('eml_track_task', { task_id: parent.id, status: 'active', text: 'one more fix', kind: 'progress', how: 'observed' })
       expect(textOf(reopen)).toContain('reactivate the ones that hold again')
       expect(textOf(reopen)).toContain(n.id)
 
@@ -319,7 +322,7 @@ describe('eml-mcp-server E2E (built server + MCP client via stdio)', () => {
       // v0.20: rev is for the cockpit and the sync — tools neither show nor take it
       expect(textOf(await call('eml_get', { id: parent.id }))).not.toMatch(/"rev"/)
       expect(textOf(reopen)).not.toMatch(/"rev"/)
-      const withBase = await call('eml_track_task', { task_id: parent.id, text: 'x', base_rev: 1 })
+      const withBase = await call('eml_track_task', { task_id: parent.id, text: 'x', kind: 'progress', how: 'observed', base_rev: 1 })
       expect(withBase.isError).toBe(true)
       const notesOnly = jsonOf(await call('eml_get', { id: parent.id, notes_only: true }))
       expect(notesOnly.entries.every((e: any) => e.kind === 'note')).toBe(true)
@@ -327,7 +330,7 @@ describe('eml-mcp-server E2E (built server + MCP client via stdio)', () => {
       const listed = await call('eml_list', { task_id: parent.id })
       expect(textOf(listed)).toContain(d.id)
 
-      const ghost = await call('eml_track_task', { task_id: 'no-such-task', text: 'x' })
+      const ghost = await call('eml_track_task', { task_id: 'no-such-task', text: 'x', kind: 'progress', how: 'observed' })
       expect(ghost.isError).toBe(true)
     })
 

@@ -1156,7 +1156,7 @@ describe('EML v0.2', () => {
       task('touched in march', ago(10))
       task('touched in february', ago(20))
       // a journal entry alone (the task row untouched) counts as activity
-      raw.prepare(`INSERT INTO entries (id, engram_id, kind, at, text, ord) VALUES ('e-today', ?, 'note', ?, 'worked on it', (SELECT COALESCE(MAX(ord), 0) + 1 FROM entries))`).run(old.id, new Date().toISOString())
+      raw.prepare(`INSERT INTO entries (id, engram_id, kind, at, text, writer, ord) VALUES ('e-today', ?, 'note', ?, 'worked on it', 'agent', (SELECT COALESCE(MAX(ord), 0) + 1 FROM entries))`).run(old.id, new Date().toISOString())
       const state = eml.missions.getBrainState('eml')!
       expect(state.open_tasks.map(t => t.content)).toEqual(['old, but a journal entry today', 'touched in march', 'touched in february'])
     })

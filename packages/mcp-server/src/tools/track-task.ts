@@ -16,6 +16,9 @@ export function registerTrackTaskTool(server: McpServer, http: EmlApi): void {
       'Everything that happens to an existing task: progress, stage, start, close, reopen, edits. Each call writes ' +
       'to the task\'s journal (shown on eml_get): your text becomes a note entry, and the server adds a short ' +
       'change entry for every field you change. Entries are append-only, so parallel sessions can write safely.\n\n' +
+      'A note names its kind and how you know what it says (how): observed = you saw it yourself (ran it, read it), ' +
+      'inferred = you concluded it, told = the user or someone else said it, decided = a decision taken. A note ' +
+      'without them is refused.\n\n' +
       'text is required for progress, a stage change, closing, reopening and a rewrite of content — write what ' +
       'happened and why; no date (entries are timestamped). For attribute edits only (priority, assignee, tags …) ' +
       'text is optional.\n\n' +
@@ -33,6 +36,8 @@ export function registerTrackTaskTool(server: McpServer, http: EmlApi): void {
     inputSchema: z.object({
       task_id: z.string().describe('The task\'s id: the full id, or its first 8 characters or more.'),
       text: z.string().optional().describe('Journal note, 1-3 sentences: what happened and what\'s next; required for progress, stage change, closing, reopening, content rewrite.'),
+      kind: z.enum(['progress', 'decision', 'blocker', 'handoff', 'correction']).optional().describe('Required with text: what the note is — progress · decision · blocker · handoff · correction.'),
+      how: z.enum(['observed', 'inferred', 'told', 'decided']).optional().describe('Required with text: how you know what it says — observed (you saw it) · inferred (you concluded it) · told (the user or someone else said it) · decided (a decision taken).'),
       status: z.enum(['planned', 'active', 'resolved', 'invalidated']).optional().describe('planned · active · resolved · invalidated.'),
       outcome: z.string().optional().describe('One line, required when closing.'),
       keep: z.array(z.string()).optional().describe('Required when closing a task with bound decisions or notes: the ids that outlive the task (they become standing and stay active), or [] to close them all.'),
