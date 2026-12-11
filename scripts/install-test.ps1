@@ -1,8 +1,8 @@
 # CI (Windows): install the cockpit the way a user does, by running
 # install-eml-cockpit.cmd (which runs install.ps1), from release assets packed
 # from this checkout and with no Node on PATH: the installer brings its own.
-# Then check the autostart and remove it again. Needs `pnpm build`, the
-# frontend and the eml-cockpit build.
+# Then check the autostart and remove it again. Needs
+# `pnpm run cockpit:build`.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $assets = Join-Path ([System.IO.Path]::GetTempPath()) ('eml-assets-' + [System.IO.Path]::GetRandomFileName())
