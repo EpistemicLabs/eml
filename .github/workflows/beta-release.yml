@@ -10,7 +10,9 @@ name: Beta release
 # X.Y.Z-alpha.N below X.Y.Z-beta.N): bump alpha a patch and publish one alpha
 # first (scripts/beta-release.mjs). Without an alpha tag, the newest alpha of
 # X.Y.Z is promoted once the newest alpha base is X.Y.(Z+1); the run summary
-# names it and its age.
+# names it and its age. The tag must be on alpha, a published pre-release, and
+# know the beta channel; its base must not be stable yet, and its commit must
+# come after the base's last beta.
 # GitHub reads the button from the default branch (main), so this file lives on
 # main as well; every step runs on alpha, in alpha's own context. The button:
 # gh workflow run beta-release.yml --ref alpha [-f alpha-tag=vX.Y.Z-alpha.N]
@@ -29,6 +31,11 @@ concurrency:
 
 permissions:
   contents: read
+
+# bash with pipefail: a step that pipes fails when the script does.
+defaults:
+  run:
+    shell: bash
 
 jobs:
   # The alpha tag to promote, its commit and the beta's version.
@@ -49,6 +56,7 @@ jobs:
       - id: resolve
         env:
           ALPHA_TAG: ${{ inputs.alpha-tag }}
+          GH_TOKEN: ${{ github.token }} # reads whether the tag's release is a pre-release
         run: node scripts/beta-release.mjs resolve "$ALPHA_TAG" | tee -a "$GITHUB_OUTPUT"
       - name: Summary
         env:
@@ -81,6 +89,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # the previous beta tag and main's history make the notes
+          persist-credentials: false # nothing here pushes; gh takes GH_TOKEN
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
