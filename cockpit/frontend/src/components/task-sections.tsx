@@ -286,14 +286,16 @@ export const shortAt = formatAt;
  * a leading Markdown heading as its label ("### Handoff" → "Handoff"), the rest on one line. A handoff is
  * already the panel's "Now" line, so the newest note that is not one wins; a journal of handoffs only shows its newest.
  */
-export function journalGist(entries: Array<Pick<TaskEntry, "kind" | "text">>): { head: string | null; text: string } | null {
+export function journalGist(entries: Array<Pick<TaskEntry, "kind" | "text" | "note_kind">>): { head: string | null; text: string } | null {
   const notes = entries.filter((e) => e.kind === "note" && e.text.trim());
-  const note = notes.find((e) => !/^#{1,6}\s+handoff\b/i.test(e.text.trim())) ?? notes[0];
+  // v0.29: a handoff is an entry of kind handoff; one from before has its heading in its words
+  const isHandoff = (e: Pick<TaskEntry, "text" | "note_kind">) => e.note_kind === "handoff" || /^#{1,6}\s+handoff\b/i.test(e.text.trim());
+  const note = notes.find((e) => !isHandoff(e)) ?? notes[0];
   if (!note) return null;
   const lines = note.text.split("\n").map((l) => l.trim()).filter(Boolean);
   const heading = /^#{1,6}\s+(.+)$/.exec(lines[0] ?? "");
   const rest = (heading ? lines.slice(1) : lines).join(" · ").replace(/^Result:\s*/, "");
-  return { head: heading ? heading[1] : null, text: rest };
+  return { head: heading ? heading[1] : note.note_kind === "handoff" ? "Handoff" : null, text: rest };
 }
 
 /**
@@ -348,6 +350,9 @@ export function TaskJournal({ engram, relationHref, foldable = false, bare = fal
                     {e.author && <span>{e.author}</span>}
                     {moved && <StageChip stage={e.stage!} move />}
                     {change && <span className="rounded-full border border-dashed border-border px-1.5 text-caption">change</span>}
+                    {/* v0.29: what a note is and, for an agent's claim, how it knew */}
+                    {e.note_kind === "handoff" && <span className="rounded-full border border-border px-1.5 text-caption">Handoff</span>}
+                    {e.writer === "agent" && e.how && <span className="rounded-full border border-dashed border-border px-1.5 text-caption">{e.how}</span>}
                   </div>
                   <div className={change ? "mt-0.5 text-caption whitespace-pre-wrap text-muted-foreground" : "mt-0.5 text-ui whitespace-pre-wrap text-foreground"}>
                     {linked ? (

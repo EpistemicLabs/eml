@@ -81,6 +81,12 @@ export interface Entry {
   model: string | null;
   stage: TaskStage | null;
   text: string;
+  /** v0.29: who wrote it — brain (a change it recorded), cockpit (its own lines), agent (an agent's claim). */
+  writer?: "brain" | "cockpit" | "agent";
+  /** v0.29: what a note is (progress, decision, blocker, handoff, correction; the cockpit's parked, wake_up …). */
+  note_kind?: string | null;
+  /** v0.29: how an agent knew what its note says. */
+  how?: "observed" | "inferred" | "told" | "decided" | null;
   source: "user" | "observed" | "self" | null;
   stance: "supports" | "contradicts" | "declined" | null;
   quote: string | null;
