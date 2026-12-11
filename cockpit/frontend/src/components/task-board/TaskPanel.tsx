@@ -125,8 +125,11 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
   /** Add a planned step. True once it is there. */
   /** + Add step in the task tree: the New task window, a step of this task. */
   onAddStep?: (task: BoardTask) => void;
-  /** Where a session is open on a desk, and how to move it there and back. */
-  desk: { nameOf: (sessionId: string) => string | null; open: (session: AllSession) => void; back: (sessionId: string) => void };
+  /**
+   * Where a session is open on a desk, and how to move it there and back. With `start`, an open task without a session
+   * offers to start one on a desk.
+   */
+  desk: { nameOf: (sessionId: string) => string | null; open: (session: AllSession) => void; back: (sessionId: string) => void; start?: (task: BoardTask) => void };
   /** Close an open task as done; on a task with repeating times, end them with it. */
   onCloseDone: (task: BoardTask) => void;
   /** Close an open task as not needed (dropped). */
@@ -381,7 +384,10 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
         schedule={!closed && onSchedule ? <ScheduleSection key={`schedule-${task.id}`} task={task} viewer={board.viewer} now={now} mine={mine} canSet={Boolean(task.agent) || spaceAgents.length > 0} onAct={onSchedule} onAddTime={(t) => onSwitchMode(t, 'schedule')} /> : null} />
     </>
   );
-  const deskTool = current && <DeskTool onDesk={onDesk} onOpen={() => desk.open(current)} onBack={() => desk.back(current.id)} />;
+  // No session here or elsewhere: where the desk can start one, the tool says so.
+  const start = !closed && !current && remote.length === 0 && (sessionsLoaded || task.sessionIds.length === 0) ? desk.start : undefined;
+  const deskTool = current ? <DeskTool onDesk={onDesk} onOpen={() => desk.open(current)} onBack={() => desk.back(current.id)} />
+    : start && <DeskTool onDesk={null} onOpen={() => start(task)} onBack={() => {}} openLabel="Start on desk" />;
   const chatBody = current ? (
     <SessionChat key={current.id} paneId={paneId} projectId={current.__projectId ?? null} sessionId={current.id} session={current} spaceId={spaceKey(current.spaceId)} placeholder={hint} {...(closed ? { composer: composer || <ClosedNote task={task} pending={Boolean(task.pending)} /> } : {})} />
   ) : (

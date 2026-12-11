@@ -542,4 +542,24 @@ describe('the task panel on a second surface', () => {
     expect(setChatOpen).toHaveBeenCalledWith(true);
   });
 
+  it('offers Start on desk only for an open task without a session, and only where a start is given', () => {
+    const start = vi.fn();
+    const desk = { ...acts.desk, start };
+    const button = () => screen.queryByRole('button', { name: 'Start on desk' });
+    show(panel(noSession, { desk }));
+    fireEvent.click(button()!);
+    expect(start).toHaveBeenCalledWith(noSession);
+    cleanup();
+
+    show(panel(task({ id: 'done', status: 'resolved', turn: null, closedAt: new Date(NOW).toISOString() }), { desk }));
+    expect(button()).toBeNull();
+    cleanup();
+
+    show(panel(task({ id: 'far', runs: [{ id: 'r1', here: false, member: 'dom' }] as BoardTask['runs'] }), { desk }));
+    expect(button()).toBeNull();
+    cleanup();
+
+    show(panel(noSession));
+    expect(button()).toBeNull();
+  });
 });

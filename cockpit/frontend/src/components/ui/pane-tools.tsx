@@ -23,12 +23,12 @@ export function CloseTool({ label, onClick, pane = false }: { label: string; onC
 }
 
 /** Open on desk, or, when the session is on a desk already, Bring back here. */
-export function DeskTool({ onDesk, onOpen, onBack }: { onDesk: string | null; onOpen: () => void; onBack: () => void }) {
-  const label = onDesk !== null ? `Bring back here (also on desk ${onDesk})` : 'Open on desk';
+export function DeskTool({ onDesk, onOpen, onBack, openLabel = 'Open on desk' }: { onDesk: string | null; onOpen: () => void; onBack: () => void; openLabel?: string }) {
+  const label = onDesk !== null ? `Bring back here (also on desk ${onDesk})` : openLabel;
   const Icon = onDesk !== null ? SquareArrowDownLeft : SquareArrowOutUpRight;
   return (
     <Tooltip content={label} position="bottom">
-      <button type="button" onClick={onDesk !== null ? onBack : onOpen} aria-label={onDesk !== null ? 'Bring back here' : 'Open on desk'} className={TOOL}>
+      <button type="button" onClick={onDesk !== null ? onBack : onOpen} aria-label={onDesk !== null ? 'Bring back here' : openLabel} className={TOOL}>
         <Icon aria-hidden className="size-4" strokeWidth={1.8} />
       </button>
     </Tooltip>
