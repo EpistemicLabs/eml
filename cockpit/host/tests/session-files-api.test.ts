@@ -141,8 +141,12 @@ describe('the file it stores', () => {
 
   it('refuses an empty body and a missing name, and keeps nothing', async () => {
     const before = uploads('s-1').length
-    expect((await post('empty.txt', '', as())).status).toBe(400)
-    expect((await post('', 'data', as())).status).toBe(400)
+    const empty = await post('empty.txt', '', as())
+    expect(empty.status).toBe(400)
+    expect((empty.body as { error: { code: string } }).error.code).toBe('EMPTY_FILE')
+    const nameless = await post('', 'data', as())
+    expect(nameless.status).toBe(400)
+    expect((nameless.body as { error: { code: string } }).error.code).toBe('INVALID_INPUT')
     expect(uploads('s-1').length).toBe(before)
   })
 

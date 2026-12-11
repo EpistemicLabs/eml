@@ -1,5 +1,5 @@
 import type * as http from 'node:http'
-import { ChatFileError, type ChatFileStore } from './chat-files.js'
+import { ChatFileError, EMPTY_FILE_MESSAGE, type ChatFileStore } from './chat-files.js'
 import { checkPluginCallback, type PluginCallbackDeps } from './plugin-callback.js'
 
 /**
@@ -13,7 +13,8 @@ import { checkPluginCallback, type PluginCallbackDeps } from './plugin-callback.
  *
  * Stored as a chat message's file is (chat-files.ts): <home>/chat-files/<session id>/<upload id>/<sanitized name>,
  * owner-only, at most 50 MB. 403 without the key, the grant or a valid assertion, for a replayed one and for a session
- * gone or moved; 400 without a name or for an empty body; 413 over 50 MB.
+ * gone or moved; 400 EMPTY_FILE for an empty body, 400 INVALID_INPUT without a name or for an upload that broke off;
+ * 413 over 50 MB.
  */
 
 type Json = (res: http.ServerResponse, status: number, payload: unknown) => void
@@ -50,7 +51,9 @@ export async function handleSessionFilesApi(req: http.IncomingMessage, res: http
     // A write that failed mid-file (a full disk) left the rest of the body unread.
     req.resume()
     if (!(error instanceof ChatFileError)) throw error
-    json(res, error.status, { error: { code: error.code, message: error.message } })
+    // The plugin tells an empty file apart from a bad request (an upload that broke off): its own code.
+    const code = error.message === EMPTY_FILE_MESSAGE ? 'EMPTY_FILE' : error.code
+    json(res, error.status, { error: { code, message: error.message } })
   }
   return true
 }
