@@ -1,5 +1,6 @@
 import { CommandError, aliasScope, knownAssignees, spacePeople, type CommandMap, type CommandName, type EML, type Env, type SpaceMember } from '@engramprotocol/core'
 import type { Sync } from './sync/sync'
+import { resolveCommandIds } from './id-prefix'
 
 /**
  * The server's one write seam (v0.21, spec team-brain-sync-client-spec §4).
@@ -12,9 +13,11 @@ import type { Sync } from './sync/sync'
  * brain a mission move holds (`moving`, move.ts) refuses the write at once,
  * before it would wait on the move's lock.
  */
-export async function applyWrite<N extends CommandName>(eml: EML, command: { name: N, input: CommandMap[N][0] }, env: Env, sync: Sync | Error | undefined, moving = false): Promise<CommandMap[N][1]> {
+export async function applyWrite<N extends CommandName>(eml: EML, given: { name: N, input: CommandMap[N][0] }, env: Env, sync: Sync | Error | undefined, moving = false): Promise<CommandMap[N][1]> {
   if (moving) throw busy()
   if (sync instanceof Error) throw readOnly(`it stopped: its team file cannot be used (${sync.message})`, true)
+  // short ids become full ids before anything checks or logs the command (id-prefix.ts)
+  const command = resolveCommandIds(eml, given)
   checkAssignees(eml, command, env, sync)
   settleTaskAgent(eml, command, env, sync)
   checkAgentTask(eml, command, env, sync)
