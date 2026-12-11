@@ -59,18 +59,21 @@ type Entry = NonNullable<WaitTask['entries']>[number]
 
 const PAGE = 200
 const OPEN = new Set(['planned', 'active'])
-/** The lines core writes as a task closes. */
-const CLOSED = /^(resolved|invalidated): /
-const REPLACED = /^superseded by /
+/** v0.29: the changes core writes as a task closes, is replaced or reopened (field, not words). */
+const isClose = (e: Entry) => e.field === 'closed'
+const isReplace = (e: Entry) => e.field === 'superseded_by'
+const isReopen = (e: Entry) => e.field === 'reopened'
+/** The waits a waits change left the task with: [{who, kind}] (core task-track; a migrated one the same). */
+const waitsTo = (e: Entry): Array<{ who?: string; kind?: string | null }> => (e.field === 'waits' && Array.isArray(e.to) ? e.to as Array<{ who?: string; kind?: string | null }> : [])
 
 const changes = (task: { entries?: Entry[] }): Entry[] => (task.entries ?? []).filter((e) => e.kind === 'change')
 
 /** When the step closed, by the line core writes as it closes: a later edit moves updated_at, not this. */
 export function closedAtOf(step: Step): string {
   const texts = changes(step)
-  const reopened = texts.map((e) => (e.text ?? '').startsWith('reopened (')).lastIndexOf(true)
-  const line = step.status === 'superseded' ? REPLACED : CLOSED
-  const close = texts.slice(reopened + 1).find((e) => line.test(e.text ?? ''))
+  const reopened = texts.map(isReopen).lastIndexOf(true)
+  const line = step.status === 'superseded' ? isReplace : isClose
+  const close = texts.slice(reopened + 1).find(line)
   return close?.at ?? step.updated_at ?? ''
 }
 
@@ -85,9 +88,9 @@ export function answeredSince(task: Pick<WaitTask, 'entries'>, owner: string, cl
     const since = (e.at ?? '') >= closedAt
     if (e.kind === 'note' && since && (text.startsWith(CAME_BACK) || text.startsWith(CAME_BACK_BEFORE) || text === LEFT_TO_CHECK || text === LEFT_TO_CHECK_BEFORE || text.startsWith(RUN_REVIEWED))) return true
     if (e.kind !== 'change') continue
-    if (since && CLOSED.test(text)) return true
-    if (!text.startsWith('waits → ')) continue
-    const now = text.slice('waits → '.length).split(', ').filter((w) => w === `${owner} · review`).length
+    if (since && isClose(e)) return true
+    if (e.field !== 'waits') continue
+    const now = waitsTo(e).filter((w) => w.who === owner && w.kind === 'review').length
     if (since && now > reviews) return true
     reviews = now
   }
@@ -107,9 +110,8 @@ function askedSince(task: Task, owner: string, closedAt: string, sessionId: stri
   if (waitsOf(task.properties).some(open)) return true
   let before = 0
   for (const e of changes(task)) {
-    const text = e.text ?? ''
-    if (!text.startsWith('waits → ')) continue
-    const now = text.slice('waits → '.length).split(', ').filter((w) => w.startsWith(`${owner} · `) && !w.startsWith(`${owner} · outside`)).length
+    if (e.field !== 'waits') continue
+    const now = waitsTo(e).filter((w) => w.who === owner && w.kind !== 'outside').length
     if ((e.at ?? '') >= closedAt && now > before) return true
     before = now
   }

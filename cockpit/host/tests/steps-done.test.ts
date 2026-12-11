@@ -70,7 +70,7 @@ describe('all steps done', () => {
     await open.check()
     const working = world([parent(), step('a', 'resolved')], { working: ['p'] })
     await working.check()
-    const asked = world([parent({ waits: [{ id: 's1', who: 'lara', kind: 'review', why: 'Review: x', since: '2026-11-28T09:30:00.000Z' }] }, [{ kind: 'change', at: '2026-11-28T09:30:00.000Z', text: 'waits → lara · review' }]), step('a', 'resolved')])
+    const asked = world([parent({ waits: [{ id: 's1', who: 'lara', kind: 'review', why: 'Review: x', since: '2026-11-28T09:30:00.000Z' }] }, [{ kind: 'change', at: '2026-11-28T09:30:00.000Z', text: 'waits → lara · review', field: 'waits', to: [{ who: 'lara', kind: 'review' }] }]), step('a', 'resolved')])
     await asked.check()
     const theirs = world([parent({ assignee_ids: ['dominik'] }), step('a', 'resolved')])
     await theirs.check(true)
@@ -112,7 +112,7 @@ describe('all steps done', () => {
 
   it('does not come back when a closed step is only edited later, also after a line in the words from before sub-tasks', async () => {
     // Written before sub-tasks were called that: journals still hold the old words.
-    const edited: T = { ...step('a', 'resolved', '2026-11-28T09:45:00.000Z'), entries: [{ kind: 'change', at: '2026-11-28T09:00:00.000Z', text: 'resolved: done' }] }
+    const edited: T = { ...step('a', 'resolved', '2026-11-28T09:45:00.000Z'), entries: [{ kind: 'change', at: '2026-11-28T09:00:00.000Z', text: 'resolved: done', field: 'closed', to: { status: 'resolved', outcome: 'done' } }] }
     const w = world([parent({}, [{ kind: 'note', at: '2026-11-28T09:30:00.000Z', text: 'All steps done: its last step closed, so the task comes back to lara for review.' }]), edited])
     await w.check()
     expect(w.posts).toEqual([])

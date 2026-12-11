@@ -16,7 +16,7 @@ export interface WaitTask {
   status: string
   rev?: number
   /** Its journal, as the brain returns it with the task. */
-  entries?: Array<{ kind?: string; at?: string; text?: string | null }>
+  entries?: Array<{ kind?: string; at?: string; text?: string | null; field?: string | null; to?: unknown; note_kind?: string | null; data?: Record<string, unknown> | null }>
   properties?: Record<string, unknown> & { checkpoint?: string; waits?: unknown; waiting_on?: unknown }
 }
 

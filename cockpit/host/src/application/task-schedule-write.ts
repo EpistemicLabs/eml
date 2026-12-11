@@ -51,6 +51,8 @@ export interface ScheduleWriteOptions {
   fieldsOf?: (task: ScheduledTask) => Record<string, unknown>
   /** Nothing at all is written (no journal line, no further field) when the edit leaves the schedule as it is. */
   onlyWithChange?: boolean
+  /** v0.29: the kind of the journal line (core COCKPIT_NOTE_KINDS), with the text only. */
+  kind?: string
   /**
    * The rev the caller read the task at and worked its edit out against (a plan made earlier): the write is made only
    * while the task is still at it. A task that changed since is not written and not tried again: ScheduleChangedError.
@@ -113,7 +115,7 @@ export function editTaskSchedule(brain: Pick<EmlApi, 'get' | 'post'>, taskId: st
       const after = write ? write.schedule : current
       const { schedule: _never, base_rev: _rev, ...fields } = { ...opts.fields, ...opts.fieldsOf?.(task) }
       const text = typeof opts.text === 'function' ? opts.text(current, after, write !== null) : opts.text
-      const body = { ...fields, ...(write ?? {}), ...(text ? { text } : {}) }
+      const body = { ...fields, ...(write ?? {}), ...(text ? { text, ...(opts.kind ? { kind: opts.kind } : {}) } : {}) }
       if (Object.keys(body).length === 0 || (opts.onlyWithChange && !write)) return { task, before: current, schedule: current, changed: false }
       try {
         await brain.post(`/task/${encodeURIComponent(taskId)}/track`, typeof task.rev === 'number' ? { ...body, base_rev: task.rev } : body)

@@ -62,6 +62,11 @@ export function isResultEntry(e: { note_kind?: string | null, data?: Record<stri
   return isResult(e.text ?? '')
 }
 
+/** A note as a list carries it: its words and time; v0.29 a handoff with its kind and parts. */
+function noteRef(n: { text: string, at: string, note_kind?: string | null, data?: Record<string, unknown> | null }): { text: string, at: string, note_kind?: string, data?: Record<string, unknown> } {
+  return { text: n.text, at: n.at, ...(n.note_kind === 'handoff' && n.data ? { note_kind: 'handoff', data: n.data } : {}) }
+}
+
 /** v0.29: the change core writes as a task closes or is replaced (steps-done.ts of the cockpit reads the same ones). */
 const CLOSED_FIELDS = new Set(['closed', 'superseded_by'])
 
@@ -108,8 +113,8 @@ function list(eml: EML, { q, reviewDue }: { q: Query, reviewDue: boolean | undef
         ...e,
         ...(q.with_parent === 'true' ? { parent_id: relations.find((r) => r.relation === 'part_of')?.target_id ?? null } : {}),
         ...(q.with_origin === 'true' ? { origin_task_id: relations.find((r) => r.relation === 'derived_from' && r.target_engram?.type === 'task')?.target_id ?? null } : {}),
-        ...(q.with_latest_result === 'true' ? { latest_result: result ? { text: result.text, at: result.at } : null, closed_at: e.status === 'planned' || e.status === 'active' ? null : eml.engrams.entries(e.id, ['change']).filter((c) => CLOSED_FIELDS.has(c.field ?? '')).at(-1)?.at ?? null } : {}),
-        ...(q.with_latest_note === 'true' ? { latest_note: note ? { text: note.text, at: note.at } : null } : {}),
+        ...(q.with_latest_result === 'true' ? { latest_result: result ? noteRef(result) : null, closed_at: e.status === 'planned' || e.status === 'active' ? null : eml.engrams.entries(e.id, ['change']).filter((c) => CLOSED_FIELDS.has(c.field ?? '')).at(-1)?.at ?? null } : {}),
+        ...(q.with_latest_note === 'true' ? { latest_note: note ? noteRef(note) : null } : {}),
       }
     })
     return answer(200, { count: linked.length, engrams: linked })

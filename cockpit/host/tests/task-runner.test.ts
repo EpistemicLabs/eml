@@ -474,7 +474,7 @@ describe('the delegation request (v0.23)', () => {
     await runner.tick()
     await runner.tick()
     expect(started).toEqual(['a'])
-    expect(brain.posts).toEqual([{ path: '/task/a/track', body: { text: 'Started by the task runner.' } }])
+    expect(brain.posts).toEqual([{ path: '/task/a/track', body: { text: 'Started by the task runner.', kind: 'started' } }])
   })
 
   it('a run that started after the request has handled it; one from before has not', async () => {
@@ -498,7 +498,7 @@ describe('the delegation request (v0.23)', () => {
     const started: string[] = []
     await runnerOf(brain, started).tick()
     expect(started).toEqual(['planned-request'])
-    expect(brain.posts[0].body).toEqual({ status: 'active', text: 'Started by the task runner.' })
+    expect(brain.posts[0].body).toEqual({ status: 'active', text: 'Started by the task runner.', kind: 'started' })
   })
 })
 

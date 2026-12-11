@@ -1,4 +1,5 @@
 import type { EmlApi } from '@engramprotocol/mcp-server'
+import type { JournalNote } from '../domain/step-tree.js'
 import type { BrainSpace } from '../brain-space.js'
 import type { OwnSessionView } from './continue-session.js'
 import { modeFieldsOf, planModeSwitch } from '../domain/mode-switch.js'
@@ -332,8 +333,8 @@ interface Row {
   parent_id?: string | null
   origin_task_id?: string | null
   updated_at?: string
-  latest_note?: { text: string; at: string } | null
-  latest_result?: { text: string; at: string } | null
+  latest_note?: JournalNote | null
+  latest_result?: JournalNote | null
   closed_at?: string | null
   properties?: {
     display_title?: string

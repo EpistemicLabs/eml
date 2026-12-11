@@ -578,7 +578,7 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
    * Sets what each wait is parked until (untilOf: a date it comes back, or "open"; null unparks it; undefined leaves it
    * alone). The waits it changed, each as it was before; 'gone' without the task, null when it could not be read or written.
    */
-  const setParked = async (brain: Pick<EmlApi, 'get' | 'post'>, taskId: string, untilOf: (w: Wait) => string | null | undefined, text: string): Promise<ParkedWait[] | 'gone' | null> => {
+  const setParked = async (brain: Pick<EmlApi, 'get' | 'post'>, taskId: string, untilOf: (w: Wait) => string | null | undefined, text: string, line?: { kind: 'parked'; data: Record<string, unknown> }): Promise<ParkedWait[] | 'gone' | null> => {
     let before: ParkedWait[] = []
     try {
       await trackWaits(brain, taskId, (task) => {
@@ -590,7 +590,7 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
           before.push({ id: w.id, ...(w.since ? { since: w.since } : {}), ...(was ? { until: was } : {}) })
           return until ? { ...rest, snoozed_until: until } : rest
         })
-        return before.length > 0 ? { ...waitsBody(next), text } : null
+        return before.length > 0 ? { ...waitsBody(next), text, ...(line ?? {}) } : null
       })
     } catch (err) {
       deps.log(`[commands] parking ${taskId.slice(0, 8)} failed: ${(err as Error).message}`)
@@ -607,7 +607,7 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
     const hit = (w: Wait) => (!deps.viewer || w.who === deps.viewer)
       && (waitId ? isWaitOf(w, { id: waitId, since: target.since }) : target.since === '' || (w.since ?? '') === target.since)
     const how = until === null ? 'Unparked by the owner.' : until === SNOOZED_OPEN ? 'Parked by the owner until further notice.' : `Parked by the owner until ${until}.`
-    return setParked(brain, target.taskId, (w) => (hit(w) ? until : undefined), how)
+    return setParked(brain, target.taskId, (w) => (hit(w) ? until : undefined), how, { kind: 'parked', data: { until } })
   }
 
   /** Only a task's owner may reopen it, start a follow-up of it or end its schedule; null when the viewer may. */
@@ -994,7 +994,7 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
         await trackWaits(brain, task.id, (fresh) => {
           const waits = waitsOf(fresh.properties)
           const left = waits.filter((w) => !outside(w))
-          return left.length === waits.length ? null : { ...waitsBody(left), text: said }
+          return left.length === waits.length ? null : { ...waitsBody(left), text: said, kind: 'got_it', data: { who: wait.who, what: wait.why ?? null } }
         })
       } catch (err) {
         deps.log(`[commands] ${input.opId.slice(0, 8)} remove wait failed: ${(err as Error).message}`)

@@ -5,7 +5,7 @@ import type { BrainSpace, BrainSpaces } from '../brain-space.js'
 import { parseHandoff, type Handoff } from '../domain/handoff.js'
 import { needsAnswer } from '../domain/session-attention.js'
 import { waitKind, type WaitKind } from '../domain/task-turn.js'
-import { deriveTurn, fromHandoff, handoffBlock, waitsOnSteps, WHY_MAX, type EndTurn, type TurnContext } from '../domain/turn-end.js'
+import { deriveTurn, fromHandoff, handoffBlock, handoffEntry, handoffEntryOf, waitsOnSteps, WHY_MAX, type EndTurn, type TurnContext } from '../domain/turn-end.js'
 import { mostUrgent, sameWaits, waitsBody, waitsOf, withoutSession, withSessionWait, type Wait } from '../domain/task-waits.js'
 import type { SessionLedger } from '../session-ledger.js'
 import { COCKPIT_HOME } from '../paths.js'
@@ -112,13 +112,13 @@ export function waitContext(who: TurnContext, task: { id: string; checkpoint?: s
   }
 }
 
-/** When the task was last reopened (board or chat), from its journal (the brain's /engram answer: a change entry "reopened (…)"); null when never. */
-export function reopenedAt(task: { entries?: Array<{ kind?: string; at?: string; text?: string }> }): string | null {
-  const last = (task.entries ?? []).filter((e) => e.kind === 'change' && typeof e.text === 'string' && e.text.startsWith('reopened') && e.at).at(-1)
+/** When the task was last reopened (board or chat), from its journal (the brain's /engram answer: a change of field reopened, v0.29); null when never. */
+export function reopenedAt(task: { entries?: Array<{ kind?: string; at?: string; text?: string; field?: string | null }> }): string | null {
+  const last = (task.entries ?? []).filter((e) => e.kind === 'change' && e.field === 'reopened' && e.at).at(-1)
   return last?.at ?? null
 }
 
-type JournaledTask = { entries?: Array<{ kind?: string; at?: string; text?: string | null }> }
+type JournaledTask = { entries?: Array<{ kind?: string; at?: string; text?: string | null; field?: string | null }> }
 
 /** The task's journal has this note from `since` on: what a session said there was written already. */
 export function journaledSince(task: JournaledTask, text: string, since: string): boolean {
@@ -126,14 +126,14 @@ export function journaledSince(task: JournaledTask, text: string, since: string)
 }
 
 /** The change entries a waits write leaves (core task-track): the bookkeeping of a route or an answer, nothing new on the task. */
-const WAITS_CHANGE = /^(?:waits |waiting on )/
+const WAITS_FIELDS = new Set(['waits', 'waiting_on'])
 
 /**
  * The task's journal ends with this note: nothing came after it but the bookkeeping of its waits. Another note, a reopen
  * or any other change after it, and it is no longer the last word.
  */
 export function journalEndsWith(task: JournaledTask, text: string): boolean {
-  const last = (task.entries ?? []).filter((e) => !(e.kind === 'change' && WAITS_CHANGE.test(e.text ?? ''))).at(-1)
+  const last = (task.entries ?? []).filter((e) => !(e.kind === 'change' && WAITS_FIELDS.has(e.field ?? ''))).at(-1)
   return last?.kind === 'note' && last.text === text
 }
 
@@ -301,8 +301,8 @@ export function createTaskRouter(deps: TaskRouterDeps): TaskRouter {
         // Its result and what it leaves for the main task are read from its journal, also when it closed itself first.
         // A cut that came after the close (giveUpTurn) says nothing about the step.
         const cut = call !== null && callCtx === null && call.failed !== undefined && call.failed === call.result
-        const block = call && !cut ? handoffBlock(call, who) : null
-        const text = block && !journaled(task, block) ? { text: block } : {}
+        const entry = call && !cut ? handoffEntry(call, who) : null
+        const text = entry && !journaled(task, entry.text) ? { ...entry } : {}
         return waits.length > 0 || 'text' in text ? { ...(waits.length > 0 ? waitsBody([]) : {}), ...text } : null
       }
       // A status the session gave before the task was reopened belongs to the closed task: it must not
@@ -318,10 +318,11 @@ export function createTaskRouter(deps: TaskRouterDeps): TaskRouter {
       after = waiting ? withSessionWait(kept, waiting) : withoutSession(kept, sessionId)
       const body: Record<string, unknown> = {}
       // The journal keeps the block: the one the call stands for, or the one the session wrote.
-      const text = call ? handoffBlock(call, who) : handoff?.text
+      // v0.29: as the handoff entry — its kind, its parts and their lines (domain/turn-end.ts handoffEntry)
+      const entry = call ? handoffEntry(call, who) : handoff ? handoffEntryOf(handoff) : null
       // A route tried again (application/unrouted-turns.ts) whose write landed before, or the same call after an answer:
       // its block is in the journal once. Its wait is compared on its own (sameWaits).
-      if (text && !journaled(task, text)) body.text = text
+      if (entry && !journaled(task, entry.text)) Object.assign(body, entry)
       if (!sameWaits(after, waits)) Object.assign(body, waitsBody(after))
       return Object.keys(body).length > 0 ? body : null
     }))
@@ -381,7 +382,7 @@ export function createTaskRouter(deps: TaskRouterDeps): TaskRouter {
           if (left.length === waits.length) return null
           next = mostUrgent(left)
           const go = answer?.trim() ? waits.find((w) => !left.includes(w) && waitKind(w) === 'go') : undefined
-          return { ...waitsBody(left), ...(go ? { text: goAnswerNote(go, answer!) } : {}) }
+          return { ...waitsBody(left), ...(go ? { text: goAnswerNote(go, answer!), kind: 'go_answered', data: { who: go.who, asked: go.why ?? null, said: answer!.replace(/\s+/g, ' ').trim().slice(0, GO_ANSWER_MAX) } } : {}) }
         }))
         lastRouted.delete(sessionId)
         fromCall.delete(sessionId)

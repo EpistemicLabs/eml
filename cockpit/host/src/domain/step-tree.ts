@@ -1,5 +1,6 @@
 import { flat } from './hand-back.js'
 import { parseHandoff } from './handoff.js'
+import type { HandoffParts } from './turn-end.js'
 import { HANDOFF_LABELS, FOR_PARENT_KINDS, type EndTurn } from './turn-end.js'
 import { waitsOf } from './task-waits.js'
 
@@ -26,9 +27,9 @@ export interface TreeRow {
   updated_at?: string
   /** When a closed task closed; a server without it leaves it out. */
   closed_at?: string | null
-  latest_result?: { text: string; at: string } | null
+  latest_result?: JournalNote | null
   /** The newest journal note: the result only when it is a handoff (a server without latest_result). */
-  latest_note?: { text: string; at: string } | null
+  latest_note?: JournalNote | null
   properties?: { display_title?: string; outcome?: string; waits?: unknown; waiting_on?: unknown }
 }
 
@@ -68,18 +69,30 @@ const nameOf = (row: TreeRow): string => flat(row.properties?.display_title ?? r
 /** The note a task's result and points are read from. */
 const resultNoteOf = (row: Pick<TreeRow, 'latest_result' | 'latest_note'>) => row.latest_result ?? (row.latest_result === undefined ? row.latest_note : null)
 
+/** v0.29: a journal note as the lists give it; a handoff with its kind and parts (domain/turn-end.ts HandoffParts). */
+export interface JournalNote { text: string; at: string; note_kind?: string; data?: Partial<HandoffParts> }
+
+/** A note's handoff: its parts when it has them; one written before schema 29 read from its words. */
+const handoffOf = (note: JournalNote) => (note.note_kind === 'handoff' && note.data
+  ? { result: note.data.result ?? null, failed: note.data.failed ?? null, forParent: note.data.for_parent ?? [] }
+  : (() => { const h = parseHandoff(note.text); return h && { result: h.result, failed: h.failed ?? null, forParent: null } })())
+
 /** The task's latest result: its newest handoff's Result, or what went wrong. */
 export function latestResultOf(row: Pick<TreeRow, 'latest_result' | 'latest_note'>): LatestResult | null {
   const note = resultNoteOf(row)
-  const handoff = note ? parseHandoff(note.text) : null
+  const handoff = note ? handoffOf(note) : null
   const text = handoff?.failed ? `Failed: ${handoff.failed}` : handoff?.result
   return text ? { text: flat(text, RESULT_MAX), at: note!.at } : null
 }
 
 // A journal of an older version may still hold a question there.
 const POINT = new RegExp(`^${HANDOFF_LABELS.forParent}: ((?:${[...FOR_PARENT_KINDS, 'question'].join('|')}).*)$`)
-const pointsOf = (row: TreeRow): string[] =>
-  (resultNoteOf(row)?.text ?? '').split('\n').flatMap((line) => { const m = POINT.exec(line.trim()); return m ? [m[1]] : [] })
+const pointsOf = (row: TreeRow): string[] => {
+  const note = resultNoteOf(row)
+  const parts = note ? handoffOf(note)?.forParent : null
+  if (parts) return [...parts]
+  return (note?.text ?? '').split('\n').flatMap((line) => { const m = POINT.exec(line.trim()); return m ? [m[1]] : [] })
+}
 
 /**
  * The steps below tasks of one set of rows: each before its own steps, open ones first, then the newest. What a row says

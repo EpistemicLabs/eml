@@ -111,7 +111,7 @@ describe('a turn\'s end and the wake-up of the session\'s task', () => {
     })
     expect(w.schedule()).toEqual(after)
     // One write of the schedule with its journal line; the agent and mode are not touched.
-    expect(w.posts).toEqual([{ schedule: after, text: `Turn end: atlas set the wake-up for ${local(after.at)}: ${WHY}.` }])
+    expect(w.posts).toEqual([{ schedule: after, text: `Turn end: atlas set the wake-up for ${local(after.at)}: ${WHY}.`, kind: 'wake_up' }])
     expect(w.mode()).toEqual({ agent: 'atlas', mode: 'autonomous', checkpoint: 'after' })
     expect(w.changed()).toBe(1)
     expect(w.log).toEqual(['[wake] s1 task t1: wake-up set for 2026-11-26T10:00 (Asia/Bangkok) = 2026-11-26T03:00:00.000Z'])
@@ -156,7 +156,7 @@ describe('a turn\'s end and the wake-up of the session\'s task', () => {
     const w = world({ schedule: { ...WEEKDAYS, at: '2026-11-26T03:00:00.000Z', why: WHY, by: 'atlas', by_session: 'another' } })
     expect(await w.wake.settle('s1', remove)).toMatchObject({ problem: null, saved: null, nextRun: true, outcome: 'removed', after: WEEKDAYS })
     expect(w.schedule()).toEqual(WEEKDAYS)
-    expect(w.posts).toEqual([{ schedule: WEEKDAYS, text: `Turn end: atlas removed the wake-up (it was for ${local('2026-11-26T03:00:00.000Z')}).` }])
+    expect(w.posts).toEqual([{ schedule: WEEKDAYS, text: `Turn end: atlas removed the wake-up (it was for ${local('2026-11-26T03:00:00.000Z')}).`, kind: 'wake_up' }])
     expect(w.log).toEqual(['[wake] s1 task t1: wake-up removed'])
     // Nothing to remove: nothing is written.
     const none = world({ schedule: WEEKDAYS })
@@ -210,7 +210,7 @@ describe('a turn\'s end and the wake-up of the session\'s task', () => {
   it('sets a wake-up on a task without an agent without giving it one: scheduling hands nothing to an agent', async () => {
     const w = world({ agent: false })
     await w.wake.settle('s1', set('2026-11-26T10:00'))
-    expect(w.posts).toEqual([{ schedule: { at: '2026-11-26T03:00:00.000Z', why: WHY, by: 'atlas', by_session: 's1', time_zone: ZONE }, text: expect.stringMatching(/^Turn end: atlas set the wake-up/) }])
+    expect(w.posts).toEqual([{ schedule: { at: '2026-11-26T03:00:00.000Z', why: WHY, by: 'atlas', by_session: 's1', time_zone: ZONE }, text: expect.stringMatching(/^Turn end: atlas set the wake-up/), kind: 'wake_up' }])
     expect(w.mode()).toBeNull()
   })
 

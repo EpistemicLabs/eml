@@ -25,7 +25,8 @@ function world(opts: { delegate?: string | null; session?: boolean; owner?: stri
   const read = (id: string) => {
     const e = eml.engrams.getRaw(id)
     const relations = eml.db.prepare('SELECT source_id, target_id, relation FROM relations WHERE source_id = ? OR target_id = ?').all(id, id)
-    const entries = eml.db.prepare('SELECT kind, at, text FROM entries WHERE engram_id = ? ORDER BY at, rowid').all(id)
+    // as the brain's /engram answer gives them (v0.29: a change's words rendered from its fields)
+    const entries = eml.engrams.entries(id).map((e: any) => ({ kind: e.kind, at: e.at, text: e.text, field: e.field, to: e.to, note_kind: e.note_kind, data: e.data }))
     return { ...e, relations, entries }
   }
   const all = () => eml.db.prepare("SELECT id FROM engrams WHERE type = 'task'").all().map((r: { id: string }) => read(r.id))

@@ -57,7 +57,7 @@ function legacyHome(dataDir: string) {
   m.apply({ name: 'object.create', input: { object: 'agent', fields: { id: 'argus', name: 'Argus' } } }, motti)
   m.apply({ name: 'object.create', input: { object: 'tag', fields: { name: 'ops' } } }, motti)
   const task = w({ type: 'task', scope: 'mission.demo', title: 'hub', content: 'the work', status: 'active' })
-  m.apply({ name: 'task.track', input: { id: task.id, text: 'went on' } }, motti)
+  m.apply({ name: 'task.track', input: { id: task.id, text: 'went on', kind: 'progress', how: 'observed' } }, motti)
   const learning = w({ type: 'learning', scope: 'agent.motti', title: 'ask-first', content: 'Ask before pushing.', tags: ['ops'], evidence: { source: 'user', happened: 'pushed unasked', quote: 'frag vorher' } })
   const profile = one(join(dataDir, main.brainFile), "SELECT id FROM engrams WHERE scope = 'agent.motti' AND type = 'profile'")
   const log1 = w({ type: 'log', scope: 'mission.demo', title: 'session-1', content: 'x', properties: { what: 'w', landed: 'l', next: 'n' } })
