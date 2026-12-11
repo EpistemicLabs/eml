@@ -93,7 +93,7 @@ All tools have an `eml_` prefix. Total: **22 tools**. Every tool schema is stric
 
 | Tool | HTTP endpoint | Use case |
 |---|---|---|
-| `eml_decide` | `POST /engram/decision` | A choice between real alternatives (rationale + ≥ 1 alternative); with `task_id` also `binding` (task · standing) |
+| `eml_decide` | `POST /engram/decision` | A choice between real alternatives (rationale + ≥ 1 alternative); with `task_id` also `binding` (standing: later tasks must follow it · task); `proposed` writes it before the user's yes, `eml_update(status=active, agreed)` makes it active |
 | `eml_set_status` | `POST /engram/status` | The current state of a scope; every call a new version, the previous one superseded |
 | `eml_create_task` | `POST /engram/task` | Open a piece of work (title required; planned or active; `parent_id` for sub-tasks; `supersedes` hands over bound items) |
 | `eml_note` | `POST /engram/note` | A thought that lives in the brain; a task's plan with `task_id` + `binding` |

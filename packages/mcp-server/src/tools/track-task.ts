@@ -25,7 +25,7 @@ export function registerTrackTaskTool(server: McpServer, http: EmlApi): void {
       'Closing: status=resolved (done) or invalidated (dropped) + outcome (one line, shown in task lists) + text ' +
       '(the story: what happened, what stays open). A parent can\'t be closed while sub-tasks are open: ' +
       'close each or move it to another parent first. Decisions and notes bound to the task close with it; before closing, ' +
-      'check them: any that still hold once the task is done → keep (they become standing), and say why in text; ' +
+      'check them: any that a later task outside this one has to follow → keep (they become standing), and say why in text; ' +
       'keep=[] closes them all.\n\n' +
       'Reopening a closed task (status planned or active) needs text; the stage can change again. A closed task is ' +
       'not closed again — to change how it ended, reopen it and close it again.\n\n' +

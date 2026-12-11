@@ -25,8 +25,9 @@ export function registerListTool(server: McpServer, http: EmlApi): void {
         title: z.string().optional().describe(
           'Exact title slug — traces one anchor across status changes.',
         ),
-        status: z.enum(['planned', 'active', 'superseded', 'invalidated', 'resolved']).optional().describe(
+        status: z.enum(['planned', 'proposed', 'active', 'superseded', 'invalidated', 'resolved']).optional().describe(
           'active (the usual; for a task = in progress — open tasks are planned + active) · ' +
+          'proposed (decisions waiting for the user\'s yes) · ' +
           'superseded/invalidated/resolved for audits.',
         ),
         assignee: z.string().optional().describe(
