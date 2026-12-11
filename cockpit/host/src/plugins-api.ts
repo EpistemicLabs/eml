@@ -182,9 +182,12 @@ export interface PluginsContext {
 }
 const defaultContext: PluginsContext = { registry: pluginRegistry, service: spacePlugins, store: pluginStore, google: googleSignIn, oauth: mcpOAuth, shared: sharedMcp }
 
-/** The shared servers that may keep running: one per sign-in, and one per plugin that needs its caller. */
+/** The shared servers that may keep running: one per sign-in, and one per plugin without secrets that needs its caller. */
 export async function sharedTargets(ctx: { registry: Pick<PluginRegistry, 'list'>; service: Pick<SpacePluginService, 'connections'> }): Promise<string[]> {
-  const callers = (await ctx.registry.list()).flatMap((m) => (m.parts.mcp?.transport === 'stdio' && m.parts.mcp.caller ? [pluginTargetId(m.id)] : []))
+  const callers = (await ctx.registry.list()).flatMap((m) => {
+    const part = m.parts.mcp
+    return part?.transport === 'stdio' && part.caller && secretsOf(part).length === 0 ? [pluginTargetId(m.id)] : []
+  })
   return [...(await ctx.service.connections()).map((c) => c.id), ...callers]
 }
 

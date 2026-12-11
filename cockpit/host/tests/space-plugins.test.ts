@@ -620,11 +620,11 @@ describe('a plugin that needs its caller', () => {
   const state = setPlugin(emptySpacePlugins(), 'a', 'whatsapp', { connections: ['whatsapp-1'] })
   const vars = { NODE: '/bin/node', COCKPIT_DIST: '/dist', RELAY: 'http://127.0.0.1:4317/mcp-relay' }
 
-  it('declares it on a shared stdio part only, without secrets', () => {
+  it('declares it on a shared stdio part only, with secrets or without', () => {
     const part = (mcp: Record<string, unknown>) => readManifest({ id: 'p', name: 'P', tier: 'official', parts: { mcp } }, 'official')
     expect(part({ transport: 'stdio', caller: true, command: 'p-mcp' })).toEqual({ ok: false, reason: 'a part that needs its caller runs shared: set shared' })
     expect(part({ transport: 'http', caller: true, url: 'https://x.example/mcp' }).ok).toBe(false)
-    expect(part({ transport: 'stdio', shared: true, caller: true, command: 'p-mcp', env: { KEY: { secret: 'key' } } })).toEqual({ ok: false, reason: 'a part that needs its caller runs once for the plugin: it takes no secrets' })
+    expect(part({ transport: 'stdio', shared: true, caller: true, command: 'p-mcp', env: { KEY: { secret: 'key' } } }).ok).toBe(true)
     expect(part({ transport: 'stdio', shared: true, caller: true, command: 'p-mcp' }).ok).toBe(true)
   })
 
@@ -657,6 +657,39 @@ describe('a plugin that needs its caller', () => {
     const without = { servers: {}, problems: ['WhatsApp: left out, it needs the cockpit\'s relay'] }
     expect(mcpServersFor('a', state, [whatsapp], [], noRelay, (id) => `key-${id}`)).toEqual(without)
     expect(mcpServersFor('a', state, [whatsapp], [], vars)).toEqual(without)
+  })
+
+  it('reaches the process of each sign-in through the relay, marked to carry the caller, when the part takes secrets', () => {
+    const slack = (() => {
+      const result = readManifest({ id: 'slack', name: 'Slack', tier: 'official', parts: { mcp: { transport: 'stdio', shared: true, caller: true, command: '${NODE}', args: ['${COCKPIT_DIST}/slack-mcp.cjs'], env: { SLACK_USER_TOKEN: { secret: 'userToken' } } } }, auth: { kind: 'token' } }, 'official')
+      if (!result.ok) throw new Error(result.reason)
+      return result.manifest
+    })()
+    const work = { id: 'slack-work', plugin: 'slack', label: 'Work', slug: 'work', values: { userToken: 'placeholder-token' } }
+    const team = { id: 'slack-team', plugin: 'slack', label: 'Team', values: { userToken: 'placeholder-token-2' } }
+    const picked = setPlugin(state, 'a', 'slack', { connections: ['slack-team', 'slack-work'] })
+    expect(mcpServersFor('a', picked, [slack, whatsapp], [work, team], vars, (id) => `key-${id}`)).toEqual({
+      servers: {
+        slack: { type: 'http', url: 'http://127.0.0.1:4317/mcp-relay/slack-team', headers: { 'x-eml-relay-key': 'key-slack-team' }, caller: true },
+        'slack-work': { type: 'http', url: 'http://127.0.0.1:4317/mcp-relay/slack-work', headers: { 'x-eml-relay-key': 'key-slack-work' }, caller: true },
+        whatsapp: { type: 'http', url: 'http://127.0.0.1:4317/mcp-relay/plugin/whatsapp', headers: { 'x-eml-relay-key': 'key-plugin/whatsapp' }, caller: true },
+      },
+      problems: [],
+    })
+    const { RELAY: _relay, ...noRelay } = vars
+    const without = { servers: {}, problems: ['Slack: left out, it needs the cockpit\'s relay'] }
+    expect(mcpServersFor('a', picked, [slack], [work, team], noRelay, (id) => `key-${id}`)).toEqual(without)
+    expect(mcpServersFor('a', picked, [slack], [work, team], vars)).toEqual(without)
+    expect(mcpServersFor('a', setPlugin(state, 'a', 'slack', { connections: [] }), [slack], [work], vars, (id) => `key-${id}`))
+      .toEqual({ servers: {}, problems: ['Slack: no sign-in picked for this space'] })
+  })
+
+  it('gets the session\'s headers from its env in Codex and Qwen Code on a sign-in\'s relay address too', () => {
+    const caller = { type: 'http' as const, url: 'http://127.0.0.1:4317/mcp-relay/slack-work', headers: { 'x-eml-relay-key': 'placeholder-key' }, caller: true as const }
+    expect(qwenPluginEntries({ a: { slack: caller } }).servers).toEqual({
+      slack: { httpUrl: caller.url, headers: { 'x-eml-relay-key': 'placeholder-key', 'x-cockpit-mcp-token': '${COCKPIT_MCP_TOKEN}', 'x-eml-session': '${COCKPIT_SESSION_ID}' } },
+    })
+    expect(codexPluginTables({ a: { slack: caller } }).tables[0].lines).toContain('env_http_headers = { "x-cockpit-mcp-token" = "COCKPIT_MCP_TOKEN", "x-eml-session" = "COCKPIT_SESSION_ID" }')
   })
 
   it('gets the session\'s headers from its env in Qwen Code, and only a caller entry does', () => {

@@ -810,11 +810,12 @@ describe('linking a WhatsApp number', () => {
 describe('the shared servers that keep running when a sign-in or a plugin goes', () => {
   it('keep the one process of a plugin that needs its caller', async () => {
     const { sharedTargets } = await import('../src/plugins-api.js')
-    const registry = { list: async () => [
+    const registry = { list: async (): Promise<import('../src/domain/plugin-manifest.js').PluginManifest[]> => [
       { id: 'whatsapp', name: 'WhatsApp', description: '', tier: 'official' as const, defaultEnabled: false, parts: { mcp: { transport: 'stdio' as const, shared: true, caller: true, command: 'node', args: [], env: {} } } },
       { id: 'gmail', name: 'Gmail', description: '', tier: 'official' as const, defaultEnabled: false, parts: { mcp: { transport: 'stdio' as const, shared: true, command: 'node', args: [], env: {} } } },
+      { id: 'slack', name: 'Slack', description: '', tier: 'official' as const, defaultEnabled: false, parts: { mcp: { transport: 'stdio' as const, shared: true, caller: true, command: 'node', args: [], env: { SLACK_USER_TOKEN: { secret: 'userToken' } } } } },
     ] }
-    const service = { connections: async (): Promise<import('../src/domain/space-plugins.js').Connection[]> => [{ id: 'gmail-a', plugin: 'gmail', label: 'a', values: {} }] }
-    expect(await sharedTargets({ registry, service })).toEqual(['gmail-a', 'plugin/whatsapp'])
+    const service = { connections: async (): Promise<import('../src/domain/space-plugins.js').Connection[]> => [{ id: 'gmail-a', plugin: 'gmail', label: 'a', values: {} }, { id: 'slack-a', plugin: 'slack', label: 'a', values: {} }] }
+    expect(await sharedTargets({ registry, service })).toEqual(['gmail-a', 'slack-a', 'plugin/whatsapp'])
   })
 })
