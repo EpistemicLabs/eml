@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { CockpitConfig } from '../src/config.js'
 import { isOnIn, libraryDirOf } from '../src/domain/space-skills.js'
+import { restoreClaudePlugins } from '../src/infrastructure/plugins/claude-plugin-restore.js'
 import { restoreSkills } from '../src/infrastructure/plugins/skill-restore.js'
 import { SkillStore } from '../src/infrastructure/plugins/skill-store.js'
 import { restoreHomeOf } from '../src/skill-restore-host.js'
@@ -12,7 +13,8 @@ import { restoreHomeOf } from '../src/skill-restore-host.js'
 // infrastructure/plugins/skill-restore.ts): agents with real agent.json files, one made on a login of 0.27 whose record
 // names that login's folders, account folders, a login folder no agent names, the old home folder, a copy in a
 // subscription folder, a link into a repo, an agent in no space and synced/ folders. Every skill reaches the library and
-// is on in each space that had it; the old folders stay as they were; the next boot does nothing.
+// is on in each space that had it; the Claude Code plugins of the old home folder reach every Claude subscription
+// folder, an agent's those of its spaces; the old folders stay as they were; the next boot does nothing.
 
 const posix = process.platform !== 'win32'
 
@@ -52,6 +54,20 @@ function tree(dir: string): Record<string, string> {
   return out
 }
 
+/** A Claude Code plugin installed and enabled in a config folder, beside the ones there. */
+const plugin = (dir: string, name: string) => {
+  const id = `${name}@official`
+  const entry = join(dir, 'plugins', 'cache', 'official', name, '1.0.0')
+  fs.mkdirSync(join(entry, '.claude-plugin'), { recursive: true })
+  fs.writeFileSync(join(entry, '.claude-plugin', 'plugin.json'), JSON.stringify({ name }))
+  const file = join(dir, 'plugins', 'installed_plugins.json')
+  const installed = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) as { version: 2; plugins: Record<string, unknown> } : { version: 2, plugins: {} }
+  fs.writeFileSync(file, JSON.stringify({ version: 2, plugins: { ...installed.plugins, [id]: [{ scope: 'user', installPath: entry, version: '1.0.0' }] } }))
+  const settings = join(dir, 'settings.json')
+  const enabled = fs.existsSync(settings) ? (JSON.parse(fs.readFileSync(settings, 'utf8')) as { enabledPlugins: Record<string, boolean> }).enabledPlugins : {}
+  fs.writeFileSync(settings, JSON.stringify({ enabledPlugins: { ...enabled, [id]: true } }))
+}
+
 /** The older home: what each agent, login and folder held. */
 function olderHome(): void {
   const agentFolder = (id: string, cli: string) => join(home, 'agents', id, `${cli}-config`)
@@ -82,6 +98,9 @@ function olderHome(): void {
   skill(join(home, 'claude-config', 'skills'), 'handy')
   skill(join(home, 'subscriptions', 'sub-aaaaaa', 'claude-config', 'skills'), 'mine')
   skill(join(home, 'subscriptions', 'sub-aaaaaa', 'claude-config', 'skills', 'synced', 'acct'), 'pdf')
+  // Claude Code plugins: one of the old home folder, one of atlas's own folder.
+  plugin(join(home, 'claude-config'), 'handy-plugin')
+  plugin(agentFolder('atlas', 'claude'), 'deploy-plugin')
 }
 
 const config = {
@@ -98,16 +117,19 @@ const ids: Record<string, string> = { 'main-token': 'main', 'work-token': 'work'
 async function boot(store: SkillStore, now: string) {
   const readRecord = (id: string): unknown => { try { return JSON.parse(fs.readFileSync(join(home, 'agents', id, 'agent.json'), 'utf8')) } catch { return null } }
   const agentIds = fs.readdirSync(join(home, 'agents')).sort()
-  return restoreSkills({
+  const shared = {
     home,
-    libraryDir: libraryDirOf(home),
-    backupsDir: join(home, 'backups', 'skills'),
     store,
-    subscriptions: [{ id: 'sub-aaaaaa', cli: 'claude' }, { id: 'sub-cccccc', cli: 'claude' }],
+    subscriptions: [{ id: 'sub-aaaaaa', cli: 'claude' as const }, { id: 'sub-cccccc', cli: 'claude' as const }],
     now: () => new Date(now),
     ...restoreHomeOf(config, agentIds, (token) => ids[token] ?? null, readRecord),
-  })
+  }
+  const skills = await restoreSkills({ ...shared, libraryDir: libraryDirOf(home), backupsDir: join(home, 'backups', 'skills') })
+  const plugins = await restoreClaudePlugins({ ...shared, backupsDir: join(home, 'backups', 'claude-plugins') })
+  return { skills, plugins }
 }
+const installedIn = (sub: string): string[] =>
+  Object.keys((JSON.parse(fs.readFileSync(join(home, 'subscriptions', sub, 'claude-config', 'plugins', 'installed_plugins.json'), 'utf8')) as { plugins: Record<string, unknown> }).plugins).sort()
 
 describe('the restore on a home an older cockpit left', () => {
   it.runIf(posix)('brings every skill into the library, on in each space that had it, the old folders as they were', async () => {
@@ -115,7 +137,7 @@ describe('the restore on a home an older cockpit left', () => {
     const old = { agents: tree(join(home, 'agents')), logins: tree(join(home, 'logins')), home: tree(join(home, 'claude-config')) }
     const store = new SkillStore(join(home, 'plugins', 'skills.json'))
 
-    const report = await boot(store, '2026-12-11T08:00:00.000Z')
+    const { skills: report, plugins } = await boot(store, '2026-12-11T08:00:00.000Z')
     expect(report?.clashes).toEqual([])
     expect(report?.skipped).toEqual([])
     const library = libraryDirOf(home)
@@ -132,14 +154,22 @@ describe('the restore on a home an older cockpit left', () => {
       for (const space of spaces) expect(isOnIn(state, `lib:${name}`, space), `${name} in ${space}`).toBe(true)
     }
     for (const name of ['tidy', 'handy', 'handy-old']) expect(state.skills[`lib:${name}`], name).toBeUndefined()
-    expect(state.done).toEqual(['restore:0.28', 'restore:0.28.1'])
+    expect(state.done).toEqual(['restore:0.28', 'restore:0.28.1', 'restore:0.28-plugins'])
+    expect(plugins?.skipped).toEqual([])
+    expect(installedIn('sub-aaaaaa')).toEqual(['deploy-plugin@official', 'handy-plugin@official'])
+    expect(installedIn('sub-cccccc')).toEqual(['handy-plugin@official'])
+    expect(state.skills['ccplugin:deploy-plugin@official']).toEqual({ on: ['main', 'work'], newSpaces: false })
+    expect(state.skills['ccplugin:handy-plugin@official']).toBeUndefined()
     expect({ agents: tree(join(home, 'agents')), logins: tree(join(home, 'logins')), home: tree(join(home, 'claude-config')) }).toEqual(old)
 
     const bytes = fs.readFileSync(store.file, 'utf8')
     const libraryTree = tree(library)
-    expect(await boot(store, '2026-12-12T08:00:00.000Z')).toBeNull()
+    const subscriptions = tree(join(home, 'subscriptions'))
+    expect(await boot(store, '2026-12-12T08:00:00.000Z')).toEqual({ skills: null, plugins: null })
+    expect(tree(join(home, 'subscriptions'))).toEqual(subscriptions)
     expect(fs.readFileSync(store.file, 'utf8')).toBe(bytes)
     expect(tree(library)).toEqual(libraryTree)
     expect(fs.readdirSync(join(home, 'backups', 'skills'))).toEqual(['20261211T080000000Z'])
+    expect(fs.readdirSync(join(home, 'backups', 'claude-plugins'))).toEqual(['20261211T080000000Z'])
   })
 })

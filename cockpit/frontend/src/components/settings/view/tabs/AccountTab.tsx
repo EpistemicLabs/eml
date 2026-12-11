@@ -61,7 +61,7 @@ export default function AccountTab() {
 }
 
 /** Sign-in by email and code, or the signed-in account with sign-out. The cockpit's sign-in screen (AccountGate) shows it too. */
-export function AccountCard({ account }: { account: ReturnType<typeof useAccount> }) {
+export function AccountCard({ account, stacked }: { account: ReturnType<typeof useAccount>; stacked?: boolean }) {
   const { status, failed, step, busy, error, refresh, sendCode, signIn, signOut, restart } = account;
   const [email, setEmail] = useState('');
   const [code, setCode] = useState('');
@@ -92,6 +92,7 @@ export function AccountCard({ account }: { account: ReturnType<typeof useAccount
         <SettingsRow
           label={`Signed in as ${status.email}`}
           description={signedInDescription(status)}
+          stacked={stacked}
         >
           <button type="button" className={button} disabled={busy} onClick={() => void signOut()}>
             Sign out
@@ -105,7 +106,7 @@ export function AccountCard({ account }: { account: ReturnType<typeof useAccount
   return (
     <SettingsCard divided>
       {step === 'email' ? (
-        <SettingsRow label="Sign in" description="Enter the email of your EML account. We mail you a code.">
+        <SettingsRow label="Sign in" description="Enter the email of your EML account. We mail you a code." stacked={stacked}>
           <form
             className="flex items-center gap-2"
             onSubmit={(e) => {
@@ -127,7 +128,7 @@ export function AccountCard({ account }: { account: ReturnType<typeof useAccount
           </form>
         </SettingsRow>
       ) : (
-        <SettingsRow label="Enter the code" description={`We sent a 6-digit code to ${email.trim()} if an account exists for it. It is valid for 24 hours.`}>
+        <SettingsRow label="Enter the code" description={`We sent a 6-digit code to ${email.trim()}. It is valid for 24 hours.`} stacked={stacked}>
           <form
             className="flex items-center gap-2"
             onSubmit={(e) => {

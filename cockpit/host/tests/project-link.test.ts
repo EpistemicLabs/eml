@@ -1,10 +1,11 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 // paths.ts reads the home at import time — set it before loading the host modules.
-const home = mkdtempSync(join(tmpdir(), 'cockpit-project-link-'))
+// realpath: on macOS the temp dir is a link (/var → /private/var), and the registry stores a folder's real path
+const home = realpathSync(mkdtempSync(join(tmpdir(), 'cockpit-project-link-')))
 process.env.EML_COCKPIT_HOME = home
 
 type Mods = {
@@ -16,7 +17,7 @@ type Mods = {
 // Every project is a brain project (decision cockpit-brain-project-model): a folder-only project is linked to one.
 describe('linking a folder to a brain project', () => {
   let mods: Mods
-  const work = mkdtempSync(join(tmpdir(), 'cockpit-link-folders-'))
+  const work = realpathSync(mkdtempSync(join(tmpdir(), 'cockpit-link-folders-')))
   const folder = (name: string) => { const dir = join(work, name); mkdirSync(dir, { recursive: true }); return dir }
 
   beforeAll(async () => {

@@ -78,7 +78,7 @@ describe('the way back to 0.27 by the backup made before the update', () => {
 
     expect(tree()).toEqual(before)
     const script = resolve(__dirname, '../../../scripts/install.sh')
-    const refusal = execFileSync('bash', ['-c', `source <(sed -n '/^older_version_refusal()/,/^}/p' "$0"); older_version_refusal "$1" "$2" && echo ok || true`, script, home, '0.27.0'], { encoding: 'utf8' }).trim()
+    const refusal = execFileSync('bash', ['-c', `eval "$(sed -n '/^older_version_refusal()/,/^}/p' "$0")"; older_version_refusal "$1" "$2" && echo ok || true`, script, home, '0.27.0'], { encoding: 'utf8' }).trim()
     expect(refusal).toBe('ok')
   })
 })

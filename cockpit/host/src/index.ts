@@ -101,7 +101,7 @@ import { upgradeAtStart } from './agent-upgrade.js'
 import { runUpgradeAgentsCommand } from './agent-upgrade-cli.js'
 import { hostRuntimeMigration } from './runtime-migration-host.js'
 import { carrySpaceRuns } from './space-run-host.js'
-import { restoreSkillsAtBoot } from './skill-restore-host.js'
+import { restoreAtBoot } from './skill-restore-host.js'
 import { unboundReasonOf } from './application/runtime-migration.js'
 import { runMigrateRuntimesCommand } from './runtime-migration-cli.js'
 import { WAITING_STARTS_FILE, BACKUPS_DIR, CHANNEL_BRIDGE_ACCOUNTS_FILE, CHAT_MODELS_FILE, CONFIG_DIR, DATA_DIR, JOBS_MIGRATION_REPORT_FILE, LIBRARY_DIR, PLUGINS_HOME, SKILLS_FILE } from './paths.js'
@@ -365,10 +365,11 @@ async function main() {
   // takes its agent's values, once the runtime migration is done, before the spaces open (space-run-host.ts).
   await carrySpaceRuns(log, migrated).catch((err: Error) => { log(`spaces: session settings not carried — ${err.message}`) })
   // The skills an older cockpit kept in the agents' old folders and in copies in subscription folders go into the
-  // library once, with their switches per space, before the folders are linked (3) and the spaces open (4)
+  // library once, with their switches per space, and the Claude Code plugins of those old folders into the Claude
+  // subscription folders once, before the folders are linked (3) and the spaces open (4), so before any session starts
   // (skill-restore-host.ts). One that stops is taken up again at the next start.
   const skillStore = new SkillStore(SKILLS_FILE)
-  await restoreSkillsAtBoot(log, migrated, skillStore).catch((err: Error) => { log(`skills: not restored yet, again at the next start — ${err.message}`) })
+  await restoreAtBoot(log, migrated, skillStore).catch((err: Error) => { log(`skills: not restored yet, again at the next start — ${err.message}`) })
   // The config as (1) and (2) left it.
   const config = (await readCockpitConfig()) ?? upgradedConfig
 

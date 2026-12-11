@@ -257,7 +257,10 @@ describe('agent create', () => {
     const config = await read()
     await writeCockpitConfig({ ...config!, spaces: [...(config?.spaces ?? []), { token: 'token-nova', name: 'Nova space', agent: 'nova', use: { claude: work.id, codex: gpt.id, qwen: null } }] })
     const text = await said(() => run(['agent', 'status', 'nova']))()
-    expect(text).toContain('  space Nova space:\n    Claude Code: Work, signed in (stored')
+    // macOS keeps Claude Code's login in the keychain, so the status does not read it there
+    expect(text).toContain(process.platform === 'darwin'
+      ? '  space Nova space:\n    Claude Code: Work, sign-in unknown here (macOS keeps it in the keychain)\n'
+      : '  space Nova space:\n    Claude Code: Work, signed in (stored')
     expect(text).toContain('    Codex: ChatGPT, not signed in: sign in in Settings › Subscriptions & APIs\n')
     expect(text).toContain('    Qwen Code: none\n')
     expect(text).toContain('  MCP: the plugins on in each of its spaces\n')
