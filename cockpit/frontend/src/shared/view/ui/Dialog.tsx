@@ -122,7 +122,8 @@ type DialogContentProps = React.HTMLAttributes<HTMLDivElement> & {
   onPointerDownOutside?: () => void;
   /** False for a form whose typed input a stray click beside it must not throw away; Escape still closes. */
   dismissOnOutsideClick?: boolean;
-  size?: 'default' | 'fullscreen';
+  /** `window`: a large dialog of one size, whatever it holds. */
+  size?: 'default' | 'window' | 'fullscreen';
 };
 
 const PANEL_CLASS: Record<NonNullable<DialogContentProps['size']>, string> = {
@@ -131,6 +132,8 @@ const PANEL_CLASS: Record<NonNullable<DialogContentProps['size']>, string> = {
   // ends at translate(-50%, -50%), so the panel settles without a jump.
   default:
     'fixed top-1/2 left-1/2 z-(--z-modal) w-full max-w-dialog transform-(--transform-center) glass-thick rounded-3xl p-0 text-foreground shadow-modal',
+  window:
+    'fixed top-1/2 left-1/2 z-(--z-modal) h-(--size-window-height) w-(--size-window-width) transform-(--transform-center) overflow-hidden rounded-3xl bg-card text-foreground shadow-modal',
   fullscreen: 'fixed inset-0 z-(--z-modal) bg-background',
 };
 

@@ -53,6 +53,10 @@ export function resetSearchModal(): void {
   update(INITIAL);
 }
 
+export function getSearchModal(): SearchModal {
+  return state;
+}
+
 export function useSearchModal(): SearchModal {
   return useSyncExternalStore(subscribe, () => state);
 }

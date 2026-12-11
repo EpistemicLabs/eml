@@ -16,8 +16,9 @@ export const Command = React.forwardRef<RefOf<typeof Cmdk>, PropsOf<typeof Cmdk>
 );
 Command.displayName = Cmdk.displayName;
 
-export const CommandInput = React.forwardRef<RefOf<typeof Cmdk.Input>, PropsOf<typeof Cmdk.Input>>(
-  function CommandInput({ className, ...rest }, ref) {
+/** `trailing`: what stands at the end of the input's row. */
+export const CommandInput = React.forwardRef<RefOf<typeof Cmdk.Input>, PropsOf<typeof Cmdk.Input> & { trailing?: React.ReactNode }>(
+  function CommandInput({ className, trailing, ...rest }, ref) {
     return (
       <div className="flex items-center border-b border-border px-3">
         <Search aria-hidden className="mr-2 size-3.5 shrink-0 text-muted-foreground" />
@@ -30,6 +31,7 @@ export const CommandInput = React.forwardRef<RefOf<typeof Cmdk.Input>, PropsOf<t
           )}
           {...rest}
         />
+        {trailing}
       </div>
     );
   },
