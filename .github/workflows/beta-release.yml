@@ -9,7 +9,8 @@ name: Beta release
 # Only an alpha of a base below the newest alpha base is promoted (semver puts
 # X.Y.Z-alpha.N below X.Y.Z-beta.N): bump alpha a patch and publish one alpha
 # first (scripts/beta-release.mjs). Without an alpha tag, the newest alpha of
-# the highest such base is promoted; the run summary names it and its age.
+# X.Y.Z is promoted once the newest alpha base is X.Y.(Z+1); the run summary
+# names it and its age.
 # GitHub reads the button from the default branch (main), so this file lives on
 # main as well; every step runs on alpha, in alpha's own context. The button:
 # gh workflow run beta-release.yml --ref alpha [-f alpha-tag=vX.Y.Z-alpha.N]
@@ -17,7 +18,7 @@ on:
   workflow_dispatch:
     inputs:
       alpha-tag:
-        description: 'The alpha tag to promote (vX.Y.Z-alpha.N); empty: the newest alpha of the highest base below the newest alpha base'
+        description: 'The alpha tag to promote (vX.Y.Z-alpha.N), of a base below the newest alpha base; empty: the newest alpha of X.Y.Z once alpha is at X.Y.(Z+1)'
         type: string
         default: ''
 

@@ -3,7 +3,7 @@ name: Alpha release
 # Once a day, and on demand ("Run workflow"), the alpha branch is published as
 # an experimental pre-release v<X.Y.Z>-alpha.<N> with the assets
 # pack-release.sh builds, when anything landed since the last one. Only
-# cockpits on the Alpha (experimental) update channel are offered it; GitHub
+# cockpits on the Alpha (internal, daily) update channel are offered it; GitHub
 # never marks a pre-release as the latest release, so stable cockpits and the
 # one-line installers keep seeing the newest stable release.
 # GitHub reads a schedule and the button from the default branch (main), so
