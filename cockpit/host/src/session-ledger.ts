@@ -120,6 +120,8 @@ export interface LedgerEntry {
    * message. Cleared once the agent answers the next message.
    */
   pendingRewind?: PendingRewind
+  /** What the session has seen of its task's journal (application/journal-news.ts): its news goes with a prompt once. */
+  journalSeen?: JournalSeen
 }
 
 /**
@@ -132,6 +134,16 @@ export function ledgerShowsWork(entry: LedgerEntry): boolean {
   return entry.agentTitle !== null || entry.taskId !== null || entry.worker || entry.greeted === true ||
     entry.resultAt !== null || entry.lastStatus !== null || entry.attention !== null || entry.workdir !== null ||
     entry.jobId !== null
+}
+
+/**
+ * The entries of a task's journal a session has seen, by id, the newest of them; one at or before `floor` counts as seen
+ * too (application/journal-news.ts).
+ */
+export interface JournalSeen {
+  taskId: string
+  ids: string[]
+  floor?: string
 }
 
 export interface Unrouted {
@@ -203,6 +215,7 @@ function load(): LedgerFile {
             ? { unrouted: { at: entry.unrouted.at, call: entry.unrouted.call ?? null, ctx: entry.unrouted.ctx ?? null } }
             : {}),
           ...pendingRewindOf(entry.pendingRewind),
+          ...journalSeenOf(entry.journalSeen),
         }
       }
     }
@@ -213,6 +226,14 @@ function load(): LedgerFile {
     if (code !== 'ENOENT') process.stderr.write(`[ledger] sessions.json could not be read (${code}); starting with no sessions\n`)
     return { version: 1, sessions: {} }
   }
+}
+
+/** What a session has seen of its task's journal, as far as it is that: ids that are none are left out. */
+function journalSeenOf(value: unknown): { journalSeen?: JournalSeen } {
+  const seen = value as { taskId?: unknown; ids?: unknown; floor?: unknown } | null | undefined
+  if (typeof seen?.taskId !== 'string' || !seen.taskId || !Array.isArray(seen.ids)) return {}
+  const ids = seen.ids.filter((id): id is string => typeof id === 'string' && id !== '')
+  return { journalSeen: { taskId: seen.taskId, ids, ...(typeof seen.floor === 'string' && seen.floor ? { floor: seen.floor } : {}) } }
 }
 
 /** A stored pending rewind, as far as it is one. */
@@ -312,6 +333,7 @@ export class SessionLedger {
       runStartedAt: prev?.runStartedAt ?? null,
       ...(prev?.unrouted ? { unrouted: prev.unrouted } : {}),
       ...(prev?.pendingRewind ? { pendingRewind: prev.pendingRewind } : {}),
+      ...(prev?.journalSeen ? { journalSeen: prev.journalSeen } : {}),
     }
     this.persist()
   }
@@ -494,6 +516,14 @@ export class SessionLedger {
     const entry = this.data.sessions[sessionId]
     if (!entry?.unrouted || entry.unrouted.at > at) return
     delete entry.unrouted
+    this.persist()
+  }
+
+  /** What the session has seen of its task's journal now (application/journal-news.ts). */
+  setJournalSeen(sessionId: string, seen: JournalSeen): void {
+    const entry = this.data.sessions[sessionId]
+    if (!entry) return
+    entry.journalSeen = seen
     this.persist()
   }
 

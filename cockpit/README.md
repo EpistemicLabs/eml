@@ -834,7 +834,7 @@ the launchers starts a chat with either). The cockpit owns its copy the same way
 A step (a `part_of` sub-task) keeps its result: its last `end_turn` call, with `for_parent` for what its main task should read
 with it, is in its own journal. It wakes nobody. A step that has a question, is stuck or failed asks its owner, from any level.
 
-A session on a task with steps reads where they stand with every prompt it gets (`application/step-reads.ts`): direct steps
+A session on a task with steps reads where they stand with every prompt it gets (`application/task-reads.ts`): direct steps
 with result and points, deeper ones a line each, read from the steps themselves. It waits for that at most 2 seconds; without
 an answer the prompt goes all the same and says so. Nothing new since the session's last read is one line (a Qwen Code
 session gets all of it each time: it does not report every compaction). The chat shows each read as a grey line

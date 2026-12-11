@@ -41,6 +41,8 @@ let ruledHost: http.Server
 let ruledUrl: string
 let closeRuled: (sessionId?: string) => Promise<void>
 const saidInChat: Array<[string, EndTurn]> = []
+/** The news of its task's journal a chat session has not read, given once (chat-bridge.ts unseenNews); and whether the ruled endpoint's sessions have a task. */
+const news: { lines: string[] | null; asked: string[]; task: boolean } = { lines: null, asked: [], task: false }
 let closeHandler: (sessionId?: string) => Promise<void>
 let ledger: import('../src/session-ledger.js').SessionLedger
 let SESSION_TOOLS: typeof import('../src/domain/session-tools.js')['SESSION_TOOLS']
@@ -116,9 +118,12 @@ beforeAll(async () => {
   const ruled = createCockpitMcpHandler({
     spaces: { byMcpToken: (token: string | undefined) => SPACES.find((s) => s.mcpToken === token) ?? null },
     ledger,
-    chatTurns: { said: (sessionId, turn) => { saidInChat.push([sessionId, turn.call]) } },
+    chatTurns: {
+      said: (sessionId, turn) => { saidInChat.push([sessionId, turn.call]) },
+      unseenNews: (sessionId) => { news.asked.push(sessionId); const lines = news.lines; news.lines = null; return lines },
+    },
     served: (sessionId) => notServedRule(ledger.get(sessionId), { capabilities: capabilities[ledger.get(sessionId)?.provider ?? 'claude'] }),
-    turnOf: async () => ({ ctx: CTX, task: null }),
+    turnOf: async () => ({ ctx: CTX, task: news.task ? { id: 't1', name: 'Refund', open: true } : null }),
     callTime: () => ({ now: NOW, zone: 'UTC' }),
     readTree: async (sessionId) => ({ text: `Tree of ${sessionId}.`, isError: false }),
     directory: () => [entry('eml-aaaa', 'Catalogue import')],
@@ -144,6 +149,7 @@ afterAll(async () => {
 beforeEach(() => {
   for (const list of [scheduled, delivered, listed, checks, saidInChat, feedback, addedMcp]) list.length = 0
   taskHasNextRun = false
+  Object.assign(news, { lines: null, asked: [], task: false })
 })
 
 const initialize = { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'codex', version: '1' } } }
@@ -379,6 +385,21 @@ describe('a chat session whose agent CLI gets the tools here', () => {
     await call(terminal.client, 'end_turn', { result: 'One is done' })
     expect(saidInChat).toHaveLength(1)
     expect(ledger.get('term-1')!.unrouted).toBeUndefined()
+    await client.close()
+    await terminal.client.close()
+  })
+
+  it('has a hand-over refused once while its task\'s journal has news it has not read; a terminal session is not asked', async () => {
+    Object.assign(news, { lines: ['- kim · 07:00 · note e1: The customer cancelled.'], task: true })
+    const { client } = await connect('chat-codex', TOKEN_A, ruledUrl)
+    const review = { result: 'Draft ready', ask: { who: 'user', what: 'read the draft' } }
+    const refused = await call(client, 'end_turn', review)
+    expect([refused.isError, refused.text.includes('note e1: The customer cancelled.'), saidInChat]).toEqual([true, true, []])
+    expect((await call(client, 'end_turn', review)).isError).toBe(false)
+    expect(saidInChat).toEqual([['chat-codex', review]])
+    const terminal = await connect('term-1', TOKEN_A, ruledUrl)
+    await call(terminal.client, 'end_turn', review)
+    expect(news.asked).toEqual(['chat-codex', 'chat-codex'])
     await client.close()
     await terminal.client.close()
   })

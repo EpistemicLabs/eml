@@ -11,10 +11,15 @@ import { BEFORE_IDLE_STOP } from '../src/domain/turn-end.js'
 const home = mkdtempSync(join(tmpdir(), 'cockpit-session-task-'))
 process.env.EML_COCKPIT_HOME = home
 
+type JournalEntry = import('../src/domain/journal-news.js').JournalEntry
+type JournalSeen = import('../src/session-ledger.js').JournalSeen
+
 type Mods = {
   SessionLedger: typeof import('../src/session-ledger.js')['SessionLedger']
   createSessionTask: typeof import('../src/application/session-task.js')['createSessionTask']
   kebabTitle: typeof import('../src/application/session-task.js')['kebabTitle']
+  createJournalNews: typeof import('../src/application/journal-news.js')['createJournalNews']
+  recordEndTurn: typeof import('../src/application/record-end-turn.js')['recordEndTurn']
 }
 
 /** A brain that keeps tasks in memory and refuses scopes it does not know, like the real one. */
@@ -49,7 +54,11 @@ describe('session task', () => {
   beforeAll(async () => {
     const ledger = await import('../src/session-ledger.js')
     const task = await import('../src/application/session-task.js')
-    mods = { SessionLedger: ledger.SessionLedger, createSessionTask: task.createSessionTask, kebabTitle: task.kebabTitle }
+    mods = {
+      SessionLedger: ledger.SessionLedger, createSessionTask: task.createSessionTask, kebabTitle: task.kebabTitle,
+      createJournalNews: (await import('../src/application/journal-news.js')).createJournalNews,
+      recordEndTurn: (await import('../src/application/record-end-turn.js')).recordEndTurn,
+    }
   })
   afterAll(() => rmSync(home, { recursive: true, force: true }))
 
@@ -58,8 +67,11 @@ describe('session task', () => {
   const setup = (space: { shared: boolean | null }, brain = fakeBrain()) => {
     const ledger = new mods.SessionLedger()
     const spaces = { resolve: () => space as never }
-    const tasks = mods.createSessionTask({ ledger, spaces, brain: () => brain, me: 'lara', endTurnTool: (id) => ledger.get(id)?.runtime === 'sdk' && tool.chat, now: () => new Date('2026-11-17T10:00:00Z') })
-    return { ledger, brain, tasks }
+    // What is written as a session, with the session it is stamped with (brain-mcp.ts sessionWriter).
+    const stamped: Array<{ path: string; body: Record<string, unknown>; session: string }> = []
+    const writer = (_space: unknown, session: string) => ({ post: async (path: string, body: Record<string, unknown>) => { stamped.push({ path, body, session }); return brain.post(path, body) } })
+    const tasks = mods.createSessionTask({ ledger, spaces, brain: () => brain, writer, me: 'lara', endTurnTool: (id) => ledger.get(id)?.runtime === 'sdk' && tool.chat, now: () => new Date('2026-11-17T10:00:00Z') })
+    return { ledger, brain, tasks, stamped }
   }
   const id = (n: number) => `0000000${n}-aaaa-bbbb-cccc-dddddddddddd`
 
@@ -70,7 +82,7 @@ describe('session task', () => {
     const brain = fakeBrain()
     const holds = createWorkerTaskHolds()
     const tasks = mods.createSessionTask({
-      ledger, spaces: { resolve: () => ({ shared: false }) as never }, brain: () => brain, me: 'lara', endTurnTool: () => false,
+      ledger, spaces: { resolve: () => ({ shared: false }) as never }, brain: () => brain, writer: () => brain, me: 'lara', endTurnTool: () => false,
       now: () => new Date('2026-11-17T10:00:00Z'), spaceAgent: () => 'atlas', workerHolds: holds,
     })
     ledger.expectParent(worker, starter)
@@ -188,7 +200,7 @@ describe('session task', () => {
     const brain = fakeBrain()
     brain.tasks.set('weekly', { id: 'weekly', title: 'weekly-report', content: 'Write it.', status: 'active', properties: {} })
     const ledger = new mods.SessionLedger()
-    const tasks = mods.createSessionTask({ ledger, spaces: { resolve: () => ({ shared: false }) as never }, brain: () => brain, me: 'lara', endTurnTool: () => false, jobTask: (jobId) => (jobId === 'job-1' ? 'weekly' : null) })
+    const tasks = mods.createSessionTask({ ledger, spaces: { resolve: () => ({ shared: false }) as never }, brain: () => brain, writer: () => brain, me: 'lara', endTurnTool: () => false, jobTask: (jobId) => (jobId === 'job-1' ? 'weekly' : null) })
     ledger.recordSpawn(id(7), null, 'bp-eml', 'claude', true)
     ledger.setJobId(id(7), 'job-1')
     expect(await tasks.context(id(7))).toContain('**weekly-report** · weekly')
@@ -215,6 +227,31 @@ describe('session task', () => {
     // The task survives a respawn as the cockpit's own.
     ledger.recordSpawn(id(6), 'pane', 'bp-eml', 'claude')
     expect(ledger.get(id(6))!.taskAuto).toBe(true)
+  })
+
+  it('names and renames as the session: its next prompt carries no news of it, and a review end_turn is not refused', async () => {
+    const { ledger, tasks, stamped } = setup({ shared: false })
+    const session = id(23)
+    ledger.recordSpawn(session, null, 'bp-eml', 'claude')
+    await tasks.context(session)
+    const stored = new Map<string, JournalSeen>()
+    const news = mods.createJournalNews({ seenOf: (s) => stored.get(s), setSeen: (s, seen) => { stored.set(s, seen) }, zoned: (at) => at })
+    news.unseen(session, 't1', [])
+    await tasks.named(session, 'Check the page size')
+    expect(await tasks.renamed(session, 'Check the page size again')).toBe(true)
+    expect(stamped.map((w) => [w.path, w.session])).toEqual([['/task/t1/track', session], ['/task/t1/track', session]])
+    // The journal as the server writes it for these writes (core task-track): a note, a rewrite, a new title.
+    const journal: JournalEntry[] = stamped.flatMap((w, i) => [
+      { id: `n${i}`, kind: 'note', at: `2026-11-17T10:0${i}:00.000Z`, author: 'lara', agent: 'atlas', session_id: w.session, text: w.body.text as string },
+      ...(w.body.content ? [{ id: `c${i}`, kind: 'change', at: `2026-11-17T10:0${i}:01.000Z`, author: 'lara', agent: 'atlas', session_id: w.session, text: 'content rewritten' }] : []),
+    ])
+    expect(news.unseen(session, 't1', journal)).toBeNull()
+    const ctx = { owner: 'lara', agent: 'atlas', members: [] }
+    const recorded = await mods.recordEndTurn({
+      turnOf: async () => ({ ctx, task: { id: 't1', name: 'Check the page size again', open: true }, journal }),
+      keep: () => {}, unseenNews: (s, turn) => news.unseen(s, turn.task!.id, turn.journal ?? [])?.lines ?? null,
+    }, session, { result: 'Measured.', ask: { who: 'lara', what: 'review the numbers' } })
+    expect(recorded.derived.status).toBe('review')
   })
 
   it('does not name a task that has a display title, even with the placeholder anchor', async () => {

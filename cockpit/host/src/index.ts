@@ -67,13 +67,14 @@ import { TimeTracker } from './time-tracking.js'
 import { brainForLocalToken } from './brain-info.js'
 import { BrainSpaces, openBrainSpace, ownRuntimeOf, preferredStart, refreshSignIns, sessionSpaceOf, signedInFor, watchSignIns, type BrainSpace } from './brain-space.js'
 import { folderFor } from './domain/folder-set.js'
-import { HOOKS_PATH, MCP_PATH, boundAgent, createBrainMcpHandler, sessionClient } from './brain-mcp.js'
+import { HOOKS_PATH, MCP_PATH, boundAgent, createBrainMcpHandler, sessionClient, sessionWriter } from './brain-mcp.js'
 import { COCKPIT_MCP_PATH, COCKPIT_MCP_SERVER, createCockpitMcpHandler, notServed } from './cockpit-mcp.js'
 import type { RecordEndTurnDeps } from './application/record-end-turn.js'
 import { createSessionTask } from './application/session-task.js'
 import { brainIdFromProjectId, SPACE_PROJECT_ID, taskProjectId } from './project-registry.js'
 import { createHandBacks, type HandBacks } from './application/hand-backs.js'
-import { createStepReads } from './application/step-reads.js'
+import { createTaskReads } from './application/task-reads.js'
+import { createJournalNews } from './application/journal-news.js'
 import { createStepQuestions } from './application/step-questions.js'
 import { StepsReadStore } from './steps-read-store.js'
 import type { ScheduleFields } from './domain/task-mode.js'
@@ -757,6 +758,9 @@ async function main() {
     const agent = boundAgent({ agents }, space)
     return 'refused' in agent ? null : sessionClient(space, agent)
   }
+  // The brain as a session writes to it: what the cockpit writes for a session carries its id, so it is no news to it
+  // (domain/journal-news.ts).
+  const sessionBrain = (space: BrainSpace, sessionId: string) => sessionWriter({ agents, spaces, ledger, providers }, space, sessionId)
   const owner = config?.handle ?? 'user'
   // Whether a session has the end_turn tool is its provider's to say (domain/agent-provider.ts): built in for a chat
   // session, from the cockpit MCP endpoint for a terminal session of a provider with terminalTools.
@@ -764,7 +768,7 @@ async function main() {
   // A task the cockpit creates for a spawned worker is the agent's alone; the runner is held off it until the worker is on it.
   const workerHolds = createWorkerTaskHolds(Date.now, () => spawns.list())
   const sessionTask = createSessionTask({
-    ledger, spaces, brain: taskBrain, jobTask: (jobId) => jobStore.get(jobId)?.taskId ?? null, me: owner, endTurnTool,
+    ledger, spaces, brain: taskBrain, writer: sessionBrain, jobTask: (jobId) => jobStore.get(jobId)?.taskId ?? null, me: owner, endTurnTool,
     spaceAgent: (spaceId) => spaces.resolve(spaceId).agent ?? null, workerHolds, zone: () => zoneLabel(userTimeZone()),
   })
   /** The task's newest open session, a helper's too. */
@@ -805,14 +809,22 @@ async function main() {
       return request.id === sessionId ? null : 'a session is starting on it already'
     },
   })
-  // Where a task's steps stand, read for each prompt to its sessions, and the whole tree for a step (application/step-reads.ts).
+  // What each session has seen of its task's journal, kept in the ledger (application/journal-news.ts).
+  const journalNews = createJournalNews({
+    seenOf: (sessionId) => ledger.get(sessionId)?.journalSeen,
+    setSeen: (sessionId, seen) => ledger.setJournalSeen(sessionId, seen),
+    zoned: (at) => formatInZone(Date.parse(at), userTimeZone()),
+  })
+  // Where a task's steps stand and what is new in its journal, read for each prompt to its sessions, and the whole tree
+  // for a step (application/task-reads.ts).
   const unroutedTurns = () => unroutedOf(ledger.list())
-  const stepReads = createStepReads({
+  const taskReads = createTaskReads({
     taskOf: (sessionId) => { const entry = ledger.get(sessionId); return entry?.taskId ? { taskId: entry.taskId, space: spaces.resolve(entry.spaceId) } : null },
     brain: taskBrain, log, now: () => Date.now(),
     hasSteps: (taskId) => taskBoard.hasSteps(taskId),
     unrouted: unroutedTurns,
     zoned: (at) => formatInZone(Date.parse(at), userTimeZone()),
+    news: journalNews,
   })
   const stepQuestions = createStepQuestions({ me: owner, log })
   // The router: whose turn it is after a session's turn, written into its task (application/task-router.ts).
@@ -829,7 +841,8 @@ async function main() {
     putAway: (sessionId) => taskLease.spawn.putAway(sessionId),
   })
   const taskRouter = createTaskRouter({
-    ledger, spaces, brain: taskBrain, owner, log, follow: followReplacement,
+    ledger, spaces, owner, log, follow: followReplacement,
+    brain: (space, sessionId) => (sessionId ? sessionBrain(space, sessionId) : taskBrain(space)),
     handles: (space) => turnContexts.handles(space),
     // A worker that closed its step leaves the lists; one the user started or pinned stays where they put it.
     finished: (sessionId) => {
@@ -923,7 +936,7 @@ async function main() {
   const signInGate = createSignInGate({ snapshot: () => spacePlugins.snapshot(), connections: () => spacePlugins.connections() })
   const needsOf = (taskId: string) => jobStore.get(taskId)?.needs
   const taskRunner = createTaskRunner({
-    spaces, brain: taskBrain, me: owner, log,
+    spaces, brain: taskBrain, writer: sessionBrain, me: owner, log,
     signIn: {
       gaps: (space, taskId) => signInGate.gaps(space.id, needsOf(taskId)),
       ask: (brain, taskId, gaps, fallback) => signInGate.ask(brain, taskId, gaps, fallback),
@@ -1144,7 +1157,8 @@ async function main() {
     userWrote: (sessionId) => userWrote(sessionId),
     presence: (sessionId, client, seen) => handBacks.presence(sessionId, client, seen),
     handBacks,
-    stepReads,
+    taskReads,
+    journalNews,
     stepsRead,
     handoffBeforeStop: (sessionId) => sessionTask.handoffBeforeStop(sessionId),
     onExit: (sessionId) => { turns.forget(sessionId); line?.poke() },
@@ -1896,7 +1910,7 @@ async function main() {
   // serves is theirs to say (capability terminalTools): the others are refused with the provider's reason.
   const cockpitMcp = createCockpitMcpHandler({
     spaces, ledger,
-    chatTurns: { said: (sessionId, turn) => chat.said(sessionId, turn) },
+    chatTurns: { said: (sessionId, turn) => chat.said(sessionId, turn), unseenNews: (sessionId, turn) => chat.unseenNews(sessionId, turn) },
     served: (sessionId) => notServed(ledger.get(sessionId), providers.forSession(sessionId)),
     turnOf: (sessionId) => turnContexts.of(sessionId),
     callTime,
@@ -1910,7 +1924,7 @@ async function main() {
     deliver,
     receives: (sessionId) => sessionMessaging(providers.forSession(sessionId), ledger.get(sessionId)).supported,
     timeZone: () => zoneLabel(userTimeZone()),
-    readTree: (sessionId) => stepReads.tree(sessionId),
+    readTree: (sessionId) => taskReads.tree(sessionId),
     readThread: (sessionId) => threadReader.read(sessionId),
     sendFeedback: feedbackToMakers,
     taskHold: holdFor,

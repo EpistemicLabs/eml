@@ -1,6 +1,7 @@
 import type { EmlApi } from '@engramprotocol/mcp-server'
 import type { BrainSpace, BrainSpaces } from '../brain-space.js'
 import type { AgentProvider } from '../domain/agent-provider.js'
+import type { JournalEntry } from '../domain/journal-news.js'
 import type { EndTurnAccess, TurnContext } from '../domain/turn-end.js'
 import { parentOf, type TaskRelations } from '../domain/task-relations.js'
 import { checkpointWhileAutonomous } from '../domain/task-mode.js'
@@ -13,7 +14,8 @@ import type { SessionLedger } from '../session-ledger.js'
  * ownerOf; without a task, the user), the agent is the one the session's space
  * binds, and the handles are the space's users and agents as its brain lists
  * them. With it, the session's task: its name, whether it is open, its
- * checkpoint while it is autonomous.
+ * checkpoint while it is autonomous, and its journal (a hand-over is checked
+ * against its news, application/record-end-turn.ts).
  *
  * The handles are read once per space and kept for HANDLES_MS: a member who
  * joined since reads as someone outside until then.
@@ -63,6 +65,8 @@ export interface SessionTurn {
   task: { id: string; name: string; open: boolean } | null
   /** It has a task, which could not be read: whether it is a step is not known. */
   unread?: boolean
+  /** The task's journal, from the same read; absent when the brain sent none. */
+  journal?: JournalEntry[]
 }
 
 export interface TurnContextDeps {
@@ -87,6 +91,7 @@ interface Task extends TaskRelations, OwnedTask {
   status: string
   title?: string
   properties?: { display_title?: string; checkpoint?: string; mode?: string; assignee_ids?: string[] }
+  entries?: JournalEntry[]
 }
 
 export function createTurnContexts(deps: TurnContextDeps): TurnContexts {
@@ -128,6 +133,7 @@ export function createTurnContexts(deps: TurnContextDeps): TurnContexts {
       return {
         ctx: { ...turnContextOf({ ...who, owner: ownerIn(space, task), user: deps.owner, checkpoint: checkpointWhileAutonomous(task) }), ...onTask, ...(steps ? { steps } : {}), ...(parentOf(task) ? { step: true as const } : {}) },
         task: { id: task.id, name: task.properties?.display_title ?? task.title ?? task.id, open: task.status === 'planned' || task.status === 'active' },
+        ...(task.entries ? { journal: task.entries } : {}),
       }
     },
   }

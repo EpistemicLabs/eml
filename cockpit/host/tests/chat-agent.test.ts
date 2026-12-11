@@ -152,7 +152,7 @@ describe('the chat view in a space with its own agent', () => {
       chatFiles: new ChatFileStore(mkdtempSync(join(tmpdir(), 'chat-files-'))),
       ledger, spaces, sessionEnv: {}, events: new InMemoryEventStore(), onTurn: () => {},
       providers: { get: () => provider, forSession: () => provider } as never,
-      stepReads: { forPrompt: async () => null, forget: () => {}, tree: async () => ({ text: '', isError: false }) }, stepsRead: { add: () => {}, insert: (_id, events) => events },
+      taskReads: { forPrompt: async () => ({ steps: null, news: null }), forget: () => {}, tree: async () => ({ text: '', isError: false }) }, stepsRead: { add: () => {}, insert: (_id, events) => events },
     }, () => handoff)
     const terminal = { isRunning: () => false, end: async () => {} }
     const handoff: InstanceType<typeof SessionHandoff> = new SessionHandoff({ terminal, sdk: bridge })

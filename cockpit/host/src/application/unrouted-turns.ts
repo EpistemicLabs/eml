@@ -24,7 +24,7 @@ export interface UnroutedTurnsDeps {
   now?: () => number
 }
 
-/** What sessions said that their tasks do not have yet, for a read of those tasks (application/step-reads.ts). */
+/** What sessions said that their tasks do not have yet, for a read of those tasks (application/task-reads.ts). */
 export const unroutedOf = (entries: readonly Pick<ReturnType<SessionLedger['list']>[number], 'taskId' | 'unrouted'>[]): UnroutedTurn[] =>
   entries.flatMap((e) => (e.taskId && e.unrouted?.call ? [{ taskId: e.taskId, at: e.unrouted.at, call: e.unrouted.call }] : []))
 

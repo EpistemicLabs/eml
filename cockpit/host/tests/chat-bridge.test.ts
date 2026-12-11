@@ -10,6 +10,9 @@ import './setup-home.js'
 import { GREETING_PROMPT } from '../src/session-greeting.js'
 import { ChatBridge, HELPERS_BACK_SETTLE_MS, IDLE_STOP, RESTART_NOTICE, liftNotice, parseAnswer, type ChatContext, takePrompt } from '../src/chat-bridge.js'
 import { InMemoryEventStore } from '../src/application/session-events.js'
+import { createJournalNews } from '../src/application/journal-news.js'
+import type { JournalEntry } from '../src/domain/journal-news.js'
+import type { JournalSeen } from '../src/session-ledger.js'
 import { SessionHandoff } from '../src/application/session-handoff.js'
 import { TurnTracker } from '../src/turn-state.js'
 import { PASTE_IMAGES_DIR } from '../src/paste-images.js'
@@ -112,7 +115,7 @@ const REFUSAL_MS = 20
 /** Long enough for a rewind to have started its session again and taken it. */
 const rewound = () => new Promise((resolve) => setTimeout(resolve, REFUSAL_MS * 3))
 
-function setup(opts: { announce?: boolean; rewindPoint?: (messageId: string) => Promise<RewindPoint | null>; provider?: 'claude' | 'codex'; chatRuntime?: SessionRuntimeFactory; reportsTurns?: boolean; endTurnTool?: ChatContext['endTurnTool']; transcript?: boolean; history?: RuntimeEvent[] | (() => Promise<RuntimeEvent[]>); runtimeOf?: string; terminalRunning?: boolean; busy?: () => 'working' | 'waiting' | null; handoffBeforeStop?: (id: string) => string | null; turnDone?: ChatContext['turnDone']; worksAlone?: ChatContext['worksAlone']; turnContext?: ChatContext['turnContext']; turnWake?: ChatContext['turnWake']; agent?: string | null; tracker?: TurnTracker; zone?: string; modelsOffered?: ChatContext['modelsOffered']; handBacks?: ChatContext['handBacks']; stepReads?: ChatContext['stepReads']; forgetsUnseen?: boolean; stepsRead?: ChatContext['stepsRead']; presence?: ChatContext['presence']; answered?: ChatContext['answered']; sessionTemp?: ChatContext['sessionTemp']; rediscoverProjectServers?: ChatContext['rediscoverProjectServers']; onSessionEvent?: ChatContext['onSessionEvent']; launchEnv?: Record<string, string>; envOnly?: readonly string[]; sessionEnv?: Record<string, string>; ownRuntime?: false } = {}) {
+function setup(opts: { announce?: boolean; rewindPoint?: (messageId: string) => Promise<RewindPoint | null>; provider?: 'claude' | 'codex'; chatRuntime?: SessionRuntimeFactory; reportsTurns?: boolean; endTurnTool?: ChatContext['endTurnTool']; transcript?: boolean; history?: RuntimeEvent[] | (() => Promise<RuntimeEvent[]>); runtimeOf?: string; terminalRunning?: boolean; busy?: () => 'working' | 'waiting' | null; handoffBeforeStop?: (id: string) => string | null; turnDone?: ChatContext['turnDone']; worksAlone?: ChatContext['worksAlone']; turnContext?: ChatContext['turnContext']; turnWake?: ChatContext['turnWake']; agent?: string | null; tracker?: TurnTracker; zone?: string; modelsOffered?: ChatContext['modelsOffered']; handBacks?: ChatContext['handBacks']; taskReads?: ChatContext['taskReads']; journalNews?: ChatContext['journalNews']; forgetsUnseen?: boolean; stepsRead?: ChatContext['stepsRead']; presence?: ChatContext['presence']; answered?: ChatContext['answered']; sessionTemp?: ChatContext['sessionTemp']; rediscoverProjectServers?: ChatContext['rediscoverProjectServers']; onSessionEvent?: ChatContext['onSessionEvent']; launchEnv?: Record<string, string>; envOnly?: readonly string[]; sessionEnv?: Record<string, string>; ownRuntime?: false } = {}) {
   const runtimes: FakeRuntime[] = []
   const factory: SessionRuntimeFactory = {
     workerMode: 'auto',
@@ -214,8 +217,9 @@ function setup(opts: { announce?: boolean; rewindPoint?: (messageId: string) => 
     endTurnTool: opts.endTurnTool,
     modelsOffered: opts.modelsOffered,
     handBacks: opts.handBacks,
-    stepReads: opts.stepReads ?? { forPrompt: async () => null, forget: () => {}, tree: async () => ({ text: '', isError: false }) },
+    taskReads: opts.taskReads ?? { forPrompt: async () => ({ steps: null, news: null }), forget: () => {}, tree: async () => ({ text: '', isError: false }) },
     stepsRead: opts.stepsRead ?? { add: () => {}, insert: (_id, events) => events },
+    journalNews: opts.journalNews,
     presence: opts.presence,
     answered: opts.answered,
     sessionTemp: opts.sessionTemp,
@@ -349,6 +353,108 @@ describe('the events of a running session', () => {
   })
 })
 
+describe('the news of the task\'s journal, with a prompt', () => {
+  const entry = (id: string, minute: number): JournalEntry => ({ id, kind: 'note', at: new Date(Date.UTC(2026, 10, 25, 7, minute)).toISOString(), author: 'kim', agent: null, session_id: 'other', text: `Note ${id}.` })
+  const opened = async (steps: boolean) => {
+    const stored = new Map<string, JournalSeen>()
+    const journal: JournalEntry[] = [entry('e0', 0)]
+    const news = createJournalNews({ seenOf: (id) => stored.get(id), setSeen: (id, seen) => { stored.set(id, seen) }, zoned: (at) => at })
+    const marked: unknown[][] = []
+    const reading: { wait?: Promise<void> } = {}
+    const made = setup({
+      runtimeOf: 'sdk',
+      taskReads: {
+        forget: () => {}, tree: async () => ({ text: '', isError: false }),
+        forPrompt: async (id) => {
+          await reading.wait
+          const found = news.unseen(id, 't1', journal)
+          return { steps: steps ? { text: 'where they stand', count: 1, lines: ['- a'], same: false, at: 7 } : null, news: found ? { taskId: 't1', text: found.text, ids: found.ids } : null }
+        },
+      },
+      journalNews: {
+        unseen: (...args) => news.unseen(...args),
+        seen: (...args) => { marked.push(['seen', ...args]); news.seen(...args) },
+        takeBack: (...args) => { marked.push(['takeBack', ...args]); news.takeBack(...args) },
+      },
+    })
+    Object.assign(made.ledgerEntries.get('s1')!, { taskId: 't1' })
+    const ws = connect(made.bridge)
+    await flush()
+    const onPrompt = async (text?: string) => String((await made.runtimes[0].start.worker?.onPrompt?.(text)) ?? '')
+    // The first read sees the journal as it is: what comes after it is news.
+    ws.client({ type: 'send', id: 'm0', text: 'start' })
+    await onPrompt('start')
+    made.runtimes[0].emit({ kind: 'turn_end', reason: 'success' })
+    return { ...made, ws, journal, marked, reading, onPrompt }
+  }
+  const linesOf = (ws: { events(): unknown[] }) => ws.events().filter((e) => (e as { kind: string }).kind === 'steps_read')
+
+  it('goes after where the steps stand, and is seen then; the chat shows no line for it', async () => {
+    const { ws, journal, marked, onPrompt } = await opened(true)
+    journal.push(entry('e1', 1))
+    ws.client({ type: 'send', id: 'm1', text: 'hello' })
+    const text = await onPrompt('hello')
+    expect(text.indexOf('where they stand')).toBeLessThan(text.indexOf('note e1: Note e1.'))
+    expect(marked).toEqual([['seen', 's1', 't1', ['e1']]])
+    expect(String(await onPrompt('again'))).not.toContain('note e1')
+    const plain = await opened(false)
+    plain.journal.push(entry('e1', 1))
+    plain.ws.client({ type: 'send', id: 'm1', text: 'hello' })
+    expect(await plain.onPrompt('hello')).toContain('note e1: Note e1.')
+    expect(linesOf(plain.ws)).toEqual([])
+  })
+
+  it('the news counts as seen on the task it was read of, also when the session moved meanwhile', async () => {
+    let ready = () => {}
+    const { ws, journal, marked, reading, runtimes, ledgerEntries, onPrompt } = await opened(false)
+    journal.push(entry('e1', 1))
+    reading.wait = new Promise<void>((r) => { ready = r })
+    ws.client({ type: 'send', id: 'm1', text: 'first' })
+    const late = onPrompt('first')
+    Object.assign(ledgerEntries.get('s1')!, { taskId: 't2' })
+    ready()
+    await late
+    runtimes[0].start.worker?.onDropped?.('first')
+    expect(marked).toEqual([['seen', 's1', 't1', ['e1']], ['takeBack', 's1', 't1', ['e1']]])
+  })
+
+  it('a read stopped meanwhile marks nothing', async () => {
+    let ready = () => {}
+    const { ws, journal, marked, reading, runtimes, onPrompt } = await opened(false)
+    journal.push(entry('e1', 1))
+    reading.wait = new Promise<void>((r) => { ready = r })
+    ws.client({ type: 'send', id: 'm1', text: 'send it' })
+    const late = onPrompt('send it')
+    runtimes[0].emit({ kind: 'turn_end', reason: 'interrupted' })
+    ready()
+    await late
+    expect(marked).toEqual([])
+  })
+
+  it('a prompt dropped after it was taken gives its news back, and the next prompt carries it', async () => {
+    const { ws, journal, marked, runtimes, onPrompt } = await opened(false)
+    journal.push(entry('e1', 1))
+    ws.client({ type: 'send', id: 'm1', text: 'first' })
+    await onPrompt('first')
+    runtimes[0].start.worker?.onDropped?.('first')
+    runtimes[0].emit({ kind: 'turn_end', reason: 'interrupted' })
+    expect(marked).toEqual([['seen', 's1', 't1', ['e1']], ['takeBack', 's1', 't1', ['e1']]])
+    ws.client({ type: 'send', id: 'm2', text: 'second' })
+    expect(await onPrompt('second')).toContain('note e1: Note e1.')
+  })
+
+  it('a compaction does not send it again', async () => {
+    const { ws, journal, runtimes, onPrompt } = await opened(false)
+    journal.push(entry('e1', 1))
+    ws.client({ type: 'send', id: 'm1', text: 'first' })
+    expect(await onPrompt('first')).toContain('note e1')
+    runtimes[0].emit({ kind: 'turn_end', reason: 'success' })
+    runtimes[0].emit({ kind: 'compaction' })
+    ws.client({ type: 'send', id: 'm2', text: 'second' })
+    expect(await onPrompt('second')).not.toContain('note e1')
+  })
+})
+
 describe('where a task\'s steps stand, with a prompt', () => {
   const opened = async () => {
     const calls: unknown[][] = []
@@ -358,9 +464,9 @@ describe('where a task\'s steps stand, with a prompt', () => {
     const made = setup({
       runtimeOf: 'sdk', handoffBeforeStop: () => 'write your handoff',
       handBacks: { sessionTurnEnded: (id, how) => { calls.push(['ended', how]) } },
-      stepReads: {
+      taskReads: {
         forget: (id) => { forgotten.push(id) }, tree: async () => ({ text: 'The tree.', isError: false }),
-        forPrompt: async () => { await reading.wait; if (reading.reject) throw new Error('down'); return { text: 'where they stand', count: reading.count, lines: ['- a'], same: false, at: 7 } },
+        forPrompt: async () => { await reading.wait; if (reading.reject) throw new Error('down'); return { steps: { text: 'where they stand', count: reading.count, lines: ['- a'], same: false, at: 7 }, news: null } },
       },
       stepsRead: { add: (...args) => { kept.push(args) }, insert: (_id, events) => [...events, { kind: 'notice', text: 'put back' }] },
       presence: (_id, _client, seen) => { calls.push(['presence', seen]) }, answered: () => { calls.push(['answered']) },
@@ -456,9 +562,9 @@ describe('where a task\'s steps stand, with a prompt', () => {
 
   it.each(['read', 'nothing to read', 'failed'] as const)('what else goes with the prompt goes beside it: %s', async (how) => {
     const { ws, onPrompt, reading, bridge, runtimes } = await opened()
-    ;(bridge as unknown as { ctx: ChatContext }).ctx.stepReads.forPrompt = async () => {
+    ;(bridge as unknown as { ctx: ChatContext }).ctx.taskReads.forPrompt = async () => {
       if (how === 'failed') throw new Error('down')
-      return how === 'read' ? { text: 'where they stand', count: reading.count, lines: [], same: false, at: 7 } : null
+      return { steps: how === 'read' ? { text: 'where they stand', count: reading.count, lines: [], same: false, at: 7 } : null, news: null }
     }
     ;(bridge as unknown as { entries: Map<string, { ceilingNote: string | null }> }).entries.get('s1')!.ceilingNote = 'A tool was stopped.'
     ws.client({ type: 'send', id: 'm1', text: 'hello' })
@@ -470,7 +576,7 @@ describe('where a task\'s steps stand, with a prompt', () => {
   it('a read in which nothing changed shows no lines again, unless the chat has not shown these', async () => {
     const { ws, onPrompt, bridge, kept } = await opened()
     let read = { text: 'x', count: 4, lines: ['- a'], same: false, at: 8 }
-    ;(bridge as unknown as { ctx: ChatContext }).ctx.stepReads.forPrompt = async () => read
+    ;(bridge as unknown as { ctx: ChatContext }).ctx.taskReads.forPrompt = async () => ({ steps: read, news: null })
     const ask = async (id: string) => { ws.client({ type: 'send', id, text: id }); await onPrompt(id) }
     await ask('m1')
     read = { ...read, same: true }
@@ -712,7 +818,7 @@ describe('where a task\'s steps stand, with a prompt', () => {
   it('a runtime that may forget unseen gets all of it each time', async () => {
     const asked: boolean[] = []
     const start = (forgetsUnseen: boolean) => setup({
-      runtimeOf: 'sdk', stepReads: { forget: () => {}, tree: async () => ({ text: '', isError: false }), forPrompt: async (_id, whole) => { asked.push(whole); return null } },
+      runtimeOf: 'sdk', taskReads: { forget: () => {}, tree: async () => ({ text: '', isError: false }), forPrompt: async (_id, whole) => { asked.push(whole); return { steps: null, news: null } } },
       ...(forgetsUnseen ? { forgetsUnseen } : {}),
     })
     for (const forgets of [true, false]) {
@@ -1124,6 +1230,25 @@ describe('ChatBridge', () => {
       const recorded = await worker.endTurn(call)
       expect(attention()).toEqual(expected)
       expect(recorded.derived.status).toBe(expected.kind)
+    })
+
+    it('a hand-over while the task\'s journal has news is refused once a turn, and the news is seen then', async () => {
+      const note = (id: string): JournalEntry => ({ id, kind: 'note', at: '2026-11-25T07:00:00.000Z', author: 'kim', agent: null, session_id: 'other', text: `Note ${id}.` })
+      const stored = new Map<string, JournalSeen>()
+      const news = createJournalNews({ seenOf: (id) => stored.get(id), setSeen: (id, seen) => { stored.set(id, seen) }, zoned: (at) => at })
+      const journal: JournalEntry[] = []
+      news.unseen('s1', 't1', journal)
+      const { worker, bridge } = started({ turnContext: async () => ({ ctx, task: { id: 't1', name: 'Refund', open: true }, journal: [...journal] }), journalNews: news })
+      const call: EndTurn = { result: 'Draft ready', ask: { who: 'user', what: 'read the draft' } }
+      journal.push(note('e1'))
+      await expect(worker.endTurn(call)).rejects.toThrow('note e1: Note e1.')
+      expect(news.unseen('s1', 't1', journal)).toBeNull()
+      journal.push(note('e2'))
+      expect((await worker.endTurn(call)).derived.status).toBe('review')
+      // The next turn is checked again.
+      void bridge.deliver('s1', 'go on', { origin: 'session' })
+      await worker.onPrompt?.('go on')
+      await expect(worker.endTurn(call)).rejects.toThrow('note e2: Note e2.')
     })
 
     it('keeps the call and its context in the ledger until the router wrote it into the task', async () => {
