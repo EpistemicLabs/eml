@@ -184,13 +184,15 @@ const isRestoreRun = (dir: string): boolean => {
   }
 }
 
+const restoreRuns = (backupsDir: string): string[] => folderEntries(backupsDir).filter((dir) => lstatOf(dir)?.isDirectory() && isRestoreRun(dir))
+const journalOf = (run: string): JournalLine[] => readJournal<JournalLine>(path.join(run, 'journal.jsonl'))
+const finished = (journal: JournalLine[]): boolean => journal.some((line) => 'mark' in line && line.mark === 'done')
+
 /** The run a stopped restore left (the last of its runs, with no done mark), else null. */
 function openRun(backupsDir: string): string | null {
-  const runs = folderEntries(backupsDir).filter((dir) => lstatOf(dir)?.isDirectory() && isRestoreRun(dir))
-  const last = runs.at(-1)
+  const last = restoreRuns(backupsDir).at(-1)
   if (!last) return null
-  const journal = readJournal<JournalLine>(path.join(last, 'journal.jsonl'))
-  return journal.some((line) => 'mark' in line && line.mark === 'done') ? null : last
+  return finished(journalOf(last)) ? null : last
 }
 
 function newRun(input: RestoreInput): string {
@@ -260,7 +262,7 @@ export async function restoreSkills(input: RestoreInput): Promise<RestoreReport 
   if (state.done.includes(RESTORE_STEP)) return null
   for (const leftover of folderEntries(input.libraryDir)) if (path.basename(leftover).startsWith(RESTORING)) fs.rmSync(leftover, { recursive: true, force: true })
   const open = openRun(input.backupsDir)
-  const ours = new Set(open ? readJournal<JournalLine>(path.join(open, 'journal.jsonl')).flatMap((line) => ('adopting' in line ? [line.adopting] : [])) : [])
+  const ours = new Set(open ? journalOf(open).flatMap((line) => ('adopting' in line ? [line.adopting] : [])) : [])
   const candidates = restoreCandidates(input)
   const plan = restorePlan(candidates.found, input.agents, input.spaces, libraryContents(input.libraryDir, ours), state)
   const report: RestoreReport = {
