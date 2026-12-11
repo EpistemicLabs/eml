@@ -11,8 +11,8 @@
 // no number. Semver puts X.Y.Z-alpha.N below X.Y.Z-beta.M, so a beta of the base
 // alpha still builds on would be offered to alpha cockpits as an update and hide
 // that base's later alphas: only an alpha of a base below the newest alpha base
-// is promoted. Without a tag, resolve takes the newest alpha of the highest such
-// base. The notes list what came in since the previous beta (or since main, for
+// is promoted. Without a tag, resolve takes the newest alpha of X.Y.Z only when
+// the newest alpha base is X.Y.(Z+1): alpha was just bumped one patch. The notes list what came in since the previous beta (or since main, for
 // the first): the pull requests merged into alpha by their title, other commits
 // by their subject.
 import { execFileSync } from 'node:child_process'
@@ -43,8 +43,8 @@ function parseAlpha(tag) {
 export function newestAlphaTag(tags) {
   const alphas = alphasOf(tags)
   if (alphas.length === 0) throw new Error(BUMP_FIRST)
-  const newestBase = newestBaseOf(alphas)
-  const below = alphas.filter((a) => compareBase(a.base, newestBase) < 0).sort(compareTag)
+  const [x, y, z] = newestBaseOf(alphas)
+  const below = alphas.filter((a) => z > 0 && compareBase(a.base, [x, y, z - 1]) === 0).sort(compareTag)
   if (below.length === 0) throw new Error(BUMP_FIRST)
   return below[below.length - 1].tag
 }

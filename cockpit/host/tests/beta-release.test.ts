@@ -25,16 +25,19 @@ describe('beta release script', () => {
     }
   })
 
-  it('takes the newest alpha of the highest base below the newest alpha base', () => {
-    const tags = ['v0.27.1', 'v0.28.0-alpha.9', 'v0.28.0-alpha.10', 'v0.28.0-alpha.2', 'v0.28.1-alpha.1', 'v0.28.0-beta.1']
+  it('by default takes the newest alpha of X.Y.Z once alpha is bumped one patch to X.Y.(Z+1)', () => {
+    const tags = ['v0.27.1', 'v0.28.0-alpha.9', 'v0.28.0-alpha.10', 'v0.28.0-alpha.2', 'v0.28.1-alpha.1', 'v0.28.0-beta.1', 'v0.27.0-alpha.30']
     expect(newestAlphaTag(tags)).toBe('v0.28.0-alpha.10')
-    // across bases: a lower base and a later minor
-    expect(newestAlphaTag(['v0.27.0-alpha.30', 'v0.28.0-alpha.3', 'v0.29.0-alpha.1'])).toBe('v0.28.0-alpha.3')
-    expect(newestAlphaTag(['v0.9.0-alpha.4', 'v0.10.0-alpha.1'])).toBe('v0.9.0-alpha.4')
+    expect(newestAlphaTag(['v0.9.0-alpha.4', 'v0.9.1-alpha.1'])).toBe('v0.9.0-alpha.4')
   })
 
-  it('says to bump alpha a patch first when no alpha is below the newest base', () => {
-    expect(() => newestAlphaTag(['v0.28.0-alpha.13', 'v0.28.0-alpha.14', 'v0.27.1'])).toThrow(BUMP_FIRST)
+  it('by default says to bump alpha a patch first unless the newest alpha base is one patch above an alpha base', () => {
+    // today: newest base 0.28.0, no 0.28.1 — an older base (0.27.0) is not taken
+    expect(() => newestAlphaTag(['v0.27.0-alpha.13', 'v0.28.0-alpha.13', 'v0.28.0-alpha.14', 'v0.27.1'])).toThrow(BUMP_FIRST)
+    // a minor bump is not a patch bump
+    expect(() => newestAlphaTag(['v0.28.0-alpha.14', 'v0.29.0-alpha.1'])).toThrow(BUMP_FIRST)
+    // a bump of two patches has no X.Y.Z one below
+    expect(() => newestAlphaTag(['v0.28.0-alpha.14', 'v0.28.2-alpha.1'])).toThrow(BUMP_FIRST)
     expect(() => newestAlphaTag([])).toThrow(BUMP_FIRST)
   })
 

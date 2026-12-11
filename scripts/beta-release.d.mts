@@ -1,6 +1,6 @@
 // The types of what scripts/beta-release.mjs exports, for the tests that import it (cockpit/host/tests/beta-release.test.ts).
 
-/** The alpha tag a beta is cut from by default: the newest of the highest base below the newest alpha base. */
+/** The alpha tag a beta is cut from by default: the newest of X.Y.Z when the newest alpha base is X.Y.(Z+1). */
 export function newestAlphaTag(tags: readonly string[]): string
 
 /** Throws unless the tag is an existing alpha tag of a base below the newest alpha base. */

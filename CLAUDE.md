@@ -28,8 +28,9 @@ engrams, graph relations, provenance, lifecycle. This repo is the local product 
   Semver puts `X.Y.Z-alpha.N` below `X.Y.Z-beta.N`, so a beta of the base alpha still builds on would reach alpha
   cockpits as an update and hide that base's later alphas: only an alpha of a base below the newest alpha base is
   promoted. Before promoting, bump alpha a patch (`bash scripts/bump-version.sh X.Y.(Z+1)` in a PR into alpha) and
-  publish one alpha of it; without `alpha-tag` the workflow takes the newest alpha of the highest base below, and
-  the run summary names it and its age. `main` holds the stable releases (Stable (recommended)); a tag `vX.Y.Z` on
+  publish one alpha of it; without `alpha-tag` the workflow takes the newest alpha of X.Y.Z only when the newest
+  alpha base is X.Y.(Z+1), else it stops with that hint; an explicit `alpha-tag` may be of any lower base. The run
+  summary names the tag and its age. `main` holds the stable releases (Stable (recommended)); a tag `vX.Y.Z` on
   it is a release, cut from the commit of a beta, and its pull request runs CI on Linux, macOS and Windows. A hotfix
   goes to `main` by its own pull request and is merged back into `alpha`. One product version for the whole repo.
 - Brain schema N ↔ release v0.N: a schema change is a new minor with a migrate file and an updated
