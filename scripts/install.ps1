@@ -127,6 +127,16 @@ function Install-EmlCockpit {
     $response = $err.Exception.Response
     if ($response) { return [int]$response.StatusCode } else { return 0 }
   }
+  # The body of a failed web request: PowerShell 7 has it in ErrorDetails, Windows PowerShell 5.1 leaves it in the
+  # response stream. Empty when there is none.
+  function BodyOf($err) {
+    if ($err.ErrorDetails -and $err.ErrorDetails.Message) { return $err.ErrorDetails.Message }
+    try {
+      $stream = $err.Exception.Response.GetResponseStream()
+      if ($stream.CanSeek) { $stream.Position = 0 }
+      return (New-Object System.IO.StreamReader($stream)).ReadToEnd()
+    } catch { return '' }
+  }
   function AccountUnreachable { Fail 'could not reach the EML account service. Check your internet connection and run the command again.' }
   function LoginInvalid { Fail 'your EML sign-in is no longer valid. Get a new install command at https://eml-cockpit.com/install and run that.' }
   # Where to get help when a step fails that the person cannot fix by running the command again.
@@ -285,7 +295,7 @@ function Install-EmlCockpit {
         try { $list = Get-FromAccount "/v1/releases?channel=$channel" $null }
         catch {
           if ($_.Exception.Message -like 'Installation stopped:*') { throw }
-          if ((StatusOf $_) -eq 403) { Fail (ChannelRefusal $channel $_.ErrorDetails.Message) }
+          if ((StatusOf $_) -eq 403) { Fail (ChannelRefusal $channel (BodyOf $_)) }
           Fail 'could not get the list of versions from the EML account service. Try again in a few minutes.'
         }
         if ($list.releases -and $list.releases.Count -gt 0) { $tag = [string]$list.releases[0].tag } else { $tag = '' }
