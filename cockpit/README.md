@@ -272,8 +272,11 @@ skill list. A space without one behaves as described above; the main space keeps
 Every space runs each CLI in the folder of the subscription it names (`agent-runtime.ts`); a CLI it names none for
 doesn't run. A switch or a move to another agent moves no file, since every subscription folder of a CLI links the same
 chats (`infrastructure/subscription-folders.ts`). Skills are switched per space (`domain/space-skills.ts`,
-`/api/v1/skills`, `skills-api.ts`); the record's skill list is kept as it is, read once by the restore of the agents'
-skills into the library (`domain/skill-restore.ts`). A new space gets a subscription for Claude Code and Codex (the usual ones, else a browser sign-in to sign
+`/api/v1/skills`, `skills-api.ts`); the record's skill list is kept as it is, read only by the restore of the agents'
+skills into the library (`domain/skill-restore.ts`). The restore takes skills from each agent's own folders (those its
+record names and `agents/<id>/<cli>-config`), its account folders, the `logins/<login>/<cli>-config` of 0.26/0.27 (an
+agent's when it was made on that login or its record names it, else the old home's), the subscription folders and the
+old home's `<cli>-config`, and changes none of them but a subscription folder's copy, which gives way to its link. A new space gets a subscription for Claude Code and Codex (the usual ones, else a browser sign-in to sign
 in to).
 
 Stop the cockpit, then set one up. Start it again; its spaces run on their subscriptions (Settings › Subscriptions & APIs):

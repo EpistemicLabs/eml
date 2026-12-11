@@ -97,7 +97,7 @@ export interface AgentRecordV2 extends AgentRecordBase {
   accounts?: Partial<Record<ProviderId, Record<string, { configDir: string }>>>
   /** The login of 0.26/0.27 it was made on (RECORD_LOGIN); 'home' for one made by this version. Internal: kept for the migration and for 0.26/0.27, never shown. */
   login: string
-  /** 'all' or a list of skills: kept as it is; skills are switched per space, and this is read once, by the restore (skill-restore.ts). */
+  /** 'all' or a list of skills: kept as it is; skills are switched per space, and this is read only by the restore (skill-restore.ts). */
   skills: 'all' | string[]
 }
 

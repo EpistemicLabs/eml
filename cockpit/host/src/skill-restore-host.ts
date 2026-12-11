@@ -3,21 +3,32 @@ import * as path from 'node:path'
 import { readCockpitConfig, type CockpitConfig } from './config.js'
 import { brainForLocalToken } from './brain-info.js'
 import type { MigrationReport } from './domain/runtime-migration.js'
-import type { RestoreAgent, RestoreSpaces } from './domain/skill-restore.js'
+import { PROVIDER_IDS } from './domain/agent-provider.js'
+import type { RestoreSpaces } from './domain/skill-restore.js'
 import { parseSpaceUse } from './domain/space-use.js'
 import { agentRuntimeFile } from './infrastructure/agent-records.js'
-import { restoreLines, restoreSkills } from './infrastructure/plugins/skill-restore.js'
+import { restoreLines, restoreSkills, type RestoreHomeAgent } from './infrastructure/plugins/skill-restore.js'
 import type { SkillStore } from './infrastructure/plugins/skill-store.js'
 import { subscriptionStore } from './infrastructure/subscription-store.js'
 import { AGENTS_DIR, BACKUPS_DIR, COCKPIT_HOME, LIBRARY_DIR } from './paths.js'
 
+/** The fields of a JSON object; none for anything else. */
+const fieldsOf = (value: unknown): Record<string, unknown> => (value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {})
+/** The config folder an entry of a record names ({ configDir }), when it is an absolute path. */
+const folderOf = (entry: unknown): string[] => {
+  const dir = fieldsOf(entry).configDir
+  return typeof dir === 'string' && path.isAbsolute(dir) ? [dir] : []
+}
+
 /**
  * The spaces and agents of a home as the skill restore takes them (domain/skill-restore.ts): each space by its brain id
  * (`idOf` its token; one that has none is left out) with the subscriptions it runs on, and each agent of `agentIds` with
- * the spaces bound to it and the `skills` of its agent.json (`rawOf`, read tolerantly: anything but "all" or a list of
- * names counts as "all", as the skills in its folder all loaded).
+ * the spaces bound to it, the `skills` of its agent.json (`rawOf`, read tolerantly: anything but "all" or a list of
+ * names counts as "all", as the skills in its folder all loaded), and the config folders, account folders and login its
+ * record names, read as tolerantly: each absolute folder path and a login that is a string, whatever else the record
+ * holds, so one field that is not valid does not take an agent's folders from it.
  */
-export function restoreHomeOf(config: CockpitConfig, agentIds: string[], idOf: (token: string) => string | null, rawOf: (agentId: string) => unknown): { agents: RestoreAgent[]; spaces: RestoreSpaces } {
+export function restoreHomeOf(config: CockpitConfig, agentIds: string[], idOf: (token: string) => string | null, rawOf: (agentId: string) => unknown): { agents: RestoreHomeAgent[]; spaces: RestoreSpaces } {
   const listed = [
     { token: config.token, agent: config.agent ?? null, use: parseSpaceUse(config.mainUse) },
     ...(config.spaces ?? []).map((space) => ({ token: space.token, agent: space.agent ?? null, use: parseSpaceUse(space.use) })),
@@ -31,10 +42,19 @@ export function restoreHomeOf(config: CockpitConfig, agentIds: string[], idOf: (
       if (subscription) bySubscription[subscription] = [...(bySubscription[subscription] ?? []), space.id]
     }
   }
-  const agents = agentIds.map((id) => {
-    const skills = (rawOf(id) as { skills?: unknown } | null)?.skills
-    const list = Array.isArray(skills) ? skills.filter((name): name is string => typeof name === 'string') : null
-    return { id, skills: list ?? ('all' as const), spaces: listed.filter((space) => space.agent === id).map((space) => space.id) }
+  const agents = agentIds.map((id): RestoreHomeAgent => {
+    const raw = fieldsOf(rawOf(id))
+    const list = Array.isArray(raw.skills) ? raw.skills.filter((name): name is string => typeof name === 'string') : null
+    const harnesses = fieldsOf(raw.harnesses)
+    const accounts = fieldsOf(raw.accounts)
+    return {
+      id,
+      skills: list ?? 'all',
+      spaces: listed.filter((space) => space.agent === id).map((space) => space.id),
+      configDirs: PROVIDER_IDS.flatMap((cli) => folderOf(harnesses[cli])),
+      accountDirs: PROVIDER_IDS.flatMap((cli) => Object.values(fieldsOf(accounts[cli])).flatMap(folderOf)),
+      login: typeof raw.login === 'string' ? raw.login : null,
+    }
   })
   return { agents, spaces: { bySubscription } }
 }

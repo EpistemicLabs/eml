@@ -2,17 +2,18 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import * as fs from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { restoreLines, restoreSkills, type RestoreInput } from '../src/infrastructure/plugins/skill-restore.js'
+import { restoreLines, restoreSkills, type RestoreHomeAgent, type RestoreInput } from '../src/infrastructure/plugins/skill-restore.js'
 import { SkillStore } from '../src/infrastructure/plugins/skill-store.js'
 import { MANAGED_SKILL_MARKER } from '../src/infrastructure/plugins/skill-library.js'
-import { RESTORE_STEP } from '../src/domain/skill-restore.js'
+import { RESTORE_STEPS } from '../src/domain/skill-restore.js'
 import { libraryDirOf } from '../src/domain/space-skills.js'
 
 // The one-time restore on a home (infrastructure/plugins/skill-restore.ts): a snapshot first, then the skills of the
 // agents' folders, their account folders, the subscription folders and the old home folders copied into the library in
 // that order, the
 // switches written, and a copy in a subscription folder set aside for its link. Resumes after a crash; the old folders
-// of the agents and the home are never changed.
+// of the agents, the logins and the home are never changed. A home that ran the first step gets the second: what the
+// first one missed, and what it left off everywhere though the agents that had it run in no space.
 
 const posix = process.platform !== 'win32'
 
@@ -38,6 +39,9 @@ const skill = (dir: string, name: string, body = `Body of ${name}\n`) => {
 const subSkills = (sub: string) => join(home, 'subscriptions', sub, 'claude-config', 'skills')
 const agentSkills = (agent: string) => join(home, 'agents', agent, 'claude-config', 'skills')
 const homeSkills = () => join(home, 'claude-config', 'skills')
+const loginFolder = (login: string, cli = 'claude') => join(home, 'logins', login, `${cli}-config`)
+const agent = (id: string, skills: RestoreHomeAgent['skills'], spaces: string[], more: Partial<RestoreHomeAgent> = {}): RestoreHomeAgent =>
+  ({ id, skills, spaces, configDirs: [], accountDirs: [], login: null, ...more })
 
 /** Every path under a folder with what it is: a link's target, a file's text. */
 function tree(dir: string): Record<string, string> {
@@ -81,7 +85,7 @@ const input = (extra: Partial<RestoreInput> = {}): RestoreInput => ({
   backupsDir: join(home, 'backups', 'skills'),
   store,
   subscriptions: [{ id: 'sub-a', cli: 'claude' }, { id: 'sub-b', cli: 'codex' }],
-  agents: [{ id: 'atlas', skills: 'all', spaces: ['main'] }, { id: 'sachi', skills: ['invoice'], spaces: ['life'] }],
+  agents: [agent('atlas', 'all', ['main']), agent('sachi', ['invoice'], ['life'])],
   spaces: { bySubscription: { 'sub-a': ['main', 'other'] } },
   now: () => new Date('2026-12-10T08:00:00.000Z'),
   ...extra,
@@ -134,7 +138,7 @@ describe('the restore', () => {
       'lib:invoice': { on: ['life'], newSpaces: false },
       'lib:account-only': { on: [], newSpaces: false },
     })
-    expect(state.done).toContain(RESTORE_STEP)
+    expect(state.done).toEqual([...RESTORE_STEPS])
     expect({ atlas: tree(join(home, 'agents', 'atlas')), sachi: tree(join(home, 'agents', 'sachi')), home: tree(homeSkills()) }).toEqual(before)
   })
 
@@ -151,8 +155,8 @@ describe('the restore', () => {
 
   it('on a home with nothing to restore: no snapshot, the step marked done', async () => {
     const report = await restoreSkills(input())
-    expect(report).toEqual({ snapshot: null, adopted: [], relinked: [], clashes: [], skipped: [] })
-    expect((await store.read()).done).toEqual([RESTORE_STEP])
+    expect(report).toEqual({ snapshot: null, adopted: [], relinked: [], clashes: [], skipped: [], reopened: [] })
+    expect((await store.read()).done).toEqual([...RESTORE_STEPS])
     expect(fs.existsSync(join(home, 'backups', 'skills'))).toBe(false)
   })
 
@@ -224,14 +228,14 @@ describe('the restore', () => {
     const state = await store.read()
     expect(state.skills['lib:deploy']).toBeUndefined()
     expect(state.skills['lib:invoice']).toEqual({ on: ['life'], newSpaces: false })
-    expect(state.done).toContain(RESTORE_STEP)
+    expect(state.done).toEqual([...RESTORE_STEPS])
     // The subscription folder's copy of the skill that was not copied stays a folder: there is no library entry to link.
     expect(fs.lstatSync(join(subSkills('sub-a'), 'deploy')).isDirectory()).toBe(true)
     expect(fs.lstatSync(join(subSkills('sub-a'), 'mine')).isSymbolicLink()).toBe(true)
     expect({ atlas: tree(join(home, 'agents', 'atlas')), sachi: tree(join(home, 'agents', 'sachi')) }).toEqual({ atlas: before.atlas, sachi: before.sachi })
     const journal = fs.readFileSync(join(report?.snapshot ?? '', 'journal.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line) as Record<string, unknown>)
     expect(journal.at(-1)).toEqual({ mark: 'done' })
-    expect(restoreLines(report ?? { snapshot: null, adopted: [], relinked: [], clashes: [], skipped: [] }))
+    expect(restoreLines(report ?? { snapshot: null, adopted: [], relinked: [], clashes: [], skipped: [], reopened: [] }))
       .toContain(`skills: ${join(agentSkills('atlas'), 'deploy')} not restored: it could not be copied into the library — disk full`)
   })
 
@@ -248,7 +252,7 @@ describe('the restore', () => {
       expect(fs.readdirSync(library).sort()).toEqual(['invoice', 'review'])
       const state = await store.read()
       expect(state.skills).toEqual({ 'lib:review': { on: ['main'], newSpaces: false }, 'lib:invoice': { on: ['life'], newSpaces: false } })
-      expect(state.done).toContain(RESTORE_STEP)
+      expect(state.done).toEqual([...RESTORE_STEPS])
     } finally {
       fs.chmodSync(join(agentSkills('atlas'), 'deploy', 'private'), 0o700)
     }
@@ -265,7 +269,7 @@ describe('the restore', () => {
       }
     }
     await expect(restoreSkills(input({ store: new CrashingStore(store.file) }))).rejects.toThrow('disk gone')
-    expect((await store.read()).done).not.toContain(RESTORE_STEP)
+    expect((await store.read()).done).toEqual([])
     // deploy and linked have their records; invoice was copied, its record not written.
     expect(fs.readdirSync(library).filter((name) => !name.startsWith('.')).sort()).toEqual(['deploy', 'invoice', 'linked'])
     expect((await store.read()).skills['lib:invoice']).toBeUndefined()
@@ -283,7 +287,7 @@ describe('the restore', () => {
     const state = await store.read()
     expect(state.skills['lib:invoice']).toEqual({ on: ['life'], newSpaces: false })
     expect(state.skills['lib:deploy']).toEqual({ on: ['main'], newSpaces: false })
-    expect(state.done).toContain(RESTORE_STEP)
+    expect(state.done).toEqual([...RESTORE_STEPS])
   })
 
   it.runIf(posix)('takes up only a run of its own: a folder in backups/skills without the restore\'s run.json is left alone', async () => {
@@ -322,10 +326,236 @@ describe('the restore', () => {
     await expect(restoreSkills(input({ symlink: () => { throw new Error('no links here') } }))).rejects.toThrow('no links here')
     expect(fs.lstatSync(join(subSkills('sub-a'), 'mine')).isDirectory()).toBe(true)
     expect(fs.readFileSync(join(subSkills('sub-a'), 'mine', 'SKILL.md'), 'utf8')).toContain('Body of mine')
-    expect((await store.read()).done).not.toContain(RESTORE_STEP)
+    expect((await store.read()).done).toEqual([])
     const report = await restoreSkills(input())
     expect(report?.relinked).toEqual([join(subSkills('sub-a'), 'mine')])
     expect(fs.lstatSync(join(subSkills('sub-a'), 'mine')).isSymbolicLink()).toBe(true)
+  })
+})
+
+describe('the folders the restore reads', () => {
+  it('adopts the skills of a folder an agent\'s record names in logins/, as that agent\'s', async () => {
+    skill(join(loginFolder('work'), 'skills'), 'report')
+    const report = await restoreSkills(input({ agents: [agent('atlas', 'all', ['main'], { configDirs: [loginFolder('work')] })] }))
+    expect(report?.adopted).toEqual([{ name: 'report', from: join(loginFolder('work'), 'skills', 'report') }])
+    expect((await store.read()).skills).toEqual({ 'lib:report': { on: ['main'], newSpaces: false } })
+  })
+
+  it('adopts the skills of an agent\'s Codex and Qwen Code folders and of its accounts\' Codex folders', async () => {
+    skill(join(home, 'agents', 'atlas', 'codex-config', 'skills'), 'codex-own')
+    skill(join(home, 'agents', 'atlas', 'qwen-config', 'skills'), 'qwen-own')
+    skill(join(home, 'agents', 'sachi', 'accounts', 'sub-x', 'codex-config', 'skills'), 'invoice')
+    const report = await restoreSkills(input())
+    expect(report?.adopted.map((one) => one.name)).toEqual(['codex-own', 'qwen-own', 'invoice'])
+    expect((await store.read()).skills).toEqual({
+      'lib:codex-own': { on: ['main'], newSpaces: false },
+      'lib:qwen-own': { on: ['main'], newSpaces: false },
+      'lib:invoice': { on: ['life'], newSpaces: false },
+    })
+  })
+
+  it('takes a login folder two agents were made on as the folder of both: on in the spaces of each', async () => {
+    skill(join(loginFolder('work'), 'skills'), 'report')
+    const report = await restoreSkills(input({ agents: [agent('atlas', 'all', ['main'], { login: 'work' }), agent('sachi', 'all', ['life'], { login: 'work' })] }))
+    expect(report?.adopted.map((one) => one.name)).toEqual(['report'])
+    expect(report?.clashes).toEqual([])
+    expect((await store.read()).skills).toEqual({ 'lib:report': { on: ['life', 'main'], newSpaces: false } })
+  })
+
+  it('takes a login folder no agent names as the old home\'s: on everywhere and in new spaces', async () => {
+    skill(join(loginFolder('old', 'qwen'), 'skills'), 'handy')
+    const report = await restoreSkills(input())
+    expect(report?.adopted).toEqual([{ name: 'handy', from: join(loginFolder('old', 'qwen'), 'skills', 'handy') }])
+    expect((await store.read()).skills).toEqual({})
+  })
+
+  it('keeps an agent\'s own version over a different one in a login folder or the old home folder', async () => {
+    skill(agentSkills('atlas'), 'deploy', 'Atlas\'s\n')
+    skill(join(loginFolder('old'), 'skills'), 'deploy', 'The login\'s\n')
+    skill(homeSkills(), 'deploy', 'The home\'s\n')
+    const report = await restoreSkills(input())
+    expect(report?.adopted).toEqual([{ name: 'deploy', from: join(agentSkills('atlas'), 'deploy') }])
+    expect(report?.clashes).toEqual([
+      { name: 'deploy', kept: join(agentSkills('atlas'), 'deploy'), left: join(homeSkills(), 'deploy') },
+      { name: 'deploy', kept: join(agentSkills('atlas'), 'deploy'), left: join(loginFolder('old'), 'skills', 'deploy') },
+    ])
+    expect(fs.readFileSync(join(library, 'deploy', 'SKILL.md'), 'utf8')).toContain('Atlas\'s')
+  })
+
+  it('adopts a skill of a record\'s folder that is the old home folder once, on everywhere', async () => {
+    skill(homeSkills(), 'handy')
+    const report = await restoreSkills(input({ agents: [agent('atlas', 'all', ['main'], { configDirs: [join(home, 'claude-config')] })] }))
+    expect(report?.adopted).toEqual([{ name: 'handy', from: join(homeSkills(), 'handy') }])
+    expect(report?.clashes).toEqual([])
+    expect((await store.read()).skills).toEqual({})
+  })
+})
+
+describe('the second step, on a home that ran the first', () => {
+  const firstRun = join('backups', 'skills', '20261201T080000000Z')
+  const agents = () => [agent('atlas', 'all', ['main'], { configDirs: [loginFolder('work')], login: 'work' }), agent('ebisu', 'all', [])]
+  const offEverywhere = { on: [], newSpaces: false }
+
+  /**
+   * What the first step left: the library, its records (two off everywhere by its mistake, one the user switched on
+   * since, one the user turned off in its last space) and its run. notes was in the library then, and removed since.
+   */
+  function ranFirstStep(): void {
+    skill(agentSkills('atlas'), 'deploy')
+    skill(agentSkills('atlas'), 'review')
+    skill(agentSkills('atlas'), 'notes')
+    skill(agentSkills('ebisu'), 'tidy')
+    skill(agentSkills('ebisu'), 'sweep')
+    skill(agentSkills('ebisu'), 'mine')
+    const names: Array<[string, string]> = [['deploy', 'atlas'], ['review', 'atlas'], ['tidy', 'ebisu'], ['sweep', 'ebisu'], ['mine', 'ebisu']]
+    for (const [name, from] of names) fs.cpSync(join(agentSkills(from), name), join(library, name), { recursive: true })
+    const run = join(home, firstRun)
+    fs.mkdirSync(join(run, 'snapshot'), { recursive: true })
+    fs.writeFileSync(join(run, 'run.json'), `${JSON.stringify({ kind: 'skills-restore' })}\n`)
+    fs.writeFileSync(join(run, 'snapshot', 'files.json'), '[]\n')
+    const lines = [
+      { plan: { adopt: names.map(([name, from]) => join(agentSkills(from), name)), relink: [], clashes: [] } },
+      ...names.flatMap(([name, from]) => [
+        { adopting: name, from: join(agentSkills(from), name) },
+        { adopted: join(library, name), from: join(agentSkills(from), name) },
+        { records: [`lib:${name}`] },
+      ]),
+      { mark: 'done' },
+    ]
+    fs.writeFileSync(join(run, 'journal.jsonl'), lines.map((line) => `${JSON.stringify(line)}\n`).join(''))
+    fs.mkdirSync(join(home, 'plugins'), { recursive: true })
+    fs.writeFileSync(store.file, `${JSON.stringify({
+      version: 1,
+      skills: {
+        'lib:deploy': { on: ['main'], newSpaces: false }, 'lib:review': offEverywhere,
+        'lib:tidy': offEverywhere, 'lib:sweep': offEverywhere, 'lib:mine': { on: ['life'], newSpaces: false },
+      },
+      done: [RESTORE_STEPS[0]],
+    }, null, 2)}\n`)
+    // What the first step missed: a skill of the login folder atlas's record names.
+    skill(join(loginFolder('work'), 'skills'), 'report')
+  }
+
+  const secondStep = (extra: Partial<RestoreInput> = {}) => restoreSkills(input({ agents: agents(), now: () => new Date('2026-12-11T08:00:00.000Z'), ...extra }))
+  const oldEntries = () => Object.fromEntries(['deploy', 'review', 'tidy', 'sweep', 'mine'].map((name) => [name, tree(join(library, name))]))
+
+  async function expectSecondStepDone(): Promise<void> {
+    const state = await store.read()
+    expect(state.skills).toEqual({
+      'lib:deploy': { on: ['main'], newSpaces: false }, 'lib:review': offEverywhere,
+      'lib:mine': { on: ['life'], newSpaces: false }, 'lib:report': { on: ['main'], newSpaces: false },
+    })
+    expect(state.done).toEqual([...RESTORE_STEPS])
+    expect(fs.readFileSync(join(library, 'report', 'SKILL.md'), 'utf8')).toContain('Body of report')
+    expect(fs.existsSync(join(library, 'notes'))).toBe(false)
+  }
+
+  it('in a run of its own: adopts what the first missed, opens what it left off by mistake, keeps the user\'s switches and removals', async () => {
+    ranFirstStep()
+    const entries = oldEntries()
+    const mine = JSON.stringify((await store.read()).skills['lib:mine'])
+    const report = await secondStep()
+    const run = join(home, 'backups', 'skills', '20261211T080000000Z')
+    expect(report?.snapshot).toBe(run)
+    expect(JSON.parse(fs.readFileSync(join(run, 'snapshot', 'plugins', 'skills.json'), 'utf8')).skills['lib:tidy']).toEqual(offEverywhere)
+    expect(report?.adopted).toEqual([{ name: 'report', from: join(loginFolder('work'), 'skills', 'report') }])
+    expect(report?.reopened).toEqual(['tidy', 'sweep'])
+    expect(report?.clashes).toEqual([])
+    await expectSecondStepDone()
+    expect(JSON.stringify((await store.read()).skills['lib:mine'])).toBe(mine)
+    expect(oldEntries()).toEqual(entries)
+    const journal = fs.readFileSync(join(run, 'journal.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line) as Record<string, unknown>)
+    expect(journal).toContainEqual({ reopened: 'lib:tidy' })
+    expect(journal.at(-1)).toEqual({ mark: 'done' })
+    expect(restoreLines(report ?? { snapshot: null, adopted: [], relinked: [], clashes: [], skipped: [], reopened: [] }))
+      .toContain('skills: tidy is on again everywhere and in new spaces: the agents that had it run in no space')
+  })
+
+  it('does nothing on the boot after', async () => {
+    ranFirstStep()
+    await secondStep()
+    const state = fs.readFileSync(store.file, 'utf8')
+    const before = tree(library)
+    expect(await secondStep({ now: () => new Date('2026-12-12T08:00:00.000Z') })).toBeNull()
+    expect(fs.readFileSync(store.file, 'utf8')).toBe(state)
+    expect(tree(library)).toEqual(before)
+    expect(fs.readdirSync(join(home, 'backups', 'skills'))).toEqual(['20261201T080000000Z', '20261211T080000000Z'])
+  })
+
+  it('resumes in its own run after a crash between two records it opens, to the same end', async () => {
+    ranFirstStep()
+    let updates = 0
+    class CrashingStore extends SkillStore {
+      override update(change: Parameters<SkillStore['update']>[0]) {
+        updates += 1
+        if (updates === 3) return Promise.reject(new Error('disk gone'))
+        return super.update(change)
+      }
+    }
+    await expect(secondStep({ store: new CrashingStore(store.file) })).rejects.toThrow('disk gone')
+    expect((await store.read()).skills['lib:tidy']).toBeUndefined()
+    expect((await store.read()).skills['lib:sweep']).toEqual(offEverywhere)
+    expect((await store.read()).done).toEqual([RESTORE_STEPS[0]])
+    const report = await secondStep({ now: () => new Date('2026-12-11T09:00:00.000Z') })
+    expect(report?.snapshot).toBe(join(home, 'backups', 'skills', '20261211T080000000Z'))
+    expect(fs.readdirSync(join(home, 'backups', 'skills'))).toEqual(['20261201T080000000Z', '20261211T080000000Z'])
+    expect(report?.reopened).toEqual(['sweep'])
+    await expectSecondStepDone()
+  })
+
+  it('without the first run\'s backups: adopts what was missed, brings back no removed skill and changes no record', async () => {
+    ranFirstStep()
+    fs.rmSync(join(home, 'backups'), { recursive: true, force: true })
+    fs.rmSync(join(library, 'mine'), { recursive: true })
+    const report = await secondStep()
+    expect(report?.adopted.map((one) => one.name)).toEqual(['report'])
+    expect(report?.reopened).toEqual([])
+    const state = await store.read()
+    expect(state.skills).toEqual({
+      'lib:deploy': { on: ['main'], newSpaces: false }, 'lib:review': offEverywhere, 'lib:tidy': offEverywhere, 'lib:sweep': offEverywhere,
+      'lib:mine': { on: ['life'], newSpaces: false }, 'lib:report': { on: ['main'], newSpaces: false },
+    })
+    expect(state.done).toEqual([...RESTORE_STEPS])
+    expect(fs.readdirSync(library).sort()).toEqual(['deploy', 'report', 'review', 'sweep', 'tidy'])
+  })
+
+  const addToFirstJournal = (line: Record<string, unknown>) => {
+    const file = join(home, firstRun, 'journal.jsonl')
+    const lines = fs.readFileSync(file, 'utf8').trim().split('\n')
+    fs.writeFileSync(file, [...lines.slice(0, -1), JSON.stringify(line), lines.at(-1)].map((one) => `${one}\n`).join(''))
+  }
+
+  it.runIf(posix)('brings back no skill the first step linked into a subscription folder that the user removed since', async () => {
+    ranFirstStep()
+    fs.rmSync(join(home, 'backups'), { recursive: true, force: true })
+    fs.mkdirSync(subSkills('sub-a'), { recursive: true })
+    fs.symlinkSync(join(library, 'shared'), join(subSkills('sub-a'), 'shared'))
+    skill(join(loginFolder('old'), 'skills'), 'shared')
+    const report = await secondStep()
+    expect(report?.adopted.map((one) => one.name)).toEqual(['report'])
+    expect(fs.existsSync(join(library, 'shared'))).toBe(false)
+    expect(fs.readlinkSync(join(subSkills('sub-a'), 'shared'))).toBe(join(library, 'shared'))
+  })
+
+  it('adopts a skill the first step could not read or copy from a folder it never read', async () => {
+    ranFirstStep()
+    skill(agentSkills('atlas'), 'stuck')
+    addToFirstJournal({ skipped: join(agentSkills('atlas'), 'stuck'), why: 'it could not be copied into the library — disk full' })
+    skill(join(home, 'agents', 'atlas', 'codex-config', 'skills'), 'stuck')
+    const report = await secondStep()
+    expect(report?.adopted).toEqual([
+      { name: 'report', from: join(loginFolder('work'), 'skills', 'report') },
+      { name: 'stuck', from: join(home, 'agents', 'atlas', 'codex-config', 'skills', 'stuck') },
+    ])
+  })
+
+  it('brings back no skill a finished run adopted that the library lacks: its run folder keeps the name out', async () => {
+    ranFirstStep()
+    addToFirstJournal({ adopted: join(library, 'gone'), from: join(home, 'elsewhere', 'gone') })
+    skill(join(loginFolder('work'), 'skills'), 'gone')
+    const report = await secondStep()
+    expect(report?.adopted.map((one) => one.name)).toEqual(['report'])
+    expect(fs.existsSync(join(library, 'gone'))).toBe(false)
   })
 })
 
@@ -337,11 +567,13 @@ describe('the restore\'s log', () => {
       relinked: ['/h/sub/skills/a', '/h/sub/skills/b'],
       clashes: [{ name: 'd', kept: '/h/agents/x/skills/d', left: '/h/agents/y/skills/d' }],
       skipped: [],
+      reopened: ['e'],
     })).toEqual([
       'skills: restored into the library from /h/sub/skills: a, b',
       'skills: restored into the library from /h/agents/x/skills: c',
       'skills: in /h/sub/skills, 2 folders gave way to the library\'s links, kept in .before-link/ there: a, b',
       'skills: /h/agents/y/skills/d not restored: the library keeps d from /h/agents/x/skills/d, which differs',
+      'skills: e is on again everywhere and in new spaces: the agents that had it run in no space',
       'skills: the restore\'s snapshot and journal are in /h/backups/skills/1',
     ])
   })
