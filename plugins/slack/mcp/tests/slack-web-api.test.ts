@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest'
 import { z } from 'zod'
-import { SlackWebApi, isSlackAddress, refusalText } from '../src/slack-web-api'
+import { DownloadTooLarge, SlackWebApi, isSlackAddress, refusalText } from '../src/slack-web-api'
 import { FakeSlackWeb, SENTINEL } from './support/fake-slack-web'
 
 // The Slack Web API client against a local fake. The token is a sentinel: it may appear in one
@@ -8,16 +8,19 @@ import { FakeSlackWeb, SENTINEL } from './support/fake-slack-web'
 
 const fake = new FakeSlackWeb()
 let waits: number[]
-const api = (timeoutMs?: number, uploadTimeoutMs?: number) => new SlackWebApi(SENTINEL, fake.base, async (ms) => { waits.push(ms) }, timeoutMs, uploadTimeoutMs)
+const api = (timeoutMs?: number, uploadTimeoutMs?: number, downloadTimeoutMs?: number) => new SlackWebApi(SENTINEL, fake.base, async (ms) => { waits.push(ms) }, timeoutMs, uploadTimeoutMs, downloadTimeoutMs)
 const anything = z.looseObject({ ok: z.literal(true) })
 const refused = (result: Awaited<ReturnType<SlackWebApi['call']>>) => {
   if (result.ok) throw new Error('expected a refusal')
   return refusalText(result)
 }
 
-beforeAll(() => fake.start())
-afterAll(() => fake.stop())
-beforeEach(() => { fake.reset(); fake.scopes = 'users:read,search:read'; waits = [] })
+/** Another host than the API's: no Slack host, so it must never see a request or the token. */
+const foreign = new FakeSlackWeb()
+
+beforeAll(async () => { await fake.start(); await foreign.start() })
+afterAll(async () => { await fake.stop(); await foreign.stop() })
+beforeEach(() => { fake.reset(); foreign.reset(); fake.scopes = 'users:read,search:read'; waits = [] })
 
 describe('a call', () => {
   it('posts a form with the token in the authorization header only', async () => {
@@ -286,5 +289,78 @@ describe('uploading bytes', () => {
     fake.on('upload', { delayMs: 300 })
     expect(await api(50, 50).upload(fake.uploadUrl('F1'), bytes)).toEqual({ ok: false, reason: 'unreachable' })
     expect((await api(50, 2000).upload(fake.uploadUrl('F1'), bytes)).ok).toBe(true)
+  })
+})
+
+describe('downloading a file', () => {
+  const bytes = Buffer.from([0x25, 0x50, 0x44, 0x46, 0, 255, 1, 254, 10, 13])
+  const read = async (body: ReadableStream<Uint8Array>) => Buffer.from(await new Response(body).arrayBuffer())
+
+  it('gets the bytes from a Slack address with the token in the authorization header', async () => {
+    fake.on('download', { headers: { 'content-type': 'application/pdf' }, body: bytes })
+    const result = await api().download(fake.downloadUrl('F1'), 1024)
+    if (!result.ok) throw new Error(`expected the bytes, got ${result.reason}`)
+    expect(result.contentType).toBe('application/pdf')
+    expect(await read(result.body)).toEqual(bytes)
+    const [call] = fake.callsTo('download')
+    expect(call.authorization).toBe(`Bearer ${SENTINEL}`)
+    expect(call.url).toBe('/files/F1')
+  })
+
+  it.each([
+    ['another host', () => foreign.downloadUrl('F1')],
+    ['plain http on a Slack host', () => 'http://files.slack.com/files-pri/T1-F1/download/a.pdf'],
+    ['a host that only ends like Slack', () => 'https://evilslack.com/files-pri/T1-F1/download/a.pdf'],
+    ['an address that is none', () => 'not a url'],
+  ])('sends no request and no token to %s', async (_name, address) => {
+    expect(await api().download(address(), 1024)).toEqual({ ok: false, reason: 'foreign' })
+    expect(fake.calls).toHaveLength(0)
+    expect(foreign.calls).toHaveLength(0)
+  })
+
+  it('never follows a redirect, so a host it points to sees nothing', async () => {
+    fake.on('download', { status: 302, headers: { location: foreign.downloadUrl('F1') }, body: '' })
+    expect(await api().download(fake.downloadUrl('F1'), 1024)).toEqual({ ok: false, reason: 'redirected' })
+    expect(fake.callsTo('download')).toHaveLength(1)
+    expect(foreign.calls).toHaveLength(0)
+  })
+
+  it('cuts the stream off once it passes the cap', async () => {
+    fake.on('download', { headers: { 'content-type': 'application/octet-stream' }, body: Buffer.alloc(4096, 7) })
+    const result = await api().download(fake.downloadUrl('F1'), 100)
+    if (!result.ok) throw new Error(`expected a stream, got ${result.reason}`)
+    await expect(read(result.body)).rejects.toBeInstanceOf(DownloadTooLarge)
+  })
+
+  it('takes exactly the cap', async () => {
+    fake.on('download', { body: Buffer.alloc(100, 7) })
+    const result = await api().download(fake.downloadUrl('F1'), 100)
+    if (!result.ok) throw new Error(`expected a stream, got ${result.reason}`)
+    expect((await read(result.body)).length).toBe(100)
+  })
+
+  it.each([
+    [401, 'denied'],
+    [403, 'denied'],
+    [404, 'denied'],
+    [500, 'unreachable'],
+  ] as const)('answers a status %i as %s', async (status, reason) => {
+    fake.on('download', { status, body: `no ${SENTINEL}` })
+    expect(await api().download(fake.downloadUrl('F1'), 1024)).toEqual({ ok: false, reason })
+  })
+
+  it('is unreachable after a closed socket and after its own timeout, not the API\'s', async () => {
+    fake.on('download', { destroy: true })
+    expect(await api().download(fake.downloadUrl('F1'), 1024)).toEqual({ ok: false, reason: 'unreachable' })
+    fake.on('download', { delayMs: 300, body: bytes })
+    expect(await api(50, 50, 50).download(fake.downloadUrl('F1'), 1024)).toEqual({ ok: false, reason: 'unreachable' })
+    expect((await api(50, 50, 2000).download(fake.downloadUrl('F1'), 1024)).ok).toBe(true)
+  })
+})
+
+describe('the file errors of Slack', () => {
+  it.each(['file_not_found', 'file_deleted'])('treats %s as not found', async (error) => {
+    fake.on('files.info', { ok: false, error })
+    expect(await api().call('files.info', { file: 'F1' }, anything)).toEqual({ ok: false, reason: 'not_found' })
   })
 })

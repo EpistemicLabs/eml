@@ -12,6 +12,7 @@ export type SlackMethod =
   | 'chat.postMessage'
   | 'files.getUploadURLExternal'
   | 'files.completeUploadExternal'
+  | 'files.info'
 
 /**
  * Why Slack gave no answer the tools can use. `unclear` is only for a send: the message may or may not
@@ -41,7 +42,7 @@ export function refusalText(refusal: Refusal): string {
 }
 
 const REVOKED = new Set(['invalid_auth', 'not_authed', 'account_inactive', 'token_revoked', 'token_expired'])
-const NOT_FOUND = new Set(['channel_not_found', 'thread_not_found', 'message_not_found', 'user_not_found', 'users_not_found', 'is_archived'])
+const NOT_FOUND = new Set(['channel_not_found', 'thread_not_found', 'message_not_found', 'user_not_found', 'users_not_found', 'is_archived', 'file_not_found', 'file_deleted'])
 const SLACK_DOWN = new Set(['internal_error', 'fatal_error', 'service_unavailable', 'request_timeout'])
 /** The methods that post something: their outcome can be unclear, and they are never sent again. */
 const SENDS = new Set<SlackMethod>(['chat.postMessage', 'files.completeUploadExternal'])
@@ -71,6 +72,22 @@ const envelope = z.looseObject({ ok: z.boolean(), error: z.string().optional(), 
 
 type Params = Record<string, string | number | boolean | undefined>
 
+/** A download's bytes passed the cap: the stream ends with this error. `bytes` is how many had come by then. */
+export class DownloadTooLarge extends Error {
+  constructor(readonly bytes: number) {
+    super('The file is larger than the cap')
+  }
+}
+
+/**
+ * A file's bytes as Slack sends them, or why not: `foreign` an address that is no Slack host (no request was made),
+ * `redirected` Slack pointed elsewhere (not followed: a valid download answers 200), `denied` Slack refused it
+ * (401, 403, 404), `unreachable` anything else.
+ */
+export type Download =
+  | { ok: true; contentType: string | null; body: ReadableStream<Uint8Array> }
+  | { ok: false; reason: 'foreign' | 'redirected' | 'denied' | 'unreachable' }
+
 /**
  * Slack's Web API on a user token. The token goes in the Authorization header and nowhere else. Every
  * answer is checked against the schema the caller names; what can go wrong comes back as a refusal, not
@@ -86,6 +103,7 @@ export class SlackWebApi {
     private readonly sleep: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     private readonly timeoutMs = 15_000,
     private readonly uploadTimeoutMs = 120_000,
+    private readonly downloadTimeoutMs = 120_000,
   ) {}
 
   /** The scopes of the token, from the header of Slack's last answer; null while none has said. */
@@ -141,6 +159,42 @@ export class SlackWebApi {
     } catch {
       return { ok: false, reason: 'unreachable' }
     }
+  }
+
+  /**
+   * Gets the bytes of a file from the address Slack gave for it, as a stream that ends with DownloadTooLarge once more
+   * than `capBytes` came. Only a Slack address (or the API's own, for a fake) is asked, and only it gets the token; a
+   * redirect is never followed, so the token and the request never reach another host. The timeout covers the whole
+   * transfer.
+   */
+  async download(address: string, capBytes: number): Promise<Download> {
+    if (!isSlackAddress(address, this.base)) return { ok: false, reason: 'foreign' }
+    let response: Response
+    try {
+      response = await fetch(address, {
+        method: 'GET',
+        headers: { authorization: `Bearer ${this.token}` },
+        redirect: 'manual',
+        signal: AbortSignal.timeout(this.downloadTimeoutMs),
+      })
+    } catch {
+      return { ok: false, reason: 'unreachable' }
+    }
+    if (response.status !== 200 || !response.body) {
+      await response.body?.cancel().catch(() => undefined)
+      if (response.status >= 300 && response.status < 400) return { ok: false, reason: 'redirected' }
+      if (response.status === 401 || response.status === 403 || response.status === 404) return { ok: false, reason: 'denied' }
+      return { ok: false, reason: 'unreachable' }
+    }
+    let count = 0
+    const capped = new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        count += chunk.byteLength
+        if (count > capBytes) controller.error(new DownloadTooLarge(count))
+        else controller.enqueue(chunk)
+      },
+    })
+    return { ok: true, contentType: response.headers.get('content-type'), body: response.body.pipeThrough(capped) }
   }
 
   /** One request; null when Slack could not be reached or took too long. */

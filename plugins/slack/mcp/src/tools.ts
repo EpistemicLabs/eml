@@ -1,11 +1,22 @@
 import { z } from 'zod'
 import { readAttachments } from './attachments'
-import { decodeText, formatMessage, mentionedUserIds, permalinkOf, utcTime, type NameOf, type SlackMessage } from './mrkdwn'
-import { refusalText, type ApiResult, type Refusal, type SlackMethod, type SlackWebApi } from './slack-web-api'
+import { GONE_TEXT, MAX_DOWNLOAD_BYTES, NOT_STORED_TEXT, NOT_VISIBLE_TEXT, SIGN_IN_PAGE_TEXT, downloadRefusal, looksLikeHtml, savedText, tooLargeText } from './download'
+import type { SessionFiles } from './host-client'
+import { decodeText, fileLine, formatMessage, mentionedUserIds, permalinkOf, utcTime, type NameOf, type SlackMessage } from './mrkdwn'
+import { DownloadTooLarge, refusalText, type ApiResult, type Refusal, type SlackMethod, type SlackWebApi } from './slack-web-api'
 
 // The shapes of the Slack answers the tools read; Slack may add fields, so reads are loose. Only
 // what a send needs to name its message is strict.
 const next = z.looseObject({ next_cursor: z.string().optional() }).optional()
+const fileSchema = z.looseObject({
+  id: z.string().optional(),
+  name: z.string().optional(),
+  title: z.string().optional(),
+  mimetype: z.string().optional(),
+  size: z.number().optional(),
+  permalink: z.string().optional(),
+  file_access: z.string().optional(),
+})
 const messageSchema = z.looseObject({
   ts: z.string(),
   user: z.string().optional(),
@@ -14,7 +25,7 @@ const messageSchema = z.looseObject({
   text: z.string().optional(),
   thread_ts: z.string().optional(),
   reply_count: z.number().optional(),
-  files: z.array(z.looseObject({ name: z.string().optional(), title: z.string().optional(), permalink: z.string().optional(), id: z.string().optional() })).optional(),
+  files: z.array(fileSchema).optional(),
 })
 const messagesSchema = z.looseObject({ messages: z.array(messageSchema), has_more: z.boolean().optional(), response_metadata: next })
 const userSchema = z.looseObject({
@@ -40,7 +51,22 @@ const searchSchema = z.looseObject({
       ts: z.string(),
       text: z.string().optional(),
       permalink: z.string().optional(),
+      files: z.array(fileSchema).optional(),
     })),
+  }),
+})
+const fileInfoSchema = z.looseObject({
+  file: z.looseObject({
+    name: z.string().optional(),
+    title: z.string().optional(),
+    mimetype: z.string().optional(),
+    size: z.number().optional(),
+    url_private_download: z.string().optional(),
+    is_external: z.boolean().optional(),
+    external_type: z.string().optional(),
+    mode: z.string().optional(),
+    is_tombstoned: z.boolean().optional(),
+    is_hidden_by_limit: z.boolean().optional(),
   }),
 })
 const channelsSchema = z.looseObject({
@@ -58,6 +84,8 @@ const uploadUrlSchema = z.object({ upload_url: z.string().min(1), file_id: z.str
 const completedSchema = z.looseObject({ files: z.array(z.looseObject({ id: z.string().optional() })).optional() })
 const postedSchema = z.object({ channel: z.string().min(1), ts: z.string().regex(/^\d{10}\.\d{6}$/) })
 
+// Slack's codes for a file this user may not get, beside the ones the client already counts as not found.
+const FILE_NOT_VISIBLE = new Set(['not_visible', 'access_denied'])
 const THREAD_TS = /^\d{10}\.\d{6}$/
 const USER_ID = /^[UW][A-Z0-9]+$/
 const PAGE_SIZE = 200
@@ -85,6 +113,9 @@ export class Workspace {
   constructor(
     private readonly api: SlackWebApi,
     private readonly sleep: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    /** Where a download goes (the cockpit); without it nothing can be downloaded. */
+    private readonly files: SessionFiles | null = null,
+    private readonly downloadCap = MAX_DOWNLOAD_BYTES,
   ) {}
 
   private call<T>(method: SlackMethod, params: Record<string, string | number | boolean | undefined>, schema: z.ZodType<T>): Promise<ApiResult<T>> {
@@ -152,7 +183,7 @@ export class Workspace {
       const name = m.user ? nameOf(m.user) : undefined
       const author = m.user ? (name ? `${name} (${m.user})` : m.user) : (m.username ?? 'unknown')
       const where = m.channel?.name ? `#${m.channel.name}` : (m.channel?.id ?? 'unknown channel')
-      return [`${where} | ${author} | ${utcTime(m.ts)} | ts=${m.ts}`, m.permalink ?? '', decodeText(m.text ?? '', nameOf)].filter((line) => line !== '').join('\n')
+      return [`${where} | ${author} | ${utcTime(m.ts)} | ts=${m.ts}`, m.permalink ?? '', decodeText(m.text ?? '', nameOf), ...(m.files ?? []).map(fileLine)].filter((line) => line !== '').join('\n')
     })
     const where = paging?.page !== undefined && paging.pages !== undefined ? `page ${paging.page} of ${paging.pages}` : 'page 1'
     return `${blocks.join('\n\n')}\n\n${total ?? matches.length} messages in all (${where})`
@@ -227,6 +258,69 @@ export class Workspace {
     const out = [lines.length > 0 ? lines.join('\n') : `No user matches "${query}".`]
     if (cursor) out.push(`Scanned the first ${MAX_PAGES * PAGE_SIZE} users only; the workspace has more, so this list may be incomplete. Search by user id or a longer name.`)
     return out.join('\n')
+  }
+
+  /**
+   * Downloads one file into the calling session's files folder: files.info first, then the bytes from Slack, streamed
+   * on to the cockpit with the caller assertion of this call as they come. The cockpit stores them for that caller;
+   * this process never learns a folder. Nothing is kept when the bytes pass the cap, turn out to be a sign-in page,
+   * or the cockpit refuses.
+   */
+  async downloadFile(args: { file_id: string }, assertion: string): Promise<string> {
+    if (!this.files) return NOT_STORED_TEXT
+    const found = await this.call('files.info', { file: args.file_id }, fileInfoSchema)
+    if (!found.ok) {
+      if (found.reason === 'not_found' || (found.reason === 'refused' && FILE_NOT_VISIBLE.has(found.error))) return NOT_VISIBLE_TEXT
+      return refusalText(found)
+    }
+    const file = found.value.file
+    const refusal = downloadRefusal(file, this.downloadCap)
+    const address = file.url_private_download
+    if (refusal !== null || !address) return refusal ?? GONE_TEXT
+    const got = await this.api.download(address, this.downloadCap)
+    if (!got.ok) {
+      if (got.reason === 'redirected') return SIGN_IN_PAGE_TEXT
+      if (got.reason === 'denied') return NOT_VISIBLE_TEXT
+      return refusalText({ ok: false, reason: got.reason === 'foreign' ? 'bad_answer' : 'unreachable' })
+    }
+    const reader = got.body.getReader()
+    let first: Awaited<ReturnType<typeof reader.read>>
+    try {
+      first = await reader.read()
+    } catch (err) {
+      return err instanceof DownloadTooLarge ? tooLargeText(err.bytes) : refusalText({ ok: false, reason: 'unreachable' })
+    }
+    if (!first.done && looksLikeHtml(got.contentType, first.value, file.mimetype)) {
+      await reader.cancel().catch(() => undefined)
+      return SIGN_IN_PAGE_TEXT
+    }
+    // How the stream from Slack went while the cockpit read it.
+    const transfer: { bytes: number; tooLarge: DownloadTooLarge | null; broken: boolean } = { bytes: 0, tooLarge: null, broken: false }
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        if (first.done) return controller.close()
+        transfer.bytes += first.value.byteLength
+        controller.enqueue(first.value)
+      },
+      async pull(controller) {
+        try {
+          const chunk = await reader.read()
+          if (chunk.done) return controller.close()
+          transfer.bytes += chunk.value.byteLength
+          controller.enqueue(chunk.value)
+        } catch (err) {
+          if (err instanceof DownloadTooLarge) transfer.tooLarge = err
+          else transfer.broken = true
+          controller.error(err)
+        }
+      },
+      cancel: (reason) => reader.cancel(reason),
+    })
+    const stored = await this.files.save(file.name || file.title || args.file_id, body, assertion)
+    if (transfer.tooLarge) return tooLargeText(transfer.tooLarge.bytes)
+    if (transfer.broken) return `${refusalText({ ok: false, reason: 'unreachable' })} Nothing was saved.`
+    if (!stored.ok) return stored.status === 413 ? tooLargeText(file.size ?? transfer.bytes) : NOT_STORED_TEXT
+    return savedText(stored.name, file.mimetype || got.contentType || 'unknown type', stored.size, stored.path)
   }
 
   /** Posts a message as the token's owner, with files when asked; answers with the link and where it went, or why it did not. */
