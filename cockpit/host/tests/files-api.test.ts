@@ -76,6 +76,11 @@ describe('files', () => {
   })
 })
 
+// A name with quotes, which a file on Windows cannot have; there one with parentheses.
+const NAMES = process.platform === 'win32'
+  ? [['报告 (1).zip', '__ (1).zip', '%E6%8A%A5%E5%91%8A%20%281%29.zip']]
+  : [['报告 "1".zip', '__ _1_.zip', '%E6%8A%A5%E5%91%8A%20%221%22.zip']]
+
 describe('the file route', () => {
   let dir: string
   let server: http.Server
@@ -86,7 +91,7 @@ describe('the file route', () => {
     fs.writeFileSync(path.join(dir, 'doc.pdf'), '%PDF-1.4')
     fs.writeFileSync(path.join(dir, 'page.html'), '<p>hi</p>')
     fs.writeFileSync(path.join(dir, 'Präsentation – Q4.pptx'), 'slides')
-    fs.writeFileSync(path.join(dir, '报告 "1".zip'), 'zip')
+    for (const [name] of NAMES) fs.writeFileSync(path.join(dir, name), 'zip')
     const deps: FilesDeps = { cwdOf: () => dir, recentSessions: () => [], replyTexts: async () => null }
     const json = (res: http.ServerResponse, status: number, payload: unknown) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(payload)) }
     const readJson = (req: http.IncomingMessage) => new Promise<Record<string, unknown>>((resolve) => {
@@ -126,10 +131,7 @@ describe('the file route', () => {
   })
 
   it('downloads a file whose name is not Latin-1 under its own name, with an ASCII one for old browsers', async () => {
-    for (const [name, ascii, encoded] of [
-      ['Präsentation – Q4.pptx', 'Pr_sentation _ Q4.pptx', 'Pr%C3%A4sentation%20%E2%80%93%20Q4.pptx'],
-      ['报告 "1".zip', '__ _1_.zip', '%E6%8A%A5%E5%91%8A%20%221%22.zip'],
-    ]) {
+    for (const [name, ascii, encoded] of [['Präsentation – Q4.pptx', 'Pr_sentation _ Q4.pptx', 'Pr%C3%A4sentation%20%E2%80%93%20Q4.pptx'], ...NAMES]) {
       const res = await get(path.join(dir, name), 'same-origin')
       expect(res.status).toBe(200)
       expect(res.headers.get('content-disposition')).toBe(`attachment; filename="${ascii}"; filename*=UTF-8''${encoded}`)

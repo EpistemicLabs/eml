@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest'
+import { dirname, normalize, sep } from 'node:path'
 import {
   createRuntimeMigration,
   type JournalLine,
@@ -20,9 +21,9 @@ import { planSpaceSubscriptions } from './helpers/alpha1-step-plan.js'
 // spaces on their subscriptions, says why in the report, and is tried again at the next start.
 
 const H = '/h'
-const A = `${H}/agents`
+const A = normalize(`${H}/agents`)
 const SINCE = '2026-12-09T00:00:00Z'
-const MAIN = `${A}/ada/claude-config`
+const MAIN = normalize(`${A}/ada/claude-config`)
 
 class Crash extends Error {}
 
@@ -31,15 +32,15 @@ const chat = (sessionId: string, spaceId: string | null): HomeSession => ({ sess
 
 /** A 0.27 home in memory: ada on her own Claude Code sign-in in her main folder, with one chat, in the main space. */
 function world(options: { failShare?: boolean; refuseShare?: boolean } = {}) {
-  const paths = new Set<string>([`${MAIN}/.credentials.json`, `${MAIN}/projects/p/c1.jsonl`, `${MAIN}/settings.json`])
-  const record: AgentRecordV2 = newAgentRecord({ agentId: 'ada', folder: `${A}/ada`, skills: 'all', use: { claude: 'own', codex: null, qwen: null } })
+  const paths = new Set<string>([normalize(`${MAIN}/.credentials.json`), normalize(`${MAIN}/projects/p/c1.jsonl`), normalize(`${MAIN}/settings.json`)])
+  const record: AgentRecordV2 = newAgentRecord({ agentId: 'ada', folder: normalize(`${A}/ada`), skills: 'all', use: { claude: 'own', codex: null, qwen: null } })
   const records = new Map([['ada', JSON.stringify({ ...record, harnesses: { claude: record.harnesses.claude } })]])
   const spaces: HomeSpace[] = [space('m', { main: true })]
   const uses = new Map<string, SpaceUse | undefined>()
   const ledger = new Map<string, HomeSession>([['c1', chat('c1', null)]])
   const subs = new Map<string, Subscription>()
   const marks: string[] = []
-  const under = (dir: string) => [...paths].filter((p) => p === dir || p.startsWith(`${dir}/`))
+  const under = (dir: string) => [...paths].filter((p) => p === dir || p.startsWith(`${dir}${sep}`))
   const moveTree = (from: string, to: string) => {
     const moving = under(from)
     for (const p of moving) paths.delete(p)
@@ -55,7 +56,7 @@ function world(options: { failShare?: boolean; refuseShare?: boolean } = {}) {
     moveAside: (dir) => moveTree(dir, `/aside${dir}`),
     removeEmpty: () => {},
     transcripts: {
-      find: (session, dir) => under(dir).filter((p) => p.endsWith(`/${session.providerSessionId ?? session.sessionId}.jsonl`)),
+      find: (session, dir) => under(dir).filter((p) => p.endsWith(`${sep}${session.providerSessionId ?? session.sessionId}.jsonl`)),
       move: (file, from, to) => {
         const target = to + file.slice(from.length)
         if (paths.has(target)) return false
@@ -74,7 +75,7 @@ function world(options: { failShare?: boolean; refuseShare?: boolean } = {}) {
     ensureSubscriptionFolder: (_provider, dir) => { paths.add(dir) },
     shareChats: (provider, from) => {
       if (options.failShare) throw new Error('disk full')
-      for (const p of under(from)) if (p.endsWith('.jsonl')) paths.add(`${H}/chats/${provider}${p.slice(from.length)}`)
+      for (const p of under(from)) if (p.endsWith('.jsonl')) paths.add(normalize(`${H}/chats/${provider}${p.slice(from.length)}`))
     },
     addLogin: async () => {}, removeLogin: async () => {}, setRuntime: async () => {}, provision: async () => {}, forget: async () => {}, bind: async () => {},
     ledger: {
@@ -128,12 +129,12 @@ function world(options: { failShare?: boolean; refuseShare?: boolean } = {}) {
     chrome: false,
     existing: [...new Set([...paths].flatMap((p) => {
       const out: string[] = []
-      for (let at = p; at !== '/' && at !== '.'; at = at.slice(0, at.lastIndexOf('/')) || '/') out.push(at)
+      for (let at = p; dirname(at) !== at; at = dirname(at)) out.push(at)
       return out
     }))].filter((p) => !p.endsWith('.jsonl') && !p.endsWith('.json')),
     taken: [], held: [],
   })
-  const probe = (_cli: 'claude' | 'codex', folder: string): MigrationAccount | null => (paths.has(`${folder}/.credentials.json`) ? { email: 'ada@example.com', plan: 'max' } : null)
+  const probe = (_cli: 'claude' | 'codex', folder: string): MigrationAccount | null => (paths.has(normalize(`${folder}/.credentials.json`)) ? { email: 'ada@example.com', plan: 'max' } : null)
   const service = () => createRuntimeMigration({
     runs, effects, home: async () => homeNow(),
     subscriptionFolders: async (input) => planSubscriptionFolders({ ...homeNow(), ...input }, [...subs.values()], probe, SINCE),
@@ -152,7 +153,7 @@ function world(options: { failShare?: boolean; refuseShare?: boolean } = {}) {
     /** A space of ada made since, on `use`. */
     addSpace: (id: string, use: SpaceUse | undefined) => { spaces.push(space(id)); uses.set(id, use) },
     state: () => ({ paths: [...paths].sort(), uses: Object.fromEntries(uses), subs: [...subs.keys()].sort() }),
-    oldFolder: () => under(`${A}/ada`).sort(),
+    oldFolder: () => under(normalize(`${A}/ada`)).sort(),
   }
 }
 
@@ -171,11 +172,11 @@ describe('the layout run', () => {
     expect(w.stored[1].file.plan.ops.map((op) => op.op)).toEqual(['share-chats'])
     for (const run of w.stored) expect(run.journal.filter((line) => 'step' in line).map((line) => (line as { step: number }).step)).toEqual(run.file.plan.ops.map((_op, i) => i))
     const sub = subOf(w)
-    const dir = `${H}/subscriptions/${sub}/claude-config`
+    const dir = normalize(`${H}/subscriptions/${sub}/claude-config`)
     expect(w.paths.has(dir)).toBe(true)
-    expect(w.paths.has(`${dir}/.credentials.json`)).toBe(false)
-    expect(w.paths.has(`${dir}/settings.json`)).toBe(false)
-    expect(w.paths.has(`${H}/chats/claude/projects/p/c1.jsonl`)).toBe(true)
+    expect(w.paths.has(normalize(`${dir}/.credentials.json`))).toBe(false)
+    expect(w.paths.has(normalize(`${dir}/settings.json`))).toBe(false)
+    expect(w.paths.has(normalize(`${H}/chats/claude/projects/p/c1.jsonl`))).toBe(true)
     expect(w.uses.get('m')).toEqual({ claude: sub, codex: null, qwen: null })
     expect(report.subscriptions).toEqual([{ subscription: sub, name: expect.any(String), cli: 'claude', dir, agent: 'ada', signInNeeded: true }])
     expect(w.oldFolder()).toEqual(before)
@@ -218,7 +219,7 @@ describe('the layout run', () => {
     expect(w.oldFolder()).toEqual(before)
     const sub = subOf(w)
     expect(w.uses.get('m')).toEqual({ claude: sub, codex: null, qwen: null })
-    expect(w.paths.has(`${H}/subscriptions/${sub}/claude-config`)).toBe(true)
+    expect(w.paths.has(normalize(`${H}/subscriptions/${sub}/claude-config`))).toBe(true)
     expect(report.state).toBe('applied')
     expect(report.problems.join(' ')).toMatch(/disk full/)
     // Failing again at the next start: the failed sharing of before is dropped, so the runs don't pile up.
@@ -228,7 +229,7 @@ describe('the layout run', () => {
     expect(w.stored).toHaveLength(2)
     w.allowShare()
     const again = await w.service().atStart()
-    expect(w.paths.has(`${H}/chats/claude/projects/p/c1.jsonl`)).toBe(true)
+    expect(w.paths.has(normalize(`${H}/chats/claude/projects/p/c1.jsonl`))).toBe(true)
     expect(again.problems).toEqual([])
   })
 
@@ -242,7 +243,7 @@ describe('the layout run', () => {
     w.allowShare()
     const again = await w.service().atStart()
     expect(w.stored).toHaveLength(2)
-    expect(w.paths.has(`${H}/chats/claude/projects/p/c1.jsonl`)).toBe(true)
+    expect(w.paths.has(normalize(`${H}/chats/claude/projects/p/c1.jsonl`))).toBe(true)
     expect(again.problems).toEqual([])
   })
 })

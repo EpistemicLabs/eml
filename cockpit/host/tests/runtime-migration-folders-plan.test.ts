@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { join } from 'node:path'
+import { join, normalize } from 'node:path'
 import {
   planRuntimeMigration,
   planSubscriptionFolders,
@@ -20,19 +20,19 @@ import type { Subscription } from '../src/domain/subscription.js'
 // old folder, every old folder's chats shared, each space without a choice given one. Nothing is renamed or moved.
 
 const H = '/h'
-const A = `${H}/agents`
+const A = normalize(`${H}/agents`)
 const SINCE = '2026-12-09T00:00:00Z'
-const dirsOf = (base: string): Record<ProviderId, string> => ({ claude: `${base}/claude-config`, codex: `${base}/codex-config`, qwen: `${base}/qwen-config` })
+const dirsOf = (base: string): Record<ProviderId, string> => ({ claude: normalize(`${base}/claude-config`), codex: normalize(`${base}/codex-config`), qwen: normalize(`${base}/qwen-config`) })
 const homeLogin: HomeLogin = { id: 'home', label: 'My login', configDirs: dirsOf(H), signedIn: ['claude', 'codex'] }
-const workLogin: HomeLogin = { id: 'work', label: 'Work', configDirs: dirsOf(`${H}/logins/work`), signedIn: ['claude'] }
+const workLogin: HomeLogin = { id: 'work', label: 'Work', configDirs: dirsOf(normalize(`${H}/logins/work`)), signedIn: ['claude'] }
 const subDir = (sub: string, cli: ProviderId) => join(H, 'subscriptions', sub, `${cli}-config`)
-const accountDir = (agent: string, sub: string, cli: ProviderId = 'claude') => `${A}/${agent}/accounts/${sub}/${cli}-config`
+const accountDir = (agent: string, sub: string, cli: ProviderId = 'claude') => normalize(`${A}/${agent}/accounts/${sub}/${cli}-config`)
 const space = (id: string, agent: string | null, extra: Partial<HomeSpace> = {}): HomeSpace => ({ id, name: id.toUpperCase(), main: false, agent, login: null, ...extra })
 const signin = (id: string, cli: 'claude' | 'codex', who: string): Subscription => ({ id, cli, kind: 'signin', name: who, label: null, who, since: SINCE })
 
 /** A v2 record; its main folders under agents/<id> unless `main` names others. */
 function record(id: string, extra: Partial<AgentRecordV2> = {}, main?: Record<ProviderId, string>): AgentRecordV2 {
-  const made = newAgentRecord({ agentId: id, folder: `${A}/${id}`, skills: 'all', use: { claude: 'own', codex: 'own', qwen: null } })
+  const made = newAgentRecord({ agentId: id, folder: normalize(`${A}/${id}`), skills: 'all', use: { claude: 'own', codex: 'own', qwen: null } })
   return { ...made, ...(main ? { harnesses: { claude: { configDir: main.claude }, codex: { configDir: main.codex }, qwen: { configDir: main.qwen } } } : {}), ...extra }
 }
 const agent = (r: AgentRecordV2): HomeAgent => ({ id: r.agentId, name: r.agentId[0].toUpperCase() + r.agentId.slice(1), runtime: true, record: r })
@@ -42,7 +42,7 @@ function home(extra: Partial<MigrationHome>): MigrationHome {
 }
 
 /** Folders with their chat folders, as the home lists what is there. */
-const withChats = (...dirs: string[]) => dirs.flatMap((dir) => [dir, `${dir}/projects`, `${dir}/sessions`])
+const withChats = (...dirs: string[]) => dirs.flatMap((dir) => [dir, normalize(`${dir}/projects`), normalize(`${dir}/sessions`)])
 
 /** The CLI names an account for a folder in `who`; any other folder is not signed in. */
 const probeOf = (who: Record<string, string>) => (_cli: 'claude' | 'codex', folder: string): MigrationAccount | null =>
@@ -80,7 +80,7 @@ describe('the layout run: one folder per subscription', () => {
     const records = planRuntimeMigration(before)
     expect(records.ops.filter((o) => o.op === 'copy-config' || o.op === 'move-session')).toEqual([])
     expect(records.agents.find((a) => a.id === 'bo')?.signInNeeded).toEqual([])
-    expect(records.ops.filter((o) => o.op === 'mkdir').map((o) => (o as { dir: string }).dir)).toEqual(Object.values(dirsOf(`${A}/bo`)))
+    expect(records.ops.filter((o) => o.op === 'mkdir').map((o) => (o as { dir: string }).dir)).toEqual(Object.values(dirsOf(normalize(`${A}/bo`))))
     const written = records.ops.flatMap((o) => (o.op === 'record' ? [o.record] : []))
 
     const state = home({
@@ -88,7 +88,7 @@ describe('the layout run: one folder per subscription', () => {
       agents: written.map(agent),
       // The base run in force moved Bo off the home login onto folders of its own.
       fromLogin: { bo: 'home' },
-      existing: [...before.existing, ...Object.values(dirsOf(`${A}/bo`))],
+      existing: [...before.existing, ...Object.values(dirsOf(normalize(`${A}/bo`)))],
     })
     const plan = planSubscriptionFolders(state, [], probeOf({ [homeLogin.configDirs.claude]: 'me@example.com' }), SINCE)
     const sub = subscriptionOf(plan, 'claude', 'me@example.com')
