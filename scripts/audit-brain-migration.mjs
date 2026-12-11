@@ -123,8 +123,30 @@ function sizes(db, file) {
   return { file: statSync(file).size + wal, op_log: pages.op_log ?? 0, op_snapshots: pages.op_snapshots ?? 0 }
 }
 
-/** From 21 on: the log verifies, and after a step its last entry is the checkpoint of the current schema. */
-function liveLogProblems(file, stepped) {
+/** The log's last entry (seq and hash) and the shared brain it belongs to, or null for a private brain. */
+function logHead(file) {
+  const db = new Database(file, { readonly: true })
+  try {
+    const head = db.prepare('SELECT seq, hash FROM op_log ORDER BY seq DESC LIMIT 1').get() ?? null
+    const genesis = db.prepare('SELECT payload FROM op_log WHERE seq = 1').get()
+    return { head, team: genesis ? (JSON.parse(genesis.payload).team?.brain ?? null) : null }
+  } finally {
+    db.close()
+  }
+}
+
+/**
+ * From 21 on: the log verifies, and after a step its last entry is the checkpoint of the current schema. A shared
+ * brain's step writes no checkpoint (its first live device sends it through the relay, writeCheckpoint in log.ts):
+ * its step must leave the log as it was, and the log is verified by the replay at the new schema only after that.
+ */
+function liveLogProblems(file, stepped, headBefore) {
+  if (headBefore.team !== null) {
+    const { head } = logHead(file)
+    return stepped && JSON.stringify(head) !== JSON.stringify(headBefore.head)
+      ? [`the step changed the shared brain's op log (head ${JSON.stringify(headBefore.head)} before, ${JSON.stringify(head)} after)`]
+      : []
+  }
   const db = new Database(file, { readonly: true })
   try {
     const result = verify(db)
@@ -175,6 +197,7 @@ for (const ext of ['-wal', '-shm']) if (existsSync(source + ext)) copyFileSync(s
 
 try {
   const before = stats(copy)
+  const headBefore = before.schema >= 21 ? logHead(copy) : null
   new EML({ namespace: 'audit', dbPath: copy }).close()
   const after = stats(copy)
 
@@ -219,7 +242,7 @@ try {
       if (f.out_of_rowid_order > 0) problems.push(`${t}.ord: ${f.out_of_rowid_order} rows out of rowid order`)
     }
   } else {
-    problems.push(...liveLogProblems(copy, before.schema < after.schema))
+    problems.push(...liveLogProblems(copy, before.schema < after.schema, headBefore))
     for (const [t, f] of Object.entries(ord)) {
       if (f.rows > 0 && f.distinct_ord !== f.rows) problems.push(`${t}.ord repeats a value`)
     }
