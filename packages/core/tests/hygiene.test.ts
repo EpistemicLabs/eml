@@ -142,7 +142,7 @@ describe('hygieneCheck()', () => {
     it('leaves tasks out, even when they are review due', () => {
       const task = writes(eml).store({ type: 'task', scope: 'mission.demo', title: 'idle', content: 'x', status: 'active' })
       ;(eml as any).db.prepare(`UPDATE engrams SET updated_at = datetime('now', '-60 days') WHERE id = ?`).run(task.id)
-      ;(eml as any).db.prepare(`UPDATE entries SET at = datetime('now', '-60 days') WHERE engram_id = ?`).run(task.id)
+      ;(eml as any).db.prepare(`UPDATE entries SET at = datetime('now', '-60 days') WHERE object_id = ?`).run(task.id)
       expect(eml.engrams.get(task.id)!.review_due).toBe(true)
       expect(check('review-due').findings).toEqual([])
     })
@@ -255,11 +255,6 @@ describe('hygieneCheck()', () => {
       expect(check('conflict-scan').findings).toEqual([])
     })
 
-    it('never takes a log or learning as a sweep subject (the write-time scan leaves them out)', () => {
-      writes(eml).store({ type: 'log', scope: 'mission.demo', title: 'qf-log', content, properties: { what: 'w', landed: 'l', next: 'n' } })
-      writes(eml).store({ type: 'note', scope: 'mission.demo', title: 'qf-note', content: 'quantumflux pipeline sweep threshold gate' })
-      expect(check('conflict-scan').findings).toEqual([])
-    })
 
     it('flags a same-title pair without an edge, marked lineage (the concurrent-writer case)', () => {
       writes(eml).store({ type: 'note', scope: 'mission.demo', title: 'qf-dup', content })

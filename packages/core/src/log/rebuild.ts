@@ -49,7 +49,7 @@ export function rebuild(into: Database.Database, source: Database.Database): voi
       const op = JSON.parse(entry.payload) as OpEnvelope
       if (op.schema !== CURRENT_BRAIN_SCHEMA_VERSION) throw new ReplayError(entry.seq, `the op is schema ${op.schema}; this code replays schema ${CURRENT_BRAIN_SCHEMA_VERSION}`)
       try {
-        applyOp(stores, op, entry.at, teamBrain)
+        applyOp(stores, op, entry.at, teamBrain, entry.seq)
       } catch (err) {
         throw new ReplayError(entry.seq, `${op.call} failed on replay: ${(err as Error).message}`)
       }

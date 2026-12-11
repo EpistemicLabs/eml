@@ -122,17 +122,6 @@ export function renderBrainStateMarkdown(state: ScopedBrainState): string {
   if (state.backlog_tasks) lines.push(backlogLine(state.backlog_tasks, state.scope))
   lines.push('')
 
-  if (state.recent_logs.length > 0) {
-    lines.push('## Recent sessions (last 5, newest first)')
-    for (const l of state.recent_logs) {
-      const by = l.ingested_by ? ` · by ${l.ingested_by}` : ''
-      // v0.19: a log written with eml_log has its next steps as a field.
-      const next = typeof l.properties?.next === 'string' ? ` · next: ${previewText(l.properties.next as string, SHOW_PREVIEW_CHARS)}` : ''
-      const body = typeof l.properties?.what === 'string' ? l.properties.what as string : l.content
-      lines.push(`- ${l.title ?? '(no title)'} — ${previewText(body, SHOW_PREVIEW_CHARS)}${next}${by} · ${l.id}`)
-    }
-    lines.push('')
-  }
 
   // v0.10.8: rules render by applicability. `always` rules (ambient in this scope)
   // are shown FULL — you need them whenever you work here. `situational` rules

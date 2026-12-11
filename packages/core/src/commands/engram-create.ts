@@ -10,7 +10,7 @@ import { CALL_KEYS, LEARNING_CREATE_KEYS, keyList, unknownFieldsText, unknownKey
 import { TASK_CREATE_STATUSES } from '../contract/values'
 import { appendEntry } from '../entries'
 import { addDays } from '../env'
-import { renderLogContent, CONFLICT_TYPES, LEARN_KEYS, createInputKeys } from '../engrams'
+import { CONFLICT_TYPES, LEARN_KEYS, createInputKeys } from '../engrams'
 import { validateScope } from '../write/scope'
 import { PROFILE_SCOPE, PROFILE_SCOPE_MESSAGE, RULE_SCOPE, RULE_SCOPE_MESSAGE } from '../validate'
 import { planSupersedes, applySupersedes, supersede, activeStatusState, autoSupersedeCoreProfile, autoSupersedeStatusEngrams } from '../write/supersede'
@@ -84,7 +84,6 @@ export const engramCreate: CommandModule<EngramCreateInput, EngramCreateResult> 
  */
 function store(ctx: CommandContext, input: EngramInput): StoredEngram {
   const { db, stamp } = ctx
-  const actor = stamp.actor
   validateEngramType(input.type)
   const type = input.type
   if (type === 'learning') {
@@ -110,14 +109,14 @@ function store(ctx: CommandContext, input: EngramInput): StoredEngram {
   }
 
   // --- universal rules ---
-  if (type !== 'log' && isBlank(input.content)) throw new Error('Invalid engram: content must not be empty.')
+  if (isBlank(input.content)) throw new Error('Invalid engram: content must not be empty.')
   validateNoTemplateLeak(input.content)
   if (type === 'status') {
     if (input.title !== undefined) {
       throw new Error('Invalid engram: a status has no title — a scope has one status, its history is the supersedes chain.')
     }
   } else if (isBlank(input.title) && !(type === 'note' && input.origin)) {
-    throw new Error(`Invalid engram: ${type === 'event' || type === 'log' ? 'an' : 'a'} ${type} needs a title (kebab-case recall anchor)${type === 'task' ? '; the name a person reads in a list goes in display_title' : ''}.`)
+    throw new Error(`Invalid engram: ${type === 'event' ? 'an' : 'a'} ${type} needs a title (kebab-case recall anchor)${type === 'task' ? '; the name a person reads in a list goes in display_title' : ''}.`)
   }
   let status: EngramStatus = TYPE_DEFAULT_STATUS[type]
   if (input.status !== undefined) {
@@ -183,17 +182,7 @@ function store(ctx: CommandContext, input: EngramInput): StoredEngram {
     props.review_due_at = addDays(stamp.at, reviewDays)
   }
 
-  // A log is one per session; its START HERE block is rendered from the fields.
-  let content = input.content
-  if (type === 'log') {
-    const existing = ctx.store.sessionLog(actor.session_id)
-    if (existing) {
-      throw new Error(
-        `Invalid engram: this session already has a log (${existing.id} ${existing.title ?? ''}) — update it with eml_update.`.replace(' )', ')'),
-      )
-    }
-    content = renderLogContent(props, input.content ?? '')
-  }
+  const content = input.content
 
   validateScope(ctx, input.scope)
   const tagSlugs = input.tags !== undefined ? normalizeAndValidateTags(ctx, input.tags) : undefined

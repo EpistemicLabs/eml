@@ -11,7 +11,10 @@ import { renderChange, type Change, type ChangeCause } from './changes'
 //   review   — a confirmation that a decision, rule or profile still holds
 // Entries are never edited or deleted (only with their engram).
 //
-// v0.29: every entry names its writer, stamped from the channel the write came
+// v0.29: the journal of an object — an engram, a mission or a workspace
+// (object_kind, object_id) — and every line names the op it belongs to (op_seq:
+// the seq of the op in this brain's log; NULL for a line from before 29, whose
+// op the brain did not record). Every entry names its writer, stamped from the channel the write came
 // through, never from the call (decision journal-fact-or-claim-follows-from-writer):
 //   brain   — a change the brain recorded itself, or an in-process write
 //   cockpit — a direct (non-MCP) client: the cockpit host's own lines
@@ -46,9 +49,19 @@ export const COCKPIT_NOTE_KINDS = ['note', 'parked', 'got_it', 'wake_up', 'go_an
 export const NOTE_KINDS = [...new Set([...AGENT_NOTE_KINDS, ...COCKPIT_NOTE_KINDS])] as const
 export type NoteKind = typeof AGENT_NOTE_KINDS[number] | typeof COCKPIT_NOTE_KINDS[number]
 
+/** v0.29: the objects that have a journal. */
+export const JOURNAL_OBJECTS = ['engram', 'mission', 'workspace'] as const
+export type JournalObject = typeof JOURNAL_OBJECTS[number]
+export interface ObjectRef { kind: JournalObject, id: string }
+
 export interface Entry {
   id: string
-  engram_id: string
+  object_kind: JournalObject
+  object_id: string
+  /** The engram's id for an engram's journal (as before 29), null for another object's. */
+  engram_id: string | null
+  /** v0.29: the seq of the op this line belongs to; null for a line from before 29. */
+  op_seq: number | null
   kind: EntryKind
   at: string
   author: string | null
@@ -90,7 +103,9 @@ export interface EntryInput {
 /** The entry row as stored (v0.29). */
 export interface EntryRow {
   id: string
-  engram_id: string
+  object_kind: JournalObject
+  object_id: string
+  op_seq: number | null
   kind: EntryKind
   at: string
   author: string | null
@@ -113,7 +128,7 @@ export interface EntryRow {
   rule_id: string | null
 }
 
-export const ENTRY_COLUMNS = ['id', 'engram_id', 'kind', 'at', 'author', 'agent', 'session_id', 'model', 'stage', 'text',
+export const ENTRY_COLUMNS = ['id', 'object_kind', 'object_id', 'op_seq', 'kind', 'at', 'author', 'agent', 'session_id', 'model', 'stage', 'text',
   'writer', 'note_kind', 'how', 'field', 'from_value', 'to_value', 'cause', 'data',
   'source', 'stance', 'quote', 'rule_id'] as const
 
@@ -140,7 +155,8 @@ export function entryOf(row: EntryRow): Entry {
   const to = parse(row.to_value)
   const text = row.text ?? (row.field !== null ? renderChange({ field: row.field, from, to, cause: (row.cause ?? undefined) as ChangeCause | undefined }) : '')
   return {
-    id: row.id, engram_id: row.engram_id, kind: row.kind, at: row.at, author: row.author, agent: row.agent,
+    id: row.id, object_kind: row.object_kind, object_id: row.object_id, engram_id: row.object_kind === 'engram' ? row.object_id : null,
+    op_seq: row.op_seq, kind: row.kind, at: row.at, author: row.author, agent: row.agent,
     session_id: row.session_id, model: row.model, stage: row.stage, text,
     writer: row.writer, note_kind: row.note_kind as NoteKind | null, how: row.how as How | null,
     field: row.field, from, to, cause: row.cause, data: parse(row.data) as Record<string, unknown> | null,
@@ -158,13 +174,22 @@ export function bumpRev(db: Database.Database, w: Stamp, id: string): void {
   db.prepare('UPDATE engrams SET rev = rev + 1 WHERE id = ?').run(id)
 }
 
-/** Append one entry, at the write's time and by its actor; an entry is a change of its engram (rev). Runs inside the caller's transaction when there is one. */
+/** Append one entry to an engram's journal, at the write's time and by its actor; an entry is a change of its engram (rev). Runs inside the caller's transaction when there is one. */
 export function appendEntry(db: Database.Database, engramId: string, input: EntryInput, w: Stamp): Entry {
+  const entry = appendJournal(db, { kind: 'engram', id: engramId }, input, w)
+  bumpRev(db, w, engramId)
+  return entry
+}
+
+/** v0.29: append one line to an object's journal (an engram's through appendEntry), with the seq of the op it belongs to. */
+export function appendJournal(db: Database.Database, object: ObjectRef, input: EntryInput, w: Stamp): Entry {
   const c = input.change
   if (input.kind === 'change' && c === undefined) throw new Error('A change entry is written from its fields (changes.ts), not as text.')
   const row: EntryRow = {
     id: w.newId(),
-    engram_id: engramId,
+    object_kind: object.kind,
+    object_id: object.id,
+    op_seq: w.seq,
     kind: input.kind,
     at: w.at,
     author: w.actor.handle,
@@ -187,7 +212,6 @@ export function appendEntry(db: Database.Database, engramId: string, input: Entr
     rule_id: input.rule_id ?? null,
   }
   insertEntryRow(db, row)
-  bumpRev(db, w, engramId)
   return entryOf(row)
 }
 
@@ -204,10 +228,15 @@ export function insertEntryRow(db: Database.Database, row: EntryRow): void {
 
 /** An engram's entries, oldest first; optionally only some kinds. */
 export function listEntries(db: Database.Database, engramId: string, kinds?: readonly EntryKind[]): Entry[] {
+  return listJournal(db, { kind: 'engram', id: engramId }, kinds)
+}
+
+/** v0.29: an object's journal, oldest first; optionally only some kinds. */
+export function listJournal(db: Database.Database, object: ObjectRef, kinds?: readonly EntryKind[]): Entry[] {
   const filter = kinds && kinds.length > 0 ? ` AND kind IN (${kinds.map(() => '?').join(', ')})` : ''
   return (db.prepare(
-    `SELECT ${COLS} FROM entries WHERE engram_id = ?${filter} ORDER BY at ASC, ord ASC`,
-  ).all(engramId, ...(kinds ?? [])) as EntryRow[]).map(entryOf)
+    `SELECT ${COLS} FROM entries WHERE object_kind = ? AND object_id = ?${filter} ORDER BY at ASC, ord ASC`,
+  ).all(object.kind, object.id, ...(kinds ?? [])) as EntryRow[]).map(entryOf)
 }
 
 const DATA_MAX = 8000

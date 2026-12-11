@@ -47,7 +47,6 @@ export class MissionStore {
    * - current_status: type=status, scope=mission.<id>, top 3 by updated_at DESC
    * - open_tasks: tasks with status in (planned,active), sorted priority DESC, due_date ASC, last activity DESC, limit 10
    * - recent_decisions: top 5 decisions by significance DESC, created_at DESC
-   * - recent_logs: top 3 logs by created_at DESC
    * - relations: relations where source or target has scope=mission.<id>, limit 20
    */
   getBrainState(id: string): MissionBrainState | null {
@@ -78,12 +77,6 @@ export class MissionStore {
       LIMIT 5
     `, [scope])
 
-    const recent_logs = this.queryEngrams(`
-      SELECT * FROM engrams
-      WHERE scope = ? AND type = 'log'
-      ORDER BY created_at DESC, ord DESC LIMIT 3
-    `, [scope])
-
     const relations = (this.db.prepare(`
       SELECT r.* FROM relations r
       WHERE
@@ -93,7 +86,7 @@ export class MissionStore {
       ORDER BY r.created_at DESC, r.ord DESC LIMIT 20
     `).all(scope, scope) as any[]).map(r => this.rowToRelation(r))
 
-    return { mission, scope, current_status, open_tasks, open_tasks_total, backlog_tasks, recent_decisions, recent_logs, relations }
+    return { mission, scope, current_status, open_tasks, open_tasks_total, backlog_tasks, recent_decisions, relations }
   }
 
   // === Private ===

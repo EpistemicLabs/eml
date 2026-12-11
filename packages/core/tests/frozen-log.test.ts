@@ -168,6 +168,11 @@ function write(): Frozen {
     ['task.track', { id: task.id, kind: 'progress', how: 'observed' }],
     ['task.track', { id: task.id, text: 'data not an object', kind: 'progress', how: 'observed', data: ['x'] }],
     ['task.track', { id: task.id, text: 'a cockpit kind', kind: 'came_back', how: 'observed' }],
+    // v0.29: a mission's journal takes the same notes; a task's goes through task.track; a log is no type any more
+    ['journal.append', { object: 'mission', id: 'p', text: 'no how', kind: 'progress' }],
+    ['journal.append', { object: 'task', id: task.id, text: 'x', kind: 'progress', how: 'observed' }],
+    ['journal.append', { object: 'mission', id: 'nowhere', text: 'x', kind: 'progress', how: 'observed' }],
+    ['engram.create', { type: 'log', scope: 'global', title: 'session-x', content: 'a log', properties: { what: 'w', landed: 'l', next: 'n' } }],
   ]
   const refused = tries.map(([name, input]) => ({ name, input, actor, error: refusalOf(eml, name, input, actor) }))
 

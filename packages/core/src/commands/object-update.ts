@@ -5,7 +5,7 @@ import type { Run } from '../runs'
 import { appendTaskChange } from '../write/task-binding'
 import { isoTimestamp } from '../fields'
 import { HANDLE } from '../contract/values'
-import { checkMissionRefs, checkWorkspace } from './object-create'
+import { checkMissionRefs, checkWorkspace, objectJournal, changesOfDiff } from './object-create'
 import { CALL_KEYS, keyList, unknownFieldsText, unknownKeys } from '../contract/calls'
 import { CommandError, inputObject, requireText, type CommandContext, type CommandModule } from './types'
 
@@ -60,7 +60,9 @@ function updateObject(ctx: CommandContext, object: unknown, id: string, patch: R
         ...(patch as object),
         ...(ended !== undefined ? { ended_at: ended as string } : {}),
       } as never)!
-      return { object: after, diff: diffOf(before as never, after as never) }
+      const diff = diffOf(before as never, after as never)
+      objectJournal(ctx, 'mission', id, changesOfDiff(diff))
+      return { object: after, diff }
     }
     case 'workspace': {
       const before = ctx.eml.workspaces.get(id)
@@ -70,7 +72,9 @@ function updateObject(ctx: CommandContext, object: unknown, id: string, patch: R
         ...(patch as object),
         ...(typeof patch.repo_url === 'string' ? { repo_url: patch.repo_url.trim() } : {}),
       } as never)!
-      return { object: after, diff: diffOf(before as never, after as never) }
+      const diff = diffOf(before as never, after as never)
+      objectJournal(ctx, 'workspace', id, changesOfDiff(diff))
+      return { object: after, diff }
     }
     case 'entity': {
       const before = ctx.eml.entities.get(id)

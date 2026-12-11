@@ -162,7 +162,7 @@ function expectMigrated(file: string): void {
     expect(kept.ingested_by).toBe('ada')
     expect(kept.properties).toEqual({ rationale: 'r', alternatives: ['x'], detail: 'source_id: juno-claude-code' })
     expect(engram(db, 'n-two-authors').properties).toEqual({ detail: 'source_id: ada\nsource_type: user' })
-    expect(db.prepare(`SELECT id, kind, at, text FROM entries WHERE engram_id = 't-2'`).all())
+    expect(db.prepare(`SELECT id, kind, at, text FROM entries WHERE object_id = 't-2'`).all())
       .toEqual([{ id: 't-2-prop-source_id', kind: 'change', at: '2026-10-01T10:00:00.000Z', text: 'legacy source: juno' }])
     // <agent>-claude-code is the agent
     const cc = engram(db, 'n-cc')
@@ -181,11 +181,11 @@ function expectMigrated(file: string): void {
     // (d) review_note → review entry on an active rule; boot dropped; a bad rule_type and translated_* to detail
     const rule = engram(db, 'r-review')
     expect(rule.properties).toEqual({ applies: 'always', why: 'w', detail: 'rule_type: guideline\ntranslated_from: de' })
-    expect(db.prepare(`SELECT kind, text, at FROM entries WHERE engram_id = 'r-review'`).all())
+    expect(db.prepare(`SELECT kind, text, at FROM entries WHERE object_id = 'r-review'`).all())
       .toEqual([{ kind: 'review', text: 'still holds', at: '2026-10-02T10:00:00.000Z' }])
     // (d) on a superseded decision and on a reference it is history, not a review
     expect(engram(db, 'd-old').properties).toEqual({ rationale: 'r', alternatives: ['x'], detail: 'review_note: was fine' })
-    expect(db.prepare(`SELECT count(*) AS n FROM entries WHERE kind = 'review' AND engram_id IN ('d-old', 'ref-2')`).get()).toEqual({ n: 0 })
+    expect(db.prepare(`SELECT count(*) AS n FROM entries WHERE kind = 'review' AND object_id IN ('d-old', 'ref-2')`).get()).toEqual({ n: 0 })
 
     // (e) renames
     expect(engram(db, 'ref-1').properties).toEqual({ source: 'https://a.example', checked_at: '2026-09-01', detail: 'reference_type: paper\nurl: https://b.example' })
@@ -226,7 +226,8 @@ function expectMigrated(file: string): void {
     expect(engram(db, 'n-old').properties).toEqual({})
     // an id prefix names nothing
     expect(edges('l-old')).toEqual([])
-    expect(engram(db, 'l-old').properties).toEqual({ detail: 'superseded_by: 0f8fad5b' })
+    // (schema 29: a log is a handoff entry in its mission's journal now)
+    expect(db.prepare(`SELECT object_kind, object_id, note_kind FROM entries WHERE id = 'l-old'`).get()).toEqual({ object_kind: 'mission', object_id: 'p1', note_kind: 'handoff' })
     // (h) status chain: the next newer status in the scope, unless an edge already says otherwise
     expect(edges('s-old-a')).toEqual([
       { id: 's-old-c-supersedes-s-old-a', source_id: 's-old-c', detection_method: 'auto_temporal', strength: 1, explanation: 'v0.19 migration: the next newer status in the scope', created_at: '2026-09-05T10:00:00.000Z' },
@@ -238,14 +239,14 @@ function expectMigrated(file: string): void {
     // superseded without a successor: only what no key and no chain can resolve
     expect(db.prepare(
       `SELECT id FROM engrams e WHERE status = 'superseded' AND NOT EXISTS (SELECT 1 FROM relations r WHERE r.relation = 'supersedes' AND r.target_id = e.id) ORDER BY id`,
-    ).all()).toEqual([{ id: 'l-old' }, { id: 'p-gone' }, { id: 's-lonely' }])
+    ).all()).toEqual([{ id: 'p-gone' }, { id: 's-lonely' }])
 
     // (0) malformed properties stay readable
     expect(engram(db, 'm-empty').properties).toBeNull()
     expect(engram(db, 'm-invalid').properties).toEqual({ detail: 'legacy_properties: {bad' })
     expect(engram(db, 'm-array').properties).toEqual({ detail: 'legacy_properties: [1,2]' })
     expect(engram(db, 'm-task-scalar').properties).toEqual({ mode: 'with_you' }) // (schema 27: every task has its mode)
-    expect(db.prepare(`SELECT id, kind, text FROM entries WHERE engram_id IN ('m-task-scalar', 'm-task-array') ORDER BY id`).all()).toEqual([
+    expect(db.prepare(`SELECT id, kind, text FROM entries WHERE object_id IN ('m-task-scalar', 'm-task-array') ORDER BY id`).all()).toEqual([
       { id: 'm-task-array-prop-legacy_properties', kind: 'note', text: 'legacy_properties: [1,2]' },
       { id: 'm-task-scalar-prop-legacy_properties', kind: 'note', text: 'legacy_properties: "x"' },
     ])
@@ -253,7 +254,7 @@ function expectMigrated(file: string): void {
     // (j) task: standard keys stay, the rest is journal
     const task = engram(db, 't-1')
     expect(task.properties).toEqual({ context: 'c', priority: 'high', stage: 'ready', outcome: 'done', mode: 'with_you' })
-    expect(db.prepare(`SELECT id, kind, at, author, stage, text FROM entries WHERE engram_id = 't-1' ORDER BY at, rowid`).all()).toEqual([
+    expect(db.prepare(`SELECT id, kind, at, author, stage, text FROM entries WHERE object_id = 't-1' ORDER BY at, rowid`).all()).toEqual([
       // dated from the key
       { id: 't-1-prop-progress_2026_09_23', kind: 'note', at: '2026-09-23T00:00:00.000Z', author: null, stage: 'ready', text: 'progress_2026_09_23: half way' },
       // where the task came from, at its creation
@@ -264,7 +265,7 @@ function expectMigrated(file: string): void {
       { id: 't-1-prop-resolution', kind: 'note', at: '2026-10-02T10:00:00.000Z', author: null, stage: 'ready', text: 'resolution: shipped it' },
     ])
     // (j) a key date that is no date falls back to updated_at; -prop- ids cannot meet the review-note entry
-    expect(db.prepare(`SELECT id, kind, at, text FROM entries WHERE engram_id = 't-3' ORDER BY id`).all()).toEqual([
+    expect(db.prepare(`SELECT id, kind, at, text FROM entries WHERE object_id = 't-3' ORDER BY id`).all()).toEqual([
       { id: 't-3-prop-progress_2026_02_30', kind: 'note', at: '2026-10-02T10:00:00.000Z', text: 'progress_2026_02_30: x' },
       { id: 't-3-prop-review-note', kind: 'note', at: '2026-10-02T10:00:00.000Z', text: 'review-note: q' },
       { id: 't-3-prop-review_note', kind: 'note', at: '2026-10-02T10:00:00.000Z', text: 'review_note: r' },
@@ -273,7 +274,7 @@ function expectMigrated(file: string): void {
 
     // (j) other types: lines in key order after the existing detail
     expect(engram(db, 's-1').properties).toEqual({ state: 'v1', next_step: 'n', detail: 'runbook_ref: docs/run.md' })
-    expect(engram(db, 'l-1').properties).toEqual({ detail: 'commits: ["a1","b2"]\nmodel: opus-x\ntests_passing: true' })
+    expect(db.prepare(`SELECT object_kind, object_id, note_kind FROM entries WHERE id = 'l-1'`).get()).toEqual({ object_kind: 'mission', object_id: 'p1', note_kind: 'handoff' })
     expect(engram(db, 'pr-detail').properties).toEqual({ detail: 'first line\nmerged_from: x' })
 
     // objects: project metadata with every value as text (the projects are missions since schema 28)

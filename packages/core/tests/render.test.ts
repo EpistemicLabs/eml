@@ -7,7 +7,7 @@ describe('render — authorship + assignee surfacing', () => {
     const md = renderRecallMarkdown('q', [
       { id: 'e1', content: 'shared note', type: 'decision', significance: 'normal',
         scope: 'global', title: null, ingested_by: 'carol' } as any,
-      { id: 'e2', content: 'legacy note', type: 'log', significance: 'normal',
+      { id: 'e2', content: 'legacy note', type: 'note', significance: 'normal',
         scope: 'global', title: null, ingested_by: null } as any,
     ])
     expect(md).toContain('id: e1 · by carol · eml_get for full content')
@@ -15,7 +15,7 @@ describe('render — authorship + assignee surfacing', () => {
     expect(md).not.toContain('e2 · by')
   })
 
-  it('show renders task assignee (→) and status/log author (by)', () => {
+  it('show renders task assignee (→) and status author (by)', () => {
     const md = renderBrainStateMarkdown({
       scope: 'mission.x',
       current_status: [
@@ -26,22 +26,17 @@ describe('render — authorship + assignee surfacing', () => {
         { id: 't1', status: 'active', title: 'ship-it', content: 'do the thing',
           significance: 'normal', properties: { assignee_ids: ['carol'], priority: 'high' } } as any,
       ],
-      recent_logs: [
-        { id: 'l1', title: 'session-1', content: 'worked on x',
-          properties: {}, ingested_by: 'dave' } as any,
-      ],
       recent_decisions: [],
       rules: [],
     } as any)
     expect(md).toContain('· by bob')
     expect(md).toContain('[high·active] → carol ship-it')
-    expect(md).toContain('· by dave')
   })
 
   it('show renders a task\'s stage as [prio·status·stage], omitted when unset (v0.15)', () => {
     const base = { type: 'task', significance: 'normal', scope: 'mission.x', status: 'active', ingested_by: null }
     const md = renderBrainStateMarkdown({
-      scope: 'mission.x', current_status: [], recent_decisions: [], recent_logs: [], rules: [], pending_reviews: [],
+      scope: 'mission.x', current_status: [], recent_decisions: [], rules: [], pending_reviews: [],
       open_tasks: [
         { ...base, id: 't1', title: 'staged', content: 'staged task', properties: { priority: 'high', stage: 'implementation' } },
         { ...base, id: 't2', title: 'plain', content: 'plain task', properties: { priority: 'low' } },
@@ -54,7 +49,7 @@ describe('render — authorship + assignee surfacing', () => {
   it('show renders a task\'s intent after the content preview, omitted when unset', () => {
     const base = { type: 'task', significance: 'normal', scope: 'mission.x', status: 'active', ingested_by: null }
     const md = renderBrainStateMarkdown({
-      scope: 'mission.x', current_status: [], recent_decisions: [], recent_logs: [], rules: [], pending_reviews: [],
+      scope: 'mission.x', current_status: [], recent_decisions: [], rules: [], pending_reviews: [],
       open_tasks: [
         { ...base, id: 't1', title: 'why', content: 'do it', properties: { priority: 'high', intent: 'users see X' } },
         { ...base, id: 't2', title: 'plain', content: 'plain task', properties: { priority: 'low' } },

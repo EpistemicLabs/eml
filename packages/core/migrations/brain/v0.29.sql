@@ -5,7 +5,11 @@
 -- reach the same schema through the vX.Y_migrate.sql chain; a test checks that
 -- both paths end in an identical schema.
 --
--- Schema 29 (the journal; task brain-journal-layer): every entry names its
+-- Schema 29 (the journal; task brain-journal-layer): the type log goes — a
+-- session's handoff is an entry in its task's or mission's journal (decision
+-- log-removal-ships-in-schema-29); an engram, a mission and
+-- a workspace each have a journal (entries keyed by object_kind, object_id),
+-- every line names the op it belongs to (op_seq); every entry names its
 -- writer (brain · cockpit · agent · person, stamped from the channel the write
 -- came through; ingestion_method person is a person's own action in the
 -- cockpit's page); a change is data — field, from, to, cause — rendered into words at
@@ -162,7 +166,7 @@ CREATE TABLE engrams (
   type                TEXT NOT NULL
                       CHECK(type IN (
                         'decision','rule','profile','status',
-                        'task','event','log',
+                        'task','event',
                         'reference',
                         'note',
                         'learning'
@@ -322,7 +326,9 @@ CREATE INDEX idx_runs_task ON runs(task_id);
 -- an agent knows, its parts (data).
 CREATE TABLE entries (
   id          TEXT PRIMARY KEY,
-  engram_id   TEXT NOT NULL REFERENCES engrams(id) ON DELETE CASCADE,
+  object_kind TEXT NOT NULL CHECK(object_kind IN ('engram','mission','workspace')),            -- v0.29: whose journal
+  object_id   TEXT NOT NULL,                  -- v0.29: the engram, mission or workspace (no FK: removing one removes its journal in code)
+  op_seq      INTEGER,                        -- v0.29: the seq of the op it belongs to; NULL for a line from before 29
   kind        TEXT NOT NULL CHECK(kind IN ('note','change','evidence','review')),
   at          TEXT NOT NULL,                  -- ISO-8601, set by the server
   author      TEXT,                           -- ingested-by handle of the caller (NULL in-process)
@@ -348,7 +354,7 @@ CREATE TABLE entries (
   ord         INTEGER NOT NULL,               -- insertion order (v0.21), as engrams.ord
   CHECK(text IS NOT NULL OR field IS NOT NULL)
 );
-CREATE INDEX idx_entries_engram ON entries(engram_id, at);
+CREATE INDEX idx_entries_object ON entries(object_kind, object_id, at);
 CREATE UNIQUE INDEX idx_entries_ord ON entries(ord);
 
 CREATE TABLE _eml_migrations (

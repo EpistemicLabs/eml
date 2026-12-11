@@ -10,7 +10,6 @@ export interface BootResult {
   agent: string
   engrams: number
   open_tasks: number
-  recent_logs: number
   stale_status: number
   overdue_review: number
   /** Rules and core profiles in the boot that do not fit the current format (shown by title only). */
@@ -304,7 +303,6 @@ export function boot(eml: EML, agentId: string, opts: BootOptions = {}): BootRes
         (PRIORITY_RANK[b.properties?.priority] || 0) - (PRIORITY_RANK[a.properties?.priority] || 0),
     )
     .slice(0, 5)
-  const recentLogs = eml.engrams.query({ type: 'log', limit: 3, order_by: 'created_at' })
 
   const reviewThresholdMs = Date.parse(eml.now()) - reviewDays * 86400 * 1000
   const staleStatus = eml.engrams
@@ -320,7 +318,6 @@ export function boot(eml: EML, agentId: string, opts: BootOptions = {}): BootRes
     agent: agentId,
     engrams: profiles.length + always.length + situational.length,
     open_tasks: openTasks.length,
-    recent_logs: recentLogs.length,
     stale_status: staleStatus.length,
     overdue_review: overdueReview.length,
     legacy: legacyCount,

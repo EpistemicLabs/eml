@@ -219,7 +219,8 @@ export function writeEverything(eml: EML): void {
   writes(eml).store(validProfile({ scope: 'user.ada', title: 'ada', properties: { core: true } }), juno)
   writes(eml).store(validProfile({ scope: 'user.ada', title: 'ada-2', properties: { core: true } }), juno)
   writes(eml).store(validEvent({ scope, title: 'shipped' }), juno)
-  const log = writes(eml).store(validLog({ scope, title: 'session' }), juno)
+  // v0.29: no log — a session's recap is a handoff in its task's or mission's journal
+  const log = writes(eml).store(validNote({ scope, title: 'session' }), juno)
   writes(eml).store(validReference({ scope, title: 'ref' }), juno)
 
   writes(eml).trackTask(child.id, { text: 'started', status: 'active', stage: 'implementation', tags: ['ops'] }, juno)
@@ -265,6 +266,9 @@ export function writeEverything(eml: EML): void {
   writes(eml).trackTask(successor.id, { text: 'Result: the quote is in', kind: 'handoff', data: { result: 'the quote is in', checked: ['the mail arrived'], claimed: ['the price holds'] } }, ada)
   writes(eml).trackTask(successor.id, { text: 'All sub-tasks done: its last sub-task closed, so the task comes back to ada for review.', kind: 'came_back', data: { owner: 'ada' } }, ada)
   writes(eml).trackTask(successor.id, { text: 'I called the vendor myself.' }, eml.env({ handle: 'ada', ingestion_method: 'person' }))
+  // v0.29: a mission's and a workspace's journal: a session without a task leaves its handoff in its mission's
+  eml.apply({ name: 'journal.append', input: { object: 'mission', id: 'p', text: 'Result: the launch plan stands', kind: 'handoff', how: 'observed' } }, juno)
+  eml.apply({ name: 'journal.append', input: { object: 'workspace', id: 'p-repo', text: 'moved the repo to the new host' } }, eml.env({ handle: 'ada', ingestion_method: 'person' }))
   createObject(eml, 'run', { id: 'session-1', task_id: successor.id, member: 'juno', agent: 'juno', origin: 'runner', driver: 'agent' }, juno)
   updateObject(eml, 'run', 'session-1', { state: 'idle', result: 'Draft ready for review.' }, juno)
   updateObject(eml, 'run', 'session-1', { state: 'ended', end_reason: 'finished' }, juno)
@@ -273,7 +277,7 @@ export function writeEverything(eml: EML): void {
   createObject(eml, 'run', { id: 'session-2', task_id: successor.id, member: 'ada', origin: 'user', driver: 'human', state: 'idle', started_at: '2026-11-19T09:30:00.000Z' }, ada)
 
   writes(eml).update(note.id, { content: 'see [[kept]] again', tags: [], subjects: ['launch'] }, ada)
-  writes(eml).update(log.id, { properties: { next: 'go on' } }, ada)
+  writes(eml).update(log.id, { content: 'go on' }, ada)
   const decision = writes(eml).store(validDecision({ scope, title: 'standing-one' }), juno)
   writes(eml).update(decision.id, { review_note: 'still holds' }, juno)
   writes(eml).confirmReview(decision.id, 'confirmed again', ada)
@@ -398,12 +402,13 @@ export function before27<T extends Record<string, Array<Record<string, unknown>>
 
 /**
  * A state dump as it was before schema 29, for a brain migrated to it: schema 29 adds the journal's columns to
- * entries (writer, note_kind, how, field, from_value, to_value, cause, data) and keeps every old entry's text.
+ * entries (writer, note_kind, how, field, from_value, to_value, cause, data, op_seq), keys them by object (object_kind,
+ * object_id for engram_id) and keeps every old entry's text.
  * Older migration tests compare checkpoints from before 29 with it.
  */
 export function before29<T extends Record<string, Array<Record<string, unknown>>>>(dump: T): T {
   if (!dump.entries || dump.entries.length === 0 || !('writer' in dump.entries[0])) return dump
-  const entries = dump.entries.map(({ writer: _w, note_kind: _k, how: _h, field: _f, from_value: _fv, to_value: _tv, cause: _c, data: _d, ...row }) => row)
+  const entries = dump.entries.map(({ writer: _w, note_kind: _k, how: _h, field: _f, from_value: _fv, to_value: _tv, cause: _c, data: _d, object_kind: _ok, object_id, op_seq: _os, ...row }) => ({ ...row, engram_id: object_id }))
   return { ...dump, entries }
 }
 

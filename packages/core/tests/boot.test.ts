@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { EML, boot, ALL_RULES, type SystemRule } from '../src'
 import {
-  validDecision, validTask, validNote, validStatus, validLog, closedTask, writes, legacyGlobalRule, legacyRule,
+  validDecision, validTask, validNote, validStatus, closedTask, writes, legacyGlobalRule, legacyRule,
 } from './fixtures'
 
 // Legacy entries (written before the short format) cannot be stored through
@@ -45,7 +45,6 @@ describe('boot()', () => {
       expect(result.engrams).toBe(0)
       expect(result.legacy).toBe(0)
       expect(result.open_tasks).toBe(0)
-      expect(result.recent_logs).toBe(0)
       expect(result.stale_status).toBe(0)
       expect(result.overdue_review).toBe(0)
       expect(result.markdown).toBe('# EML Boot — assistant')
@@ -102,9 +101,8 @@ describe('boot()', () => {
       writes(eml).store(validStatus({ scope: 'global', content: 'status-content', properties: { state: 'running' } }))
       writes(eml).store(validDecision({ scope: 'global', content: 'decision-content' }))
       writes(eml).store(validTask({ scope: 'global', content: 'task-content', status: 'active' }))
-      writes(eml).store(validLog({ scope: 'global', content: 'log-content' }))
       const md = boot(eml, 'assistant').markdown
-      for (const t of ['note', 'status', 'decision', 'task', 'log']) expect(md).not.toContain(`${t}-content`)
+      for (const t of ['note', 'status', 'decision', 'task']) expect(md).not.toContain(`${t}-content`)
     })
   })
 
@@ -248,16 +246,13 @@ describe('boot()', () => {
   })
 
   describe('counters (not rendered)', () => {
-    it('counts open tasks and recent logs without rendering them', () => {
+    it('counts open tasks without rendering them (v0.29: no logs)', () => {
       writes(eml).store(validTask({ scope: 'global', content: 'planned-task' }))
       writes(eml).store(validTask({ scope: 'global', content: 'active-task', status: 'active' }))
       closedTask(eml, { scope: 'global', content: 'resolved-task' })
-      writes(eml).store(validLog({ scope: 'global', content: 'session-summary-1' }))
       const result = boot(eml, 'assistant')
       expect(result.open_tasks).toBe(2)
-      expect(result.recent_logs).toBe(1)
       expect(result.markdown).not.toContain('planned-task')
-      expect(result.markdown).not.toContain('session-summary-1')
     })
 
     it('counts stale status', () => {

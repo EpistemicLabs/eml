@@ -34,7 +34,9 @@ export const LEARNING_SHARPENED = 'content sharpened'
 type Item = { type?: string, id?: string, title?: string | null, label?: string }
 type Wait = { who?: string, why?: string, kind?: string }
 
-const show = (v: unknown): string => v === undefined || v === null ? 'none' : Array.isArray(v) ? (v.length ? v.join(', ') : 'none') : String(v)
+const show = (v: unknown): string => v === undefined || v === null ? 'none'
+  : Array.isArray(v) ? (v.length ? v.map(x => (typeof x === 'object' && x !== null ? JSON.stringify(x) : String(x))).join(', ') : 'none')
+  : typeof v === 'object' ? JSON.stringify(v) : String(v)
 const itemLabel = (i: Item) => `${i.title ?? i.id}`
 const who = (w: unknown) => (w && typeof w === 'object' ? `${(w as Wait).who ?? '?'} · ${(w as Wait).why ?? '?'}` : 'nobody')
 
@@ -72,6 +74,8 @@ export function renderChange(c: Change): string {
     }
     case 'start_request': return to === true ? 'start requested' : 'start request cleared'
     case 'schedule': return `schedule ${scheduleText(from as Record<string, unknown> | null)} → ${scheduleText(to as Record<string, unknown> | null)}`
+    case 'description': case 'status_tracks': case 'metadata':
+      return to === null || to === undefined ? `${field} cleared` : from === null || from === undefined ? `${field} set` : `${field} changed`
     case 'goal': case 'intent': return to === null || to === undefined ? `${field} cleared` : from === null || from === undefined ? `${field} set` : `${field} changed`
     case 'context': return 'context changed'
     case 'content': return 'content rewritten'

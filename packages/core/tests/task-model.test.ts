@@ -32,7 +32,7 @@ describe('task model', () => {
   /** Age a task: its last update and every entry (the creation entry counts as movement). */
   const age = (id: string, days: number) => {
     rawDb().prepare(`UPDATE engrams SET updated_at = datetime('now', ?) WHERE id = ?`).run(`-${days} days`, id)
-    rawDb().prepare(`UPDATE entries SET at = ? WHERE engram_id = ?`).run(new Date(Date.now() - days * 86400_000).toISOString(), id)
+    rawDb().prepare(`UPDATE entries SET at = ? WHERE object_id = ?`).run(new Date(Date.now() - days * 86400_000).toISOString(), id)
   }
   const notes = (id: string) => eml.engrams.entries(id, ['note'])
 
@@ -256,12 +256,11 @@ describe('task model', () => {
       expect(notes(t.id).map(e => e.text)).toEqual(['closing', 'post-mortem note'])
     })
 
-    it('update() does not touch a task; deleting a task deletes its entries', () => {
+    // v0.29: a journal is keyed by object, without a foreign key: the one write that removes engrams (engram.move_out,
+    // cross-brain-move.test.ts) removes their journals with them (no delete command since v0.21, decision no-delete-command)
+    it('update() does not touch a task', () => {
       const t = task('gone')
       expect(() => writes(eml).update(t.id, { content: 'x' })).toThrow(/is a task — everything about a task goes through eml_track_task/)
-      writes(eml).trackTask(t.id, { text: 'x' })
-      rawDb().prepare('DELETE FROM engrams WHERE id = ?').run(t.id)  // no delete method since v0.21 (decision no-delete-command)
-      expect((rawDb().prepare(`SELECT COUNT(*) AS n FROM entries`).get() as { n: number }).n).toBe(0)
     })
   })
 
@@ -294,7 +293,7 @@ describe('task model', () => {
       rawDb().prepare(`UPDATE engrams SET updated_at = datetime('now', '-60 days') WHERE id = ?`).run(t.id)
       expect(reviewDue(t.id)).toBe(false)
 
-      rawDb().prepare(`UPDATE entries SET at = ? WHERE engram_id = ?`)
+      rawDb().prepare(`UPDATE entries SET at = ? WHERE object_id = ?`)
         .run(new Date(Date.now() - 45 * 86400_000).toISOString(), t.id)
       expect(reviewDue(t.id)).toBe(true)
     })

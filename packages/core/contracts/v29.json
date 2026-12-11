@@ -1,6 +1,6 @@
 {
   "schema": 29,
-  "contract": "3f217b2bf33fd83c6db8c8f43caf51fc14ae16a2ccfcf054796d6c191a58ae24",
+  "contract": "e9c718ee785c1192dceb65b85ef7de320dc9591b6efbd6d082e7f4ba27da9431",
   "document": {
     "calls": {
       "engram.confirm_review": {
@@ -80,6 +80,14 @@
           "tags": "value",
           "title": "value"
         }
+      },
+      "journal.append": {
+        "data": "map",
+        "how": "value",
+        "id": "value",
+        "kind": "value",
+        "object": "value",
+        "text": "value"
       },
       "learning.add_evidence": {
         "content": "value",
@@ -172,7 +180,6 @@
         "status",
         "task",
         "event",
-        "log",
         "reference",
         "note",
         "learning"
@@ -236,7 +243,7 @@
       ]
     },
     "frozen_log": {
-      "state_hash": "33a4dbf2132b31366bd8c399db2c4c65841a0b8bd7c1de475087bace2107387d"
+      "state_hash": "8e56b40876477708b5de1c71d492dd7da4ac0a104abf666f84b084b8f4ba88f2"
     },
     "limits": {
       "learning_content_chars": 200,
@@ -297,7 +304,35 @@
       ],
       "entries": [
         "id",
-        "engram_id",
+        "object_kind",
+        "object_id",
+        "op_seq",
+        "kind",
+        "at",
+        "author",
+        "agent",
+        "session_id",
+        "model",
+        "stage",
+        "text",
+        "writer",
+        "note_kind",
+        "how",
+        "field",
+        "from_value",
+        "to_value",
+        "cause",
+        "data",
+        "source",
+        "stance",
+        "quote",
+        "rule_id"
+      ],
+      "mission_entries": [
+        "id",
+        "object_kind",
+        "object_id",
+        "op_seq",
         "kind",
         "at",
         "author",
@@ -797,26 +832,6 @@
         }
       },
       "learning": {},
-      "log": {
-        "detail": {
-          "kind": "text"
-        },
-        "landed": {
-          "kind": "text",
-          "required": true
-        },
-        "next": {
-          "kind": "text",
-          "required": true
-        },
-        "open_threads": {
-          "kind": "text[]"
-        },
-        "what": {
-          "kind": "text",
-          "required": true
-        }
-      },
       "note": {
         "binding": {
           "kind": "enum",

@@ -25,7 +25,7 @@ describe('task backlog', () => {
   const age = (id: string, days: number) => {
     const at = new Date(Date.now() - days * 86400_000).toISOString()
     rawDb().prepare('UPDATE engrams SET updated_at = ? WHERE id = ?').run(at, id)
-    rawDb().prepare('UPDATE entries SET at = ? WHERE engram_id = ?').run(at, id)
+    rawDb().prepare('UPDATE entries SET at = ? WHERE object_id = ?').run(at, id)
   }
   const openTitles = () => eml.engrams.buildBrainState(scope).open_tasks.map(t => t.title)
 

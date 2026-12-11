@@ -8,7 +8,10 @@ import { applyMigration } from '../src/database'
 import { verify } from '../src/log/rebuild'
 import { stateDump, stateHash } from '../src/log/snapshot'
 import { renderChange } from '../src/changes'
-import { before29, createObject, validNote, validTask, writes } from './fixtures'
+import { readObject } from '../src/objects'
+
+const readObjectJournal = (eml: EML, id: string) => (readObject(eml, 'mission', { id }) as { journal: unknown[] }).journal
+import { createObject, validNote, validTask, writes } from './fixtures'
 
 // Schema 29 (the journal; task brain-journal-layer): every entry names its
 // writer, a change is data rendered into words at read time, a note has its
@@ -27,6 +30,15 @@ function brainAt28(file: string): void {
   rows.push(`INSERT INTO engrams (id, type, scope, title, content, status, properties, created_at, updated_at, rev, ord)
     VALUES ('t', 'task', 'mission.m', 't', 'the task', 'active', '{"mode":"with_you"}', '${AT}', '${AT}', 9, 1),
            ('d', 'decision', 'mission.m', 'd', 'the decision', 'resolved', '{}', '${AT}', '${AT}', 2, 2);`)
+  // three logs: one of a session that ran on t, one in the mission without a run, one in global
+  rows.push(`INSERT INTO engrams (id, type, scope, title, content, status, properties, ingested_by, agent, session_id, created_at, updated_at, rev, ord)
+    VALUES ('log-run', 'log', 'mission.m', 'session-a', '## START HERE\n**WHAT:** built it', 'active', '{"what":"built it","landed":"x","next":"y"}', 'lara', 'juno', 'sess-a', '${AT}', '${AT}', 1, 3),
+           ('log-m', 'log', 'mission.m', 'session-b', 'mission only', 'active', '{}', 'lara', 'juno', 'sess-b', '${AT}', '${AT}', 1, 4),
+           ('log-g', 'log', 'global', 'session-c', 'global words', 'active', '{"what":"w","landed":"l","next":"n"}', 'lara', NULL, NULL, '${AT}', '${AT}', 1, 5);`)
+  rows.push(`INSERT INTO engrams_fts (id, content, scope, title) VALUES ('log-run', 'x', 'mission.m', 'session-a'), ('log-m', 'x', 'mission.m', 'session-b'), ('log-g', 'global words', 'global', 'session-c');`)
+  rows.push(`INSERT INTO relations (id, source_id, target_id, relation, detection_method, created_at, ord)
+    VALUES ('r1', 'log-run', 't', 'refines', 'agent_declared', '${AT}', 1), ('r2', 'd', 'log-run', 'supports', 'manual', '${AT}', 2),
+           ('r3', 'd', 'log-m', 'supports', 'manual', '${AT}', 3), ('r4', 'log-g', 'd', 'refines', 'manual', '${AT}', 4);`)
   const lines: Array<[string, string, string]> = [
     ['t', 'change', 'created (planned · stage planning)'],
     ['t', 'change', 'stage none → planning'],
@@ -51,6 +63,7 @@ function brainAt28(file: string): void {
     ['t', 'note', 'From step Build (s1): closed: done [hand-back hb-7]'],
     ['t', 'note', 'Was set to end after 3 more runs. That limit no longer exists: its repeating times go on.'],
     ['d', 'change', 'closed with task t'],
+    ['t', 'change', 'run sess-a started (runner, agent, juno)'],
   ]
   lines.forEach(([engram, kind, text], i) => {
     rows.push(`INSERT INTO entries (id, engram_id, kind, at, text, ord) VALUES ('e${i + 1}', '${engram}', '${kind}', '${AT}', '${text.replace(/'/g, "''")}', ${i + 1});`)
@@ -84,7 +97,7 @@ describe('v0.29 migration — the journal', () => {
 
   it('brings the brain to the current schema; every entry keeps its words, time and place', () => {
     expect((db.prepare('SELECT MAX(version) AS v FROM _eml_migrations').get() as { v: number }).v).toBe(CURRENT_BRAIN_SCHEMA_VERSION)
-    expect(JSON.stringify(db.prepare('SELECT id, engram_id, kind, at, text, ord FROM entries ORDER BY ord').all())).toBe(before)
+    expect(JSON.stringify(db.prepare(`SELECT id, object_id AS engram_id, kind, at, text, ord FROM entries WHERE id NOT IN ('log-run', 'log-m') ORDER BY ord`).all())).toBe(before)
   })
 
   it('a change is the brain\'s; the lines the readers looked for get their field and values', () => {
@@ -119,6 +132,20 @@ describe('v0.29 migration — the journal', () => {
     expect(row('e22')).toMatchObject({ writer: 'cockpit', note_kind: 'run_limit' })
   })
 
+  it('a log becomes a handoff in the journal of the task its session ran on, else of its mission; a global one a note', () => {
+    expect(db.prepare(`SELECT COUNT(*) AS n FROM engrams WHERE id IN ('log-run', 'log-m')`).get()).toEqual({ n: 0 })
+    expect(db.prepare(`SELECT id, type, properties FROM engrams WHERE id = 'log-g'`).get()).toEqual({ id: 'log-g', type: 'note', properties: null })
+    const entry = (id: string) => db.prepare('SELECT object_kind, object_id, kind, note_kind, writer, how, cause, op_seq, author, session_id, text FROM entries WHERE id = ?').get(id)
+    expect(entry('log-run')).toEqual({ object_kind: 'engram', object_id: 't', kind: 'note', note_kind: 'handoff', writer: 'agent', how: null, cause: 'migration:29', op_seq: null, author: 'lara', session_id: 'sess-a', text: 'session-a\n\n## START HERE\n**WHAT:** built it' })
+    expect(entry('log-m')).toMatchObject({ object_kind: 'mission', object_id: 'm', note_kind: 'handoff', text: 'session-b\n\nmission only' })
+    expect(eml.engrams.journal({ kind: 'mission', id: 'm' }).map(e => e.id)).toEqual(['log-m'])
+    // the relation to the moved log is the task's now; the one into itself and the one to the mission's line went
+    expect(db.prepare('SELECT id, source_id, target_id FROM relations ORDER BY ord').all()).toEqual([
+      { id: 'r2', source_id: 'd', target_id: 't' }, { id: 'r4', source_id: 'log-g', target_id: 'd' },
+    ])
+    expect(db.prepare(`SELECT COUNT(*) AS n FROM engrams_fts WHERE id IN ('log-run', 'log-m')`).get()).toEqual({ n: 0 })
+  })
+
   it('the readers find the close and the reopen by field; the checkpoint of 29 names the migrated state; the log verifies and goes on', () => {
     const entries = eml.engrams.entries('t', ['change'])
     expect(entries.filter(e => e.field === 'closed').map(e => e.at)).toEqual([AT])
@@ -126,7 +153,6 @@ describe('v0.29 migration — the journal', () => {
     const log = db.prepare('SELECT seq, payload FROM op_log ORDER BY seq').all() as Array<{ seq: number, payload: string }>
     const payloads = log.map(e => JSON.parse(e.payload))
     expect(payloads[payloads.length - 1]).toMatchObject({ schema: 29, call: 'brain.checkpoint', args: { state_hash: stateHash(stateDump(db)) } })
-    expect(payloads.find(p => p.schema === 28)).toMatchObject({ args: { state_hash: stateHash(before29(stateDump(db))) } })
     writes(eml).store(validNote({ scope: 'mission.m', title: 'after-29' }), eml.env({ handle: 'lara' }))
     expect(verify(db)).toMatchObject({ ok: true, entries: log.length + 1 })
     expect(db.pragma('foreign_key_check')).toEqual([])
@@ -197,6 +223,23 @@ describe('the journal of schema 29', () => {
     expect(changes.find(c => c.field === 'closed')?.to).toEqual({ status: 'resolved', outcome: 'done' })
     const raw = (eml as any).db.prepare(`SELECT COUNT(*) AS n FROM entries WHERE kind = 'change' AND text IS NOT NULL`).get()
     expect(raw).toEqual({ n: 0 })
+  })
+
+  it('a mission has a journal: its changes, and notes through journal.append; every line names its op', () => {
+    createObject(eml, 'mission', { id: 'n', name: 'N' }, agent())
+    eml.apply({ name: 'object.update', input: { object: 'mission', id: 'n', patch: { status: 'paused', goal: 'the new goal' } } }, cockpit())
+    expect(refusal(() => eml.apply({ name: 'journal.append', input: { object: 'mission', id: 'n', text: 'x', kind: 'handoff' } }, agent()))).toBeNull()
+    expect(refusal(() => eml.apply({ name: 'journal.append', input: { object: 'mission', id: 'n', text: 'x', kind: 'progress' } }, agent()))).toMatch(/a note needs how/)
+    eml.apply({ name: 'journal.append', input: { object: 'mission', id: 'n', text: 'went on', kind: 'progress', how: 'observed' } }, agent())
+    const journal = eml.engrams.journal({ kind: 'mission', id: 'n' })
+    expect(journal.map(e => [e.writer, e.field ?? e.note_kind, e.text])).toEqual([
+      ['brain', 'created', 'created (active)'], ['brain', 'status', 'status active → paused'], ['brain', 'goal', 'goal changed'],
+      ['agent', 'handoff', 'x'], ['agent', 'progress', 'went on'],
+    ])
+    const seqs = (eml as any).db.prepare('SELECT seq FROM op_log ORDER BY seq').all().map((r: { seq: number }) => r.seq)
+    expect(journal.every(e => seqs.includes(e.op_seq))).toBe(true)
+    expect(journal.map(e => e.op_seq)).toEqual([...journal.map(e => e.op_seq)].sort((a, b) => a! - b!))
+    expect(readObjectJournal(eml, 'n')).toHaveLength(5)
   })
 
   it('renders every change field as the words the journal had before 29', () => {

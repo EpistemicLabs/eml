@@ -52,7 +52,7 @@ export function writeOp<N extends CommandName>(stores: Stores, command: { name: 
       if (!hasGenesis(stores.db)) throw new Error('Invalid command: this brain has no genesis yet; it takes no write before its log starts.')
       if (teamBrainOf(stores.db) !== null) throw new Error('Invalid command: a shared brain is written through its relay, not locally.')
       const entry = appendOp(stores.db, op, env.now())
-      return applyOp(stores, JSON.parse(entry.payload) as OpEnvelope, entry.at, null) as CommandMap[N][1]
+      return applyOp(stores, JSON.parse(entry.payload) as OpEnvelope, entry.at, null, entry.seq) as CommandMap[N][1]
     }).immediate()
   } catch (err) {
     throw asCommandError(err)
@@ -67,7 +67,7 @@ export function writeOp<N extends CommandName>(stores: Stores, command: { name: 
  * checkpoints and crossings (`brain.crossing`, a member's move to a newer brain
  * schema) change no brain table and run nothing; a genesis only starts a log.
  */
-export function applyOp(stores: Stores, op: OpEnvelope, at: string, teamBrain: string | null): unknown {
+export function applyOp(stores: Stores, op: OpEnvelope, at: string, teamBrain: string | null, seq: number): unknown {
   if (op.call === 'brain.genesis') throw new Error('Invalid command: brain.genesis only starts a log.')
   const opBrain = op.team?.brain ?? null
   if (opBrain !== teamBrain) {
@@ -76,7 +76,7 @@ export function applyOp(stores: Stores, op: OpEnvelope, at: string, teamBrain: s
       : `Invalid command: the op is for team brain ${opBrain}, not ${teamBrain}.`)
   }
   if (op.call.startsWith('team.') || op.call === 'brain.checkpoint' || op.call === 'brain.crossing') return undefined
-  return runCommand(stores, { name: op.call as CommandName, input: op.args as never }, { now: () => at, newId: opIds(op.op_id), actor: actorOf(op.provenance) })
+  return runCommand(stores, { name: op.call as CommandName, input: op.args as never }, { now: () => at, newId: opIds(op.op_id), actor: actorOf(op.provenance), seq })
 }
 
 /**
@@ -111,7 +111,7 @@ export function takeRelayed(stores: Stores, entry: RelayedEntry, op: OpEnvelope 
   try {
     const result = db.transaction(() => {
       appendRelayed(db, entry)
-      const result = applyOp(stores, op, entry.at, teamBrainOf(db))
+      const result = applyOp(stores, op, entry.at, teamBrainOf(db), entry.seq)
       // the first checkpoint of a new schema that names this replica's state is where its rebuilds start from
       if (op.call === 'brain.checkpoint') storeCheckpointSnapshot(db, entry.seq, op)
       return result

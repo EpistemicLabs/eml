@@ -15,7 +15,7 @@ describe('review_due on every read path', () => {
   const rawDb = (): any => (eml as any).db
   const age = (id: string, days: number) => {
     rawDb().prepare(`UPDATE engrams SET updated_at = datetime('now', ?) WHERE id = ?`).run(`-${days} days`, id)
-    rawDb().prepare(`UPDATE entries SET at = ? WHERE engram_id = ?`).run(new Date(Date.now() - days * 86400_000).toISOString(), id)
+    rawDb().prepare(`UPDATE entries SET at = ? WHERE object_id = ?`).run(new Date(Date.now() - days * 86400_000).toISOString(), id)
   }
   const pastReview = { review_due_at: '2020-01-01T00:00:00.000Z' }
   const scope = 'mission.app'

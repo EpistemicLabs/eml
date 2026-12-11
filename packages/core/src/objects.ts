@@ -206,9 +206,13 @@ export function readObject(eml: EML, object: unknown, opts: { id?: string, statu
     switch (object) {
       case 'mission': {
         const m = eml.missions.get(opts.id)
-        return m ? { ...m, engram_count: scopeCount(eml, `mission.${m.id}`) } : null
+        // v0.29: one mission comes with its journal
+        return m ? { ...m, engram_count: scopeCount(eml, `mission.${m.id}`), journal: eml.engrams.journal({ kind: 'mission', id: m.id }) } : null
       }
-      case 'workspace': return eml.workspaces.get(opts.id)
+      case 'workspace': {
+        const w = eml.workspaces.get(opts.id)
+        return w ? { ...w, journal: eml.engrams.journal({ kind: 'workspace', id: w.id }) } : null
+      }
       case 'entity': {
         const e = eml.entities.get(opts.id)
         return e ? { ...e, engram_count: scopeCount(eml, `entity.${e.id}`) } : null

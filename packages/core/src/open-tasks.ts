@@ -18,7 +18,7 @@ import { addDays } from './env'
  * entry. v0.20: every timestamp is ISO-8601 UTC ms, so text order is time order.
  */
 export function lastMovementSql(alias: string): string {
-  return `MAX(${alias}.updated_at, COALESCE((SELECT MAX(te.at) FROM entries te WHERE te.engram_id = ${alias}.id), ${alias}.updated_at))`
+  return `MAX(${alias}.updated_at, COALESCE((SELECT MAX(te.at) FROM entries te WHERE te.object_kind = 'engram' AND te.object_id = ${alias}.id), ${alias}.updated_at))`
 }
 
 /** A task last moved before this is idle: the read's clock minus TASK_INACTIVITY_DAYS. */

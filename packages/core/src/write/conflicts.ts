@@ -98,7 +98,7 @@ export function filterConflictCandidates(f: ConflictFilter, candidates: Engram[]
     if (c.status === 'planned' && c.type !== 'task') continue          // only tasks are open while planned
     const sameTitle = c.title !== null && c.title === engram.title
     if (!sameTitle && ownTask !== undefined && f.boundTask(c.id) === ownTask) continue // the same-task thread
-    if (c.type === 'log' || c.type === 'learning') continue            // never a supersede/merge target
+    if (c.type === 'learning') continue            // never a supersede/merge target
     if ((c.type === 'event') !== (engram.type === 'event')) continue   // events only against events
     if (engram.type === 'event') {
       const cp = (c.properties ?? {}) as Record<string, unknown>

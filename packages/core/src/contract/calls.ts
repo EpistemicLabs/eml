@@ -76,6 +76,7 @@ export const CALL_KEYS = {
   'engram.move_out': { ids: 'value', set_hash: 'value', drop_relations: 'value', target: { brain: 'value', op_id: 'value' } },
   'provenance.restamp': { from_handle: 'value', to_handle: 'value', agent: 'value' },
   'relation.move_end': { from_brain: 'value', to_brain: 'value', relations: 'value' },
+  'journal.append': { object: 'value', id: 'value', text: 'value', kind: 'value', how: 'value', data: 'map' },
 } as const satisfies Record<string, Keys>
 
 /** "unknown field x" / "unknown fields x, y" — the start every unknown-key answer shares. */

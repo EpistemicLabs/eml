@@ -49,14 +49,13 @@ describe('task-linked writes', () => {
     expect(changes(task.id).pop()!.text).toBe(`note written: Plan: migrate, then rebuild the index. (${plan.id})`)
   })
 
-  it('an event, a log and a reference refine the task and are noted in its journal', () => {
+  it('an event and a reference refine the task and are noted in its journal (v0.29: no log)', () => {
     const task = hub()
     const ev = writes(eml).store(validEvent({ scope: 'mission.eml', title: 'deploy', task_id: task.id }))
-    const log = writes(eml).store(validLog({ scope: 'mission.eml', title: 'session-1', task_id: task.id }))
     const ref = writes(eml).store(validReference({ scope: 'mission.eml', title: 'doc', task_id: task.id }))
-    for (const e of [ev, log, ref]) expect(edge(e.id, task.id, 'refines')).toBeTruthy()
+    for (const e of [ev, ref]) expect(edge(e.id, task.id, 'refines')).toBeTruthy()
     expect(changes(task.id).slice(1).map(e => e.text)).toEqual([
-      `event recorded: deploy (${ev.id})`, `log written: session-1 (${log.id})`, `reference written: doc (${ref.id})`,
+      `event recorded: deploy (${ev.id})`, `reference written: doc (${ref.id})`,
     ])
   })
 

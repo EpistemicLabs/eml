@@ -210,7 +210,7 @@ export {
   TYPE_FIELDS, ORIGINS, SEED_ORIGIN, BINDINGS, CHANGE_TYPES, RULE_TYPES, APPLIES, TASK_PRIORITIES, TASK_PROVIDERS, STAGES,
   validateFields, splitFields, unknownFieldsError, type FieldSpec, type FieldKind, type Binding,
 } from './fields'
-export { listEntries, ENTRY_KINDS, EVIDENCE_SOURCES, EVIDENCE_STANCES, WRITERS, HOWS, AGENT_NOTE_KINDS, COCKPIT_NOTE_KINDS, type EntryInput, type EvidenceSource, type EvidenceStance, type Writer, type How, type NoteKind } from './entries'
+export { listEntries, listJournal, JOURNAL_OBJECTS, type JournalObject, type ObjectRef, ENTRY_KINDS, EVIDENCE_SOURCES, EVIDENCE_STANCES, WRITERS, HOWS, AGENT_NOTE_KINDS, COCKPIT_NOTE_KINDS, type EntryInput, type EvidenceSource, type EvidenceStance, type Writer, type How, type NoteKind } from './entries'
 export { renderChange, scheduleText, CLOSED_STATUSES, OPEN_STATUSES, type Change, type ChangeCause } from './changes'
 export { RelayOrderError, snapshotSchemaOf, type RelayedEntry } from './log/log'
 export type { Taken } from './log/apply-op'
@@ -224,7 +224,7 @@ export {
   type LearningAddEvidenceInput, type EngramConfirmReviewInput, type ObjectCreateInput, type ObjectUpdateInput,
 } from './commands'
 export { kpiLine } from './render'
-export { renderLogContent, LEARNING_CONTENT_MAX_CHARS, type EngramPatch, type LearnInput, type LearnResult } from './engrams'
+export { LEARNING_CONTENT_MAX_CHARS, type EngramPatch, type LearnInput, type LearnResult } from './engrams'
 export { missionBlock, missionScopeChain, inheritedRules, type MissionBlockResult, type MissionBlockOptions, type MissionBlockBudgetReport } from './mission-block'
 export { recordedDismissal, DISMISSAL_VERB, DISMISSAL_EXPLANATION_PREFIX } from './write/conflicts'
 export { hygieneCheck, hygieneSweep, HYGIENE_CHECKS, type ConflictSweepState, type HygieneCheck, type HygieneCheckKind, type HygieneDecider, type HygieneCheckResult, type HygieneFinding, type HygieneReport } from './hygiene'

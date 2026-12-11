@@ -1,4 +1,6 @@
 import type { StoredEngram, Engram, RelationInput } from '../types'
+import { journalAppend, type JournalAppendInput } from './journal-append'
+import type { Entry } from '../entries'
 import type { LearningState } from '../learning'
 import { beginWrite, type Env } from '../env'
 import { aliasCommandInput } from '../aliases'
@@ -34,6 +36,7 @@ export interface CommandMap {
   'engram.move_out': [EngramMoveOutInput, EngramMoveOutResult]
   'provenance.restamp': [ProvenanceRestampInput, ProvenanceRestampResult]
   'relation.move_end': [RelationMoveEndInput, RelationMoveEndResult]
+  'journal.append': [JournalAppendInput, Entry]
 }
 export type CommandName = keyof CommandMap
 export type Command = { [N in CommandName]: { name: N, input: CommandMap[N][0] } }[CommandName]
@@ -53,6 +56,7 @@ const COMMANDS: { [N in CommandName]: CommandModule<CommandMap[N][0], CommandMap
   'engram.move_out': engramMoveOut,
   'provenance.restamp': provenanceRestamp,
   'relation.move_end': relationMoveEnd,
+  'journal.append': journalAppend,
 }
 
 export const COMMAND_NAMES = Object.keys(COMMANDS) as CommandName[]

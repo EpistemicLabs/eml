@@ -7,13 +7,13 @@
 // v0.8 C8: EngramType (was: KnowledgeType). Column engrams.type (was: engrams.knowledge_type).
 export type EngramType =
   | 'decision' | 'rule' | 'profile' | 'status'
-  | 'task' | 'event' | 'log'                                      // v0.3
+  | 'task' | 'event'                                              // v0.3 (v0.29: log went into the journal)
   | 'reference'                                                   // v0.7
   | 'note'                                                        // v0.14
   | 'learning'                                                    // v0.19
 
 export const ENGRAM_TYPES: readonly EngramType[] = [
-  'decision', 'rule', 'profile', 'status', 'task', 'event', 'log', 'reference', 'note', 'learning',
+  'decision', 'rule', 'profile', 'status', 'task', 'event', 'reference', 'note', 'learning',
 ]
 
 export type EngramStatus = 'planned' | 'active' | 'superseded' | 'invalidated' | 'resolved'
@@ -42,7 +42,6 @@ export const TYPE_DEFAULT_STATUS: Record<EngramType, EngramStatus> = {
   status:      'active',
   task:        'planned',  // task default: planned (not active)
   event:       'active',
-  log:         'active',
   reference:   'active',
   note:        'active',   // v0.14
   learning:    'active',   // v0.19
@@ -149,13 +148,12 @@ export type { Entry, EntryKind } from './entries'
  * sub-task uses parent_id).
  */
 // v0.19: rule and profile take no task_id any more (their tools have none);
-// event, log, reference and learning are noted in the task's journal.
+// event, reference and learning are noted in the task's journal (v0.29: log went into the journal).
 export const TASK_LINK_RELATION: Partial<Record<EngramType, RelationType>> = {
   decision:  'derived_from',
   note:      'refines',
   event:     'refines',
   reference: 'refines',
-  log:       'refines',
   learning:  'refines',
 }
 
@@ -178,11 +176,6 @@ export interface EventProperties {
   previous_state?: string
   new_state?: string
   triggered_by?: string
-}
-
-// Log (v0.3) — narrative chronological entry (daily note, session log)
-export interface LogProperties {
-  occurred_at?: string            // optional, default: created_at
 }
 
 // Reference (v0.7) — a pointer to something OUTSIDE the brain (URL, doc, paper,
@@ -531,7 +524,6 @@ export interface ScopedBrainState {
   open_tasks_total?: number       // all open tasks in the scope outside the backlog (open_tasks shows the first 10)
   backlog_tasks?: number          // v0.19.1: planned tasks without movement for TASK_INACTIVITY_DAYS (open-tasks.ts)
   recent_decisions: Engram[]      // top 5 decisions by created_at DESC (engrams.buildBrainState: recency)
-  recent_logs: Engram[]           // recent logs by created_at DESC
   // The two brain-state builders fill these differently (tracked for convergence):
   // engrams.buildBrainState (eml_show path) sets `rules`; projects.getBrainState
   // (project route + CLI) sets `relations`. Both optional so the shared type covers both.

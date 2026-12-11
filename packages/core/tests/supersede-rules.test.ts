@@ -167,18 +167,11 @@ describe('supersede rules', () => {
   })
 
   describe('types', () => {
-    it('a log is never superseded, so a session keeps its one log', () => {
-      const log = writes(eml).store(validLog(), ctx('s7'))
-      expect(() => writes(eml).store(validNote({ supersedes: [log.id] }))).toThrow(`${log.id} is a log — a log is corrected with eml_update, never superseded`)
-      expect(() => writes(eml).update(writes(eml).store(validNote()).id, { supersedes: [log.id] })).toThrow(/is a log/)
-      expect(statusOf(log.id)).toBe('active')
-      expect(() => writes(eml).store(validLog(), ctx('s7'))).toThrow(/this session already has a log/)
-    })
 
-    it('an event and a log do not supersede; an event is not superseded', () => {
+    it('an event does not supersede and is not superseded; a log is no type any more (v0.29)', () => {
       const n = writes(eml).store(validNote())
       expect(() => writes(eml).store(validEvent({ supersedes: [n.id] }))).toThrow('an event does not supersede')
-      expect(() => writes(eml).store(validLog({ supersedes: [n.id] }), ctx('s8'))).toThrow('a log does not supersede')
+      expect(() => writes(eml).store(validLog({ supersedes: [n.id] }), ctx('s8'))).toThrow('unknown type "log"')
       const ev = writes(eml).store(validEvent())
       expect(() => writes(eml).store(validNote({ supersedes: [ev.id] }))).toThrow(/an event is corrected, never superseded/)
     })

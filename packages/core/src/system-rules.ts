@@ -101,8 +101,8 @@ export const SYSTEM_RULES: SystemRule[] = [
   {
     category: 'type-vocabulary',
     text:
-      'One create tool per type: eml_note (a thought that lives in the brain — observation, synthesis, plan, tracker) · eml_rule (a way of working, ≤ 200 chars) · eml_profile (who someone is, ≤ 400 chars) · eml_event (a dated occurrence) · eml_reference (a pointer outside the brain) · eml_log (the session recap) · eml_learning (a lesson about how you work).',
-    why: 'v0.19: eml_note(kind=…) split into one tool per type; learning is new.',
+      'One create tool per type: eml_note (a thought that lives in the brain — observation, synthesis, plan, tracker) · eml_rule (a way of working, ≤ 200 chars) · eml_profile (who someone is, ≤ 400 chars) · eml_event (a dated occurrence) · eml_reference (a pointer outside the brain) · eml_learning (a lesson about how you work).',
+    why: 'v0.19: eml_note(kind=…) split into one tool per type; learning is new. v0.29: eml_log went, a session recap is a handoff in a journal.',
   },
   {
     category: 'type-vocabulary',
@@ -121,7 +121,8 @@ export const SYSTEM_RULES: SystemRule[] = [
   {
     category: 'type-routing',
     text:
-      'log is only for session summaries (≤1 per session). Customer updates / status reports are status or note, not log.',
+      'A session\'s recap is a handoff in its task\'s journal (kind handoff), or its mission\'s without a task (eml_update_object note). Status reports are status or note.',
+    why: 'v0.29 (decision log-removal-ships-in-schema-29): the type log went into the journal; a task\'s newest handoff is its standing.',
   },
 
   // --- 5. Scope routing (where does the engram belong) ---
@@ -197,7 +198,7 @@ export const SYSTEM_RULES: SystemRule[] = [
   {
     category: 'behavioral-patterns',
     text:
-      'One topic = one engram. Do not store the same bug/fix/decision as decision + log + status. Pick the single most appropriate type.',
+      'One topic = one engram. Do not store the same bug/fix/decision as decision + note + status. Pick the single most appropriate type.',
   },
 
   // --- 7. Engram-content language ---

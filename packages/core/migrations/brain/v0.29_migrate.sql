@@ -24,6 +24,12 @@
 --     waiting_on, created, sharpened, and a bound item's close with its task
 --     (field status, cause with:<task id>). Every other change stays words
 --     only (field NULL).
+--   · log engrams become handoff entries of their task's or mission's
+--     journal, or notes (see the logs section below).
+--   · every entry is an engram's journal line (object_kind engram); op_seq is
+--     NULL: the op that wrote a line before 29 was not recorded with it, and a
+--     guessed one (the checkpoint's seq) would differ between the replicas of
+--     a shared brain, which migrate at different heads.
 -- Nothing else changes: no rev, no updated_at. Every device derives the same
 -- rows: the statements read only the entries' own columns, in ord order.
 --
@@ -39,86 +45,12 @@
 -- checkpoint in one transaction.
 -- ============================================================
 
--- ---------- engrams: ingestion_method takes person ----------
-CREATE TABLE engrams_v029 (
-  -- ============ Identity ============
-  id                  TEXT PRIMARY KEY,
-
-  -- ============ Categorization (Type → Scope/Title) ============
-  type                TEXT NOT NULL
-                      CHECK(type IN (
-                        'decision','rule','profile','status',
-                        'task','event','log',
-                        'reference',
-                        'note',
-                        'learning'
-                      )),
-  scope               TEXT NOT NULL,
-  title               TEXT,
-
-  -- ============ Content ============
-  content             TEXT NOT NULL,
-
-  -- ============ Lifecycle ============
-  status              TEXT NOT NULL DEFAULT 'active'
-                      CHECK(status IN ('planned','active','superseded','invalidated','resolved')),
-  significance        TEXT NOT NULL DEFAULT 'normal'
-                      CHECK(significance IN ('critical','high','normal','low','trivial')),
-
-  -- ============ Type-specific Properties (validated by application layer) ============
-  properties          TEXT,
-
-  -- ============ Provenance ============
-  origin              TEXT,                   -- the software that wrote it (cockpit-notes, …); NULL for agent writes
-  ingested_by         TEXT,
-  agent               TEXT,                   -- the agent that wrote for ingested_by (v0.21); NULL for a human's own write
-  ingestion_method    TEXT
-                      CHECK(ingestion_method IS NULL OR ingestion_method IN ('hook','direct','bulk','mcp','other','person')),
-  session_id          TEXT,                   -- stamped by the server on every write (v0.19)
-  model               TEXT,                   -- the model that wrote it, when the server can know it
-  harness             TEXT,                   -- the MCP client (claude-code, codex, …)
-
-  -- ============ Timestamps ============
-  created_at          TEXT NOT NULL,
-  updated_at          TEXT NOT NULL,
-
-  -- ============ Revision (v0.20) ============
-  -- 1 on create, +1 on every write that changes the row; engram.update and
-  -- task.track take an optional base_rev precondition (decision engram-revision-counter)
-  rev                 INTEGER NOT NULL,
-
-  -- ============ Insertion order (v0.21) ============
-  -- 1, 2, … in the order rows were written: the tiebreak for every ordering by
-  -- time (a write stamps all its rows with one time), kept by a rebuild from
-  -- the log where the rowid is not
-  ord                 INTEGER NOT NULL
-);
-
-INSERT INTO engrams_v029 (id, type, scope, title, content, status, significance, properties, origin, ingested_by, agent, ingestion_method, session_id, model, harness, created_at, updated_at, rev, ord)
-SELECT id, type, scope, title, content, status, significance, properties, origin, ingested_by, agent, ingestion_method, session_id, model, harness, created_at, updated_at, rev, ord
-FROM engrams
-ORDER BY ord;
-
-DROP TABLE engrams;
-ALTER TABLE engrams_v029 RENAME TO engrams;
-CREATE INDEX idx_engrams_scope            ON engrams(scope);
-CREATE INDEX idx_engrams_title            ON engrams(title);
-CREATE INDEX idx_engrams_type             ON engrams(type);
-CREATE INDEX idx_engrams_status           ON engrams(status);
-CREATE INDEX idx_engrams_significance     ON engrams(significance);
-CREATE INDEX idx_engrams_created          ON engrams(created_at);
-CREATE INDEX idx_engrams_ingested_by      ON engrams(ingested_by);
-CREATE INDEX idx_engrams_origin           ON engrams(origin);
-CREATE INDEX idx_engrams_session          ON engrams(session_id);
-CREATE UNIQUE INDEX idx_engrams_ord       ON engrams(ord);
--- One core profile (the identity the boot loads) per scope among active engrams.
-CREATE UNIQUE INDEX idx_engrams_core_profile ON engrams(scope)
-  WHERE type = 'profile' AND status = 'active' AND json_extract(properties, '$.core') = 1;
-
 -- ---------- entries ----------
 CREATE TABLE entries_v029 (
   id          TEXT PRIMARY KEY,
-  engram_id   TEXT NOT NULL REFERENCES engrams(id) ON DELETE CASCADE,
+  object_kind TEXT NOT NULL CHECK(object_kind IN ('engram','mission','workspace')),            -- v0.29: whose journal
+  object_id   TEXT NOT NULL,                  -- v0.29: the engram, mission or workspace (no FK: removing one removes its journal in code)
+  op_seq      INTEGER,                        -- v0.29: the seq of the op it belongs to; NULL for a line from before 29
   kind        TEXT NOT NULL CHECK(kind IN ('note','change','evidence','review')),
   at          TEXT NOT NULL,                  -- ISO-8601, set by the server
   author      TEXT,                           -- ingested-by handle of the caller (NULL in-process)
@@ -193,9 +125,9 @@ SELECT id,
   END AS waits
 FROM _change_field WHERE field = 'waits';
 
-INSERT INTO entries_v029 (id, engram_id, kind, at, author, agent, session_id, model, stage, text,
+INSERT INTO entries_v029 (id, object_kind, object_id, op_seq, kind, at, author, agent, session_id, model, stage, text,
   writer, note_kind, how, field, from_value, to_value, cause, data, source, stance, quote, rule_id, ord)
-SELECT e.id, e.engram_id, e.kind, e.at, e.author, e.agent, e.session_id, e.model, e.stage, e.text,
+SELECT e.id, 'engram', e.engram_id, NULL, e.kind, e.at, e.author, e.agent, e.session_id, e.model, e.stage, e.text,
   CASE
     WHEN e.kind = 'change' THEN 'brain'
     WHEN k.note_kind IS NOT NULL AND k.note_kind <> 'handoff' THEN 'cockpit'
@@ -239,5 +171,149 @@ DROP TABLE _waits;
 
 DROP TABLE entries;
 ALTER TABLE entries_v029 RENAME TO entries;
-CREATE INDEX idx_entries_engram ON entries(engram_id, at);
+CREATE INDEX idx_entries_object ON entries(object_kind, object_id, at);
 CREATE UNIQUE INDEX idx_entries_ord ON entries(ord);
+
+-- ---------- logs: a session's handoff in its task's or mission's journal ----------
+-- (decision log-removal-ships-in-schema-29; plan log-into-journal-plan) Every log
+-- engram becomes a handoff entry: of the task whose run started with the log's
+-- session (the "run <session> started" change, the earliest such task), else of
+-- the mission its scope names. A log in another scope (global, entity, agent,
+-- user) becomes a note there with the same text. The entry keeps the log's
+-- words (title, then content: its START HERE block and narrative), time,
+-- author, agent, session and model; writer agent, how unknown, cause
+-- migration:29, op_seq NULL. The moved log's own journal (corrections),
+-- tags and subjects go with it; a relation to it moves to its task (one that
+-- would point at itself or repeat another goes), and one to a log that went
+-- into a mission's journal goes (a relation joins engrams).
+CREATE TEMP TABLE _log_target AS
+SELECT l.id, l.ord,
+  (SELECT x.object_id FROM entries x
+    WHERE l.session_id IS NOT NULL AND x.kind = 'change' AND x.object_kind = 'engram'
+      AND x.text LIKE 'run ' || l.session_id || ' started%'
+      AND x.object_id IN (SELECT t.id FROM engrams t WHERE t.type = 'task')
+    ORDER BY x.ord LIMIT 1) AS task_id,
+  CASE WHEN l.scope LIKE 'mission.%' AND substr(l.scope, 9) IN (SELECT id FROM missions) THEN substr(l.scope, 9) END AS mission_id
+FROM engrams l WHERE l.type = 'log';
+
+INSERT INTO entries (id, object_kind, object_id, op_seq, kind, at, author, agent, session_id, model, stage, text,
+  writer, note_kind, how, field, from_value, to_value, cause, data, source, stance, quote, rule_id, ord)
+SELECT l.id,
+  CASE WHEN t.task_id IS NOT NULL THEN 'engram' ELSE 'mission' END,
+  COALESCE(t.task_id, t.mission_id),
+  NULL, 'note', l.created_at, l.ingested_by, l.agent, l.session_id, l.model, NULL,
+  CASE WHEN l.title IS NOT NULL THEN l.title || char(10) || char(10) || l.content ELSE l.content END,
+  'agent', 'handoff', NULL, NULL, NULL, NULL, 'migration:29', NULL, NULL, NULL, NULL, NULL,
+  (SELECT COALESCE(MAX(ord), 0) FROM entries) + ROW_NUMBER() OVER (ORDER BY l.ord)
+FROM engrams l JOIN _log_target t ON t.id = l.id
+WHERE t.task_id IS NOT NULL OR t.mission_id IS NOT NULL
+ORDER BY l.ord;
+
+CREATE TEMP TABLE _log_moved AS
+SELECT id, task_id FROM _log_target WHERE task_id IS NOT NULL OR mission_id IS NOT NULL;
+
+-- relations: to the task the log went into; self-references, repeats and ends in a mission's journal go
+CREATE TEMP TABLE _log_relations AS
+SELECT r.id,
+  COALESCE((SELECT task_id FROM _log_moved m WHERE m.id = r.source_id), r.source_id) AS source_id,
+  COALESCE((SELECT task_id FROM _log_moved m WHERE m.id = r.target_id), r.target_id) AS target_id,
+  r.relation, r.detection_method, r.strength, r.explanation, r.metadata, r.created_at, r.ord, r.source_brain, r.target_brain
+FROM relations r
+WHERE r.source_id IN (SELECT id FROM _log_moved) OR r.target_id IN (SELECT id FROM _log_moved);
+DELETE FROM relations WHERE source_id IN (SELECT id FROM _log_moved) OR target_id IN (SELECT id FROM _log_moved);
+INSERT OR IGNORE INTO relations (id, source_id, target_id, relation, detection_method, strength, explanation, metadata, created_at, ord, source_brain, target_brain)
+SELECT id, source_id, target_id, relation, detection_method, strength, explanation, metadata, created_at, ord, source_brain, target_brain
+FROM _log_relations
+WHERE source_id NOT IN (SELECT id FROM _log_moved) AND target_id NOT IN (SELECT id FROM _log_moved)
+  AND NOT (source_id = target_id AND source_brain IS NULL AND target_brain IS NULL)
+ORDER BY ord;
+DROP TABLE _log_relations;
+
+DELETE FROM entries WHERE object_kind = 'engram' AND object_id IN (SELECT id FROM _log_moved);
+DELETE FROM engram_tags WHERE engram_id IN (SELECT id FROM _log_moved);
+DELETE FROM engram_subjects WHERE engram_id IN (SELECT id FROM _log_moved);
+DELETE FROM engrams_fts WHERE id IN (SELECT id FROM _log_moved);
+DELETE FROM engrams WHERE id IN (SELECT id FROM _log_moved);
+
+-- a log the journal takes nowhere is a note in its scope, with its words
+UPDATE engrams SET type = 'note', properties = NULL WHERE type = 'log';
+
+DROP TABLE _log_target;
+DROP TABLE _log_moved;
+
+-- ---------- engrams: ingestion_method takes person, type takes no log ----------
+CREATE TABLE engrams_v029 (
+  -- ============ Identity ============
+  id                  TEXT PRIMARY KEY,
+
+  -- ============ Categorization (Type → Scope/Title) ============
+  type                TEXT NOT NULL
+                      CHECK(type IN (
+                        'decision','rule','profile','status',
+                        'task','event',
+                        'reference',
+                        'note',
+                        'learning'
+                      )),
+  scope               TEXT NOT NULL,
+  title               TEXT,
+
+  -- ============ Content ============
+  content             TEXT NOT NULL,
+
+  -- ============ Lifecycle ============
+  status              TEXT NOT NULL DEFAULT 'active'
+                      CHECK(status IN ('planned','active','superseded','invalidated','resolved')),
+  significance        TEXT NOT NULL DEFAULT 'normal'
+                      CHECK(significance IN ('critical','high','normal','low','trivial')),
+
+  -- ============ Type-specific Properties (validated by application layer) ============
+  properties          TEXT,
+
+  -- ============ Provenance ============
+  origin              TEXT,                   -- the software that wrote it (cockpit-notes, …); NULL for agent writes
+  ingested_by         TEXT,
+  agent               TEXT,                   -- the agent that wrote for ingested_by (v0.21); NULL for a human's own write
+  ingestion_method    TEXT
+                      CHECK(ingestion_method IS NULL OR ingestion_method IN ('hook','direct','bulk','mcp','other','person')),
+  session_id          TEXT,                   -- stamped by the server on every write (v0.19)
+  model               TEXT,                   -- the model that wrote it, when the server can know it
+  harness             TEXT,                   -- the MCP client (claude-code, codex, …)
+
+  -- ============ Timestamps ============
+  created_at          TEXT NOT NULL,
+  updated_at          TEXT NOT NULL,
+
+  -- ============ Revision (v0.20) ============
+  -- 1 on create, +1 on every write that changes the row; engram.update and
+  -- task.track take an optional base_rev precondition (decision engram-revision-counter)
+  rev                 INTEGER NOT NULL,
+
+  -- ============ Insertion order (v0.21) ============
+  -- 1, 2, … in the order rows were written: the tiebreak for every ordering by
+  -- time (a write stamps all its rows with one time), kept by a rebuild from
+  -- the log where the rowid is not
+  ord                 INTEGER NOT NULL
+);
+
+INSERT INTO engrams_v029 (id, type, scope, title, content, status, significance, properties, origin, ingested_by, agent, ingestion_method, session_id, model, harness, created_at, updated_at, rev, ord)
+SELECT id, type, scope, title, content, status, significance, properties, origin, ingested_by, agent, ingestion_method, session_id, model, harness, created_at, updated_at, rev, ord
+FROM engrams
+ORDER BY ord;
+
+DROP TABLE engrams;
+ALTER TABLE engrams_v029 RENAME TO engrams;
+CREATE INDEX idx_engrams_scope            ON engrams(scope);
+CREATE INDEX idx_engrams_title            ON engrams(title);
+CREATE INDEX idx_engrams_type             ON engrams(type);
+CREATE INDEX idx_engrams_status           ON engrams(status);
+CREATE INDEX idx_engrams_significance     ON engrams(significance);
+CREATE INDEX idx_engrams_created          ON engrams(created_at);
+CREATE INDEX idx_engrams_ingested_by      ON engrams(ingested_by);
+CREATE INDEX idx_engrams_origin           ON engrams(origin);
+CREATE INDEX idx_engrams_session          ON engrams(session_id);
+CREATE UNIQUE INDEX idx_engrams_ord       ON engrams(ord);
+-- One core profile (the identity the boot loads) per scope among active engrams.
+CREATE UNIQUE INDEX idx_engrams_core_profile ON engrams(scope)
+  WHERE type = 'profile' AND status = 'active' AND json_extract(properties, '$.core') = 1;
+

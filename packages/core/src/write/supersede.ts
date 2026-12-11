@@ -21,7 +21,7 @@ export function planSupersedes(ctx: WriteContext, oldIds: readonly string[], nex
   const plan = new Map<string, 'replace' | 'edge'>()
   if (oldIds.length === 0) return plan
   if (next.type === 'status') throw new Error('Invalid engram: a status supersedes the previous one by itself — no supersedes.')
-  if (next.type === 'event' || next.type === 'log') throw new Error(`Invalid engram: ${next.type === 'event' ? 'an event' : 'a log'} does not supersede — no supersedes.`)
+  if (next.type === 'event') throw new Error('Invalid engram: an event does not supersede — no supersedes.')
   if (!(next.type === 'task' ? (TASK_OPEN_STATUSES as readonly string[]).includes(next.status) : next.status === 'active')) {
     throw new Error(next.type === 'task'
       ? 'Invalid engram: only an open task replaces another — reopen this one first, or close the old task with eml_track_task.'
@@ -53,7 +53,6 @@ export function planSupersedes(ctx: WriteContext, oldIds: readonly string[], nex
 /** Which type replaces which: a status, event or log never by hand, a task only by a task, a learning only a rule or learning. */
 function assertSupersedeTypes(oldId: string, oldType: string, newType: EngramType): void {
   if (oldType === 'event') throw new Error(`Invalid engram: ${oldId} is an event — an event is corrected, never superseded.`)
-  if (oldType === 'log') throw new Error(`Invalid engram: ${oldId} is a log — a log is corrected with eml_update, never superseded.`)
   if (oldType === 'status') {
     throw new Error(`Invalid engram: ${oldId} is a status — a status is superseded by the next eml_set_status in its scope.`)
   }
