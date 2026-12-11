@@ -39,7 +39,7 @@ import { ShortcutSheet } from '@/components/top-bar/ShortcutSheet';
 import { MOD, SHORTCUTS } from '@/components/top-bar/shortcuts';
 import { useCockpitShortcuts } from '@/components/top-bar/useCockpitShortcuts';
 
-import { DeskList, PageNav, SearchTasks } from './SidebarNav';
+import { DeskList, NavRail, PageNav, SearchTasks } from './SidebarNav';
 import { useDeskNav } from './useDeskNav';
 
 let settingsOpened = 0;
@@ -57,6 +57,9 @@ function Nav() {
   );
 }
 const mount = () => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><Nav /></QueryClientProvider>);
+function Rail() {
+  return <NavRail desks={useDeskNav()} onOpen={() => {}} onNewTask={() => {}} onShowSettings={() => {}} onOpenInvite={() => {}} />;
+}
 const mod = MOD === '⌘' ? { metaKey: true } : { ctrlKey: true };
 
 beforeEach(() => {
@@ -77,6 +80,16 @@ describe('the sidebar navigation', () => {
     const row = screen.getByRole('button', { name: /^Search/ });
     expect(row.textContent).toBe(`Search${MOD}K`);
     expect(row.getAttribute('title')).toBe(`Search (${MOD}K)`);
+  });
+
+  it('opens the search unfiltered, as ⌘K does, from its row and from the rail', () => {
+    const seen: unknown[] = [];
+    const listener = (e: Event) => seen.push((e as CustomEvent).detail);
+    window.addEventListener('cockpit:task-search', listener);
+    render(<QueryClientProvider client={new QueryClient()}><SearchTasks /><Rail /></QueryClientProvider>);
+    for (const button of screen.getAllByRole('button', { name: /^Search/ })) fireEvent.click(button);
+    window.removeEventListener('cockpit:task-search', listener);
+    expect(seen).toEqual([{ filter: null }, { filter: null }]);
   });
 
   it('jumps to the Nth desk of the flat list with the modifier', () => {

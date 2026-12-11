@@ -31,7 +31,7 @@ vi.mock('@/lib/session-actions', () => ({
 vi.mock('@/components/task-board/MessageBox', () => ({ passDraft: (taskId: string, sessionId: string) => { calls.log.push(['passDraft', taskId, sessionId]); } }));
 vi.mock('@/lib/time', () => ({ durationMs: (token: string) => (token === '--duration-toast-undo' ? 8000 : 3000) }));
 
-const { offerOnDesk, startOnDesk, useOpenTaskToast } = await import('./openTask');
+const { deskOrigin, offerOnDesk, startOnDesk, useOpenTaskToast } = await import('./openTask');
 
 const task = { id: 't1', spaceId: 'eml', title: 'phone-close-button', project: 'ui' } as BoardTask;
 
@@ -48,7 +48,7 @@ const names = () => calls.log.map((c) => c[0]);
 describe('starting a task on a desk', () => {
   it('starts a session on the desk shown, bound on the host; Undo stops and archives it', async () => {
     const { result } = renderHook(() => useOpenTaskToast());
-    await act(() => startOnDesk(task));
+    await act(() => startOnDesk(task, deskOrigin()));
     expect(calls.log[0]).toEqual(['startTaskSession', task, expect.objectContaining({ projectId: 'bp-ui', deskId: 'd1', title: 'Phone close button' })]);
     expect(result.current[0]?.text).toBe('Started a session on Phone close button.');
     await act(async () => { result.current[0]!.action!.run(); });
@@ -57,14 +57,14 @@ describe('starting a task on a desk', () => {
   });
 
   it('keeps what was written to the task as the new chat\'s draft', async () => {
-    await act(() => startOnDesk(task));
+    await act(() => startOnDesk(task, deskOrigin()));
     expect(calls.log).toContainEqual(['passDraft', 't1', 's-new']);
   });
 
   it('makes a desk for a space that has none, and Undo removes it again', async () => {
     calls.activeDesk = 'd-new';
     const { result } = renderHook(() => useOpenTaskToast());
-    await act(() => startOnDesk(task));
+    await act(() => startOnDesk(task, deskOrigin()));
     await act(async () => { result.current[0]!.action!.run(); });
     expect(calls.log).toContainEqual(['removeDesk', 'd-new']);
   });
@@ -72,7 +72,7 @@ describe('starting a task on a desk', () => {
   it('says so when Undo cannot end the session, and leaves the desk as it is', async () => {
     calls.stopError = 'The cockpit host did not answer. Try again.';
     const { result } = renderHook(() => useOpenTaskToast());
-    await act(() => startOnDesk(task));
+    await act(() => startOnDesk(task, deskOrigin()));
     await act(async () => { result.current[0]!.action!.run(); });
     expect(names()).not.toContain('archiveSession');
     expect(names()).not.toContain('activateDesk');
@@ -83,7 +83,7 @@ describe('starting a task on a desk', () => {
     calls.outcome = { kind: 'refused', message: 'The task is closed.' };
     calls.activeDesk = 'd-new';
     const { result } = renderHook(() => useOpenTaskToast());
-    await act(() => startOnDesk(task));
+    await act(() => startOnDesk(task, deskOrigin()));
     expect(names()).not.toContain('addWorkerPane');
     expect(names()).not.toContain('passDraft');
     expect(calls.log).toContainEqual(['removeDesk', 'd-new']);
@@ -94,7 +94,7 @@ describe('starting a task on a desk', () => {
     calls.outcome = { kind: 'unknown' };
     calls.activeDesk = 'd-new';
     const { result } = renderHook(() => useOpenTaskToast());
-    await act(() => startOnDesk(task));
+    await act(() => startOnDesk(task, deskOrigin()));
     expect(names()).not.toContain('removeDesk');
     expect(names()).not.toContain('addWorkerPane');
     expect(result.current[0]?.text).toMatch(/may have started; check the task before starting it again/);
@@ -104,13 +104,13 @@ describe('starting a task on a desk', () => {
   it('offers no Undo when the host did not say which session it started', async () => {
     calls.outcome = { kind: 'started', sessionId: null };
     const { result } = renderHook(() => useOpenTaskToast());
-    await act(() => startOnDesk(task));
+    await act(() => startOnDesk(task, deskOrigin()));
     expect(result.current[0]?.text).toBe('Started a session on Phone close button.');
     expect(result.current[0]?.action).toBeUndefined();
   });
 
   it('starts one session when the task is picked again while it is starting', async () => {
-    await Promise.all([startOnDesk(task), startOnDesk(task)]);
+    await Promise.all([startOnDesk(task, deskOrigin()), startOnDesk(task, deskOrigin())]);
     expect(names().filter((n) => n === 'startTaskSession')).toHaveLength(1);
   });
 });

@@ -61,7 +61,7 @@ import { missionOfFile, missionRows, resolvePick, type SearchFilter } from '@/li
 import { type Board, type BoardTask, CLOSED_STATUSES, readable, taskName, useTaskBoard } from '@/lib/task-board';
 import { cn } from '@/lib/utils';
 import { clearSearchPick, getSearchModal, pickSearchFile, pickSearchTask, type SearchPick, setSearchChat, useSearchModal } from '@/stores/useSearchModalStore';
-import { offerOnDesk, startOnDesk, TASK_SEARCH_EVENT } from './openTask';
+import { deskOrigin, offerOnDesk, SEARCH_CLOSE_EVENT, startOnDesk, TASK_SEARCH_EVENT } from './openTask';
 import { SearchDetail } from './SearchDetail';
 import { CloseTool } from '@/components/ui/pane-tools';
 import { paneSpaceKey, useSpaces } from '@/stores/useSpaceStore';
@@ -100,7 +100,9 @@ const NAV_ENTRIES: ReadonlyArray<{ label: string; keywords: string; icon: Lucide
 ];
 
 const IS_MAC = detectMac();
-const CHIP_X = 'inline-flex size-(--target-min) shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors duration-(--duration-fast) hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-(--focus-offset) focus-visible:outline-ring';
+/** Below md every target of the list is a full touch target. */
+const TOUCH = 'max-md:min-h-(--target-touch)';
+const CHIP_X = 'inline-flex size-(--target-min) max-md:size-(--target-touch) shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors duration-(--duration-fast) hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-(--focus-offset) focus-visible:outline-ring';
 
 const FILE_ICONS = { csv: Sheet, image: ImageIcon, pdf: FileText, markdown: FileCode } as const;
 
@@ -197,6 +199,10 @@ export default function CommandPalette({ onOpenSettings, onShowView }: CommandPa
   const chatRef = useRef<HTMLElement>(null);
   const replyFocus = useRef<number | undefined>(undefined);
   const narrow = !useSideBySide();
+  /** Where the user was when the window opened: a pick of another space's task switches to it. */
+  const [origin, setOrigin] = useState(deskOrigin);
+  /** The window just opened: the search input takes the focus once. */
+  const focusSearch = useRef(false);
 
   const { toggleDarkMode } = useTheme();
   const desks = useDesks();
@@ -216,8 +222,10 @@ export default function CommandPalette({ onOpenSettings, onShowView }: CommandPa
   }, []);
   useEffect(() => () => window.clearTimeout(replyFocus.current), []);
 
-  const openSearch = useCallback((narrowTo: SearchFilter) => {
+  const show = useCallback((narrowTo: SearchFilter) => {
     resetState();
+    setOrigin(deskOrigin());
+    focusSearch.current = true;
     setFilter(narrowTo);
     setHighlight(pickValue(getSearchModal().pick));
     setOpen(true);
@@ -225,18 +233,20 @@ export default function CommandPalette({ onOpenSettings, onShowView }: CommandPa
 
   // Opened from the nav's Search, the tasks card's Open task… or its "more open tasks in …" link.
   useEffect(() => {
-    const onOpen = (event: Event) => {
-      const project = (event as CustomEvent<{ project?: string | null }>).detail?.project ?? null;
-      openSearch(project ? { kind: 'mission', id: project } : { kind: 'tasks' });
-    };
+    const onOpen = (event: Event) => { show((event as CustomEvent<{ filter: SearchFilter }>).detail.filter); };
     window.addEventListener(TASK_SEARCH_EVENT, onOpen);
     return () => window.removeEventListener(TASK_SEARCH_EVENT, onOpen);
-  }, [openSearch]);
+  }, [show]);
 
   const closePalette = useCallback(() => {
     setOpen(false);
     resetState();
   }, [resetState]);
+
+  useEffect(() => {
+    window.addEventListener(SEARCH_CLOSE_EVENT, closePalette);
+    return () => window.removeEventListener(SEARCH_CLOSE_EVENT, closePalette);
+  }, [closePalette]);
 
   // Global shortcut, capture phase so a focused terminal cannot swallow it.
   useEffect(() => {
@@ -244,11 +254,11 @@ export default function CommandPalette({ onOpenSettings, onShowView }: CommandPa
       const modifier = IS_MAC ? event.metaKey : event.ctrlKey;
       if (!modifier || event.altKey || event.shiftKey || event.key.toLowerCase() !== 'k') return;
       event.preventDefault();
-      if (open) closePalette(); else openSearch(null);
+      if (open) closePalette(); else show(null);
     };
     document.addEventListener('keydown', onKeyDown, true);
     return () => document.removeEventListener('keydown', onKeyDown, true);
-  }, [open, openSearch, closePalette]);
+  }, [open, show, closePalette]);
 
   // ── The board and the pick ──────────────────────────────────────────
   const { data: board, error, refetch } = useTaskBoard();
@@ -261,12 +271,17 @@ export default function CommandPalette({ onOpenSettings, onShowView }: CommandPa
   // On a narrow screen the picked one is a screen over the list.
   const detailInFront = narrow && Boolean(pickedTask ?? pickedFile);
 
-  // The search input gets the focus on open, so ⌘K-then-type never goes to an agent. On a narrow screen with a pick
-  // in front the list can't take it: the detail does. Scheduled after the dialog's own first-focusable focus, which
-  // would otherwise pick a button.
+  // The search input gets the focus on open, so ⌘K-then-type never goes to an agent; going back to the list on a
+  // narrow screen leaves it alone, where focusing it would raise the keyboard. With a pick in front the list can't
+  // take the focus: the detail does. Scheduled after the dialog's own first-focusable focus, which would otherwise
+  // pick a button.
   useEffect(() => {
     if (!open) return;
-    const frame = window.requestAnimationFrame(() => (detailInFront ? detailRef : inputRef).current?.focus());
+    const frame = window.requestAnimationFrame(() => {
+      if (detailInFront) detailRef.current?.focus();
+      else if (focusSearch.current) inputRef.current?.focus();
+      focusSearch.current = false;
+    });
     return () => window.cancelAnimationFrame(frame);
   }, [open, detailInFront]);
 
@@ -287,7 +302,16 @@ export default function CommandPalette({ onOpenSettings, onShowView }: CommandPa
     if (engramPanel.openedId) closePalette();
   }, [engramPanel.openedId, closePalette]);
 
-  const now = useBoardNow(board);
+  // The highlight is on a listed row: a kept pick may have none (closed, past the first rows, gone), and Enter would
+  // do nothing. Then it is the first row's.
+  useEffect(() => {
+    if (!open) return;
+    const rows = Array.from(listRef.current?.querySelectorAll('[cmdk-item]') ?? []);
+    const first = rows[0]?.getAttribute('data-value');
+    if (first && !rows.some((row) => row.getAttribute('data-value') === highlight)) setHighlight(first);
+  });
+
+  const now = useBoardNow(board, open);
   const reply = useMemo(() => ({ focus: () => focusReply(chatRef), show: () => showReply(chatRef, setSearchChat) }), []);
   const { panelProps, acting, keepDialog } = useTaskPanelActions({ board, refetch, say: offerOnDesk, reply, phone: narrow });
 
@@ -309,7 +333,7 @@ export default function CommandPalette({ onOpenSettings, onShowView }: CommandPa
     ...deskActions(desks, offerOnDesk, showDesk),
     start: (task: BoardTask) => {
       showTaskSpace(task, spaces);
-      void startOnDesk(task);
+      void startOnDesk(task, origin);
       showDesk();
     },
   };
@@ -352,7 +376,11 @@ export default function CommandPalette({ onOpenSettings, onShowView }: CommandPa
   // ── Files the chats named ───────────────────────────────────────────
   const matchingFiles = useMemo(
     () => (recentFiles ?? [])
-      .filter((f) => filter?.kind !== 'mission' || (board ? missionOfFile(f, board) === filter.id : false))
+      .filter((f) => {
+        if (filter?.kind !== 'mission') return true;
+        const mission = board ? missionOfFile(f, board) : null;
+        return mission?.spaceId === filter.spaceId && mission.id === filter.id;
+      })
       .filter((f) => matchesWords(words, f.name, f.path, f.sessionTitle)),
     [recentFiles, words, filter, board],
   );
@@ -360,7 +388,7 @@ export default function CommandPalette({ onOpenSettings, onShowView }: CommandPa
 
   // ── Tasks and missions ──────────────────────────────────────────────
   const taskGroups = useMemo(
-    () => (board ? searchTasks(board, query, filter?.kind === 'mission' ? { project: filter.id } : {}) : []),
+    () => (board ? searchTasks(board, query, filter?.kind === 'mission' ? { mission: filter } : {}) : []),
     [board, query, filter],
   );
   const taskLimit = filter ? Infinity : rootLimit;
@@ -368,7 +396,7 @@ export default function CommandPalette({ onOpenSettings, onShowView }: CommandPa
   const taskCount = taskGroups.reduce((n, g) => n + g.tasks.length, 0);
   const taskBrowseLabel = !filter && taskCount > shownTaskGroups.reduce((n, g) => n + g.tasks.length, 0) ? `All ${taskCount} tasks…` : null;
   const shownMissions = !filter && board ? missionRows(board, words).slice(0, rootLimit) : [];
-  const filterLabel = !filter ? null : filter.kind === 'tasks' ? 'Tasks' : board?.projects.find((p) => p.id === filter.id)?.name ?? readable(filter.id);
+  const filterLabel = !filter ? null : filter.kind === 'tasks' ? 'Tasks' : board?.projects.find((p) => p.spaceId === filter.spaceId && p.id === filter.id)?.name ?? readable(filter.id);
 
   // The hidden terminal fallback (Settings › Advanced) for the session in the active pane, while it is on.
   const fallbackOn = useTerminalFallback();
@@ -423,6 +451,8 @@ export default function CommandPalette({ onOpenSettings, onShowView }: CommandPa
           value={search}
           onValueChange={setSearch}
           placeholder={ROOT_PLACEHOLDER}
+          // Below 16px iOS zooms the page when a field takes the focus.
+          className="max-md:text-(length:--text-field-touch) pointer-coarse:text-(length:--text-field-touch)"
           trailing={narrow
             ? <span onKeyDown={ownEnter}><CloseTool label="Close" onClick={closePalette} /></span>
             : <kbd className="rounded border border-border px-1 font-code text-caption text-muted-foreground">esc</kbd>}
@@ -438,7 +468,8 @@ export default function CommandPalette({ onOpenSettings, onShowView }: CommandPa
           </div>
         )}
         <CommandList className="max-h-none min-h-0 flex-1">
-          {!brainLoading && !(error && !board) && <CommandEmpty>{filter?.kind === 'tasks' ? 'No task matches. New tasks come from a chat or the New task bar.' : 'No results found.'}</CommandEmpty>}
+          {!board && !error && <p className="m-0 py-6 text-center text-body text-muted-foreground">Loading tasks…</p>}
+          {board && !brainLoading && <CommandEmpty>{filter?.kind === 'tasks' ? 'No task matches. New tasks come from a chat or the New task bar.' : 'No results found.'}</CommandEmpty>}
 
           {board && shownTaskGroups.map((group) => (
             <CommandGroup key={group.name} heading={group.name}>
@@ -455,7 +486,7 @@ export default function CommandPalette({ onOpenSettings, onShowView }: CommandPa
             <CommandGroup heading="Missions">
               {shownMissions.map((mission) => (
                 <SearchRow key={`${mission.spaceId}:${mission.id}`} value={`mission ${mission.spaceId} ${mission.id}`} icon={<Flag className="size-4" aria-hidden />}
-                  label={mission.name} sub={mission.openText} onSelect={() => { setFilter({ kind: 'mission', id: mission.id }); setSearch(''); }} />
+                  label={mission.name} sub={mission.openText} onSelect={() => { setFilter({ kind: 'mission', spaceId: mission.spaceId, id: mission.id }); setSearch(''); }} />
               ))}
             </CommandGroup>
           )}
@@ -551,9 +582,9 @@ export default function CommandPalette({ onOpenSettings, onShowView }: CommandPa
         </CommandList>
       </Command>
       {error && !board && (
-        <p className="m-0 flex flex-col items-start gap-2 p-4 text-body text-muted-foreground">
+        <p role="alert" className="m-0 flex flex-col items-start gap-2 p-4 text-body text-muted-foreground">
           <span>{error.message}</span>
-          <button type="button" className={BUTTON} onClick={() => void refetch()}>Try again</button>
+          <button type="button" className={cn(BUTTON, TOUCH)} onClick={() => void refetch()}>Try again</button>
         </p>
       )}
     </div>

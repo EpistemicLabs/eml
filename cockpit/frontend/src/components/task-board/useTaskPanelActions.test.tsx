@@ -6,7 +6,7 @@ import type { ReactNode } from 'react';
 
 import type { Board, BoardTask } from '@/lib/task-board';
 
-import { useTaskPanelActions } from './useTaskPanelActions';
+import { useBoardNow, useTaskPanelActions } from './useTaskPanelActions';
 
 const task = { id: 't', spaceId: 'main', title: 'demo-task', status: 'active', hasSchedule: false } as BoardTask;
 const board = { viewer: 'lara', spaces: [{ id: 'main', name: 'Main', agents: ['atlas'], agent: 'atlas' }], tasks: [task] } as unknown as Board;
@@ -31,6 +31,20 @@ const mount = () => {
   const hook = renderHook(() => useTaskPanelActions({ board, refetch: async () => {}, say: (text) => { said.push(text); }, reply: { focus: () => {}, show: () => {} }, phone: false }), { wrapper });
   return { ...hook, said };
 };
+
+describe('the board\'s clock', () => {
+  it('ticks only while it is shown, and is right again when it shows', () => {
+    vi.useFakeTimers({ now: 0 });
+    const { result, rerender } = renderHook(({ shown }) => useBoardNow(undefined, shown), { initialProps: { shown: false } });
+    act(() => { vi.advanceTimersByTime(90_000); });
+    expect(result.current).toBe(0);
+    rerender({ shown: true });
+    expect(result.current).toBe(90_000);
+    act(() => { vi.advanceTimersByTime(30_000); });
+    expect(result.current).toBe(120_000);
+    vi.useRealTimers();
+  });
+});
 
 describe('the task panel\'s actions', () => {
   it('queues the keep dialog when the host refuses a close because something is tied to the task', async () => {

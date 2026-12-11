@@ -295,6 +295,6 @@ describe('the tasks card', () => {
     await screen.findByRole('tree', { name: 'EML UI/UX' });
     fireEvent.click(screen.getByRole('button', { name: /Open task…/ }));
     window.removeEventListener('cockpit:task-search', listener);
-    expect(seen).toEqual([{ project: null }]);
+    expect(seen).toEqual([{ filter: { kind: 'tasks' } }]);
   });
 });

@@ -79,7 +79,7 @@ export const CommandItem = React.forwardRef<RefOf<typeof Cmdk.Item>, PropsOf<typ
       <Cmdk.Item
         ref={ref}
         className={cn(
-          'relative flex min-h-(--target-comfortable) cursor-pointer items-center gap-3 rounded-lg px-3 py-1.5 text-body outline-none select-none',
+          'relative flex min-h-(--target-comfortable) max-md:min-h-(--target-touch) cursor-pointer items-center gap-3 rounded-lg px-3 py-1.5 text-body outline-none select-none',
           'data-[selected=true]:bg-(--color-v2-selected) data-[selected=true]:text-foreground',
           'data-[disabled=true]:pointer-events-none data-[disabled=true]:text-muted-foreground',
           className,

@@ -7,7 +7,7 @@
 // `onNavigate` runs after a pick, so the phone's drawer closes.
 import { ChevronRight, Pencil, Pin, PinOff, Plus, Search, Settings, ThumbsDown, ThumbsUp, UserPlus, X } from 'lucide-react';
 
-import { openTaskSearch } from '@/components/search/openTask';
+import { openSearchWindow } from '@/components/search/openTask';
 import { MOD } from '@/components/top-bar/shortcuts';
 import { useAboutInfo } from '@/hooks/useAboutInfo';
 import { useReferral } from '@/lib/referral';
@@ -71,10 +71,10 @@ export function NewTaskRow({ onNewTask, newTaskKey }: { onNewTask: () => void; n
   );
 }
 
-/** Search: the ⌘K window, narrowed to the tasks. */
+/** Search: the ⌘K window. */
 export function SearchTasks({ onNavigate }: { onNavigate?: () => void }) {
   return (
-    <button type="button" onClick={() => { openTaskSearch(); onNavigate?.(); }} title={`Search (${MOD}K)`} className={cn(V2_ROW, 'mb-2 text-(--color-v2-faint)')}>
+    <button type="button" onClick={() => { openSearchWindow(); onNavigate?.(); }} title={`Search (${MOD}K)`} className={cn(V2_ROW, 'mb-2 text-(--color-v2-faint)')}>
       <span className={V2_LEAD}><Search aria-hidden className="size-4" /></span>
       <span className={V2_LABEL}>Search</span>
       <span className={V2_KEYCOL}><kbd className={V2_KBD}>{MOD}K</kbd></span>
@@ -263,7 +263,7 @@ export function NavRail({ desks, onOpen, onNewTask, onShowSettings, onOpenInvite
       <button type="button" onClick={onNewTask} aria-label="New task" title="New task" className={cn('mb-1 grid h-8 flex-shrink-0 place-items-center rounded-lg border border-border bg-card text-heading font-semibold text-foreground', FOCUS)}>
         +
       </button>
-      <button type="button" onClick={() => openTaskSearch()} aria-label="Search" title={`Search (${MOD}K)`} className={cn(CELL, 'mb-2 text-(--color-v2-faint)')}>
+      <button type="button" onClick={() => openSearchWindow()} aria-label="Search" title={`Search (${MOD}K)`} className={cn(CELL, 'mb-2 text-(--color-v2-faint)')}>
         <Search aria-hidden className="size-4" />
       </button>
       {rows.map((item) => {

@@ -63,6 +63,18 @@ async function undo() {
 }
 
 describe('a split in the chat pane', () => {
+  it.each([
+    ['onto the session its task has', { sessionId: 's-holder', routed: true }, 1],
+    ['into a session of its own, with you', { sessionId: 's-new' }, 1],
+    ['parked', { parked: true }, 0],
+  ])('closes the search window when it shows a session: %s', (_what, result, times) => {
+    const closed = vi.fn();
+    window.addEventListener('cockpit:search-close', closed);
+    splitOff(result);
+    expect(closed).toHaveBeenCalledTimes(times);
+    window.removeEventListener('cockpit:search-close', closed);
+  });
+
   it('routed to the session the task had: brings that session\'s pane forward', async () => {
     panes.paneHoldingSession.mockReturnValue({ id: 'pane-holder' });
     splitOff({ sessionId: 's-holder', routed: true });

@@ -13,7 +13,7 @@ Element.prototype.scrollIntoView = function scrollIntoView(this: Element) { scro
 
 const live = vi.hoisted(() => ({
   board: undefined as unknown, error: null as Error | null, refetched: 0, sessions: [] as unknown[],
-  pane: [] as unknown[][], engram: null as string | null, started: [] as unknown[][], startOutcome: { kind: 'started', sessionId: 's-new' } as unknown,
+  pane: [] as unknown[][], space: null as string | null, brain: undefined as unknown[] | undefined, engram: null as string | null, started: [] as unknown[][], startOutcome: { kind: 'started', sessionId: 's-new' } as unknown,
 }));
 vi.mock('@/lib/task-board', async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -27,7 +27,7 @@ vi.mock('@/components/media/MediaView', () => ({ MediaView: ({ file }: { file: {
 vi.mock('@/contexts/ThemeContext', () => ({ LIGHT_ONLY: false, useTheme: () => ({ toggleDarkMode: () => {} }) }));
 vi.mock('@/lib/pane-views', () => ({ useViewEnabled: () => () => true }));
 vi.mock('@/lib/providers', () => ({ useProviders: () => ({ data: [] }) }));
-vi.mock('@/lib/queries', () => ({ useList: () => ({ data: undefined, isFetching: false }), useEngram: () => ({ data: undefined }) }));
+vi.mock('@/lib/queries', () => ({ useList: () => ({ data: live.brain && { engrams: live.brain }, isFetching: false }), useEngram: () => ({ data: undefined }) }));
 vi.mock('@/lib/engram-panel', () => ({ useEngramPanel: () => ({ openedId: live.engram, open: () => {}, go: () => {}, hrefFor: (id: string) => `?engram=${id}` }) }));
 vi.mock('@/stores/useSpaceStore', async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -43,7 +43,7 @@ vi.mock('@/stores/usePaneStore', async (importOriginal) => {
     useActiveDeskId: () => 'd1',
     useActiveSpaceId: () => null,
     useActivePane: () => ({ id: 'p1', paneView: 'chat', sessionId: 's-here', projectId: 'p', ...(fallback.inFallback ? { terminalFallback: true } : {}) }),
-    getActiveSpaceId: () => null,
+    getActiveSpaceId: () => live.space,
     getActiveDeskId: () => 'd1',
     getActivePaneId: () => 'p1',
     getDesks: () => [{ id: 'd1' }],
@@ -52,15 +52,16 @@ vi.mock('@/stores/usePaneStore', async (importOriginal) => {
     openInPane: rec('openInPane', 'p-new'),
     activatePane: rec('activatePane'),
     activateDesk: rec('activateDesk'),
-    activateSpace: rec('activateSpace'),
-    showSpace: rec('showSpace'),
+    activateSpace: (key: string | null) => { live.pane.push(['activateSpace', key]); live.space = key; },
+    showSpace: (key: string | null) => { live.pane.push(['showSpace', key]); live.space = key; },
     removeDesk: rec('removeDesk'),
     removePane: rec('removePane'),
     openTerminalFallback: (id: string) => { fallback.opened.push(id); },
     closeTerminalFallback: (id: string) => { fallback.closed.push(id); },
   };
 });
-vi.mock('@/components/media/files', () => ({
+vi.mock('@/components/media/files', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
   useRecentFiles: () => ({ data: [
     { ref: 'out/a.csv', path: '/w/out/a.csv', name: 'a.csv', kind: 'csv', size: 10, modifiedAt: '', sessionId: 's-rescue', sessionTitle: 'Rescue chat', projectId: 'bp-northwind', spaceId: 'main', seenAt: '' },
     { ref: 'notes.md', path: '/x/notes.md', name: 'notes.md', kind: 'markdown', size: 10, modifiedAt: '', sessionId: 's-other', sessionTitle: 'Loose chat', projectId: 'folder', spaceId: 'main', seenAt: '' },
@@ -68,7 +69,9 @@ vi.mock('@/components/media/files', () => ({
 }));
 
 const { default: CommandPalette } = await import('./CommandPalette');
-const { openTaskSearch } = await import('./openTask');
+const { openTaskSearch, openSearchWindow, closeSearchWindow } = await import('./openTask');
+const { closeMedia, openMedia } = await import('@/components/media/files');
+const { FileSlideOver } = await import('@/components/media/FileSlideOver');
 const { OpenTaskToast } = await import('./OpenTaskToast');
 const { resetSearchModal } = await import('@/stores/useSearchModalStore');
 const { getTopView, setTopView } = await import('@/stores/useTopViewStore');
@@ -101,6 +104,8 @@ beforeEach(() => {
   live.refetched = 0;
   live.sessions = [session('s-phone'), session('s-rescue')];
   live.pane = [];
+  live.space = null;
+  live.brain = undefined;
   live.engram = null;
   live.started = [];
   live.startOutcome = { kind: 'started', sessionId: 's-new' };
@@ -119,6 +124,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   resetSearchModal();
+  closeMedia();
   vi.useRealTimers();
   delete (window as { matchMedia?: unknown }).matchMedia;
 });
@@ -128,6 +134,7 @@ const palette = () => (
   <MemoryRouter><QueryClientProvider client={client}>
     <CommandPalette onOpenSettings={() => {}} />
     <OpenTaskToast />
+    <FileSlideOver />
   </QueryClientProvider></MemoryRouter>
 );
 const pressK = (extra: object = {}) => fireEvent.keyDown(document, { key: 'k', metaKey: true, ctrlKey: true, ...extra });
@@ -152,7 +159,7 @@ describe('the search window', () => {
     const order = ['Your move', 'Other open tasks', 'Missions', 'Files', 'Actions', 'Navigate', 'Settings'].map((h) => headings().indexOf(h));
     expect(order).toEqual([...order].sort((a, b) => a - b));
     expect(row('Phone close button').textContent).toContain('EML UI · Your move');
-    expect(row('Northwind').textContent).toBeTruthy();
+    expect(document.querySelector('[data-value="mission main northwind"]')?.textContent).toBe('Northwind2 open tasks');
     expect(screen.queryByText(/open in a new desk/)).toBeNull();
     expect(screen.queryByText(/Open here/)).toBeNull();
   });
@@ -222,9 +229,13 @@ describe('the search window', () => {
 
   it('keeps ✕ for the keyboard: Enter on it removes the filter and picks no row', () => {
     mount();
-    act(() => openTaskSearch('northwind'));
+    act(() => openTaskSearch({ spaceId: 'main', id: 'northwind' }));
     const remove = screen.getByRole('button', { name: 'Remove filter Northwind' });
-    fireEvent.keyDown(remove, { key: 'Enter' });
+    // Not taken by the list, so the browser presses the button.
+    expect(fireEvent.keyDown(remove, { key: 'Enter' })).toBe(true);
+    fireEvent.click(remove);
+    expect(screen.queryByRole('button', { name: 'Remove filter Northwind' })).toBeNull();
+    expect(headings()).toContain('Actions');
     expect(title()).toBeNull();
   });
 
@@ -237,7 +248,7 @@ describe('the search window', () => {
     expect(title()).toBe('Northwind rescue');
     pick('notes.md');
     expect(screen.getByRole('region', { name: 'From' }).textContent).toContain('Loose chat');
-    expect(screen.getByRole('region', { name: 'From' }).textContent).toContain('no task');
+    expect(screen.getByRole('region', { name: 'From' }).textContent).toContain('No task');
     expect(screen.queryByRole('button', { name: 'Show task' })).toBeNull();
     expect(paneChanges()).toEqual([]);
   });
@@ -354,14 +365,14 @@ describe('the search window', () => {
     expect([...new Set(live.pane.map((c) => c[0]))]).toEqual(['showSpace']);
   });
 
-  it('opens on all tasks from Search tasks, and on a mission from the tasks card\'s more link', () => {
+  it('opens narrowed to all tasks from Open task…, and to a mission from the tasks card\'s more link', () => {
     render(palette());
     act(() => openTaskSearch());
     expect(screen.getByRole('button', { name: 'Remove filter Tasks' })).toBeTruthy();
     expect(headings()).toEqual(['Your move', 'Other open tasks', 'Files']);
     cleanup();
     render(palette());
-    act(() => openTaskSearch('northwind'));
+    act(() => openTaskSearch({ spaceId: 'main', id: 'northwind' }));
     expect(screen.getByRole('button', { name: 'Remove filter Northwind' })).toBeTruthy();
     expect(options().join('|')).not.toContain('Phone close button');
   });
@@ -424,10 +435,200 @@ describe('the search window', () => {
   });
 });
 
+const frame = () => act(() => new Promise<void>((resolve) => { window.requestAnimationFrame(() => resolve()); }));
+const narrowScreen = () => {
+  window.matchMedia = ((query: string) => ({ matches: false, media: query, addEventListener: () => {}, removeEventListener: () => {} })) as never;
+};
+
+describe('what lies over or under the search window', () => {
+  const chip = () => act(() => openMedia({ files: [{ ref: 'a.csv', path: '/w/a.csv', name: 'a.csv', kind: 'csv', size: 10, modifiedAt: '' }], index: 0, chat: null }));
+  const slideOver = () => screen.queryByRole('dialog', { name: 'a.csv' });
+
+  it('shows a file chip\'s slide-over on top of it, and Esc closes that first', async () => {
+    mount();
+    pick('Phone close button');
+    await replyFocused();
+    chip();
+    const over = slideOver()!;
+    // The same layer as the window and later in the page: on top of it.
+    expect(over.parentElement!.className).toContain('z-(--z-modal)');
+    expect(dialog()!.compareDocumentPosition(over) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // A click in it keeps the focus there.
+    expect(over.getAttribute('tabindex')).toBe('-1');
+    await waitFor(() => expect(over.contains(document.activeElement)).toBe(true));
+    escape();
+    expect(slideOver()).toBeNull();
+    expect(dialog()).toBeTruthy();
+  });
+
+  it('closes when a file is pinned from the slide-over as a pane', () => {
+    mount();
+    chip();
+    fireEvent.click(screen.getByRole('button', { name: 'Open as pane' }));
+    expect(live.pane.map((c) => c[0])).toContain('openInPane');
+    expect(dialog()).toBeNull();
+  });
+
+  it('closes when something else shows a pane', () => {
+    mount();
+    act(() => closeSearchWindow());
+    expect(dialog()).toBeNull();
+  });
+});
+
+describe('where Undo and a refused start return to', () => {
+  const spaceChanges = () => live.pane.filter((c) => c[0] === 'activateSpace').map((c) => c[1]);
+
+  it('is the space the search was opened in, not the shown task\'s', async () => {
+    live.startOutcome = { kind: 'refused', message: 'The task is closed.' };
+    mount();
+    pick('Far away');
+    expect(live.space).toBe('atlas');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Start on desk' })); });
+    expect(spaceChanges()).toEqual([null]);
+  });
+
+  it('is that space for Undo too', async () => {
+    mount();
+    pick('Far away');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Start on desk' })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Undo' })); });
+    expect(spaceChanges()).toEqual([null]);
+  });
+});
+
+describe('a mission in a second space under the same id', () => {
+  const twin = () => {
+    const board = makeBoard();
+    board.projects.push({ spaceId: 'atlas', id: 'ui', name: 'Atlas UI', goal: null });
+    board.tasks.push(task('atlas-banner', { spaceId: 'atlas', spaceName: 'Atlas', project: 'ui' }));
+    live.board = board;
+  };
+
+  it('narrows to its own space\'s tasks and files, and the chip names it', () => {
+    twin();
+    mount();
+    fireEvent.click(document.querySelector<HTMLElement>('[data-value="mission atlas ui"]')!);
+    expect(screen.getByRole('button', { name: 'Remove filter Atlas UI' })).toBeTruthy();
+    expect(options()).toHaveLength(1);
+    expect(options()[0]).toContain('Atlas banner');
+  });
+});
+
+describe('the highlighted row', () => {
+  const selected = () => screen.getAllByRole('option').filter((o) => o.getAttribute('data-selected') === 'true');
+
+  it.each([
+    ['a closed task, which is only listed for a search', () => { type('old audit'); pick('Old audit'); }],
+    ['a task past the first rows', () => { fireEvent.click(document.querySelector<HTMLElement>('[data-value="mission main ui"]')!); pick('Step 6'); }],
+  ])('is the first one when the kept pick is not listed: %s', async (_what, choose) => {
+    const board = makeBoard();
+    board.tasks.push(...Array.from({ length: 7 }, (_, i) => task(`step-${i}`, { updatedAt: `2026-01-0${9 - i}T00:00:00Z` })));
+    live.board = board;
+    mount();
+    choose();
+    pressK();
+    pressK();
+    await frame();
+    expect(selected()).toHaveLength(1);
+    expect(selected()[0]).toBe(screen.getAllByRole('option')[0]);
+    fireEvent.keyDown(input(), { key: 'Enter' });
+    expect(row(title()!)).toBe(screen.getAllByRole('option')[0]);
+  });
+
+  it('is the first one when the kept pick has left the board', async () => {
+    const view = mount();
+    pick('Cockpit media viewer');
+    pressK();
+    live.board = { ...makeBoard(), tasks: makeBoard().tasks.filter((t) => t.id !== 'cockpit-media-viewer') };
+    view.rerender(palette());
+    pressK();
+    await frame();
+    expect(selected()[0]).toBe(screen.getAllByRole('option')[0]);
+  });
+});
+
+describe('on a narrow screen, back to the list', () => {
+  it('leaves the search input alone, so no keyboard comes up', async () => {
+    narrowScreen();
+    mount();
+    await frame();
+    expect(document.activeElement).toBe(input());
+    pick('Phone close button');
+    await frame();
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+    await frame();
+    expect(document.activeElement).not.toBe(input());
+    // Opened again on the list, the cursor is in it.
+    escape();
+    pressK();
+    await frame();
+    expect(document.activeElement).toBe(input());
+  });
+});
+
+describe('while the board loads', () => {
+  it.each([['Open task…', () => openTaskSearch()], ['⌘K', () => openSearchWindow()]])('says so, not that nothing matches (%s)', (_from, open) => {
+    live.board = undefined;
+    render(palette());
+    act(open);
+    expect(screen.getByText('Loading tasks…')).toBeTruthy();
+    expect(screen.queryByText(/No task matches/)).toBeNull();
+  });
+
+  it('opens unfiltered from the sidebar\'s call, as with ⌘K', () => {
+    render(palette());
+    act(() => openSearchWindow());
+    expect(screen.queryByRole('button', { name: /^Remove filter/ })).toBeNull();
+    expect(headings()).toContain('Actions');
+  });
+});
+
+describe('on touch and for screen readers', () => {
+  it('gives the input text that iOS does not zoom into, and every target the touch size', () => {
+    mount();
+    const touch = 'max-md:min-h-(--target-touch)';
+    expect(input().className).toContain('max-md:text-(length:--text-field-touch)');
+    expect(input().className).toContain('pointer-coarse:text-(length:--text-field-touch)');
+    for (const option of screen.getAllByRole('option')) expect(option.className).toContain(touch);
+    pick('a.csv');
+    expect(screen.getByRole('button', { name: 'Show task' }).className).toContain(touch);
+    act(() => openTaskSearch());
+    expect(screen.getByRole('button', { name: 'Remove filter Tasks' }).className).toContain('max-md:size-(--target-touch)');
+  });
+
+  it('announces that the board did not load', () => {
+    live.board = undefined;
+    live.error = new Error('The cockpit did not answer.');
+    mount();
+    expect(screen.getByRole('alert').textContent).toContain('The cockpit did not answer.');
+    expect(screen.getByRole('button', { name: 'Try again' }).className).toContain('max-md:min-h-(--target-touch)');
+  });
+});
+
+describe('what the rows say', () => {
+  it('gives a closed task its mission and the day it was done', () => {
+    mount();
+    type('old audit');
+    expect(row('Old audit').textContent).toBe('Old auditEML UI · Done 1 Nov');
+  });
+
+  it('shows brain results for a search, and none under a filter', async () => {
+    live.brain = [{ id: 'e1', type: 'decision', status: 'active', scope: 'project:eml', content: 'Northwind pays monthly', summary: 'Northwind pays monthly' }];
+    mount();
+    type('northwind');
+    await waitFor(() => expect(headings()).toContain('Brain'));
+    act(() => openTaskSearch());
+    type('northwind');
+    await new Promise((resolve) => { window.setTimeout(resolve, 300); });
+    expect(headings()).not.toContain('Brain');
+  });
+});
+
 describe('the terminal fallback in ⌘K', () => {
   afterEach(() => { fallback.on = false; fallback.inFallback = false; fallback.opened = []; fallback.closed = []; });
 
-  it('offers Toggle theme now that the cockpit has dark mode again', () => {
+  it('offers Toggle theme', () => {
     mount();
     type('theme');
     expect(screen.getByText('Toggle theme')).toBeTruthy();

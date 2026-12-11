@@ -122,8 +122,8 @@ function FilePreview({ board, file, narrow, onOpenTask, onBack, onClose }: {
       <span className={LABEL}>From</span>
       <b className="text-body font-semibold break-words">{task ? taskName(task) : file.sessionTitle}</b>
       {task
-        ? <button type="button" className={BUTTON} onClick={() => onOpenTask(task)}>Show task</button>
-        : <span className="text-ui text-muted-foreground">no task</span>}
+        ? <button type="button" className={cn(BUTTON, 'max-md:min-h-(--target-touch)')} onClick={() => onOpenTask(task)}>Show task</button>
+        : <span className="text-ui text-muted-foreground">No task</span>}
     </section>
   );
   if (narrow) {

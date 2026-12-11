@@ -35,8 +35,9 @@ describe('searching open tasks', () => {
     expect(searchTasks(board, 'nothing like this')).toEqual([]);
   });
 
-  it('keeps to one project when asked (the tasks card\'s more link)', () => {
-    expect(searchTasks(board, '', { project: 'northwind' }).flatMap((g) => g.tasks.map((t) => t.id))).toEqual(['northwind-cancellation-rescue']);
+  it('keeps to one mission when asked (the tasks card\'s more link), not its namesake in another space', () => {
+    expect(searchTasks(board, '', { mission: { spaceId: 'other', id: 'northwind' } })).toEqual([]);
+    expect(searchTasks(board, '', { mission: { spaceId: 'eml', id: 'northwind' } }).flatMap((g) => g.tasks.map((t) => t.id))).toEqual(['northwind-cancellation-rescue']);
   });
 
   it('finds closed tasks too, after the open ones and newest closed first, but only for a search', () => {
@@ -46,12 +47,12 @@ describe('searching open tasks', () => {
       closed('phone-close-first', 'resolved', '2026-11-15T10:00:00Z'),
       closed('northwind-old', 'resolved', '2026-11-16T10:00:00Z', 'northwind'),
     ] } as unknown as Board;
-    expect(searchTasks(withClosed, 'phone close').map((g) => [g.name, g.closed ?? false, g.tasks.map((t) => t.id)])).toEqual([
-      ['Tasks', false, ['phone-close-button']],
-      ['Closed', true, ['phone-close-first', 'phone-close-old-try']],
+    expect(searchTasks(withClosed, 'phone close').map((g) => [g.name, g.tasks.map((t) => t.id)])).toEqual([
+      ['Tasks', ['phone-close-button']],
+      ['Closed', ['phone-close-first', 'phone-close-old-try']],
     ]);
     expect(searchTasks(withClosed, 'old try').map((g) => g.name)).toEqual(['Closed']);
-    expect(searchTasks(withClosed, 'old', { project: 'northwind' }).flatMap((g) => g.tasks.map((t) => t.id))).toEqual(['northwind-old']);
-    expect(searchTasks(withClosed, '').some((g) => g.closed)).toBe(false);
+    expect(searchTasks(withClosed, 'old', { mission: { spaceId: 'eml', id: 'northwind' } }).flatMap((g) => g.tasks.map((t) => t.id))).toEqual(['northwind-old']);
+    expect(searchTasks(withClosed, '').map((g) => g.name)).not.toContain('Closed');
   });
 });

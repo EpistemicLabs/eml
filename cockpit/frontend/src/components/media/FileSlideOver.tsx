@@ -4,6 +4,7 @@
 import { ChevronLeft, ChevronRight, PanelRight, X } from 'lucide-react';
 import { useEffect } from 'react';
 
+import { closeSearchWindow } from '@/components/search/openTask';
 import { useAllSessions } from '@/components/sidebar/useAllSessions';
 import { SessionChat } from '@/components/ui/session-chat';
 import { cn } from '@/lib/utils';
@@ -71,12 +72,14 @@ export function FileSlideOver() {
   const pin = () => {
     if (!file) return;
     closeMedia();
+    closeSearchWindow();
     openInPane({ surface: 'file', projectId: open?.chat?.projectId ?? null, filePath: file.path });
   };
 
   const many = (open?.files.length ?? 0) > 1;
   return (
     <Sheet
+      overDialog
       open={Boolean(open && file)}
       onClose={closeMedia}
       labelledBy={TITLE_ID}

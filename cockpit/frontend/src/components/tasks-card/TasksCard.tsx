@@ -266,7 +266,7 @@ function DeskTasksCard({ desk, projects: bySpace }: { desk: DeskState; projects:
             {(() => {
               const more = moreOpenTasks(section, board?.tasks ?? []);
               return more > 0 && section.project ? (
-                <button type="button" onClick={() => openTaskSearch(section.project!.id)} className={cn('min-h-(--target-min) self-start rounded-md px-2 text-caption text-muted-foreground hover:text-foreground', FOCUS)}>
+                <button type="button" onClick={() => openTaskSearch(section.project!.id ? { spaceId: section.project!.spaceId, id: section.project!.id } : null)} className={cn('min-h-(--target-min) self-start rounded-md px-2 text-caption text-muted-foreground hover:text-foreground', FOCUS)}>
                   {more} more open task{more === 1 ? '' : 's'} in {section.title}
                 </button>
               ) : null;

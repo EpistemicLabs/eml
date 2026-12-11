@@ -26,10 +26,15 @@ const NOW_TICK_MS = 30_000;
 const SHOWN_WAIT_MS = 5_000;
 const shownOrLate = (shown: Promise<unknown>) => Promise.race([shown, new Promise((r) => { window.setTimeout(r, SHOWN_WAIT_MS); })]);
 
-/** The time the board's relative times are said against: on every tick, and with every new board. */
-export function useBoardNow(board: Board | undefined): number {
+/** The time the board's relative times are said against: on every tick while `shown`, and with every new board. */
+export function useBoardNow(board: Board | undefined, shown = true): number {
   const [now, setNow] = useState(() => Date.now());
-  useEffect(() => { const t = window.setInterval(() => setNow(Date.now()), NOW_TICK_MS); return () => window.clearInterval(t); }, []);
+  useEffect(() => {
+    if (!shown) return;
+    setNow(Date.now());
+    const t = window.setInterval(() => setNow(Date.now()), NOW_TICK_MS);
+    return () => window.clearInterval(t);
+  }, [shown]);
   useEffect(() => { if (board) setNow(Date.now()); }, [board]);
   return now;
 }

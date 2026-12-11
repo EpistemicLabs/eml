@@ -1,9 +1,11 @@
-// What ⌘K leaves on the desk: opening the search window from elsewhere (Search in the sidebar, the tasks card), starting
-// a session on a task that has none, and the toast that stays after the window has closed. A start is navigation only:
+// What ⌘K leaves on the desk: opening the search window from elsewhere (Search in the sidebar, the tasks card) and
+// closing it when a desk is shown, starting a session on a task that has none, and the toast that stays after the window has closed. A start is navigation only:
 // nothing is written to the brain, and Undo puts the desk back.
 import { useSyncExternalStore } from 'react';
 
 import { passDraft } from '@/components/task-board/MessageBox';
+import type { MissionRef } from '@/lib/open-task';
+import type { SearchFilter } from '@/lib/search-modal';
 import { projectIdOfBrain } from '@/lib/project-lead';
 import { archiveSession, stopSession } from '@/lib/session-actions';
 import { type BoardTask, type StartOutcome, startTaskSession, taskName } from '@/lib/task-board';
@@ -14,12 +16,23 @@ import {
   getActiveSpaceId, removeDesk, getDesks,
 } from '@/stores/usePaneStore';
 
-/** The search window opens narrowed to the tasks (all of them, or one mission's). */
+/** The search window opens, narrowed as its detail's `filter` says. */
 export const TASK_SEARCH_EVENT = 'cockpit:task-search';
-export function openTaskSearch(project: string | null = null): void {
-  window.dispatchEvent(new CustomEvent(TASK_SEARCH_EVENT, { detail: { project } }));
+const open = (filter: SearchFilter) => { window.dispatchEvent(new CustomEvent(TASK_SEARCH_EVENT, { detail: { filter } })); };
+/** As ⌘K opens it. */
+export function openSearchWindow(): void {
+  open(null);
+}
+/** Narrowed to the tasks: all of them, or one mission's. */
+export function openTaskSearch(mission: MissionRef | null = null): void {
+  open(mission ? { kind: 'mission', ...mission } : { kind: 'tasks' });
 }
 
+/** Something else shows a session on a desk: the window must not stay over it. */
+export const SEARCH_CLOSE_EVENT = 'cockpit:search-close';
+export function closeSearchWindow(): void {
+  window.dispatchEvent(new CustomEvent(SEARCH_CLOSE_EVENT));
+}
 
 let toast: ToastMessage | null = null;
 const listeners = new Set<() => void>();
@@ -53,16 +66,22 @@ async function endSession(sessionId: string): Promise<string | null> {
 /** Tasks being started right now: a second click on one waits for the first instead of starting another session. */
 const starting = new Set<string>();
 
-/** Start a session on a task that has none, on the desk shown; one is made when its space has none open. */
-export async function startOnDesk(task: BoardTask): Promise<void> {
+/** Where the user is: the space, the desk shown and its focused pane. */
+export interface DeskOrigin { paneId: string; deskId: string; spaceKey: string | null }
+export const deskOrigin = (): DeskOrigin => ({ paneId: getActivePaneId(), deskId: getActiveDeskId(), spaceKey: getActiveSpaceId() });
+
+/**
+ * Start a session on a task that has none, on the desk shown; one is made when its space has none open. `origin`:
+ * where Undo and a refused start go back to.
+ */
+export async function startOnDesk(task: BoardTask, origin: DeskOrigin): Promise<void> {
   const key = `${task.spaceId}:${task.id}`;
   if (starting.has(key)) return;
   const title = taskName(task);
-  const before = { paneId: getActivePaneId(), deskId: getActiveDeskId(), spaceKey: getActiveSpaceId() };
   const back = () => {
-    activateSpace(before.spaceKey);
-    if (getDesks().some((d) => d.id === before.deskId)) activateDesk(before.deskId);
-    if (before.paneId) activatePane(before.paneId);
+    activateSpace(origin.spaceKey);
+    if (getDesks().some((d) => d.id === origin.deskId)) activateDesk(origin.deskId);
+    if (origin.paneId) activatePane(origin.paneId);
   };
   const existingDesks = new Set(getDesks().map((d) => d.id));
   // A space with no desk open gets one here, and a failed start takes it away again.

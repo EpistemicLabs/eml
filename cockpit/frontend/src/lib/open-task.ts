@@ -5,6 +5,9 @@ import { type Board, type BoardTask, closedAsTask, isYourMove, OPEN_STATUSES, re
 /** `closed`: the group of closed tasks, which can be reopened. */
 export interface TaskGroup { name: string; tasks: BoardTask[]; closed?: boolean }
 
+/** A mission is a project of one space: two spaces can use the same id. */
+export interface MissionRef { spaceId: string; id: string }
+
 /** A task's project as the board names it, or its id made readable. */
 export function projectNameOf(board: Pick<Board, 'projects'>, task: BoardTask): string {
   return board.projects.find((p) => p.spaceId === task.spaceId && p.id === task.project)?.name ?? (task.project ? readable(task.project) : '');
@@ -17,11 +20,11 @@ const needsYou = isYourMove;
  * tasks first, then the closed ones the board keeps (newest closed first), so a closed task can be found to reopen.
  * Nothing typed: what needs you first, then the other open tasks; closed ones only show for a search.
  */
-export function searchTasks(board: Pick<Board, 'tasks' | 'projects' | 'closed'>, query: string, opts: { project?: string } = {}): TaskGroup[] {
+export function searchTasks(board: Pick<Board, 'tasks' | 'projects' | 'closed'>, query: string, opts: { mission?: MissionRef } = {}): TaskGroup[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   const order = (a: BoardTask, b: BoardTask) => Number(needsYou(b)) - Number(needsYou(a)) || (b.updatedAt ?? '').localeCompare(a.updatedAt ?? '');
   const matches = (t: BoardTask) => {
-    if (opts.project && t.project !== opts.project) return false;
+    if (opts.mission && (t.spaceId !== opts.mission.spaceId || t.project !== opts.mission.id)) return false;
     if (words.length === 0) return true;
     const hay = [taskName(t), t.title, projectNameOf(board, t), t.project ?? '', t.spaceName].join(' ').toLowerCase();
     return words.every((w) => hay.includes(w));

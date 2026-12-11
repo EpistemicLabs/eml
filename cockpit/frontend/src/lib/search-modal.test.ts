@@ -32,18 +32,20 @@ describe('missions in the search', () => {
 });
 
 describe('the task and mission of a file', () => {
-  const file = (sessionId: string, projectId: string | null = null) => ({ sessionId, projectId });
+  const file = (sessionId: string, projectId: string | null = null, spaceId = 'main') => ({ sessionId, projectId, spaceId });
 
   it('takes the task whose session named it, open or closed, and that task\'s mission', () => {
     expect(taskOfFile(file('s-rescue'), board)?.id).toBe('rescue');
     expect(taskOfFile(file('s-audit'), board)?.id).toBe('audit');
-    expect(missionOfFile(file('s-rescue', 'bp-web'), board)).toBe('acme');
-    expect(missionOfFile(file('s-audit'), board)).toBe('web');
+    expect(missionOfFile(file('s-rescue', 'bp-web'), board)).toEqual({ spaceId: 'main', id: 'acme' });
+    expect(missionOfFile(file('s-audit'), board)).toEqual({ spaceId: 'main', id: 'web' });
   });
 
   it('takes the mission of the session\'s project where no task holds the session', () => {
     expect(taskOfFile(file('s-none', 'bp-web'), board)).toBeNull();
-    expect(missionOfFile(file('s-none', 'bp-web'), board)).toBe('web');
+    expect(missionOfFile(file('s-none', 'bp-web'), board)).toEqual({ spaceId: 'main', id: 'web' });
+    // The same project id in another space is not this mission.
+    expect(missionOfFile(file('s-none', 'bp-web', 'other'), board)).toBeNull();
   });
 
   it('has neither where the task has no mission or the project is none of the missions', () => {

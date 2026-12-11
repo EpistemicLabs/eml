@@ -12,9 +12,11 @@ const FOCUSABLE = 'a[href], button:not([disabled]), textarea:not([disabled]), in
  * first focusable one) once when it opens, stays inside while it is open and goes back to the opener
  * on close. A parent re-render with a new onClose leaves the focus where it is. It portals to the body.
  */
-export function Sheet({ open, onClose, labelledBy, className, side = 'right', children }: {
+export function Sheet({ open, onClose, labelledBy, className, side = 'right', overDialog = false, children }: {
   open: boolean;
   side?: 'right' | 'bottom';
+  /** Over a dialog that is open already (a file chip pressed in the search window), not under it. */
+  overDialog?: boolean;
   onClose: () => void;
   labelledBy: string;
   className?: string;
@@ -55,14 +57,17 @@ export function Sheet({ open, onClose, labelledBy, className, side = 'right', ch
 
   if (!open) return null;
   return createPortal(
-    <div className="fixed inset-0 z-(--z-sheet)">
+    <div className={cn('fixed inset-0', overDialog ? 'z-(--z-modal)' : 'z-(--z-sheet)')}>
       <div aria-hidden className="animate-fade-in fixed inset-0 bg-(--scrim)" onClick={onClose} />
       <section
         ref={panel}
         role="dialog"
         aria-modal="true"
         aria-labelledby={labelledBy}
+        // A click on something that takes no focus leaves it in the sheet, so Esc still means the sheet.
+        tabIndex={-1}
         className={cn(
+          'outline-none',
           side === 'bottom'
             ? 'animate-sheet-up fixed inset-x-0 bottom-0 flex max-h-(--size-dialog-tall) flex-col rounded-t-2xl border-t border-border bg-card pb-[env(safe-area-inset-bottom)] shadow-overlay'
             : 'animate-sheet-in glass-thick fixed inset-y-0 right-0 flex w-full max-w-sheet flex-col gap-2.5 rounded-none border-y-0 border-r-0 p-3 shadow-sheet lg:w-11/12',

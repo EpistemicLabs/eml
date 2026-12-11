@@ -3,11 +3,12 @@
 import { matchesWords } from '@/components/search/paletteSearch';
 import type { RecentFile } from '@/components/media/files';
 import { count } from '@/lib/count';
+import type { MissionRef } from '@/lib/open-task';
 import { projectIdOfBrain } from '@/lib/project-lead';
 import { type Board, type BoardTask, closedAsTask, OPEN_STATUSES } from '@/lib/task-board';
 
 /** What the list is narrowed to: all tasks, or one mission's tasks and files. */
-export type SearchFilter = null | { kind: 'tasks' } | { kind: 'mission'; id: string };
+export type SearchFilter = null | { kind: 'tasks' } | ({ kind: 'mission' } & MissionRef);
 
 export interface MissionRow {
   id: string;
@@ -35,10 +36,11 @@ export function taskOfFile(file: Pick<RecentFile, 'sessionId'>, board: Pick<Boar
 }
 
 /** The mission a file belongs to: its task's, else the one the session's project stands for. */
-export function missionOfFile(file: Pick<RecentFile, 'sessionId' | 'projectId'>, board: Pick<Board, 'projects' | 'tasks' | 'closed'>): string | null {
+export function missionOfFile(file: Pick<RecentFile, 'sessionId' | 'projectId' | 'spaceId'>, board: Pick<Board, 'projects' | 'tasks' | 'closed'>): MissionRef | null {
   const task = taskOfFile(file, board);
-  if (task) return task.project;
-  return board.projects.find((p) => projectIdOfBrain(p.id) === file.projectId)?.id ?? null;
+  if (task) return task.project ? { spaceId: task.spaceId, id: task.project } : null;
+  const project = board.projects.find((p) => p.spaceId === file.spaceId && projectIdOfBrain(p.id) === file.projectId);
+  return project ? { spaceId: project.spaceId, id: project.id } : null;
 }
 
 /** The picked task as the board has it now; null once it left the board. */
