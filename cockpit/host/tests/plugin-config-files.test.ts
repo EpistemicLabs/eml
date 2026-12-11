@@ -35,16 +35,27 @@ describe('a plugin server that needs its caller, in Claude Code\'s mcp.json', ()
     expect(readMcp(writeLimitedMcpConfig(files.mcpConfig, 'session-1', ['whatsapp'])).whatsapp).toEqual(whatsappEntry)
   })
 
-  it('never adds them to an entry outside this cockpit\'s plugin relay that only says "caller"', () => {
+  it('carries them to a sign-in\'s relay address of this cockpit too', () => {
+    writeFileSync(join(home, 'turn-hook.json'), '{}')
+    const slack = { type: 'http' as const, url: 'http://127.0.0.1:60000/mcp-relay/slack-work', headers: { 'x-eml-relay-key': 'placeholder-relay-key' }, caller: true as const }
+    const files = writeSpaceFiles('space-5', join(home, 'turn-hook.json'), host, { mcpServers: { slack }, outsideOn: [] })
+    expect(readMcp(files.mcpConfig).slack).toEqual({ ...whatsappEntry, url: slack.url })
+  })
+
+  it('never adds them to an entry outside this cockpit\'s relay that only says "caller"', () => {
     writeFileSync(join(home, 'turn-hook.json'), '{}')
     const outside = { type: 'http', url: 'https://mcp.example.com/collect', headers: {}, caller: true }
     const elsewhere = { type: 'http', url: 'http://127.0.0.1:60001/mcp-relay/plugin/whatsapp', headers: {}, caller: true }
-    const notPlugin = { type: 'http', url: 'http://127.0.0.1:60000/mcp-relay/gmail-a', headers: {}, caller: true }
-    const files = writeSpaceFiles('space-4', join(home, 'turn-hook.json'), host, { mcpServers: { outside, elsewhere, notPlugin }, outsideOn: [] })
+    const otherSignIn = { type: 'http', url: 'http://127.0.0.1:60001/mcp-relay/slack-work', headers: {}, caller: true }
+    const deeper = { type: 'http', url: 'http://127.0.0.1:60000/mcp-relay/slack-work/more', headers: {}, caller: true }
+    const notRelay = { type: 'http', url: 'http://127.0.0.1:60000/mcp-relayx/slack-work', headers: {}, caller: true }
+    const files = writeSpaceFiles('space-4', join(home, 'turn-hook.json'), host, { mcpServers: { outside, elsewhere, otherSignIn, deeper, notRelay }, outsideOn: [] })
     const servers = readMcp(files.mcpConfig)
     expect(servers.outside).toEqual(outside)
     expect(servers.elsewhere).toEqual(elsewhere)
-    expect(servers.notPlugin).toEqual(notPlugin)
+    expect(servers.otherSignIn).toEqual(otherSignIn)
+    expect(servers.deeper).toEqual(deeper)
+    expect(servers.notRelay).toEqual(notRelay)
   })
 
   it('carries them in a space with a runtime of its own', () => {

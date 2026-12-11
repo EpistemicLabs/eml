@@ -4,7 +4,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import { partsOf, secretsOf, type McpPart, type PluginManifest } from './domain/plugin-manifest.js'
+import { partsOf, runsPerPlugin, secretsOf, type McpPart, type PluginManifest } from './domain/plugin-manifest.js'
 import { PluginRegistry } from './infrastructure/plugins/plugin-registry.js'
 import { PluginStore } from './infrastructure/plugins/plugin-store.js'
 import { GoogleSignIn } from './infrastructure/plugins/google-sign-in.js'
@@ -182,9 +182,9 @@ export interface PluginsContext {
 }
 const defaultContext: PluginsContext = { registry: pluginRegistry, service: spacePlugins, store: pluginStore, google: googleSignIn, oauth: mcpOAuth, shared: sharedMcp }
 
-/** The shared servers that may keep running: one per sign-in, and one per plugin that needs its caller. */
+/** The shared servers that may keep running: one per sign-in, and one per plugin without secrets that needs its caller. */
 export async function sharedTargets(ctx: { registry: Pick<PluginRegistry, 'list'>; service: Pick<SpacePluginService, 'connections'> }): Promise<string[]> {
-  const callers = (await ctx.registry.list()).flatMap((m) => (m.parts.mcp?.transport === 'stdio' && m.parts.mcp.caller ? [pluginTargetId(m.id)] : []))
+  const callers = (await ctx.registry.list()).flatMap((m) => (m.parts.mcp && runsPerPlugin(m.parts.mcp) ? [pluginTargetId(m.id)] : []))
   return [...(await ctx.service.connections()).map((c) => c.id), ...callers]
 }
 

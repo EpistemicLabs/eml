@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { readManifest, type PluginManifest } from '../src/domain/plugin-manifest.js'
+import { readManifest, runsPerPlugin, type PluginManifest } from '../src/domain/plugin-manifest.js'
 import { carryOutsideOn, connectionHealth, projectServersFor, setAddedBy, setProjectServer, type FoundProjectServer, outsideRepaired, repairOutsideOn, localServersOf, outsidePendingOff, dueForRenewal, emptySpacePlugins, bridgeAccountsFor, mcpServersFor, stdioLaunch, needsCockpitSignIn, outsideOnFor, setOutsideServer, setPlugin, SECRET_MAX_AGE_MS, spacePluginsSchema, type Connection, type OutsideOn } from '../src/domain/space-plugins.js'
 import { PluginRegistry } from '../src/infrastructure/plugins/plugin-registry.js'
 import { PluginStore } from '../src/infrastructure/plugins/plugin-store.js'
@@ -620,12 +620,20 @@ describe('a plugin that needs its caller', () => {
   const state = setPlugin(emptySpacePlugins(), 'a', 'whatsapp', { connections: ['whatsapp-1'] })
   const vars = { NODE: '/bin/node', COCKPIT_DIST: '/dist', RELAY: 'http://127.0.0.1:4317/mcp-relay' }
 
-  it('declares it on a shared stdio part only, without secrets', () => {
+  it('declares it on a shared stdio part only, with secrets or without', () => {
     const part = (mcp: Record<string, unknown>) => readManifest({ id: 'p', name: 'P', tier: 'official', parts: { mcp } }, 'official')
     expect(part({ transport: 'stdio', caller: true, command: 'p-mcp' })).toEqual({ ok: false, reason: 'a part that needs its caller runs shared: set shared' })
     expect(part({ transport: 'http', caller: true, url: 'https://x.example/mcp' }).ok).toBe(false)
-    expect(part({ transport: 'stdio', shared: true, caller: true, command: 'p-mcp', env: { KEY: { secret: 'key' } } })).toEqual({ ok: false, reason: 'a part that needs its caller runs once for the plugin: it takes no secrets' })
+    expect(part({ transport: 'stdio', shared: true, caller: true, command: 'p-mcp', env: { KEY: { secret: 'key' } } }).ok).toBe(true)
     expect(part({ transport: 'stdio', shared: true, caller: true, command: 'p-mcp' }).ok).toBe(true)
+  })
+
+  it('runs once for the plugin only without secrets (runsPerPlugin)', () => {
+    const stdio = (extra: Record<string, unknown>) => ({ transport: 'stdio' as const, shared: true, command: 'p-mcp', args: [], env: {}, ...extra })
+    expect(runsPerPlugin(stdio({ caller: true }))).toBe(true)
+    expect(runsPerPlugin(stdio({ caller: true, env: { KEY: { secret: 'key' } } }))).toBe(false)
+    expect(runsPerPlugin(stdio({}))).toBe(false)
+    expect(runsPerPlugin({ transport: 'http', url: 'https://x.example/mcp', headers: {} })).toBe(false)
   })
 
   it('is for an official plugin only: a custom or dev plugin may not declare it', () => {
@@ -657,6 +665,39 @@ describe('a plugin that needs its caller', () => {
     const without = { servers: {}, problems: ['WhatsApp: left out, it needs the cockpit\'s relay'] }
     expect(mcpServersFor('a', state, [whatsapp], [], noRelay, (id) => `key-${id}`)).toEqual(without)
     expect(mcpServersFor('a', state, [whatsapp], [], vars)).toEqual(without)
+  })
+
+  it('reaches the process of each sign-in through the relay, marked to carry the caller, when the part takes secrets', () => {
+    const slack = (() => {
+      const result = readManifest({ id: 'slack', name: 'Slack', tier: 'official', parts: { mcp: { transport: 'stdio', shared: true, caller: true, command: '${NODE}', args: ['${COCKPIT_DIST}/slack-mcp.cjs'], env: { SLACK_USER_TOKEN: { secret: 'userToken' } } } }, auth: { kind: 'token' } }, 'official')
+      if (!result.ok) throw new Error(result.reason)
+      return result.manifest
+    })()
+    const work = { id: 'slack-work', plugin: 'slack', label: 'Work', slug: 'work', values: { userToken: 'placeholder-token' } }
+    const team = { id: 'slack-team', plugin: 'slack', label: 'Team', values: { userToken: 'placeholder-token-2' } }
+    const picked = setPlugin(state, 'a', 'slack', { connections: ['slack-team', 'slack-work'] })
+    expect(mcpServersFor('a', picked, [slack, whatsapp], [work, team], vars, (id) => `key-${id}`)).toEqual({
+      servers: {
+        slack: { type: 'http', url: 'http://127.0.0.1:4317/mcp-relay/slack-team', headers: { 'x-eml-relay-key': 'key-slack-team' }, caller: true },
+        'slack-work': { type: 'http', url: 'http://127.0.0.1:4317/mcp-relay/slack-work', headers: { 'x-eml-relay-key': 'key-slack-work' }, caller: true },
+        whatsapp: { type: 'http', url: 'http://127.0.0.1:4317/mcp-relay/plugin/whatsapp', headers: { 'x-eml-relay-key': 'key-plugin/whatsapp' }, caller: true },
+      },
+      problems: [],
+    })
+    const { RELAY: _relay, ...noRelay } = vars
+    const without = { servers: {}, problems: ['Slack: left out, it needs the cockpit\'s relay'] }
+    expect(mcpServersFor('a', picked, [slack], [work, team], noRelay, (id) => `key-${id}`)).toEqual(without)
+    expect(mcpServersFor('a', picked, [slack], [work, team], vars)).toEqual(without)
+    expect(mcpServersFor('a', setPlugin(state, 'a', 'slack', { connections: [] }), [slack], [work], vars, (id) => `key-${id}`))
+      .toEqual({ servers: {}, problems: ['Slack: no sign-in picked for this space'] })
+  })
+
+  it('gets the session\'s headers from its env in Codex and Qwen Code on a sign-in\'s relay address too', () => {
+    const caller = { type: 'http' as const, url: 'http://127.0.0.1:4317/mcp-relay/slack-work', headers: { 'x-eml-relay-key': 'placeholder-key' }, caller: true as const }
+    expect(qwenPluginEntries({ a: { slack: caller } }).servers).toEqual({
+      slack: { httpUrl: caller.url, headers: { 'x-eml-relay-key': 'placeholder-key', 'x-cockpit-mcp-token': '${COCKPIT_MCP_TOKEN}', 'x-eml-session': '${COCKPIT_SESSION_ID}' } },
+    })
+    expect(codexPluginTables({ a: { slack: caller } }).tables[0].lines).toContain('env_http_headers = { "x-cockpit-mcp-token" = "COCKPIT_MCP_TOKEN", "x-eml-session" = "COCKPIT_SESSION_ID" }')
   })
 
   it('gets the session\'s headers from its env in Qwen Code, and only a caller entry does', () => {
@@ -893,11 +934,16 @@ describe('the slack plugin\'s two parts', () => {
   const vars = { NODE: '/bin/node', COCKPIT_DIST: '/dist', RELAY: 'http://127.0.0.1:4317/mcp-relay' }
   const on = setPlugin(emptySpacePlugins(), 'main', 'slack', { connections: ['slack-1'] })
 
-  it('gives a sign-in without parts a slack server, reached through the relay with no token in its config', () => {
+  it('gives a sign-in without parts a slack server, reached through the relay with no token in its config, marked to carry the caller', () => {
     const { servers, problems } = mcpServersFor('main', on, [slack], [connection], vars, (id) => `key-${id}`)
     expect(problems).toEqual([])
-    expect(servers).toEqual({ slack: { type: 'http', url: 'http://127.0.0.1:4317/mcp-relay/slack-1', headers: { 'x-eml-relay-key': 'key-slack-1' } } })
+    expect(servers).toEqual({ slack: { type: 'http', url: 'http://127.0.0.1:4317/mcp-relay/slack-1', headers: { 'x-eml-relay-key': 'key-slack-1' }, caller: true } })
     expect(JSON.stringify(servers)).not.toContain(sentinel)
+  })
+
+  it('asks for files:read beside its other user scopes, to download files', () => {
+    expect(slack.auth?.scopes).toContain('files:read')
+    expect(slack.auth?.scopes).toContain('files:write')
   })
 
   it('starts the process with the user token only, never the app token', () => {

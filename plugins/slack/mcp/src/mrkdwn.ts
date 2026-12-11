@@ -13,7 +13,19 @@ export interface SlackMessage {
   ts: string
   thread_ts?: string
   reply_count?: number
-  files?: Array<{ name?: string; title?: string; permalink?: string }>
+  files?: SlackFile[]
+}
+
+/** The parts of a file on a message that the tools show; never its private addresses. */
+export interface SlackFile {
+  id?: string
+  name?: string
+  title?: string
+  mimetype?: string
+  size?: number
+  permalink?: string
+  /** `check_file_info` on a file of another organisation that Slack names only by its id. */
+  file_access?: string
 }
 
 /** Looks up the display name of a user id; undefined where it is not known. */
@@ -78,14 +90,30 @@ const authorOf = (message: SlackMessage, nameOf: NameOf): string => {
   return message.username ?? 'unknown'
 }
 
-/** One message as a block: time, author, ids, the decoded text and its files (named, never fetched). */
+/** One message as a block: time, author, ids, the decoded text and its files (named, never fetched here). */
 export function formatMessage(message: SlackMessage, nameOf: NameOf): string {
   const head = [`[${utcTime(message.ts)}] ${authorOf(message, nameOf)} ts=${message.ts}`]
   if (message.thread_ts) head.push(`thread_ts=${message.thread_ts}`)
   if (message.reply_count) head.push(`replies=${message.reply_count}`)
   const lines = [head.join(' '), decodeText(message.text ?? '', nameOf)]
-  for (const file of message.files ?? []) lines.push(`[file: ${file.name ?? file.title ?? 'unnamed'} ${file.permalink ?? ''}]`.replace(' ]', ']'))
+  for (const file of message.files ?? []) lines.push(fileLine(file))
   return lines.join('\n')
+}
+
+/**
+ * One file as a line: its name, the id slack_download_file takes, its type, size and permalink, each left out when
+ * Slack did not send it. A file of another organisation that Slack names only by its id is a stub.
+ */
+export function fileLine(file: SlackFile): string {
+  if (file.file_access === 'check_file_info' && file.id) return `[file: id=${file.id} (details on download)]`
+  const parts = [
+    file.name ?? file.title ?? 'unnamed',
+    file.id ? `id=${file.id}` : null,
+    file.mimetype ? `type=${file.mimetype}` : null,
+    file.size !== undefined ? `size=${file.size}` : null,
+    file.permalink ?? null,
+  ]
+  return `[file: ${parts.filter((part) => part !== null).join(' ')}]`
 }
 
 /** Where a person opens a message; a reply names its thread the way Slack's own links do. */

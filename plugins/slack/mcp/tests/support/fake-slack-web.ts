@@ -8,12 +8,18 @@ export const SENTINEL = 'xoxp-test-sentinel'
 export interface FakeReply {
   status?: number
   headers?: Record<string, string>
-  /** A JSON value, or a string sent as it is (not JSON). */
+  /** A JSON value, or a string or the bytes of a Buffer sent as they are (not JSON). */
   body?: unknown
   /** Closes the socket without an answer. */
   destroy?: boolean
   /** Waits this long before answering (a slow Slack). */
   delayMs?: number
+  /** Sends the body as these pieces, one at a time, instead of `body`. */
+  chunks?: Buffer[]
+  /** Waits this long before each piece after the first. */
+  chunkDelayMs?: number
+  /** Closes the socket after the pieces, without ending the answer (a download that breaks off). */
+  breakAfterChunks?: boolean
 }
 
 /** One call the fake received. */
@@ -27,13 +33,18 @@ export interface FakeCall {
   rawBody: string
   /** The body as received, byte for byte (the file of an upload). */
   bytes: Buffer
+  /** How many pieces of a reply in `chunks` were written before it ended or the client went away. */
+  chunksWritten: number
+  /** The client closed the connection before the reply was complete. */
+  closedEarly: boolean
 }
 
 type Replier = FakeReply | ((call: FakeCall, index: number) => FakeReply)
 
 /**
  * A local HTTP fake of Slack's Web API. Each method answers from a queue of replies in order (the last
- * one repeats), or from a function; a method nobody set up answers `unknown_method` (an upload answers 200). Every call is
+ * one repeats), or from a function; a method nobody set up answers `unknown_method` (an upload answers 200, a download
+ * 404). Every call is
  * recorded, with the headers and the form body, so a test can see what was sent where.
  */
 export class FakeSlackWeb {
@@ -50,6 +61,11 @@ export class FakeSlackWeb {
     return `${new URL(this.base).origin}/upload/${id}`
   }
 
+  /** The address the bytes of this file id are downloaded from; calls to it are recorded as the method `download`. */
+  downloadUrl(id: string): string {
+    return `${new URL(this.base).origin}/files/${id}`
+  }
+
   async start(): Promise<void> {
     this.server = createServer((req, res) => { void this.handle(req, res) })
     await new Promise<void>((resolve) => this.server?.listen(0, '127.0.0.1', () => resolve()))
@@ -63,7 +79,7 @@ export class FakeSlackWeb {
 
   /** Sets up the replies of a method, replacing what it had; a reply with `ok` fields only is a JSON answer. */
   on(method: string, ...replies: Array<Replier | Record<string, unknown>>): void {
-    this.repliers.set(method, replies.map((r) => (typeof r === 'function' || 'body' in r || 'status' in r || 'destroy' in r || 'delayMs' in r ? r as Replier : { body: r })))
+    this.repliers.set(method, replies.map((r) => (typeof r === 'function' || 'body' in r || 'status' in r || 'destroy' in r || 'delayMs' in r || 'chunks' in r ? r as Replier : { body: r })))
     this.used.set(method, 0)
   }
 
@@ -83,21 +99,24 @@ export class FakeSlackWeb {
     const bytes = Buffer.concat(chunks)
     const rawBody = bytes.toString('utf8')
     const isUpload = (req.url ?? '').startsWith('/upload/')
-    const method = isUpload ? 'upload' : (req.url ?? '').replace(/^\/api\//, '').split('?')[0]
+    const isDownload = (req.url ?? '').startsWith('/files/')
+    const method = isUpload ? 'upload' : isDownload ? 'download' : (req.url ?? '').replace(/^\/api\//, '').split('?')[0]
     const call: FakeCall = {
       method,
       url: req.url ?? '',
       authorization: req.headers.authorization,
       contentType: req.headers['content-type'],
-      form: isUpload ? {} : Object.fromEntries(new URLSearchParams(rawBody)),
+      form: isUpload || isDownload ? {} : Object.fromEntries(new URLSearchParams(rawBody)),
       rawBody,
       bytes,
+      chunksWritten: 0,
+      closedEarly: false,
     }
     this.calls.push(call)
     const queue = this.repliers.get(method)
     const index = this.used.get(method) ?? 0
     this.used.set(method, index + 1)
-    const unset: FakeReply = isUpload ? { body: 'OK' } : { body: { ok: false, error: 'unknown_method' } }
+    const unset: FakeReply = isUpload ? { body: 'OK' } : isDownload ? { status: 404, body: 'Not found' } : { body: { ok: false, error: 'unknown_method' } }
     const picked = queue ? queue[Math.min(index, queue.length - 1)] : unset
     const reply = typeof picked === 'function' ? picked(call, index) : picked
     if (reply.delayMs) await new Promise((resolve) => setTimeout(resolve, reply.delayMs))
@@ -105,6 +124,22 @@ export class FakeSlackWeb {
     const headers: Record<string, string> = { 'content-type': 'application/json; charset=utf-8', ...reply.headers }
     if (this.scopes !== null) headers['x-oauth-scopes'] = this.scopes
     res.writeHead(reply.status ?? 200, headers)
-    res.end(typeof reply.body === 'string' ? reply.body : JSON.stringify(reply.body ?? { ok: true }))
+    if (reply.chunks) return this.writeChunks(req, res, call, reply)
+    res.end(typeof reply.body === 'string' || Buffer.isBuffer(reply.body) ? reply.body : JSON.stringify(reply.body ?? { ok: true }))
+  }
+
+  private async writeChunks(req: IncomingMessage, res: ServerResponse, call: FakeCall, reply: FakeReply): Promise<void> {
+    res.on('close', () => { if (!res.writableFinished) call.closedEarly = true })
+    for (const [index, chunk] of (reply.chunks ?? []).entries()) {
+      if (index > 0 && reply.chunkDelayMs) await new Promise((resolve) => setTimeout(resolve, reply.chunkDelayMs))
+      if (res.destroyed || call.closedEarly) return
+      res.write(chunk)
+      call.chunksWritten++
+    }
+    if (reply.breakAfterChunks) {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      return void req.socket.destroy()
+    }
+    res.end()
   }
 }

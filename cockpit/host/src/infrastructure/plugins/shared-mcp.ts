@@ -3,7 +3,7 @@ import { createHmac, randomBytes } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import * as path from 'node:path'
 import { createInterface } from 'node:readline'
-import type { PluginManifest } from '../../domain/plugin-manifest.js'
+import { runsPerPlugin, type PluginManifest } from '../../domain/plugin-manifest.js'
 import { hostRoutesOf } from '../../domain/plugin-grants.js'
 import { stdioLaunch, type Connection } from '../../domain/space-plugins.js'
 import type { PluginKeys } from './plugin-keys.js'
@@ -20,9 +20,9 @@ export interface SharedLaunch {
 }
 
 /**
- * What one shared process serves: a sign-in of a plugin (`id` is the connection's id), or a plugin that needs its
- * caller (`id` is domain/space-plugins.ts pluginTargetId, no connection). The relay key, the running process and its
- * restarts are keyed by `id`.
+ * What one shared process serves: a sign-in of a plugin (`id` is the connection's id), or a plugin without secrets
+ * that needs its caller (`id` is domain/space-plugins.ts pluginTargetId, no connection). The relay key, the running
+ * process and its restarts are keyed by `id`.
  */
 export interface SharedTarget {
   id: string
@@ -56,14 +56,16 @@ export interface SharedLaunchDeps {
 }
 
 /**
- * How a target's shared process starts: a sign-in's with its secrets filled in (none when one is missing), a plugin
- * that needs its caller's with the public key to verify the caller assertion, and, where the host grants the plugin
- * routes (domain/plugin-grants.ts), the plugin's key and the cockpit's address. No session variable ever.
+ * How a target's shared process starts: a sign-in's with its secrets filled in (none when one is missing), and one
+ * that needs its caller, of a sign-in or of the plugin, also with the public key to verify the caller assertion and,
+ * where the host grants the plugin routes (domain/plugin-grants.ts), the plugin's key and the cockpit's address. A
+ * target has a sign-in exactly when its part takes secrets or does not need its caller. No session variable ever.
  */
 export function sharedLaunchOf(deps: SharedLaunchDeps): (target: SharedTarget) => Promise<SharedLaunch | null> {
   return async (target) => {
     const part = (await deps.manifest(target.plugin))?.parts.mcp
-    if (part?.transport !== 'stdio' || !part.shared || (target.connection === null) !== (part.caller === true)) return null
+    if (part?.transport !== 'stdio' || !part.shared) return null
+    if ((target.connection === null) !== runsPerPlugin(part)) return null
     const { missing, ...launch } = stdioLaunch(part, target.connection, deps.vars)
     if (missing.length > 0) return null
     if (!part.caller) return launch

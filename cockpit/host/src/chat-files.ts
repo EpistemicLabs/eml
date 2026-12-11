@@ -28,6 +28,9 @@ const FILE_MODE = 0o600
 // Where a file is written until it is complete.
 const PART = '.part'
 
+/** What an empty upload is told; a route that names it apart from other bad requests compares against it. */
+export const EMPTY_FILE_MESSAGE = 'The file is empty.'
+
 const tooLarge = () => new ChatFileError(413, 'FILE_TOO_LARGE', 'A file can be at most 50 MB.')
 const gone = () => new ChatFileError(404, 'NOT_FOUND', 'That file is gone. Attach it again.')
 
@@ -63,7 +66,7 @@ export class ChatFileStore {
     fs.mkdirSync(dir, { mode: DIR_MODE })
     try {
       const size = await receive(req, path.join(dir, PART))
-      if (size === 0) throw new ChatFileError(400, 'INVALID_INPUT', 'The file is empty.')
+      if (size === 0) throw new ChatFileError(400, 'INVALID_INPUT', EMPTY_FILE_MESSAGE)
       fs.renameSync(path.join(dir, PART), path.join(dir, stored))
       return { id, name: stored, size }
     } catch (error) {

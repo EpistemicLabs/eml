@@ -6,12 +6,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { SharedMcpHost, sharedLaunchOf, type SharedLaunch } from '../src/infrastructure/plugins/shared-mcp.js'
 import { PluginKeys } from '../src/infrastructure/plugins/plugin-keys.js'
-import { readManifest, type PluginManifest } from '../src/domain/plugin-manifest.js'
+import { readManifest, type McpPart, type PluginManifest } from '../src/domain/plugin-manifest.js'
 import { McpRelay, type RelayCaller } from '../src/infrastructure/plugins/mcp-relay.js'
 import { McpOAuth } from '../src/infrastructure/plugins/mcp-oauth.js'
 import { verifyCaller, type CallerClaims } from '@engramprotocol/mcp-server'
 import { CallerSigner } from '../src/infrastructure/plugins/caller-assertion.js'
-import { chatCaller, pluginCaller } from '../src/plugin-caller.js'
+import { chatCaller, pluginCaller, sessionInSpace } from '../src/plugin-caller.js'
 import type { Connection } from '../src/domain/space-plugins.js'
 import type { BrainSpace } from '../src/brain-space.js'
 
@@ -36,6 +36,7 @@ process.stdin.on('end', () => process.exit(0)).resume()
 `
 
 type Echo = { pid: number; served: number; caller: string | null }
+type StdioPart = Extract<McpPart, { transport: 'stdio' }>
 
 let dir: string
 let script: string
@@ -53,7 +54,7 @@ describe('the relay to a plugin that needs its caller', () => {
   let instance: McpRelay
   const signer = new CallerSigner()
   const launched: string[] = []
-  const onIn: Record<string, string[]> = { 'space-1': ['whatsapp', 'gmail'], 'space-2': [] }
+  const onIn: Record<string, string[]> = { 'space-1': ['whatsapp', 'gmail', 'slack'], 'space-2': [] }
   const sessions: Record<string, CallerClaims> = {
     'session-1': { sessionId: 'session-1', space: 'space-1', taskId: 'task-1' },
     'session-2': { sessionId: 'session-2', space: 'space-1', taskId: null },
@@ -61,13 +62,21 @@ describe('the relay to a plugin that needs its caller', () => {
   }
   /** As index.ts resolves it (plugin-caller.ts): here the session header alone names a known session. */
   const resolver: RelayCaller = (req) => sessions[String(req.headers['x-eml-session'])] ?? { refused: 'Unknown session', status: 409, code: 'UNKNOWN_SESSION' }
-  const connections: Connection[] = [{ id: 'gmail-a', plugin: 'gmail', label: 'a', values: { address: 'me@work.example' } }]
+  const parts: Record<string, StdioPart> = {
+    whatsapp: { transport: 'stdio', shared: true, caller: true, command: 'node', args: [], env: {} },
+    gmail: { transport: 'stdio', shared: true, command: 'node', args: [], env: {} },
+    slack: { transport: 'stdio', shared: true, caller: true, command: 'node', args: [], env: { SLACK_USER_TOKEN: { secret: 'userToken' } } },
+  }
+  const connections: Connection[] = [
+    { id: 'gmail-a', plugin: 'gmail', label: 'a', values: { address: 'me@work.example' } },
+    { id: 'slack-a', plugin: 'slack', label: 'a', values: { userToken: 'placeholder-token' } },
+  ]
 
   beforeAll(async () => {
     host = new SharedMcpHost({
       keyFile: join(dir, 'relay.key'),
       launch: async (target): Promise<SharedLaunch | null> => {
-        if (target.plugin !== 'whatsapp' && target.plugin !== 'gmail') return null
+        if (target.plugin !== 'whatsapp' && target.plugin !== 'gmail' && target.plugin !== 'slack') return null
         launched.push(target.id)
         return { command: process.execPath, args: [script], env: {} }
       },
@@ -76,9 +85,7 @@ describe('the relay to a plugin that needs its caller', () => {
       connections: async () => connections,
       update: async () => undefined,
       server: async () => null,
-      part: async (pluginId) => (pluginId === 'whatsapp'
-        ? { transport: 'stdio', shared: true, caller: true, command: 'node', args: [], env: {} }
-        : pluginId === 'gmail' ? { transport: 'stdio', shared: true, command: 'node', args: [], env: {} } : null),
+      part: async (pluginId) => parts[pluginId] ?? null,
       pluginOn: async (spaceId, pluginId) => onIn[spaceId]?.includes(pluginId) ?? false,
       signer,
       oauth: new McpOAuth(),
@@ -155,6 +162,30 @@ describe('the relay to a plugin that needs its caller', () => {
     expect((await echo(res)).caller).toBeNull()
   })
 
+  it('hands a sign-in\'s process that needs its caller a signed assertion for that plugin', async () => {
+    instance.onCaller(resolver)
+    const slack = (headers: Record<string, string>) => call({ 'x-eml-relay-key': host.keyFor('slack-a'), ...headers }, '/mcp-relay/slack-a')
+    const res = await slack({ 'x-eml-session': 'session-1', 'x-eml-caller': 'forged' })
+    expect(res.status).toBe(200)
+    const { caller } = await echo(res)
+    expect(verifyCaller(caller ?? undefined, signer.publicKey, 'slack')).toMatchObject(sessions['session-1'])
+    expect(verifyCaller(caller ?? undefined, signer.publicKey, 'whatsapp')).toBeNull()
+  })
+
+  it('refuses a sign-in\'s process that needs its caller to an unknown session, to a space it is off in, and to a wrong key', async () => {
+    instance.onCaller(resolver)
+    const slack = (headers: Record<string, string>) => call({ 'x-eml-relay-key': host.keyFor('slack-a'), ...headers }, '/mcp-relay/slack-a')
+    const before = await echo(await slack({ 'x-eml-session': 'session-1' }))
+    const unknown = await slack({ 'x-eml-session': 'session-9' })
+    expect(unknown.status).toBe(409)
+    expect(await unknown.json()).toEqual({ error: { code: 'UNKNOWN_SESSION', message: 'Unknown session' } })
+    const off = await slack({ 'x-eml-session': 'session-3' })
+    expect(off.status).toBe(409)
+    expect(((await off.json()) as { error: { code: string } }).error.code).toBe('PLUGIN_OFF')
+    expect((await call({ 'x-eml-relay-key': host.keyFor('gmail-a'), 'x-eml-session': 'session-1' }, '/mcp-relay/slack-a')).status).toBe(403)
+    expect((await echo(await slack({ 'x-eml-session': 'session-1' }))).served).toBe(before.served + 1)
+  })
+
   it('runs one process for every session, and starts it once more after it ended', async () => {
     instance.onCaller(resolver)
     const [one, two] = await Promise.all([echo(await as('session-1')), echo(await as('session-2'))])
@@ -208,6 +239,7 @@ describe('what a plugin\'s shared process starts with', () => {
     whatsapp: official({ id: 'whatsapp', name: 'WhatsApp', tier: 'official', parts: { mcp: { transport: 'stdio', shared: true, caller: true, command: '${NODE}', args: ['${COCKPIT_DIST}/whatsapp-mcp.cjs'] } } }),
     gmail: official({ id: 'gmail', name: 'Gmail', tier: 'official', parts: { mcp: { transport: 'stdio', shared: true, command: '${NODE}', args: ['${COCKPIT_DIST}/gmail-mcp.cjs'], env: { GMAIL_ADDRESS: { secret: 'address' } } } } }),
     notes: official({ id: 'notes', name: 'Notes', tier: 'official', parts: { mcp: { transport: 'stdio', shared: true, caller: true, command: 'notes-mcp' } } }),
+    slack: official({ id: 'slack', name: 'Slack', tier: 'official', parts: { mcp: { transport: 'stdio', shared: true, caller: true, command: '${NODE}', args: ['${COCKPIT_DIST}/slack-mcp.cjs'], env: { SLACK_USER_TOKEN: { secret: 'userToken' } } } } }),
   }
   const keys = new PluginKeys()
   const signer = new CallerSigner()
@@ -232,6 +264,16 @@ describe('what a plugin\'s shared process starts with', () => {
     expect((await launch({ id: 'plugin/notes', plugin: 'notes', connection: null }))?.env).toEqual({ EML_CALLER_PUBLIC_KEY: signer.publicKey })
     const gmail = await launch({ id: 'gmail-a', plugin: 'gmail', connection: { id: 'gmail-a', plugin: 'gmail', label: 'a', values: { address: 'me@work.example' } } })
     expect(gmail?.env).toEqual({ GMAIL_ADDRESS: 'me@work.example' })
+  })
+
+  it('starts a sign-in\'s process that needs its caller with its secrets, the public key and its granted way back, and no session variable', async () => {
+    const started = await launch({ id: 'slack-a', plugin: 'slack', connection: { id: 'slack-a', plugin: 'slack', label: 'a', values: { userToken: 'placeholder-token' } } })
+    expect(started).toEqual({
+      command: '/bin/node', args: ['/dist/slack-mcp.cjs'],
+      env: { SLACK_USER_TOKEN: 'placeholder-token', EML_COCKPIT_URL: 'http://127.0.0.1:4317', EML_PLUGIN_KEY: keys.keyFor('slack'), EML_CALLER_PUBLIC_KEY: signer.publicKey },
+    })
+    expect(await launch({ id: 'plugin/slack', plugin: 'slack', connection: null })).toBeNull()
+    expect(await launch({ id: 'slack-b', plugin: 'slack', connection: { id: 'slack-b', plugin: 'slack', label: 'b', values: {} } })).toBeNull()
   })
 
   it('starts nothing for a plugin\'s target when its part does not need its caller, nor for a sign-in that lacks a secret', async () => {
@@ -278,5 +320,14 @@ describe('where a verified caller\'s WhatsApp tools act (plugin-caller.ts chatCa
 
   it('is shared for a session of a shared space', () => {
     expect(where({ sessionId: 's-team', space: 'brain-team', taskId: null })).toBe('shared')
+  })
+
+  it('says whether the ledger still puts a session in a space, a shared one too (sessionInSpace)', () => {
+    const inSpace = sessionInSpace({ spaces: { main, get: (id) => [main, team].find((s) => s.id === id) }, ledger: { get: (id) => entries[id] as never } })
+    expect(inSpace('s-main', 'brain-main')).toBe(true)
+    expect(inSpace('s-team', 'brain-team')).toBe(true)
+    expect(inSpace('s-main', 'brain-team')).toBe(false)
+    expect(inSpace('s-gone', 'brain-main')).toBe(false)
+    expect(inSpace('s-gone-space', 'brain-removed')).toBe(false)
   })
 })

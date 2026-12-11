@@ -18,6 +18,7 @@ import { handlePushApi, type PushApiDeps } from './push-api.js'
 import { handleBridgeApi, type BridgeApiDeps } from './channel-bridge-api.js'
 import { handleContactsApi, type ContactsApiDeps } from './contacts-api.js'
 import { handleChatsApi, type ChatsApiDeps } from './chats-api.js'
+import { handleSessionFilesApi, type SessionFilesApiDeps } from './session-files-api.js'
 import type { DeviceLinks } from './application/device-links.js'
 import { handleJobContract, type JobContractDeps } from './job-contract-api.js'
 import type { StartWorker } from './application/start-worker.js'
@@ -217,6 +218,8 @@ export interface HostDeps {
   contacts?: ContactsApiDeps
   /** A session's WhatsApp tools (chats-api.ts); absent, /api/v1/chats is not served. */
   chats?: ChatsApiDeps
+  /** A file a plugin's process stores for the session it serves (session-files-api.ts); absent, /api/v1/session-files is not served. */
+  sessionFiles?: SessionFilesApiDeps
   /** Linking a device-link sign-in (WhatsApp) through the bridge (application/device-links.ts). */
   deviceLinks?: Pick<DeviceLinks, 'status' | 'start' | 'unlink' | 'known'>
   /** The agent's reply texts in a session's transcript, for the files ⌘K finds (files-api.ts); absent, none are found. */
@@ -961,6 +964,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
   if (await handleAgentTempApi(req, res, deps.agentTemp, url.pathname, method, json, readJson)) return true
   if (deps.contacts && await handleContactsApi(req, res, deps.contacts, url, method, json, readJson)) return true
   if (deps.chats && await handleChatsApi(req, res, deps.chats, url.pathname, method, json, readJson)) return true
+  if (deps.sessionFiles && await handleSessionFilesApi(req, res, deps.sessionFiles, url, method, json)) return true
   if (deps.jobs && await handleJobsApi(req, res, deps.jobs, url.pathname, method, json, readJson)) return true
   if (deps.tasks && await handleTasksApi(req, res, deps.tasks, url.pathname, method, json, readJson)) return true
   if (deps.push && await handlePushApi(req, res, deps.push, url, method, json, readJson)) return true
@@ -1862,12 +1866,13 @@ export function serveStatic(req: http.IncomingMessage, res: http.ServerResponse)
 /**
  * The write routes a session reaches with its own per-boot token instead of
  * the page's Origin: /api/hook, /api/jobs (a session scheduling), /api/v1/chats/* (a session's WhatsApp tools),
+ * /api/v1/session-files (a plugin process storing a file for its session),
  * /api/session-task, /api/session-title/<id>, /api/sessions/<target>/message. Every
  * other write — a project's move into a shared space among them — needs the
  * cockpit page's Origin.
  */
 export function isTokenEndpoint(url: string): boolean {
-  return /^\/api\/(hook|jobs|session-task|session-title\/[0-9a-f-]{36}|sessions\/[a-zA-Z0-9_.:-]+\/message|v1\/chats\/(send|read|contacts|link))(\?|$)/.test(url)
+  return /^\/api\/(hook|jobs|session-task|session-title\/[0-9a-f-]{36}|sessions\/[a-zA-Z0-9_.:-]+\/message|v1\/chats\/(send|read|contacts|link)|v1\/session-files)(\?|$)/.test(url)
 }
 
 /**

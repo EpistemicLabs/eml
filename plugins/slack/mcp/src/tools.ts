@@ -1,11 +1,25 @@
 import { z } from 'zod'
 import { readAttachments } from './attachments'
-import { decodeText, formatMessage, mentionedUserIds, permalinkOf, utcTime, type NameOf, type SlackMessage } from './mrkdwn'
-import { refusalText, type ApiResult, type Refusal, type SlackMethod, type SlackWebApi } from './slack-web-api'
+import {
+  COCKPIT_STALLED_TEXT, EMPTY_TEXT, EXPIRED_TEXT, GONE_TEXT, MAX_DOWNLOAD_BYTES, NOT_STORED_TEXT, NOT_VISIBLE_TEXT, REFUSED_TEXT, SIGN_IN_PAGE_TEXT, SLACK_STALLED_TEXT,
+  downloadRefusal, looksLikeHtml, savedText, tooLargeText,
+} from './download'
+import type { SessionFiles, StoreResult } from './host-client'
+import { decodeText, fileLine, formatMessage, mentionedUserIds, permalinkOf, utcTime, type NameOf, type SlackMessage } from './mrkdwn'
+import { DownloadLate, DownloadStalled, DownloadTooLarge, refusalText, type ApiResult, type Budget, type Refusal, type SlackMethod, type SlackWebApi } from './slack-web-api'
 
 // The shapes of the Slack answers the tools read; Slack may add fields, so reads are loose. Only
 // what a send needs to name its message is strict.
 const next = z.looseObject({ next_cursor: z.string().optional() }).optional()
+const fileSchema = z.looseObject({
+  id: z.string().optional(),
+  name: z.string().optional(),
+  title: z.string().optional(),
+  mimetype: z.string().optional(),
+  size: z.number().optional(),
+  permalink: z.string().optional(),
+  file_access: z.string().optional(),
+})
 const messageSchema = z.looseObject({
   ts: z.string(),
   user: z.string().optional(),
@@ -14,7 +28,7 @@ const messageSchema = z.looseObject({
   text: z.string().optional(),
   thread_ts: z.string().optional(),
   reply_count: z.number().optional(),
-  files: z.array(z.looseObject({ name: z.string().optional(), title: z.string().optional(), permalink: z.string().optional(), id: z.string().optional() })).optional(),
+  files: z.array(fileSchema).optional(),
 })
 const messagesSchema = z.looseObject({ messages: z.array(messageSchema), has_more: z.boolean().optional(), response_metadata: next })
 const userSchema = z.looseObject({
@@ -40,7 +54,22 @@ const searchSchema = z.looseObject({
       ts: z.string(),
       text: z.string().optional(),
       permalink: z.string().optional(),
+      files: z.array(fileSchema).optional(),
     })),
+  }),
+})
+const fileInfoSchema = z.looseObject({
+  file: z.looseObject({
+    name: z.string().optional(),
+    title: z.string().optional(),
+    mimetype: z.string().optional(),
+    size: z.number().optional(),
+    url_private_download: z.string().optional(),
+    is_external: z.boolean().optional(),
+    external_type: z.string().optional(),
+    mode: z.string().optional(),
+    is_tombstoned: z.boolean().optional(),
+    is_hidden_by_limit: z.boolean().optional(),
   }),
 })
 const channelsSchema = z.looseObject({
@@ -58,6 +87,10 @@ const uploadUrlSchema = z.object({ upload_url: z.string().min(1), file_id: z.str
 const completedSchema = z.looseObject({ files: z.array(z.looseObject({ id: z.string().optional() })).optional() })
 const postedSchema = z.object({ channel: z.string().min(1), ts: z.string().regex(/^\d{10}\.\d{6}$/) })
 
+// Slack's codes for a file this user may not get, beside the ones the client already counts as not found.
+const FILE_NOT_VISIBLE = new Set(['not_visible', 'access_denied'])
+// What must be left of a caller assertion's life when the upload to the cockpit starts, for the request to arrive in it.
+const ASSERTION_MARGIN_MS = 5_000
 const THREAD_TS = /^\d{10}\.\d{6}$/
 const USER_ID = /^[UW][A-Z0-9]+$/
 const PAGE_SIZE = 200
@@ -70,6 +103,19 @@ const LOOKUP_CHANNEL_LIMIT = 20
 const LOOKUP_THREAD_LIMIT = 100
 
 type Identity = z.infer<typeof authSchema>
+
+/** What downloads need: where files go (the cockpit), the cap, and the clock a caller assertion's life is read on. */
+export interface DownloadOptions {
+  files: SessionFiles
+  capBytes?: number
+  now?: () => number
+}
+
+/** The caller of one download: the assertion of its request and when that runs out (epoch ms). */
+export interface DownloadCaller {
+  assertion: string
+  expiresAt: number
+}
 
 /**
  * The tools of the slack plugin's MCP part, for one workspace on one user token. Their names, arguments
@@ -85,6 +131,8 @@ export class Workspace {
   constructor(
     private readonly api: SlackWebApi,
     private readonly sleep: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    /** What a download needs; without it nothing can be downloaded. */
+    private readonly downloads: DownloadOptions | null = null,
   ) {}
 
   private call<T>(method: SlackMethod, params: Record<string, string | number | boolean | undefined>, schema: z.ZodType<T>): Promise<ApiResult<T>> {
@@ -152,7 +200,7 @@ export class Workspace {
       const name = m.user ? nameOf(m.user) : undefined
       const author = m.user ? (name ? `${name} (${m.user})` : m.user) : (m.username ?? 'unknown')
       const where = m.channel?.name ? `#${m.channel.name}` : (m.channel?.id ?? 'unknown channel')
-      return [`${where} | ${author} | ${utcTime(m.ts)} | ts=${m.ts}`, m.permalink ?? '', decodeText(m.text ?? '', nameOf)].filter((line) => line !== '').join('\n')
+      return [`${where} | ${author} | ${utcTime(m.ts)} | ts=${m.ts}`, m.permalink ?? '', decodeText(m.text ?? '', nameOf), ...(m.files ?? []).map(fileLine)].filter((line) => line !== '').join('\n')
     })
     const where = paging?.page !== undefined && paging.pages !== undefined ? `page ${paging.page} of ${paging.pages}` : 'page 1'
     return `${blocks.join('\n\n')}\n\n${total ?? matches.length} messages in all (${where})`
@@ -227,6 +275,109 @@ export class Workspace {
     const out = [lines.length > 0 ? lines.join('\n') : `No user matches "${query}".`]
     if (cursor) out.push(`Scanned the first ${MAX_PAGES * PAGE_SIZE} users only; the workspace has more, so this list may be incomplete. Search by user id or a longer name.`)
     return out.join('\n')
+  }
+
+  /**
+   * Downloads one file into the calling session's files folder: files.info first, then the bytes from Slack, streamed
+   * on to the cockpit with the caller assertion of this call as they come. The cockpit stores them for that caller;
+   * this process cannot choose where they go. Every step before the upload must leave it starting while the assertion
+   * still holds; a step that would not is not begun. Nothing is kept when the bytes pass the cap, turn out to be a
+   * sign-in page, Slack or the cockpit stall, or the cockpit refuses; the download from Slack stops then too.
+   */
+  async downloadFile(args: { file_id: string }, caller: DownloadCaller): Promise<string> {
+    if (!this.downloads) return NOT_STORED_TEXT
+    const { files, capBytes = MAX_DOWNLOAD_BYTES, now = Date.now } = this.downloads
+    const budget: Budget = { remainingMs: () => caller.expiresAt - ASSERTION_MARGIN_MS - now() }
+    if (budget.remainingMs() <= 0) return EXPIRED_TEXT
+    const found = await this.api.call('files.info', { file: args.file_id }, fileInfoSchema, budget)
+    if (!found.ok) {
+      // A call the budget cut short says nothing about the file.
+      if (found.reason === 'unreachable' && budget.remainingMs() <= 0) return EXPIRED_TEXT
+      if (found.reason === 'not_found' || (found.reason === 'refused' && FILE_NOT_VISIBLE.has(found.error))) return NOT_VISIBLE_TEXT
+      return refusalText(found)
+    }
+    const file = found.value.file
+    const refusal = downloadRefusal(file, capBytes)
+    const address = file.url_private_download
+    if (refusal !== null || !address) return refusal ?? GONE_TEXT
+    if (budget.remainingMs() <= 0) return EXPIRED_TEXT
+    const got = await this.api.download(address, capBytes, budget.remainingMs())
+    if (budget.remainingMs() <= 0) {
+      if (got.ok) await got.body.cancel().catch(() => undefined)
+      return EXPIRED_TEXT
+    }
+    if (!got.ok) {
+      if (got.reason === 'redirected') return SIGN_IN_PAGE_TEXT
+      if (got.reason === 'denied') return NOT_VISIBLE_TEXT
+      if (got.reason === 'timeout') return SLACK_STALLED_TEXT
+      if (got.reason === 'late') return EXPIRED_TEXT
+      return refusalText({ ok: false, reason: got.reason === 'foreign' ? 'bad_answer' : 'unreachable' })
+    }
+    const reader = got.body.getReader()
+    const slackFailed = (err: unknown) => {
+      if (err instanceof DownloadTooLarge) return tooLargeText(err.bytes)
+      if (err instanceof DownloadStalled) return SLACK_STALLED_TEXT
+      if (err instanceof DownloadLate) return EXPIRED_TEXT
+      return `${refusalText({ ok: false, reason: 'unreachable' })} Nothing was saved.`
+    }
+    let first: Awaited<ReturnType<typeof reader.read>>
+    try {
+      first = await reader.read()
+    } catch (err) {
+      return err instanceof DownloadTooLarge || err instanceof DownloadStalled || err instanceof DownloadLate ? slackFailed(err) : refusalText({ ok: false, reason: 'unreachable' })
+    }
+    const stopSlack = () => reader.cancel().catch(() => undefined)
+    if (budget.remainingMs() <= 0) {
+      await stopSlack()
+      return EXPIRED_TEXT
+    }
+    if (first.done) return EMPTY_TEXT
+    if (looksLikeHtml(got.contentType, first.value, file.mimetype)) {
+      await stopSlack()
+      return SIGN_IN_PAGE_TEXT
+    }
+    // How the stream from Slack went while the cockpit read it.
+    const firstChunk = first.value
+    const transfer: { bytes: number; failed: unknown; cancelled: boolean } = { bytes: 0, failed: null, cancelled: false }
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        transfer.bytes += firstChunk.byteLength
+        controller.enqueue(firstChunk)
+      },
+      async pull(controller) {
+        let chunk: Awaited<ReturnType<typeof reader.read>>
+        try {
+          chunk = await reader.read()
+        } catch (err) {
+          if (transfer.cancelled) return
+          transfer.failed = err
+          return controller.error(err)
+        }
+        // A read the cockpit's side cancelled meanwhile ends as done: nothing more goes into the stream then.
+        if (transfer.cancelled) return
+        if (chunk.done) return controller.close()
+        transfer.bytes += chunk.value.byteLength
+        controller.enqueue(chunk.value)
+      },
+      cancel: (reason) => {
+        transfer.cancelled = true
+        return reader.cancel(reason)
+      },
+    })
+    const stored = await files.save(file.name?.trim() || file.title?.trim() || args.file_id, body, caller.assertion)
+    await stopSlack()
+    if (transfer.failed !== null) return slackFailed(transfer.failed)
+    return stored.ok ? savedText(stored.name, file.mimetype || got.contentType || 'unknown type', stored.size, stored.path) : this.notStored(stored, file.size ?? transfer.bytes)
+  }
+
+  /** What a refusal or a failure of the cockpit tells the agent: a retry only where one can help. */
+  private notStored(result: Exclude<StoreResult, { ok: true }>, bytes: number): string {
+    if (result.status === null) return result.reason === 'timeout' ? COCKPIT_STALLED_TEXT : NOT_STORED_TEXT
+    if (result.status === 413) return tooLargeText(bytes)
+    if (result.status === 400 && result.code === 'EMPTY_FILE') return EMPTY_TEXT
+    // A 2xx without a readable answer, another bad request (the upload broke off) or a failure of the cockpit.
+    if (result.status < 300 || result.status === 400 || result.status >= 500) return NOT_STORED_TEXT
+    return REFUSED_TEXT
   }
 
   /** Posts a message as the token's owner, with files when asked; answers with the link and where it went, or why it did not. */

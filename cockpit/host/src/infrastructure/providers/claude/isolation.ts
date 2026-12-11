@@ -11,8 +11,7 @@ import { allowedMcpServers } from '../../../domain/agent-runtime.js'
 import { readAgentMcpDefinitions } from '../../agent-records.js'
 import type { McpServerConfig, OutsideOn } from '../../../domain/space-plugins.js'
 import { allowlistFor, entryOf, uniqueEntries, type McpAllowEntry } from '../../../domain/mcp-allowlist.js'
-import { RELAY_PATH } from '../../plugins/mcp-relay.js'
-import { pluginIdSchema } from '../../../domain/plugin-manifest.js'
+import { RELAY_PATH, isRelayTarget } from '../../plugins/mcp-relay.js'
 import {
   EML_HOOK_OPTIONS, LEGACY_CURL_CONFIG, LIST_AGENTS_HOOK_OPTIONS, SEND_MESSAGE_HOOK_OPTIONS, TASK_HOOK_OPTIONS, TURN_HOOK_OPTIONS, brainMcpServer, callerHeaders, claudeHook, emlHookCommand, ensureHookNode,
   linkManagedSkills, listAgentsHookCommand, quote, sendMessageHookCommand, taskHookCommand, turnHookCommand, writeEmlHookConfig, writeTurnHookConfig, type HookCommand,
@@ -309,14 +308,15 @@ function skillRules(skills: SkillOffLists): Record<string, unknown> {
 /**
  * The space's servers as Claude Code takes them: a server that needs its caller (domain/space-plugins.ts
  * McpServerConfig `caller`) gets the space's MCP token and the session id as headers, and the flag goes. Only an
- * entry for this cockpit's plugin relay (<cockpit>/mcp-relay/plugin/<id>, the cockpit being where its brain endpoint
- * is): an entry from elsewhere, an agent's own MCP file among them, never gets them by saying `caller`.
+ * entry for this cockpit's relay (<cockpit>/mcp-relay/plugin/<id> or <cockpit>/mcp-relay/<sign-in id>, the cockpit
+ * being where its brain endpoint is): an entry from elsewhere, an agent's own MCP file among them, never gets them by
+ * saying `caller`.
  */
 function withCaller(servers: Record<string, unknown>, host: SpaceHost): Record<string, unknown> {
   // Without a brain endpoint address there is no relay to tell apart: no entry gets the headers.
-  const relay = URL.canParse(host.mcpUrl) ? `${new URL(host.mcpUrl).origin}${RELAY_PATH}/plugin/` : null
+  const relay = URL.canParse(host.mcpUrl) ? `${new URL(host.mcpUrl).origin}${RELAY_PATH}/` : null
   return Object.fromEntries(Object.entries(servers).map(([name, config]) => {
-    if (!relay || !isCallerEntry(config) || !config.url.startsWith(relay) || !pluginIdSchema.safeParse(config.url.slice(relay.length)).success) return [name, config]
+    if (!relay || !isCallerEntry(config) || !config.url.startsWith(relay) || !isRelayTarget(config.url.slice(relay.length))) return [name, config]
     const { caller: _caller, ...entry } = config
     return [name, { ...entry, headers: { ...entry.headers, ...callerHeaders(host.mcpToken) } }]
   }))

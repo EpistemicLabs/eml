@@ -631,9 +631,10 @@ space with a runtime of its own too. A wake for a chat comes as `POST /v1/tasks/
 and without `sessionId` when a person added the chat to the task.
 
 **A plugin that needs its caller.** An MCP server of an official plugin that acts for the session calling it declares
-`caller` on its stdio part, with `shared` and without secrets (`domain/plugin-manifest.ts`; anything else is refused). The cockpit runs one
-process for the plugin (`infrastructure/plugins/shared-mcp.ts`) and writes into each space's session files an entry for
-`<relay>/plugin/<id>` with the plugin's relay key and the session's MCP token and id: Claude Code's `mcp.json` with the
+`caller` on its stdio part, with `shared` (`domain/plugin-manifest.ts`; anything else is refused). Without secrets the
+cockpit runs one process for the plugin (`infrastructure/plugins/shared-mcp.ts`), reached at `<relay>/plugin/<id>`;
+with secrets (the slack plugin) one process per sign-in, reached at `<relay>/<sign-in id>`. It writes into each space's
+session files an entry for that address with its relay key and the session's MCP token and id: Claude Code's `mcp.json` with the
 space's token and `${COCKPIT_SESSION_ID}`, Codex with `env_http_headers`, Qwen Code with `${ENV}` headers. No
 session variable reaches any plugin server. On every request the relay (`infrastructure/plugins/mcp-relay.ts`,
 `plugin-caller.ts`) checks the relay key, then that the call comes from this machine with a space's MCP token and a
@@ -650,10 +651,11 @@ the session sent about itself.
   verifies the signature with `EML_CALLER_PUBLIC_KEY` (base64url SPKI DER), that `aud` is its own id and that `exp` has
   not passed, and refuses every request without a valid one. It binds an MCP session to the caller that opened it.
 - **Calling the cockpit back.** Only a plugin the host grants routes (`domain/plugin-grants.ts`, never the manifest:
-  whatsapp → `/api/v1/chats/*`) also gets `EML_COCKPIT_URL` and `EML_PLUGIN_KEY` (per boot). It calls with
+  whatsapp → `/api/v1/chats/*`, slack → `/api/v1/session-files`, which stores a file in the calling session's files
+  folder: `session-files-api.ts`) also gets `EML_COCKPIT_URL` and `EML_PLUGIN_KEY` (per boot). It calls with
   `x-eml-plugin-key` and the assertion of the request it serves in `x-eml-caller`, never one kept from before; the
-  cockpit verifies the assertion again for that plugin and checks the session in the ledger. The key alone, or an
-  assertion for another plugin, opens nothing.
+  cockpit verifies the assertion again for that plugin, takes each one once, and checks the session in the ledger. The
+  key alone, or an assertion for another plugin, opens nothing.
 
 **Per space** (`host/src/application/space-plugins.ts`, `<home>/plugins/spaces.json`): a plugin is on
 or off in each space, all or nothing; a part can be switched off for every space. A plugin with a
