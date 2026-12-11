@@ -108,7 +108,9 @@ export async function buildBrain(base: Sut, dataDir: string): Promise<Brain> {
   try {
     const stmt = db.prepare('UPDATE engrams SET created_at = ?, updated_at = ? WHERE id = ?')
     const table = (name: string) => !!db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`).get(name)
-    const entries = table('entries') ? db.prepare('UPDATE entries SET at = ? WHERE engram_id = ?')
+    // v0.29: entries keyed by object (object_id); before it by engram_id
+    const column = (t: string, c: string) => !!db.prepare('SELECT 1 FROM pragma_table_info(?) WHERE name = ?').get(t, c)
+    const entries = table('entries') ? db.prepare(`UPDATE entries SET at = ? WHERE ${column('entries', 'object_id') ? 'object_id' : 'engram_id'} = ?`)
       : table('task_entries') ? db.prepare('UPDATE task_entries SET at = ? WHERE task_id = ?') : null
     db.transaction(() => {
       for (const e of fixture.engrams) {
