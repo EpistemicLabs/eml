@@ -1375,7 +1375,9 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
 
     // App updates (Settings › About › Updates, the update banner): status, a
     // check against the account service's releases, install + restart, go
-    // back, and the update channel (stable | alpha, checked again right away).
+    // back, and the update channel (stable | beta | alpha, one the account may
+    // use: 400 for another value, 403 for a channel not open to it; checked
+    // again right away).
     // The banner after an update reads the "What's new" of the releases it brought.
     if (resource === 'app-update') {
       if (!id && method === 'GET') { json(res, 200, readAppUpdateStatus()); return true }
@@ -1410,8 +1412,8 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
       }
       if (id === 'channel' && method === 'PUT') {
         const body = (await readJson(req)) as { channel?: unknown }
-        const error = setUpdateChannel(body?.channel)
-        if (error) { json(res, 400, { error: { code: 'INVALID_INPUT', message: error } }); return true }
+        const refusal = setUpdateChannel(body?.channel)
+        if (refusal) { json(res, refusal.code === 'INVALID_INPUT' ? 400 : 403, { error: refusal }); return true }
         json(res, 200, await checkForUpdate())
         return true
       }
