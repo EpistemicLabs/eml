@@ -49,11 +49,19 @@ export class Provenance {
    * endpoint): the session id comes from the caller, which has checked it, and
    * the model from the caller's own lookup instead of this process's env.
    */
-  static forSession(sessionId: string, model: () => Promise<string | null>): Provenance {
+  static forSession(sessionId: string, model: () => Promise<string | null>, channel: 'mcp' | 'cockpit' = 'mcp'): Provenance {
     const provenance = new Provenance({ COCKPIT_SESSION_ID: sessionId })
     provenance.modelLookup = model
+    provenance.channel = channel
     return provenance
   }
+
+  /**
+   * v0.29 (brain schema 29): the channel the writes come through. mcp: the session's agent calls a tool, its words are
+   * the agent's (writer agent). cockpit: the cockpit writes for a session (its handoff, the answer to its go, its name),
+   * stamped with the session so it is no news to it, but written as the cockpit (no x-eml-ingestion: writer cockpit).
+   */
+  private channel: 'mcp' | 'cockpit' = 'mcp'
 
   /** Set from the MCP client's name once the handshake is done. */
   setHarness(name: string | undefined | null): void {
@@ -79,7 +87,7 @@ export class Provenance {
 
   /** The headers the EML API reads (server.ts: the actor of the write env). */
   async headers(): Promise<Record<string, string>> {
-    const h: Record<string, string> = { 'X-EML-Session': this.sessionId, 'X-EML-Ingestion': 'mcp' }
+    const h: Record<string, string> = { 'X-EML-Session': this.sessionId, ...(this.channel === 'mcp' ? { 'X-EML-Ingestion': 'mcp' } : {}) }
     if (this.harnessName) h['X-EML-Harness'] = this.harnessName
     const model = await this.model().catch(() => null)
     if (model) h['X-EML-Model'] = model
