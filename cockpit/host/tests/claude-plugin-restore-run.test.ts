@@ -84,6 +84,17 @@ function oldPlugins(dir: string, plugins: Record<string, boolean>, recordedAt = 
 
 const THREE = { review: true, lint: false, format: true }
 
+/** Gives the old home folder's review plugin a second install, of version 2.0.0, with its cache entry. */
+function secondInstall(): void {
+  const file = join(homeFolder(), 'plugins', 'installed_plugins.json')
+  const installed = readJson(file) as { version: 2; plugins: Record<string, Array<Record<string, unknown>>> }
+  const [first] = installed.plugins[`review@${OFFICIAL}`]
+  const entry = join(homeFolder(), 'plugins', 'cache', OFFICIAL, 'review', '2.0.0')
+  writeJson(join(entry, '.claude-plugin', 'plugin.json'), { name: 'review', version: '2.0.0' })
+  installed.plugins[`review@${OFFICIAL}`] = [first, { ...first, scope: 'project', projectPath: '/work/app', version: '2.0.0', installPath: entry }]
+  writeJson(file, installed)
+}
+
 const input = (extra: Partial<PluginRestoreInput> = {}): PluginRestoreInput => ({
   home,
   backupsDir: runsDir(),
@@ -237,6 +248,21 @@ describe('the folders the carry makes', () => {
   })
 })
 
+describe('a subscription folder with a clone of its own', () => {
+  it('skips an install in a marketplace when the folder\'s own clone of it lacks the plugin', async () => {
+    oldPlugins(homeFolder(), {})
+    const id = `local@${OFFICIAL}`
+    const inMarket = join(homeFolder(), 'plugins', 'marketplaces', OFFICIAL, 'plugins', 'local')
+    writeJson(join(inMarket, '.claude-plugin', 'plugin.json'), { name: 'local' })
+    writeJson(join(homeFolder(), 'plugins', 'installed_plugins.json'), { version: 2, plugins: { [id]: [{ scope: 'user', installPath: inMarket, version: '1.0.0' }] } })
+    writeJson(join(subFolder('sub-a'), 'plugins', 'marketplaces', OFFICIAL, '.claude-plugin', 'marketplace.json'), { name: OFFICIAL, own: true })
+    const report = await restoreClaudePlugins(input())
+    expect(report?.skipped).toContainEqual({ subscription: 'sub-a', what: id, why: expect.stringContaining(join(subFolder('sub-a'), 'plugins', 'marketplaces', OFFICIAL, 'plugins', 'local')) })
+    expect(fs.existsSync(join(subFolder('sub-a'), 'plugins', 'installed_plugins.json'))).toBe(false)
+    expect(installedOf(subFolder('sub-b'))[id]).toHaveLength(1)
+  })
+})
+
 describe('the carry on a home of a 0.28 alpha', () => {
   it('runs on a home that has both skill markers: adds only its own, the skill records and library as they were', async () => {
     oldPlugins(homeFolder(), THREE)
@@ -345,6 +371,57 @@ describe('a plugin or file that cannot be carried', () => {
     expect(Object.keys(installedOf(subFolder('sub-a')))).toHaveLength(3)
     expect(fs.readFileSync(settings, 'utf8')).toBe('[1, 2')
     expect(report?.skipped).toContainEqual({ subscription: 'sub-a', what: settings, why: expect.any(String) })
+  })
+
+  it('makes no subscription folder when nothing is written into it', async () => {
+    oldPlugins(homeFolder(), { review: true })
+    fs.rmSync(join(homeFolder(), 'plugins', 'cache'), { recursive: true })
+    await restoreClaudePlugins(input())
+    expect(fs.existsSync(subFolder('sub-a'))).toBe(false)
+  })
+
+  it('takes away on a failed copy only the folders it made, journaling each copy it removes', async () => {
+    oldPlugins(homeFolder(), { review: true })
+    secondInstall()
+    fs.mkdirSync(join(subFolder('sub-a'), 'plugins', 'cache', OFFICIAL), { recursive: true })
+    const failing = join(homeFolder(), 'plugins', 'cache', OFFICIAL, 'review', '2.0.0')
+    const report = await restoreClaudePlugins(input({
+      copy: (from, to) => {
+        if (from === failing) throw new Error('disk full')
+        fs.cpSync(from, to, { recursive: true, verbatimSymlinks: true })
+      },
+    }))
+    expect(report?.skipped).toContainEqual({ subscription: 'sub-a', what: `review@${OFFICIAL}`, why: expect.stringContaining('disk full') })
+    // sub-a had plugins/cache/<marketplace> already: it stays; sub-b gets no plugins/ at all.
+    expect(fs.readdirSync(join(subFolder('sub-a'), 'plugins', 'cache', OFFICIAL))).toEqual([])
+    expect(fs.existsSync(join(subFolder('sub-b'), 'plugins'))).toBe(false)
+    expect(journalOf(run())).toContainEqual({ removed: join(subFolder('sub-a'), 'plugins', 'cache', OFFICIAL, 'review', '1.0.0') })
+  })
+
+  it('takes away a copy an interrupted run made of a plugin the next run skips', async () => {
+    oldPlugins(homeFolder(), { review: true })
+    secondInstall()
+    class FailingStore extends SkillStore {
+      override update(): Promise<SpaceSkills> { return Promise.reject(new Error('store is read-only')) }
+    }
+    await expect(restoreClaudePlugins(input({ store: new FailingStore(store.file), subscriptions: [{ id: 'sub-a', cli: 'claude' }] }))).rejects.toThrow('store is read-only')
+    // As if the run had stopped after its copies, before installed_plugins.json; then a cache entry went.
+    fs.rmSync(join(subFolder('sub-a'), 'plugins', 'installed_plugins.json'))
+    fs.rmSync(join(homeFolder(), 'plugins', 'cache', OFFICIAL, 'review', '2.0.0'), { recursive: true })
+    const report = await restoreClaudePlugins(input({ subscriptions: [{ id: 'sub-a', cli: 'claude' }] }))
+    expect(report?.skipped).toContainEqual({ subscription: 'sub-a', what: `review@${OFFICIAL}`, why: expect.stringContaining('2.0.0') })
+    expect(fs.existsSync(join(subFolder('sub-a'), 'plugins', 'cache', OFFICIAL, 'review', '1.0.0'))).toBe(false)
+    expect(journalOf(run())).toContainEqual({ removed: join(subFolder('sub-a'), 'plugins', 'cache', OFFICIAL, 'review', '1.0.0') })
+  })
+
+  it('logs nothing of an open run while there is no Claude subscription', async () => {
+    oldPlugins(homeFolder(), { review: true })
+    class FailingStore extends SkillStore {
+      override update(): Promise<SpaceSkills> { return Promise.reject(new Error('store is read-only')) }
+    }
+    await expect(restoreClaudePlugins(input({ store: new FailingStore(store.file) }))).rejects.toThrow('store is read-only')
+    const report = await restoreClaudePlugins(input({ subscriptions: [] }))
+    expect(pluginRestoreLines(report ?? { run: null, carried: [], skipped: [] })).toEqual([])
   })
 
   it('copies none of a plugin\'s installs when the cache entry of one is missing', async () => {
