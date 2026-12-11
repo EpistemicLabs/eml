@@ -20,9 +20,7 @@ node scripts/check-release-notes.mjs "$VERSION"
 
 echo "[pack] v$VERSION"
 pnpm install --frozen-lockfile
-pnpm build
-pnpm -F @engramprotocol/cockpit-frontend build
-pnpm -F eml-cockpit build
+pnpm run cockpit:build
 rm -rf "$OUT" && mkdir -p "$OUT"
 (cd packages/mcp-server && pnpm pack --pack-destination "$REPO_DIR/$OUT" >/dev/null)
 (cd cockpit/host && pnpm pack --pack-destination "$REPO_DIR/$OUT" >/dev/null)

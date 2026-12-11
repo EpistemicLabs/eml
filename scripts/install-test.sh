@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # CI (Linux): install the cockpit the way a user does, with install.sh, from
 # release assets packed from this checkout. Then check the systemd user unit it
-# registers and remove it again. Needs `pnpm build`, the frontend and the
-# eml-cockpit build, and a reachable systemd user manager (the CI step turns on
-# lingering for the runner user and sets XDG_RUNTIME_DIR).
+# registers and remove it again. Needs `pnpm run cockpit:build` and a
+# reachable systemd user manager (the CI step turns on lingering for the
+# runner user and sets XDG_RUNTIME_DIR).
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
