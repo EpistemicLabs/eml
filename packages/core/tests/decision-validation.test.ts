@@ -76,9 +76,9 @@ describe('decision validation', () => {
       expect(count()).toBe(0)
     })
 
-    it('rejects a status on create — a new decision is active', () => {
+    it('takes only active or proposed as its status on create (v0.29)', () => {
       expect(() => writes(eml).store(validDecision({ status: 'planned' })))
-        .toThrow('Invalid engram: status is not set on create — a new decision is active.')
+        .toThrow("Invalid engram: a decision is created active or proposed (not yet the user's choice).")
     })
 
     it('accepts a decision with one alternative and a rationale', () => {

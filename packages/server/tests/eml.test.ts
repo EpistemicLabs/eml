@@ -935,14 +935,14 @@ describe('EML v0.2', () => {
   // v0.3: bug fix — pass /store status through
   // ============================================================
   describe('v0.3: status pass-through (bug-fix regression)', () => {
-    it('store({status: planned}) lands as planned in the DB; v0.19: only a task takes a status', () => {
+    it('store({status: planned}) lands as planned in the DB; v0.19: only a task takes planned (v0.29: a decision takes proposed)', () => {
       const engram = writes(eml).store(validTask({
         content: 'Planned Task',
         scope: 'mission.eml',
         status: 'planned',
       }))
       expect(engram.status).toBe('planned')
-      expect(() => writes(eml).store(validDecision({ status: 'planned' }))).toThrow(/status is not set on create/)
+      expect(() => writes(eml).store(validDecision({ status: 'planned' }))).toThrow(/created active or proposed/)
     })
 
     it('store without status defaults to active', () => {

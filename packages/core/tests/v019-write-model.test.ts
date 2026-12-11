@@ -40,7 +40,7 @@ describe('v0.19 write model', () => {
       let msg = ''
       try { writes(eml).store({ ...validDecision(), significance: 'high' } as any) } catch (e) { msg = (e as Error).message }
       expect(msg).toMatch(/^Invalid engram: unknown field significance for a decision\. Allowed: content, scope, title, /)
-      expect(msg).toContain('rationale, alternatives, binding, review_due_at, detail.')
+      expect(msg).toContain('rationale, alternatives, binding, agreed, review_due_at, detail.')
       expect(msg).not.toMatch(/Allowed:.*\bstatus\b/)
 
       expect(() => writes(eml).store(validNote({ properties: { source_id: 'x' } })))

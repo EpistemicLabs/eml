@@ -46,7 +46,7 @@ export function findPotentialConflicts(ctx: WriteContext, engram: Engram): Confl
     search: salient.join(' '),
     search_mode: 'or',
     scope: engram.scope,
-    statuses: ['active', 'planned'],
+    statuses: ['active', 'planned', 'proposed'], // v0.29: a proposed decision is live knowledge too
     order_by: 'score',
     limit: CONFLICT_CANDIDATE_LIMIT,
     now: ctx.stamp.at,

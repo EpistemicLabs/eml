@@ -7,7 +7,7 @@ import { validateEngramType, validateFormat, validateNoTemplateLeak } from '../v
 import { mirrorTaskState, settleTaskMode } from '../task-state'
 import { ORIGINS, SEED_ORIGIN, TYPE_FIELDS, validateFields, normalizeTimestampFields, normalizeAssignees, fieldProblem, unknownFieldsError, isBlank } from '../fields'
 import { CALL_KEYS, LEARNING_CREATE_KEYS, keyList, unknownFieldsText, unknownKeys } from '../contract/calls'
-import { TASK_CREATE_STATUSES } from '../contract/values'
+import { TASK_CREATE_STATUSES, DECISION_CREATE_STATUSES } from '../contract/values'
 import { appendEntry } from '../entries'
 import { addDays } from '../env'
 import { CONFLICT_TYPES, LEARN_KEYS, createInputKeys } from '../engrams'
@@ -120,11 +120,24 @@ function store(ctx: CommandContext, input: EngramInput): StoredEngram {
   }
   let status: EngramStatus = TYPE_DEFAULT_STATUS[type]
   if (input.status !== undefined) {
-    if (type !== 'task') throw new Error(`Invalid engram: status is not set on create — a new ${type} is active.`)
-    if (!(TASK_CREATE_STATUSES as readonly string[]).includes(input.status)) {
-      throw new Error('Invalid engram: a task is created planned or active — done things are not tasks (record them as an event or in the log).')
+    if (type === 'decision') {
+      // v0.29: a decision is written proposed before the user's yes, active once it is theirs
+      if (!(DECISION_CREATE_STATUSES as readonly string[]).includes(input.status)) {
+        throw new Error('Invalid engram: a decision is created active or proposed (not yet the user\'s choice).')
+      }
+    } else {
+      if (type !== 'task') throw new Error(`Invalid engram: status is not set on create — a new ${type} is active.`)
+      if (!(TASK_CREATE_STATUSES as readonly string[]).includes(input.status)) {
+        throw new Error('Invalid engram: a task is created planned or active — done things are not tasks (record them as an event or in the log).')
+      }
     }
     status = input.status
+  }
+  if (status === 'proposed') {
+    if (props.agreed !== undefined) throw new Error('Invalid engram: a proposed decision has no agreed yet — the user\'s yes comes with eml_update(status=active, agreed=…).')
+    if ((input.supersedes ?? []).length > 0) {
+      throw new Error('Invalid engram: a proposed decision supersedes nothing yet — pass supersedes with the user\'s yes (eml_update(status=active, agreed=…, supersedes=[…])).')
+    }
   }
   if (input.origin !== undefined && !(ORIGINS as readonly string[]).includes(input.origin)) {
     throw new Error(`Invalid engram: origin must be one of ${ORIGINS.join(', ')}.`)
@@ -209,7 +222,8 @@ function store(ctx: CommandContext, input: EngramInput): StoredEngram {
     previousState = activeStatusState(ctx, input.scope, id)
     superseded.push(...autoSupersedeStatusEngrams(ctx, id, input.scope))
   }
-  if (type === 'task') {
+  // a proposed decision's journal keeps that it began as a proposal: its yes needs agreed, also after a no
+  if (type === 'task' || status === 'proposed') {
     appendEntry(db, id, { kind: 'change', change: { field: 'created', to: { status, ...(typeof props.stage === 'string' ? { stage: props.stage } : {}) } }, stage: (props.stage as string) ?? null }, stamp)
   }
 

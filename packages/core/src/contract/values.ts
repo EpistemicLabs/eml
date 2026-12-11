@@ -11,6 +11,8 @@ export const DETECTION_METHODS = ['manual', 'agent_declared', 'auto_temporal', '
 
 /** The status a task may be created with. */
 export const TASK_CREATE_STATUSES = ['planned', 'active'] as const
+/** The status a decision may be created with (v0.29): proposed = written before the user's yes. */
+export const DECISION_CREATE_STATUSES = ['active', 'proposed'] as const
 /** The status engram.update may set; superseded comes from supersedes. */
 export const UPDATE_STATUSES = ['invalidated', 'active'] as const
 /** The status task.track may set. */

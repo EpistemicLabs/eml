@@ -30,6 +30,9 @@
 --     NULL: the op that wrote a line before 29 was not recorded with it, and a
 --     guessed one (the checkpoint's seq) would differ between the replicas of
 --     a shared brain, which migrate at different heads.
+-- The rebuilt engrams table also takes status proposed (a decision written
+-- before the user's yes; decision decision-proposed-state-and-reach-binding);
+-- no existing row has it.
 -- Nothing else changes: no rev, no updated_at. Every device derives the same
 -- rows: the statements read only the entries' own columns, in ord order.
 --
@@ -263,7 +266,7 @@ CREATE TABLE engrams_v029 (
 
   -- ============ Lifecycle ============
   status              TEXT NOT NULL DEFAULT 'active'
-                      CHECK(status IN ('planned','active','superseded','invalidated','resolved')),
+                      CHECK(status IN ('planned','proposed','active','superseded','invalidated','resolved')),
   significance        TEXT NOT NULL DEFAULT 'normal'
                       CHECK(significance IN ('critical','high','normal','low','trivial')),
 
