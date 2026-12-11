@@ -92,7 +92,8 @@ describe('the restore at boot', () => {
     expect(existsSync(join(home, 'library', 'skills', 'deploy'))).toBe(false)
     expect(log).toEqual([])
     await restoreAtBoot((line) => log.push(line), { state: 'applied', problems: [] }, store)
-    expect((await store.read()).done).toEqual(['restore:0.28', 'restore:0.28.1', 'restore:0.28-plugins'])
+    // No Claude subscription yet: the plugin carry stays pending for the first one.
+    expect((await store.read()).done).toEqual(['restore:0.28', 'restore:0.28.1'])
     expect(existsSync(join(home, 'library', 'skills', 'deploy', 'SKILL.md'))).toBe(true)
   })
 
@@ -113,7 +114,7 @@ describe('the restore at boot', () => {
     await restoreAtBoot(() => undefined, { state: 'applied', problems: [] }, store)
     expect(existsSync(join(home, 'library', 'skills', 'report', 'SKILL.md'))).toBe(true)
     expect((await store.read()).skills['lib:report']).toBeUndefined()
-    expect((await store.read()).done).toEqual(['restore:0.28', 'restore:0.28.1', 'restore:0.28-plugins'])
+    expect((await store.read()).done).toEqual(['restore:0.28', 'restore:0.28.1'])
   })
 
   it('logs a plugin carry that fails as plugins: …, and keeps the skill restore it ran after', async () => {

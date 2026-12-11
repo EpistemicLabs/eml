@@ -27,15 +27,19 @@ import type { SkillStore } from './skill-store.js'
  *   <backups>/<stamp>/journal.jsonl  the files the snapshot looked at, the plan, each plugin carried or skipped, and
  *                                    { mark: 'done' } at the end
  *
- * Per subscription folder, in order: each cache entry a plugin needs, then each marketplace's folder, copied from
- * plugins/cache/<path> and plugins/marketplaces/<path> of the folder it was read from (restore-runs.ts: links within
- * kept as written, one leading out made absolute) by way of a hidden .restoring-<name> folder renamed into place, so a
- * crash leaves no half copy under its name (a folder already there stays); then known_marketplaces.json, installed_plugins.json, the bindings and last settings.json,
- * each read fresh, its unknown fields kept, only keys it lacks added. Then the records and the marker in skills.json.
+ * Per subscription folder (made owner-only when it is not there yet), in order: each folder a plugin's installs need
+ * (its cache entry, or the marketplace clone an install sits in), then each marketplace's folder, copied from
+ * plugins/cache/<path> and plugins/marketplaces/<path> of the folder it was read from (restore-runs.ts: a link kept as
+ * a link to the same place, links within kept as written, one leading out made absolute) by way of a hidden
+ * .restoring-<name> folder renamed into place, so a crash leaves no half copy under its name (a folder already there
+ * stays); then known_marketplaces.json, installed_plugins.json, the bindings and last settings.json, each read fresh,
+ * its unknown fields kept, only keys it lacks added. Then the records and the marker in skills.json. A home without a
+ * Claude subscription carries nothing and stays pending, for the first one added.
  *
- * A plugin whose cache entry is missing or cannot be copied is skipped for that folder and the others go on; one whose
- * marketplace folder is missing is carried without the marketplace's entry. A file of a subscription folder that is
- * there but not an object (installed_plugins.json: not of version 2) is left alone: for installed_plugins.json the whole
+ * A plugin a folder of whose installs is missing or cannot be copied is skipped for that folder, with none of its
+ * folders copied there, and the others go on; one whose marketplace folder is missing is carried without the
+ * marketplace's entry. A file of a subscription folder that is there but not an object (installed_plugins.json: not of
+ * version 2), or whose field the carry merges into is not one, is left alone: for installed_plugins.json the whole
  * folder is skipped, for settings.json only the enabling. A run that stops (a crash, a store that fails) is taken up
  * again by the next start in the same folder; it plans from the snapshot, so what it wrote counts as carried, not as
  * the folder's own. The old folders are only read; plugins/data, synced and store are not carried, nor any sign-in.
@@ -81,6 +85,8 @@ type JournalLine =
   | { failed: string }
   | { mark: 'done' }
 
+/** A subscription folder the carry makes before the cockpit does: owner-only, as subscription-folders.ts makes it. */
+const OWNER_ONLY = 0o700
 /** What marks a folder in backups/claude-plugins as a run of the carry (restore-runs.ts). */
 const RUN_KIND = 'claude-plugins-restore'
 
@@ -93,6 +99,7 @@ const filesOf = (dir: string) => ({
 })
 
 const lstatOf = (file: string): fs.Stats | null => { try { return fs.lstatSync(file) } catch { return null } }
+const statOf = (file: string): fs.Stats | null => { try { return fs.statSync(file) } catch { return null } }
 
 /** A JSON file as read: not there, there but not an object, or its object. */
 type Read = { kind: 'absent' } | { kind: 'broken' } | { kind: 'object'; value: Record<string, unknown> }
@@ -145,10 +152,21 @@ function readBefore(file: string, home: string, open: { run: string; looked: str
   return open.kept.includes(file) ? readObject(snapshotPath(open.run, home, file)) : { kind: 'absent' }
 }
 
-/** Whether `entry` is a real folder within `root`, by their real paths. */
-function realFolderWithin(root: string, entry: string): boolean {
-  if (!lstatOf(entry)?.isDirectory()) return false
-  try { return within(fs.realpathSync(root), fs.realpathSync(entry)) } catch { return false }
+/**
+ * Whether `entry` is a folder, or a link to one, in a folder within `root` by their real paths. Where a link leads may
+ * lie anywhere, as for a linked skill: it is copied as a link.
+ */
+function folderWithin(root: string, entry: string): boolean {
+  if (!lstatOf(entry) || !statOf(entry)?.isDirectory()) return false
+  try { return within(fs.realpathSync(root), fs.realpathSync(path.dirname(entry))) } catch { return false }
+}
+
+/** Takes away a fresh copy and the folders made for it that are empty now, up to `root`. */
+function removeFresh(into: string, root: string): void {
+  fs.rmSync(into, { recursive: true, force: true })
+  for (let dir = path.dirname(into); dir !== root && within(root, dir); dir = path.dirname(dir)) {
+    try { fs.rmdirSync(dir) } catch { break }
+  }
 }
 
 const cacheEntry = (dir: string, tail: string[]) => path.join(dir, 'plugins', 'cache', ...tail)
@@ -157,7 +175,7 @@ const marketplaceFolder = (dir: string, tail: string[]) => path.join(dir, 'plugi
 /** The hidden copies a stopped run left in the places this plan copies into. */
 function sweepLeftovers(target: PluginTargetPlan): void {
   const into = [
-    ...target.plugins.flatMap((plugin) => plugin.installs.flatMap((one) => (one.cache ? [cacheEntry(target.dir, one.cache)] : []))),
+    ...target.plugins.flatMap((plugin) => plugin.installs.flatMap((one) => (one.cache ? [cacheEntry(target.dir, one.cache)] : one.marketplace ? [marketplaceFolder(target.dir, one.marketplace.slice(0, 1))] : []))),
     ...target.marketplaces.flatMap((one) => (one.dir ? [marketplaceFolder(target.dir, one.dir)] : [])),
   ]
   for (const entry of into) fs.rmSync(restoringOf(entry), { recursive: true, force: true })
@@ -166,21 +184,23 @@ function sweepLeftovers(target: PluginTargetPlan): void {
 const jsonText = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`
 
 /**
- * Adds the keys of `add` a file's object (at `at`: its field holding them; none: the object itself) lacks, read fresh;
- * a file that is there but not an object, or whose field is not one, is left alone and false comes back.
+ * Adds the keys of `add` a file's object (at `at`: its field holding them, none or null taken as empty; no `at`: the
+ * object itself) lacks, read fresh. A file that is there but not an object, or whose field is not one, is left alone:
+ * why comes back; null when the keys are in.
  */
-async function mergeKeys(file: string, add: Record<string, unknown>, at: string | null, empty: Record<string, unknown>): Promise<boolean> {
-  if (Object.keys(add).length === 0) return true
+async function mergeKeys(file: string, add: Record<string, unknown>, at: string | null, empty: Record<string, unknown>): Promise<string | null> {
+  if (Object.keys(add).length === 0) return null
   const read = readObject(file)
-  if (read.kind === 'broken') return false
+  if (read.kind === 'broken') return 'it is not a JSON object'
   const root = read.kind === 'object' ? read.value : empty
-  const held = at === null ? root : at in root ? asObject(root[at]) : {}
-  if (!held) return false
+  const field = at === null ? root : root[at] ?? {}
+  const held = asObject(field)
+  if (!held) return `its ${at} is not a JSON object`
   const missing = Object.entries(add).filter(([key]) => !Object.hasOwn(held, key))
-  if (missing.length === 0) return true
+  if (missing.length === 0) return null
   const merged = { ...held, ...Object.fromEntries(missing) }
   await writeOwnerOnly(file, jsonText(at === null ? merged : { ...root, [at]: merged }), { lockDir: false })
-  return true
+  return null
 }
 
 /**
@@ -201,6 +221,8 @@ export async function restoreClaudePlugins(input: PluginRestoreInput): Promise<P
     : null
   const report: PluginRestoreReport = { run: openDir, carried: [], skipped: [] }
   const claude = input.subscriptions.filter((sub) => sub.cli === 'claude').map((sub) => ({ subscription: sub.id, dir: subscriptionFolderOf(input.home, sub.id, sub.cli) }))
+  // No Claude subscription yet: nothing to carry into, and the carry stays pending for the first one added.
+  if (claude.length === 0) return report
   const targets = claude.flatMap(({ subscription, dir }): PluginTargetFolder[] => {
     const files = filesOf(dir)
     const before = (file: string) => readBefore(file, input.home, open)
@@ -254,21 +276,35 @@ export async function restoreClaudePlugins(input: PluginRestoreInput): Promise<P
         skip(files.installed, 'it is not an installed_plugins.json of version 2, left as it is')
         continue
       }
+      fs.mkdirSync(dir, { recursive: true, mode: OWNER_ONLY })
       sweepLeftovers(target)
       const carried = target.plugins.filter((plugin) => {
-        try {
-          for (const { cache } of plugin.installs) {
-            if (!cache) continue
+        // Every folder an install needs, checked before any is copied: its cache entry, or the marketplace clone it
+        // sits in (that clone copied whole).
+        const copies: Array<{ from: string; into: string; root: string }> = []
+        for (const { cache, marketplace } of plugin.installs) {
+          if (cache) {
             const from = cacheEntry(plugin.from, cache)
-            if (!realFolderWithin(plugin.from, from)) throw new Error(`its cache entry ${from} is missing`)
-            const into = cacheEntry(dir, cache)
-            if (place(from, into)) journal({ copied: into, from })
+            if (!folderWithin(plugin.from, from)) { skip(plugin.id, `its cache entry ${from} is missing`); return false }
+            copies.push({ from, into: cacheEntry(dir, cache), root: path.join(dir, 'plugins', 'cache') })
+          } else if (marketplace) {
+            const from = marketplaceFolder(plugin.from, marketplace.slice(0, 1))
+            const at = marketplaceFolder(plugin.from, marketplace)
+            if (!folderWithin(plugin.from, from) || !statOf(at)?.isDirectory()) { skip(plugin.id, `its folder ${at} in a marketplace is missing`); return false }
+            copies.push({ from, into: marketplaceFolder(dir, marketplace.slice(0, 1)), root: path.join(dir, 'plugins', 'marketplaces') })
           }
-          return true
-        } catch (err) {
-          skip(plugin.id, `its cache entry could not be copied — ${(err as Error).message}`)
-          return false
         }
+        const fresh: Array<{ into: string; root: string }> = []
+        for (const copy of copies) {
+          try {
+            if (place(copy.from, copy.into)) { fresh.push(copy); journal({ copied: copy.into, from: copy.from }) }
+          } catch (err) {
+            for (const one of [...fresh, copy]) removeFresh(one.into, one.root)
+            skip(plugin.id, `its folder ${copy.from} could not be copied — ${(err as Error).message}`)
+            return false
+          }
+        }
+        return true
       })
       if (carried.length === 0) continue
       const needed = new Set(carried.map((plugin) => plugin.id.slice(plugin.id.indexOf('@') + 1)))
@@ -279,7 +315,7 @@ export async function restoreClaudePlugins(input: PluginRestoreInput): Promise<P
           const from = marketplaceFolder(marketplace.from, marketplace.dir)
           const into = marketplaceFolder(dir, marketplace.dir)
           let why: string | null = null
-          if (!realFolderWithin(marketplace.from, from)) why = `its folder ${from} is missing`
+          if (!folderWithin(marketplace.from, from)) why = `its folder ${from} is missing`
           else {
             try { if (place(from, into)) journal({ copied: into, from }) } catch (err) { why = `its folder could not be copied — ${(err as Error).message}` }
           }
@@ -291,16 +327,20 @@ export async function restoreClaudePlugins(input: PluginRestoreInput): Promise<P
         }
         marketplaces[marketplace.name] = rewrittenMarketplace(marketplace.entry, dir)
       }
-      if (!await mergeKeys(files.marketplaces, marketplaces, null, {})) skip(files.marketplaces, 'it is not a JSON object, left as it is; the marketplaces are not added')
+      const unmerged = await mergeKeys(files.marketplaces, marketplaces, null, {})
+      if (unmerged) skip(files.marketplaces, `${unmerged}, left as it is; the marketplaces are not added`)
       const installs = Object.fromEntries(carried.map((plugin) => [plugin.id, plugin.installs.map((one) => rewritten(one.install, dir))]))
-      if (!await mergeKeys(files.installed, installs, 'plugins', { version: 2, plugins: {} })) {
-        skip(files.installed, 'it is not an installed_plugins.json of version 2, left as it is')
+      const notInstalled = await mergeKeys(files.installed, installs, 'plugins', { version: 2, plugins: {} })
+      if (notInstalled) {
+        skip(files.installed, `${notInstalled}, left as it is`)
         continue
       }
       const bindings = Object.fromEntries(carried.flatMap((plugin) => (plugin.binding ? [[plugin.id, plugin.binding]] : [])))
-      if (!await mergeKeys(files.bindings, bindings, 'bindings', {})) skip(files.bindings, 'it is not a JSON object, left as it is; the bindings are not added')
+      const unbound = await mergeKeys(files.bindings, bindings, 'bindings', {})
+      if (unbound) skip(files.bindings, `${unbound}, left as it is; the bindings are not added`)
       const enabled = Object.fromEntries(carried.flatMap((plugin) => (plugin.enabled === null ? [] : [[plugin.id, plugin.enabled]])))
-      if (!await mergeKeys(files.settings, enabled, 'enabledPlugins', {})) skip(files.settings, 'it is not a JSON object, left as it is; the plugins are not enabled')
+      const notEnabled = await mergeKeys(files.settings, enabled, 'enabledPlugins', {})
+      if (notEnabled) skip(files.settings, `${notEnabled}, left as it is; the plugins are not enabled`)
       const ids = carried.map((plugin) => plugin.id)
       for (const id of ids) carriedIds.add(id)
       journal({ carried: ids, subscription })

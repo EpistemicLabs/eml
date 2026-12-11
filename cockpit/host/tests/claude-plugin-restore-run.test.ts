@@ -171,6 +171,72 @@ describe('the carry on a home of 0.21', () => {
   })
 })
 
+describe('a home without a Claude subscription yet', () => {
+  it('carries nothing and stays pending, so a Claude subscription added later gets the plugins', async () => {
+    oldPlugins(homeFolder(), THREE)
+    const report = await restoreClaudePlugins(input({ subscriptions: [{ id: 'sub-c', cli: 'codex' }] }))
+    expect(report?.carried).toEqual([])
+    expect((await store.read()).done).toEqual([])
+    expect(fs.existsSync(runsDir())).toBe(false)
+
+    const later = await restoreClaudePlugins(input({ subscriptions: [{ id: 'sub-a', cli: 'claude' }] }))
+    expect(later?.carried.map((one) => one.subscription)).toEqual(['sub-a'])
+    expect((await store.read()).done).toEqual([PLUGIN_RESTORE_STEP])
+  })
+})
+
+describe('the folders the carry makes', () => {
+  it.runIf(posix)('makes a subscription folder that is not there yet owner-only', async () => {
+    oldPlugins(homeFolder(), { review: true })
+    await restoreClaudePlugins(input())
+    for (const dir of [join(home, 'subscriptions'), join(home, 'subscriptions', 'sub-a'), subFolder('sub-a')]) {
+      expect(fs.statSync(dir).mode & 0o777, dir).toBe(0o700)
+    }
+  })
+
+  it.runIf(posix)('keeps a cache entry or marketplace folder that is a link as a link to the same place', async () => {
+    oldPlugins(homeFolder(), { review: true })
+    const dev = join(home, 'dev')
+    for (const [from, to] of [
+      [join(homeFolder(), 'plugins', 'cache', OFFICIAL, 'review', '1.0.0'), join(dev, 'review')],
+      [join(homeFolder(), 'plugins', 'marketplaces', OFFICIAL), join(dev, 'market')],
+    ]) {
+      fs.mkdirSync(dev, { recursive: true })
+      fs.renameSync(from, to)
+      fs.symlinkSync(to, from)
+    }
+    const report = await restoreClaudePlugins(input())
+    expect(report?.skipped).toEqual([])
+    const sub = subFolder('sub-a')
+    expect(fs.readlinkSync(join(sub, 'plugins', 'cache', OFFICIAL, 'review', '1.0.0'))).toBe(join(dev, 'review'))
+    expect(fs.readlinkSync(join(sub, 'plugins', 'marketplaces', OFFICIAL))).toBe(join(dev, 'market'))
+    expect(Object.keys(installedOf(sub))).toEqual([`review@${OFFICIAL}`])
+  })
+
+  it('carries an install that sits in a marketplace\'s folder, with that folder, its path in the subscription folder', async () => {
+    oldPlugins(homeFolder(), {})
+    const id = `local@${OFFICIAL}`
+    const inMarket = join(homeFolder(), 'plugins', 'marketplaces', OFFICIAL, 'plugins', 'local')
+    writeJson(join(inMarket, '.claude-plugin', 'plugin.json'), { name: 'local' })
+    writeJson(join(homeFolder(), 'plugins', 'installed_plugins.json'), { version: 2, plugins: { [id]: [{ scope: 'user', installPath: inMarket, version: '1.0.0' }] } })
+    await restoreClaudePlugins(input())
+    const sub = subFolder('sub-a')
+    const into = join(sub, 'plugins', 'marketplaces', OFFICIAL, 'plugins', 'local')
+    expect(installedOf(sub)[id]).toEqual([{ scope: 'user', installPath: into, version: '1.0.0' }])
+    expect(fs.existsSync(join(into, '.claude-plugin', 'plugin.json'))).toBe(true)
+  })
+
+  it('skips an install that sits in a marketplace\'s folder that is not there', async () => {
+    oldPlugins(homeFolder(), {})
+    const id = `local@${OFFICIAL}`
+    const inMarket = join(homeFolder(), 'plugins', 'marketplaces', OFFICIAL, 'plugins', 'gone')
+    writeJson(join(homeFolder(), 'plugins', 'installed_plugins.json'), { version: 2, plugins: { [id]: [{ scope: 'user', installPath: inMarket, version: '1.0.0' }] } })
+    const report = await restoreClaudePlugins(input())
+    expect(report?.skipped).toContainEqual({ subscription: 'sub-a', what: id, why: expect.stringContaining(inMarket) })
+    expect(fs.existsSync(join(subFolder('sub-a'), 'plugins', 'installed_plugins.json'))).toBe(false)
+  })
+})
+
 describe('the carry on a home of a 0.28 alpha', () => {
   it('runs on a home that has both skill markers: adds only its own, the skill records and library as they were', async () => {
     oldPlugins(homeFolder(), THREE)
@@ -281,6 +347,28 @@ describe('a plugin or file that cannot be carried', () => {
     expect(report?.skipped).toContainEqual({ subscription: 'sub-a', what: settings, why: expect.any(String) })
   })
 
+  it('copies none of a plugin\'s installs when the cache entry of one is missing', async () => {
+    oldPlugins(homeFolder(), { review: true })
+    const file = join(homeFolder(), 'plugins', 'installed_plugins.json')
+    const installed = readJson(file) as { version: 2; plugins: Record<string, Array<Record<string, unknown>>> }
+    const [first] = installed.plugins[`review@${OFFICIAL}`]
+    installed.plugins[`review@${OFFICIAL}`] = [first, { ...first, scope: 'project', projectPath: '/work/app', version: '2.0.0', installPath: join(homeFolder(), 'plugins', 'cache', OFFICIAL, 'review', '2.0.0') }]
+    writeJson(file, installed)
+    const report = await restoreClaudePlugins(input())
+    expect(report?.skipped).toContainEqual({ subscription: 'sub-a', what: `review@${OFFICIAL}`, why: expect.stringContaining('2.0.0') })
+    expect(fs.existsSync(join(subFolder('sub-a'), 'plugins', 'cache', OFFICIAL, 'review'))).toBe(false)
+  })
+
+  it('takes a merged field that is null as empty, and names a field that is not an object', async () => {
+    oldPlugins(homeFolder(), { review: true })
+    writeJson(join(subFolder('sub-a'), 'settings.json'), { model: 'opus', enabledPlugins: null })
+    writeJson(join(subFolder('sub-b'), 'settings.json'), { enabledPlugins: ['review'] })
+    const report = await restoreClaudePlugins(input())
+    expect(readJson(join(subFolder('sub-a'), 'settings.json'))).toEqual({ model: 'opus', enabledPlugins: { [`review@${OFFICIAL}`]: true } })
+    expect(readJson(join(subFolder('sub-b'), 'settings.json'))).toEqual({ enabledPlugins: ['review'] })
+    expect(report?.skipped).toContainEqual({ subscription: 'sub-b', what: join(subFolder('sub-b'), 'settings.json'), why: expect.stringContaining('its enabledPlugins is not a JSON object') })
+  })
+
   it('leaves no half copy and no entry of a plugin whose copy fails half-way', async () => {
     oldPlugins(homeFolder(), THREE)
     const failing = join(homeFolder(), 'plugins', 'cache', OFFICIAL, 'review', '1.0.0')
@@ -296,7 +384,7 @@ describe('a plugin or file that cannot be carried', () => {
     }))
     for (const sub of ['sub-a', 'sub-b']) {
       expect(restoringIn(subFolder(sub))).toEqual([])
-      expect(fs.existsSync(join(subFolder(sub), 'plugins', 'cache', OFFICIAL, 'review', '1.0.0'))).toBe(false)
+      expect(fs.existsSync(join(subFolder(sub), 'plugins', 'cache', OFFICIAL, 'review'))).toBe(false)
       expect(Object.keys(installedOf(subFolder(sub))).sort()).toEqual([`format@${OFFICIAL}`, `lint@${OFFICIAL}`])
       expect(enabledOf(subFolder(sub))).toEqual({ [`lint@${OFFICIAL}`]: false, [`format@${OFFICIAL}`]: true })
     }
