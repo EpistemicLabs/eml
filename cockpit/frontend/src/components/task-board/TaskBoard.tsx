@@ -36,7 +36,7 @@ import { TaskColumnSkeleton } from './TaskColumnSkeleton';
 import { TASKS_TABS, TasksFilters } from './TasksPageHeader';
 import { UnreadDot } from './parts';
 import { focusReply, showReply, TaskPanel, TASK_TITLE_ID } from './TaskPanel';
-import { deskActions as desksFor, showTaskSpace, useBoardNow, useTaskPanelActions } from './useTaskPanelActions';
+import { deskActions as desksFor, REPLY_FOCUS_MS, showTaskSpace, useBoardNow, useTaskPanelActions } from './useTaskPanelActions';
 
 type View = TaskView;
 const VIEWS: Array<[View, string]> = [['inbox', 'Inbox'], ...TASKS_TABS];
@@ -44,8 +44,6 @@ const VIEWS: Array<[View, string]> = [['inbox', 'Inbox'], ...TASKS_TABS];
 const UNREAD_UNDO_MS = 8_000;
 /** Open something in the view that is shown now; it stays open when the board is left and shown again. */
 const setOpen = (item: OpenItem | null) => setOpenItem(item, getTaskView());
-/** The chat of a task just opened needs a moment before its input is there. */
-const REPLY_FOCUS_MS = 100;
 /** A row read here is hidden by its answer: a newer answer of the same session shows again. */
 const readKey = (session: AllSession) => `${session.id}@${answerTime(session)}`;
 

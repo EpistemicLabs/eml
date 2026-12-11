@@ -18,6 +18,8 @@ import type { TaskPanel } from './TaskPanel';
 /** A toast: what happened, with an action (Undo) offered until an instant. */
 export type Say = (text: string, action?: ToastMessage['action'], until?: string) => void;
 
+/** The chat of a task just opened needs a moment before its input is there: the reply focus waits this long. */
+export const REPLY_FOCUS_MS = 100;
 /** Relative times ("asked 10:27", "in 3 days") are worked out again this often. */
 const NOW_TICK_MS = 30_000;
 /** How long an action's buttons wait for the board to show its effect: a board that does not answer never holds them. */

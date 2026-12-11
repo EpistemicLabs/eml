@@ -52,7 +52,7 @@ import { useAllSessions } from '@/components/sidebar/useAllSessions';
 import { typeLabel } from '@/components/media/file-refs';
 import { useRecentFiles, type RecentFile } from '@/components/media/files';
 import { focusReply, showReply } from '@/components/task-board/TaskPanel';
-import { deskActions, showTaskSpace, useBoardNow, useTaskPanelActions } from '@/components/task-board/useTaskPanelActions';
+import { deskActions, REPLY_FOCUS_MS, showTaskSpace, useBoardNow, useTaskPanelActions } from '@/components/task-board/useTaskPanelActions';
 import { taskState } from '@/components/tasks-card/taskTree';
 import { StateIcon } from '@/components/task-tree/StateIcon';
 import { useSideBySide } from '@/hooks/useCompactLayout';
@@ -81,8 +81,6 @@ interface CommandPaletteProps {
 }
 
 const ROOT_PLACEHOLDER = 'Search tasks, missions, files';
-/** The chat of a task just picked needs a moment before its input is there. */
-const REPLY_FOCUS_MS = 100;
 
 const ROOT_LIMIT = 5;
 const ROOT_SEARCH_LIMIT = 8;
@@ -263,9 +261,9 @@ export default function CommandPalette({ onOpenSettings, onShowView }: CommandPa
   // On a narrow screen the picked one is a screen over the list.
   const detailInFront = narrow && Boolean(pickedTask ?? pickedFile);
 
-  // The search input gets the focus on open, so ⌘K-then-type never goes to an agent. On a
-  // narrow screen with a pick in front the list can't take it: the detail does. Scheduled after the dialog's own
-  // first-focusable focus, which would otherwise pick a button.
+  // The search input gets the focus on open, so ⌘K-then-type never goes to an agent. On a narrow screen with a pick
+  // in front the list can't take it: the detail does. Scheduled after the dialog's own first-focusable focus, which
+  // would otherwise pick a button.
   useEffect(() => {
     if (!open) return;
     const frame = window.requestAnimationFrame(() => (detailInFront ? detailRef : inputRef).current?.focus());
