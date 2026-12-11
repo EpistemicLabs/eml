@@ -171,7 +171,7 @@ function DeskTasksCard({ desk, projects: bySpace }: { desk: DeskState; projects:
   /** A closed task row: the task's panel on the Tasks screen, where Reopen is. */
   const openClosedTask = (node: TreeNode) => {
     const found = closedPages.flatMap((p) => p.data?.tasks ?? []).find((c) => c.id === node.id) ?? board?.closed?.find((c) => c.id === node.id);
-    if (!found) { tellOnDesk(`${node.title} is closed and older than what the board holds: find it with ${MOD}K.`); return; }
+    if (!found) { tellOnDesk(`${node.title} is closed and older than what the board holds: find it in Search (${MOD}K).`); return; }
     requestTaskPanel(found.id, closedAsTask(found));
     setTopView('tasks');
   };

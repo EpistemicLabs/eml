@@ -467,7 +467,7 @@ export default function CommandPalette({ onOpenSettings, onShowView }: CommandPa
             </span>
           </div>
         )}
-        <CommandList className="max-h-none min-h-0 flex-1">
+        <CommandList className="min-h-0 flex-1">
           {!board && !error && <p className="m-0 py-6 text-center text-body text-muted-foreground">Loading tasks…</p>}
           {board && !brainLoading && <CommandEmpty>{filter?.kind === 'tasks' ? 'No task matches. New tasks come from a chat or the New task bar.' : 'No results found.'}</CommandEmpty>}
 

@@ -26,13 +26,17 @@ export function missionRows(board: Pick<Board, 'projects' | 'tasks'>, words: str
   });
 }
 
+/** The first task that matches, open ones first; a closed one comes as a task too. */
+function findTask(board: Pick<Board, 'tasks' | 'closed'>, matches: (t: { id: string; spaceId: string; sessionIds: string[] }) => boolean): BoardTask | null {
+  const open = board.tasks.find(matches);
+  if (open) return open;
+  const closed = board.closed?.find(matches);
+  return closed ? closedAsTask(closed) : null;
+}
+
 /** The task, open or closed, whose session named the file. */
 export function taskOfFile(file: Pick<RecentFile, 'sessionId'>, board: Pick<Board, 'tasks' | 'closed'>): BoardTask | null {
-  const holds = (t: { sessionIds: string[] }) => t.sessionIds.includes(file.sessionId);
-  const open = board.tasks.find(holds);
-  if (open) return open;
-  const closed = board.closed?.find(holds);
-  return closed ? closedAsTask(closed) : null;
+  return findTask(board, (t) => t.sessionIds.includes(file.sessionId));
 }
 
 /** The mission a file belongs to: its task's, else the one the session's project stands for. */
@@ -45,9 +49,5 @@ export function missionOfFile(file: Pick<RecentFile, 'sessionId' | 'projectId' |
 
 /** The picked task as the board has it now; null once it left the board. */
 export function resolvePick(pick: { taskId: string; spaceId: string }, board: Pick<Board, 'tasks' | 'closed'>): BoardTask | null {
-  const same = (t: { id: string; spaceId: string }) => t.id === pick.taskId && t.spaceId === pick.spaceId;
-  const open = board.tasks.find(same);
-  if (open) return open;
-  const closed = board.closed?.find(same);
-  return closed ? closedAsTask(closed) : null;
+  return findTask(board, (t) => t.id === pick.taskId && t.spaceId === pick.spaceId);
 }

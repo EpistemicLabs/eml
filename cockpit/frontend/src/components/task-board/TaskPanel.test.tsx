@@ -35,7 +35,7 @@ const board = (p: BoardTask): Board => ({
 
 const client = new QueryClient();
 /** The panel's handlers a test does not look at. */
-const acts = { onBar: async () => {}, onTell: async () => true, onTake: () => {}, onAddStep: async () => true, onCloseDone: () => {}, desk: { nameOf: () => null, open: () => {}, back: () => {} } };
+const acts = { chatRef: createRef<HTMLElement>(), onBar: async () => {}, onTell: async () => true, onTake: () => {}, onAddStep: async () => true, onCloseDone: () => {}, desk: { nameOf: () => null, open: () => {}, back: () => {} } };
 afterEach(() => { cleanup(); live.engram = undefined; });
 
 describe('the task panel', () => {

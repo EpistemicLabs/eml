@@ -7,7 +7,7 @@
 // (decision 4e85c9b7): Park ▸, Remove wait, Close as done, Not needed. Answering, asking for changes and going on are
 // writing in the chat; without a session the message box starts one. When the task comes back is said and changed in
 // Details' Schedule block (ScheduleSection, decision f06cea3c), the owner by Take it. A closed task keeps its chat: writing there reopens it or starts a follow-up, and
-// Reopen still reopens without a message. On a phone (mockup v4) the task and its chat are two full screens: the task with "‹ Inbox" and a Chat bar at its bottom, the chat (PhoneChat, as on a desk) with "‹" back.
+// Reopen still reopens without a message. On a phone (mockup v4) the task and its chat are two full screens: the task with "‹" back to where it came from (Inbox, Search) and a Chat bar at its bottom, the chat (PhoneChat, as on a desk) with "‹" back.
 import { type RefObject, useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { Check, ChevronDown, Flag } from 'lucide-react';
@@ -44,6 +44,10 @@ export const TASK_TITLE_ID = 'task-board-title';
 /** The surface id the board's chat goes by (scroll and draft are kept per surface). */
 export const TASK_BOARD_PANE_ID = 'tasks';
 export const CHAT_ID = 'task-board-chat';
+
+/** The panel's two columns on a wide screen, and the one-row header each has; the search window draws its own in them. */
+export const PANEL_COLUMNS = 'grid min-h-0 flex-1 grid-cols-1 bg-card lg:grid-cols-(--grid-task)';
+export const PANEL_HEADER = 'flex h-11 shrink-0 items-center gap-2 border-b border-border pl-4 pr-2';
 
 /** Where a panel is shown. Two panels can be on screen at once, so each has its own ids, chat surface and phone state. */
 export interface TaskSurface {
@@ -89,7 +93,7 @@ export function showReply(chat: RefObject<HTMLElement | null>, setChatOpen: (on:
   focusReply(chat);
 }
 
-export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, spaces, sessionId, ask: openedAsk, openedAt, acting = false, phone = false, onClose, onOpenTask, onSwitchMode, onBar, onTell, onTake, onRemoveWait, onPark, onAddStep, desk, onCloseDone, onDrop, onSchedule, onReopen, onContinue, surface, chatRef }: {
+export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, spaces, sessionId, ask: openedAsk, openedAt, acting = false, phone = false, onClose, onOpenTask, onSwitchMode, onBar, onTell, onTake, onRemoveWait, onPark, onAddStep, desk, onCloseDone, onDrop, onSchedule, onReopen, onContinue, surface, chatRef: chat }: {
   task: BoardTask;
   board: Board;
   now: number;
@@ -143,7 +147,7 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
   /** Left out: the task board's own. */
   surface?: TaskSurface;
   /** The chat column, for putting the cursor in its reply box (focusReply). */
-  chatRef?: RefObject<HTMLElement | null>;
+  chatRef: RefObject<HTMLElement | null>;
 }) {
   const [reason, setReason] = useState('');
   // ⋯ › Park › Pick a date…: the date and time fields under the Owner · Agent · Mode row.
@@ -152,8 +156,6 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
   const boardChatOpen = useTaskBoardPage().chat;
   const { titleId, chatId, paneId, backLabel, chatOpen, setChatOpen } = surface
     ?? { titleId: TASK_TITLE_ID, chatId: CHAT_ID, paneId: TASK_BOARD_PANE_ID, backLabel: 'Inbox', chatOpen: boardChatOpen, setChatOpen: setOpenChat };
-  const ownChat = useRef<HTMLElement>(null);
-  const chat = chatRef ?? ownChat;
   const { hrefFor, go } = useEngramPanel();
   const spaceKey = (id: string) => { const space = spaces.find((s) => s.id === id); return space ? paneSpaceKey(space) : null; };
   const engram = useEngram(task.id);
@@ -405,7 +407,7 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
   );
 
   if (phone) {
-    // A phone (mockup v4): the task full screen, "‹ Inbox" back, and the chat bar pinned under it; the chat is a screen
+    // A phone (mockup v4): the task full screen, "‹" back, and the chat bar pinned under it; the chat is a screen
     // of its own over the task, "‹" back to it. Both stay mounted.
     const partnerName = agentName(partner);
     const answeredAt = current ? answerTime(current) : null;
@@ -436,9 +438,9 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
 
   return (
     <>
-      <div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto bg-card lg:grid-cols-(--grid-task) lg:overflow-hidden">
+      <div className={cn(PANEL_COLUMNS, 'overflow-y-auto lg:overflow-hidden')}>
         <section aria-label="Task" className="flex min-w-0 flex-col border-b border-border lg:min-h-0 lg:border-b-0 lg:border-r">
-          <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border pl-4 pr-2">
+          <div className={PANEL_HEADER}>
             {missionNav}
             {taskMenu}
           </div>
@@ -448,7 +450,7 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
         </section>
 
         <section aria-label="Session" id={chatId} ref={chat} className="flex min-h-0 min-w-0 flex-col">
-          <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border pl-4 pr-2">
+          <div className={PANEL_HEADER}>
             <AgentTile name={agentName(partner)} working={partnerWorks} />
             <span className="truncate text-body font-semibold">{agentName(partner)}</span>
             {switcher && (

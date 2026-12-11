@@ -2,8 +2,7 @@
 // shows, in what groups. Pure, so the rules are tested without a browser.
 import { type Board, type BoardTask, closedAsTask, isYourMove, OPEN_STATUSES, readable, taskName } from '@/lib/task-board';
 
-/** `closed`: the group of closed tasks, which can be reopened. */
-export interface TaskGroup { name: string; tasks: BoardTask[]; closed?: boolean }
+export interface TaskGroup { name: string; tasks: BoardTask[] }
 
 /** A mission is a project of one space: two spaces can use the same id. */
 export interface MissionRef { spaceId: string; id: string }
@@ -36,7 +35,7 @@ export function searchTasks(board: Pick<Board, 'tasks' | 'projects' | 'closed'>,
       .sort((a, b) => (b.closedAt ?? '').localeCompare(a.closedAt ?? ''));
     return [
       ...(found.length ? [{ name: 'Tasks', tasks: found }] : []),
-      ...(closed.length ? [{ name: 'Closed', tasks: closed, closed: true }] : []),
+      ...(closed.length ? [{ name: 'Closed', tasks: closed }] : []),
     ];
   }
   return [

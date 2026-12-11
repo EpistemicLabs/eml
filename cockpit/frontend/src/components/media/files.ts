@@ -1,6 +1,6 @@
 // The media viewer's data (host: files-api.ts) and what is open in the slide-over
 // (decision cockpit-media-viewer-v3): a chip in a chat opens its file alone, since the chat is on
-// screen; opened with a chat given, a file shows wide with that chat beside it.
+// screen.
 import { useQuery } from '@tanstack/react-query';
 import { useSyncExternalStore } from 'react';
 
@@ -66,19 +66,10 @@ export function useRecentFiles(enabled: boolean) {
 
 // ── The slide-over ──────────────────────────────────────────────────
 
-export interface SourceChat {
-  sessionId: string;
-  projectId: string | null;
-  spaceId: string | null;
-  title: string;
-}
-
 export interface MediaOpen {
   /** The files to flip through (← →): the message's or the chat's files. */
   files: FileInfo[];
   index: number;
-  /** Set when the file opens with its chat beside it. */
-  chat: SourceChat | null;
 }
 
 let open: MediaOpen | null = null;

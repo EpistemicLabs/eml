@@ -8,7 +8,7 @@ import { cn } from '@/lib/utils';
 import { FOCUS } from '@/shared/view/ui';
 
 import { extractFileRefs, formatSize, typeLabel } from './file-refs';
-import { openMedia, useFileStats, type FileInfo, type SourceChat } from './files';
+import { openMedia, useFileStats, type FileInfo } from './files';
 
 /** At most this many paths of a chat are looked up: the newest ones. */
 const MAX_CHAT_REFS = 50;
@@ -78,8 +78,8 @@ export function FileChip({ file, onOpen, className }: { file: FileInfo; onOpen: 
 }
 
 /** Opens a file of the chat in the slide-over, the chat's other files to flip through. */
-export function openChatFile(files: ChatFiles, file: FileInfo, chat?: SourceChat | null): void {
-  openMedia({ files: files.list, index: Math.max(0, files.list.findIndex((f) => f.path === file.path)), chat: chat ?? null });
+export function openChatFile(files: ChatFiles, file: FileInfo): void {
+  openMedia({ files: files.list, index: Math.max(0, files.list.findIndex((f) => f.path === file.path)) });
 }
 
 /** The paths a reply names that are files of the chat: the ones its text shows clickable. */
@@ -88,7 +88,7 @@ export function resolvedRefs(text: string, files: ChatFiles): string[] {
 }
 
 /** The chips of one reply: the files its text names, out of the chat's files. */
-export function FileChips({ text, files, chat }: { text: string; files: ChatFiles; chat?: SourceChat | null }) {
+export function FileChips({ text, files }: { text: string; files: ChatFiles }) {
   const own = useMemo(() => {
     const paths = new Set<string>();
     return extractFileRefs(text).flatMap((ref) => {
@@ -105,7 +105,7 @@ export function FileChips({ text, files, chat }: { text: string; files: ChatFile
         <FileChip
           key={file.path}
           file={file}
-          onOpen={() => openChatFile(files, file, chat)}
+          onOpen={() => openChatFile(files, file)}
         />
       ))}
     </div>

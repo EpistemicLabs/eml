@@ -6,7 +6,7 @@ import type { ComponentProps, RefObject } from 'react';
 import type { AllSession } from '@/components/sidebar/allSessions';
 import { MediaView } from '@/components/media/MediaView';
 import type { RecentFile } from '@/components/media/files';
-import { TaskPanel, type TaskSurface } from '@/components/task-board/TaskPanel';
+import { PANEL_COLUMNS, PANEL_HEADER, TaskPanel, type TaskSurface } from '@/components/task-board/TaskPanel';
 import type { TaskPanelActions } from '@/components/task-board/useTaskPanelActions';
 import { CloseTool } from '@/components/ui/pane-tools';
 import { taskOfFile } from '@/lib/search-modal';
@@ -18,9 +18,6 @@ import type { SpaceInfo } from '@/stores/useSpaceStore';
 
 /** The surface id the window's chat goes by (scroll and draft are kept per surface). */
 export const SEARCH_PANE_ID = 'search';
-
-const COLUMNS = 'grid min-h-0 flex-1 grid-cols-1 bg-card lg:grid-cols-(--grid-task)';
-const HEADER = 'flex h-11 shrink-0 items-center gap-2 border-b border-border pl-4 pr-2';
 
 export function SearchDetail({ board, task, file, openedAt, now, sessions, sessionsLoaded, spaces, desk, actions, acting, chatRef, narrow, onOpenTask, onBack, onClose }: {
   board: Board | undefined;
@@ -79,16 +76,16 @@ export function SearchDetail({ board, task, file, openedAt, now, sessions, sessi
 function Placeholder({ onClose }: { onClose: () => void }) {
   const bar = 'h-3 rounded-md bg-(--color-v2-band)';
   return (
-    <div className={cn(COLUMNS, 'relative')}>
+    <div className={cn(PANEL_COLUMNS, 'relative')}>
       <div aria-hidden className="flex min-w-0 flex-col border-r border-border">
-        <div className={HEADER}><div className={cn(bar, 'w-1/3')} /></div>
+        <div className={PANEL_HEADER}><div className={cn(bar, 'w-1/3')} /></div>
         <div className="flex flex-col gap-3 p-4">
           <div className={cn(bar, 'w-11/12')} /><div className={cn(bar, 'w-3/5')} /><div className={cn(bar, 'w-2/5')} />
           <div className="h-24 rounded-md bg-(--color-v2-band)" />
         </div>
       </div>
       <div className="flex min-w-0 flex-col">
-        <div className={HEADER}>
+        <div className={PANEL_HEADER}>
           <div aria-hidden className={cn(bar, 'w-1/4')} />
           <span className="flex-1" />
           <CloseTool label="Close" onClick={onClose} />
@@ -135,13 +132,13 @@ function FilePreview({ board, file, narrow, onOpenTask, onBack, onClose }: {
     );
   }
   return (
-    <div className={cn(COLUMNS, 'grid-rows-[minmax(0,1fr)]')}>
+    <div className={cn(PANEL_COLUMNS, 'grid-rows-[minmax(0,1fr)]')}>
       <div className="flex min-h-0 min-w-0 flex-col border-r border-border">
-        <div className={HEADER}>{name}</div>
+        <div className={PANEL_HEADER}>{name}</div>
         {view}
       </div>
       <div className="flex min-h-0 min-w-0 flex-col">
-        <div className={HEADER}>
+        <div className={PANEL_HEADER}>
           <span className="flex-1" />
           <CloseTool label="Close" onClick={onClose} />
         </div>

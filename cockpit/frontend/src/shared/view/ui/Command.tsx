@@ -43,7 +43,7 @@ export const CommandList = React.forwardRef<RefOf<typeof Cmdk.List>, PropsOf<typ
     return (
       <Cmdk.List
         ref={ref}
-        className={cn('max-h-(--size-command-list) overflow-x-hidden overflow-y-auto p-1.5', className)}
+        className={cn('overflow-x-hidden overflow-y-auto p-1.5', className)}
         {...rest}
       />
     );

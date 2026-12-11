@@ -441,7 +441,7 @@ const narrowScreen = () => {
 };
 
 describe('what lies over or under the search window', () => {
-  const chip = () => act(() => openMedia({ files: [{ ref: 'a.csv', path: '/w/a.csv', name: 'a.csv', kind: 'csv', size: 10, modifiedAt: '' }], index: 0, chat: null }));
+  const chip = () => act(() => openMedia({ files: [{ ref: 'a.csv', path: '/w/a.csv', name: 'a.csv', kind: 'csv', size: 10, modifiedAt: '' }], index: 0 }));
   const slideOver = () => screen.queryByRole('dialog', { name: 'a.csv' });
 
   it('shows a file chip\'s slide-over on top of it, and Esc closes that first', async () => {

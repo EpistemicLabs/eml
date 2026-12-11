@@ -56,7 +56,7 @@ describe('the slide-over state', () => {
   const file = (name: string): FileInfo => ({ ref: name, path: `/w/${name}`, name, kind: 'csv', size: 1, modifiedAt: '' });
 
   it('opens at a clamped index, flips within the files, stops at the ends and closes', () => {
-    openMedia({ files: [file('a.csv'), file('b.csv')], index: 5, chat: null });
+    openMedia({ files: [file('a.csv'), file('b.csv')], index: 5 });
     expect(getMediaOpen()?.index).toBe(1);
     stepMedia(1);
     expect(getMediaOpen()?.index).toBe(1);

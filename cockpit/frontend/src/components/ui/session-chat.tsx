@@ -20,7 +20,7 @@ export interface SessionChatToolbar {
 
 /**
  * A session's conversation, wherever it is shown: its chat. One component for the desk panes, the
- * task board and the media viewer.
+ * task board and the search window.
  *
  * - `terminalFallback` (desk panes only, while the pane is in the hidden terminal fallback, Settings ›
  *   Advanced): the same session in the agent's own terminal, under a "Terminal fallback" label with

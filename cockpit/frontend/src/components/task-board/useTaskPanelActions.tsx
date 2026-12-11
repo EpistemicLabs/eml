@@ -187,7 +187,7 @@ export function useTaskPanelActions({ board, refetch, say, reply, phone }: {
   /** The panel's bar, on the viewer's own ask. After what takes a row out of the Inbox, the panel stays on the task. */
   const onBar = useCallback(async (t: BoardTask, action: BarAction, item: InboxItem | null) => {
     if (action.kind === 'start') startTask(t, 'autonomous');
-    // New channel addresses: the OK the Schedule section used to give.
+    // New channel addresses: the user's OK for them.
     else if (action.kind === 'allow') await scheduleAct(t, { kind: 'record', change: { kind: 'approve' } });
     else if (action.kind === 'accept_review') {
       const outcome = reviewOutcome(t);
