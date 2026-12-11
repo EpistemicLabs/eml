@@ -3,7 +3,7 @@ import { createHmac, randomBytes } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import * as path from 'node:path'
 import { createInterface } from 'node:readline'
-import { secretsOf, type PluginManifest } from '../../domain/plugin-manifest.js'
+import { runsPerPlugin, type PluginManifest } from '../../domain/plugin-manifest.js'
 import { hostRoutesOf } from '../../domain/plugin-grants.js'
 import { stdioLaunch, type Connection } from '../../domain/space-plugins.js'
 import type { PluginKeys } from './plugin-keys.js'
@@ -65,8 +65,7 @@ export function sharedLaunchOf(deps: SharedLaunchDeps): (target: SharedTarget) =
   return async (target) => {
     const part = (await deps.manifest(target.plugin))?.parts.mcp
     if (part?.transport !== 'stdio' || !part.shared) return null
-    const perSignIn = secretsOf(part).length > 0 || !part.caller
-    if ((target.connection !== null) !== perSignIn) return null
+    if ((target.connection === null) !== runsPerPlugin(part)) return null
     const { missing, ...launch } = stdioLaunch(part, target.connection, deps.vars)
     if (missing.length > 0) return null
     if (!part.caller) return launch

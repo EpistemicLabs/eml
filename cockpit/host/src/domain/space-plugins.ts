@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { secretsOf, serverNameOf, type ConfigValue, type McpPart, type PluginManifest, type PluginPartKind } from './plugin-manifest.js'
+import { runsPerPlugin, secretsOf, serverNameOf, type ConfigValue, type McpPart, type PluginManifest, type PluginPartKind } from './plugin-manifest.js'
 
 /**
  * Which plugins each space has. A plugin is all or
@@ -429,26 +429,23 @@ export function mcpServersFor(
       }
       continue
     }
-    // A server that needs its caller, without secrets: the one process of the plugin, reached through the relay, which
-    // checks the session and tells the server who it is. Without the relay it stays out: run per session it would get
-    // no caller. With secrets it runs per sign-in below, through the relay the same way.
+    // A server that needs its caller is reached through the relay, which checks the session and tells the server who it
+    // is. Without the relay it stays out: run per session it would get no caller.
     const needsCaller = part.transport === 'stdio' && part.caller === true
-    if (part.transport === 'stdio' && part.caller && secretsOf(part).length === 0) {
-      if (!vars.RELAY || !sharedKey) {
-        problems.push(`${manifest.name}: left out, it needs the cockpit's relay`)
-        continue
-      }
+    const relay = vars.RELAY && sharedKey ? { url: vars.RELAY, key: sharedKey } : null
+    if (needsCaller && !relay) {
+      problems.push(`${manifest.name}: left out, it needs the cockpit's relay`)
+      continue
+    }
+    // Without secrets: the one process of the plugin. With secrets it runs per sign-in below, through the relay the same way.
+    if (runsPerPlugin(part) && relay) {
       if (owner.has(base) && owner.get(base) !== manifest.id) {
         problems.push(`${manifest.name}: left out, ${owner.get(base)} serves ${base} here`)
         continue
       }
       const target = pluginTargetId(manifest.id)
-      servers[base] = { type: 'http', url: `${vars.RELAY}/${target}`, headers: { 'x-eml-relay-key': sharedKey(target) }, caller: true }
+      servers[base] = { type: 'http', url: `${relay.url}/${target}`, headers: { 'x-eml-relay-key': relay.key(target) }, caller: true }
       owner.set(base, manifest.id)
-      continue
-    }
-    if (needsCaller && (!vars.RELAY || !sharedKey)) {
-      problems.push(`${manifest.name}: left out, it needs the cockpit's relay`)
       continue
     }
     // A server without secrets runs once; one with secrets once per sign-in the space picked.
@@ -476,8 +473,8 @@ export function mcpServersFor(
       }
       // A shared server: the session reaches the one process of this sign-in through the relay, with its caller
       // when the server needs it.
-      if (part.transport === 'stdio' && part.shared && connection && vars.RELAY && sharedKey) {
-        config = { type: 'http', url: `${vars.RELAY}/${connection.id}`, headers: { 'x-eml-relay-key': sharedKey(connection.id) }, ...(needsCaller ? { caller: true as const } : {}) }
+      if (part.transport === 'stdio' && part.shared && connection && relay) {
+        config = { type: 'http', url: `${relay.url}/${connection.id}`, headers: { 'x-eml-relay-key': relay.key(connection.id) }, ...(needsCaller ? { caller: true as const } : {}) }
       }
       // A remote server with a stored secret (an API key in a header): the relay adds it, so the
       // session's mcp.json carries only the relay key, never the secret itself.

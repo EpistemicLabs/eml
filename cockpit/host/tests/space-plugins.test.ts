@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { readManifest, type PluginManifest } from '../src/domain/plugin-manifest.js'
+import { readManifest, runsPerPlugin, type PluginManifest } from '../src/domain/plugin-manifest.js'
 import { carryOutsideOn, connectionHealth, projectServersFor, setAddedBy, setProjectServer, type FoundProjectServer, outsideRepaired, repairOutsideOn, localServersOf, outsidePendingOff, dueForRenewal, emptySpacePlugins, bridgeAccountsFor, mcpServersFor, stdioLaunch, needsCockpitSignIn, outsideOnFor, setOutsideServer, setPlugin, SECRET_MAX_AGE_MS, spacePluginsSchema, type Connection, type OutsideOn } from '../src/domain/space-plugins.js'
 import { PluginRegistry } from '../src/infrastructure/plugins/plugin-registry.js'
 import { PluginStore } from '../src/infrastructure/plugins/plugin-store.js'
@@ -626,6 +626,14 @@ describe('a plugin that needs its caller', () => {
     expect(part({ transport: 'http', caller: true, url: 'https://x.example/mcp' }).ok).toBe(false)
     expect(part({ transport: 'stdio', shared: true, caller: true, command: 'p-mcp', env: { KEY: { secret: 'key' } } }).ok).toBe(true)
     expect(part({ transport: 'stdio', shared: true, caller: true, command: 'p-mcp' }).ok).toBe(true)
+  })
+
+  it('runs once for the plugin only without secrets (runsPerPlugin)', () => {
+    const stdio = (extra: Record<string, unknown>) => ({ transport: 'stdio' as const, shared: true, command: 'p-mcp', args: [], env: {}, ...extra })
+    expect(runsPerPlugin(stdio({ caller: true }))).toBe(true)
+    expect(runsPerPlugin(stdio({ caller: true, env: { KEY: { secret: 'key' } } }))).toBe(false)
+    expect(runsPerPlugin(stdio({}))).toBe(false)
+    expect(runsPerPlugin({ transport: 'http', url: 'https://x.example/mcp', headers: {} })).toBe(false)
   })
 
   it('is for an official plugin only: a custom or dev plugin may not declare it', () => {

@@ -46,8 +46,8 @@ export const mcpPartSchema = z.discriminatedUnion('transport', [
      * process per sign-in and sessions reach it over HTTP through its relay. The server must offer the
      * shared mode: with EML_MCP_HTTP_KEY set it serves Streamable HTTP on 127.0.0.1, requires that key as
      * a bearer token, writes `EML_MCP_LISTENING <port>` to stdout, and ends when its stdin closes.
-     * Only for a part with secrets (one process per sign-in), or one that needs its caller; otherwise it runs per
-     * session as before.
+     * Only for a part with secrets (one process per sign-in), or one that needs its caller; otherwise it runs once
+     * per session.
      */
     shared: z.boolean().optional(),
     /**
@@ -160,6 +160,14 @@ export function secretsOf(part: McpPart): string[] {
     ? [...part.args, ...Object.values(part.env)]
     : [part.url, ...Object.values(part.headers)]
   return [...new Set(values.flatMap((value) => (typeof value === 'string' ? [] : [value.secret])))]
+}
+
+/**
+ * Whether a part runs one process for the plugin, for every sign-in and session alike: a shared stdio part that needs
+ * its caller and takes no secrets. A shared part with secrets runs one process per sign-in instead.
+ */
+export function runsPerPlugin(part: McpPart): boolean {
+  return part.transport === 'stdio' && part.caller === true && secretsOf(part).length === 0
 }
 
 /**
