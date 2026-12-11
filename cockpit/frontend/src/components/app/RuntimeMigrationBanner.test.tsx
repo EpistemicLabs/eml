@@ -186,7 +186,7 @@ describe('RuntimeMigrationBanner', () => {
       answer = LAYOUT;
       signedIn = new Set(['/api/providers/claude/sign-in?subscription=sub-pro']);
       await show();
-      expect(await screen.findByText('Each subscription now has one folder on this computer, shared by every space on it. Sign in once to each browser sign-in; your chats are kept. There is no way back to an older version: restore the backup made before the update if you need one.')).toBeTruthy();
+      expect(await screen.findByText('Your Claude Code, Codex and Qwen Code sign-ins now live in one place per account, shared by every space that uses it (Settings › Subscriptions & APIs). Sign in once more to each account below; your chats are kept. Copies of your brains from before their migration are in backups/pre-migration in your cockpit home.')).toBeTruthy();
       expect(await screen.findByText('Sign in once more to Claude Max · me@example.com')).toBeTruthy();
       expect(screen.getByRole('button', { name: 'Sign in to Claude Max · me@example.com' })).toBeTruthy();
       // Signed in already, not predicted, or no space on it: no line.
@@ -204,7 +204,7 @@ describe('RuntimeMigrationBanner', () => {
       expect(screen.getByText('~/.eml-cockpit/subscriptions/sub-gpt/codex-config')).toBeTruthy();
       expect(document.body.textContent).toContain('Work Max, Claude Code');
       fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
-      expect(screen.queryByText(/Each subscription now has one folder/)).toBeNull();
+      expect(screen.queryByText(/sign-ins now live in one place per account/)).toBeNull();
     });
   });
 });

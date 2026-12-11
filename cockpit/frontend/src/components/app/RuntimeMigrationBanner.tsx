@@ -164,7 +164,7 @@ function SubscriptionFolders({ migration }: { migration: RuntimeMigration }) {
         </div>
       )}
     >
-      Each subscription now has one folder on this computer, shared by every space on it. Sign in once to each browser sign-in; your chats are kept. There is no way back to an older version: restore the backup made before the update if you need one.
+      Your Claude Code, Codex and Qwen Code sign-ins now live in one place per account, shared by every space that uses it (Settings › Subscriptions & APIs). {predicted.length > 0 ? 'Sign in once more to each account below; your chats are kept.' : 'Your chats are kept.'} Copies of your brains from before their migration are in backups/pre-migration in your cockpit home.
     </Banner>
   );
 }
