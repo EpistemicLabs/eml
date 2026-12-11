@@ -52,11 +52,15 @@ into their own version folder, switches `current` and restarts. Running sessions
 Settings › About › Updates shows the state, checks now, and goes back to the previous version (not
 across a brain-schema change).
 
-**Update channel:** Settings › About › Updates › Channel. **Stable** (the default) is offered releases
-only. **Alpha (experimental)** is also offered the pre-releases built from the `alpha` branch
-(`v<X.Y.Z>-alpha.<N>`), whichever version is highest. Early builds for testing: things may break, and
-a shared space stays compatible only while every member runs the same alpha. The channel is stored in
-`~/.eml-cockpit/app/update.json`. A cockpit on stable never sees an alpha build.
+**Update channel:** Settings › About › Updates › Channel. **Stable (recommended)**, the default, is
+offered releases only. **Beta (earlier updates)** is also offered the betas (`v<X.Y.Z>-beta.<N>`, a tested
+alpha build promoted). **Alpha (internal, daily)** is also offered the builds of the `alpha` branch
+(`v<X.Y.Z>-alpha.<N>`), whichever version is highest: things may break, and a shared space stays
+compatible only while every member runs the same alpha. The channel of a version comes from the version
+alone (`domain/app-version.ts`). Only the channels the account may use are offered: a check reads them
+from the account service's `/v1/me`. When the service refuses a channel's releases (403
+`channel_not_allowed`, alpha for an account that is not internal), the check moves the cockpit to beta
+with a notice and never installs a lower version. The channel is stored in `~/.eml-cockpit/app/update.json`.
 
 **Start over:** stop the cockpit and delete `~/.eml-cockpit/`. That removes the brain, the
 session list and the cockpit's Claude login — back it up first (Settings › Spaces › Back up).
