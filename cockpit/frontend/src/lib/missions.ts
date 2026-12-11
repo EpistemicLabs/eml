@@ -174,6 +174,11 @@ export function tasksIn(board: Pick<Board, 'tasks'>, keys: ReadonlySet<string>):
   return board.tasks.filter((t) => { const k = taskMissionKey(t); return k !== null && keys.has(k); });
 }
 
+/** The board with only these missions' tasks, open and closed: the Missions page and the task window opened from it. */
+export function missionBoard(board: Board, keys: ReadonlySet<string>): Board {
+  return { ...board, tasks: tasksIn(board, keys), closed: (board.closed ?? []).filter((c) => c.project && keys.has(`${c.spaceId}/${c.project}`)) };
+}
+
 /** What a mission's tasks count: those that wait for the viewer, those running, and all open ones. */
 export interface MissionCounts { needYou: number; running: number; total: number }
 

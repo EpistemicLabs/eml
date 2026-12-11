@@ -174,7 +174,7 @@ describe('the state icons (decision 6112ec0e)', () => {
 describe('the window opened from a mission', () => {
   it('names the mission, goes back to it with ‹, and forgets it once the window closes', () => {
     const calls: string[] = [];
-    setTaskOrigin({ name: 'EML Code', back: () => calls.push('mission') });
+    setTaskOrigin({ name: 'EML Code', keys: new Set(['main/acme']), back: () => calls.push('mission') });
     const t = task();
     const { unmount } = render(<TaskWindowList board={board(t)} now={now} tab="mine" current={t} onOpen={noop} onBack={() => calls.push('close')} />);
     expect(screen.getByRole('heading', { name: 'EML Code' })).toBeTruthy();
@@ -183,5 +183,21 @@ describe('the window opened from a mission', () => {
     unmount();
     render(<TaskWindowList board={board(t)} now={now} tab="mine" current={t} onOpen={noop} onBack={noop} />);
     expect(screen.getByRole('heading', { name: 'Tasks' })).toBeTruthy();
+  });
+  it(`lists only the mission's tasks, everyone's and its sub-missions', with no tabs`, () => {
+    // The viewer filters Tasks to their own; a mission shows everyone's.
+    setTaskFilter({ ...DEFAULT_TASK_FILTER, people: ['lara'] });
+    setTaskOrigin({ name: 'Acme', keys: new Set(['main/acme', 'main/acme-web']), back: noop });
+    const own = task();
+    const other = task({ id: 'o', displayTitle: 'Other owner', owner: 'kim' });
+    const sub = task({ id: 's', project: 'acme-web', displayTitle: 'Sub-mission task' });
+    const outside = task({ id: 'x', project: 'beta', displayTitle: 'Beta task' });
+    render(<TaskWindowList board={board(own, other, sub, outside)} now={now} tab="mine" current={own} onOpen={noop} onBack={noop} />);
+    const list = within(screen.getByRole('region', { name: 'Acme' }));
+    expect(list.getByText('Rescue Acme')).toBeTruthy();
+    expect(list.getByText('Other owner')).toBeTruthy();
+    expect(list.getByText('Sub-mission task')).toBeTruthy();
+    expect(list.queryByText('Beta task')).toBeNull();
+    expect(list.queryByRole('tab')).toBeNull();
   });
 });

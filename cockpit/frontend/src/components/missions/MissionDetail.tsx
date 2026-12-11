@@ -7,7 +7,7 @@ import { useQueryClient } from '@tanstack/react-query';
 
 import { LayoutSwitch, ToggleFilter } from '@/components/task-board/FilterBar';
 import { DonePanel, NowBoard } from '@/components/task-board/NowBoard';
-import { journalOf, kpiOf, latestUpdate, type Mission, peopleOn, tasksIn, useEarlierUpdates, useMissionState, useMissionWorkspaces, withSubMissions } from '@/lib/missions';
+import { journalOf, kpiOf, latestUpdate, type Mission, missionBoard, peopleOn, useEarlierUpdates, useMissionState, useMissionWorkspaces, withSubMissions } from '@/lib/missions';
 import { agentName, agentsOf, type Board, type BoardTask, type TaskFilter, type TasksLayout, when } from '@/lib/task-board';
 import { cn } from '@/lib/utils';
 import { Empty, FOCUS, Input, LABEL } from '@/shared/view/ui';
@@ -22,9 +22,9 @@ import type { MissionRowData } from './MissionsTable';
  * A task opens in the Tasks page's window, whose "‹" names the mission and comes back to it. From the Inbox view the
  * Tasks page switches to Team first, without a pick, so the task's list holds it.
  */
-function openTaskFrom(mission: Mission, task: BoardTask): void {
+function openTaskFrom(mission: Mission, keys: ReadonlySet<string>, task: BoardTask): void {
   if (getTaskView() === 'inbox') switchTaskView('team');
-  setTaskOrigin({ name: mission.name, back: () => setTopView('missions') });
+  setTaskOrigin({ name: mission.name, keys, back: () => setTopView('missions') });
   requestTaskPanel(task.id, task);
   setTopView('tasks');
 }
@@ -36,18 +36,18 @@ export function MissionDetail({ board, now, row, rows, onBack, onOpenMission }: 
   const nodes = useMemo(() => rows.map((r) => r.node), [rows]);
   const keys = useMemo(() => withSubMissions(row.node.key, nodes), [row.node.key, nodes]);
   // The mission's tasks and its sub-missions': the board shows exactly them, with no people or space filter of Tasks.
-  const missionBoard = useMemo<Board>(() => ({ ...board, tasks: tasksIn(board, keys), closed: (board.closed ?? []).filter((c) => c.project && keys.has(`${c.spaceId}/${c.project}`)) }), [board, keys]);
+  const missionTasks = useMemo(() => missionBoard(board, keys), [board, keys]);
   const [layout, setLayout] = useState<TasksLayout>('list');
   const [doneOpen, setDoneOpen] = useState(false);
   const filter = useMemo<TaskFilter>(() => ({ spaceId: null, people: null, layout }), [layout]);
   const agents = useMemo(() => agentsOf(board), [board]);
-  const people = useMemo(() => peopleOn(m, missionBoard.tasks), [m, missionBoard.tasks]);
+  const people = useMemo(() => peopleOn(m, missionTasks.tasks), [m, missionTasks.tasks]);
   const journal = useMemo(() => journalOf(board, keys), [board, keys]);
   const subs = rows.filter((r) => r.node.parentKey === row.node.key);
   const parent = row.node.parentKey ? rows.find((r) => r.node.key === row.node.parentKey) : undefined;
   const kpi = kpiOf(m.kpi);
   const workspaces = useMissionWorkspaces(m);
-  const openTask = (t: BoardTask) => openTaskFrom(m, t);
+  const openTask = (t: BoardTask) => openTaskFrom(m, keys, t);
   const qc = useQueryClient();
   // Renaming in place: the title becomes a field; Enter saves, Escape or leaving it unchanged cancels.
   const [renaming, setRenaming] = useState(false);
@@ -177,7 +177,7 @@ export function MissionDetail({ board, now, row, rows, onBack, onOpenMission }: 
           <section aria-label="Tasks" className="flex min-h-0 flex-1 flex-col max-md:flex-none">
             {row.counts.total === 0
               ? <div className="border-t border-border px-6 py-4"><Empty>No open tasks in this mission.</Empty></div>
-              : <NowBoard board={missionBoard} now={now} tab="team" filter={filter} onOpen={openTask} movedId={null} />}
+              : <NowBoard board={missionTasks} now={now} tab="team" filter={filter} onOpen={openTask} movedId={null} />}
           </section>
         </div>
 
@@ -189,7 +189,7 @@ export function MissionDetail({ board, now, row, rows, onBack, onOpenMission }: 
           <div className="min-h-0 flex-1 overflow-y-auto">
             {journal.length === 0 && <div className="px-4 py-3"><Empty>Nothing happened here lately.</Empty></div>}
             {journal.map((j, i) => {
-              const t = missionBoard.tasks.find((x) => x.id === j.taskId && x.spaceId === j.spaceId);
+              const t = missionTasks.tasks.find((x) => x.id === j.taskId && x.spaceId === j.spaceId);
               return (
                 <div key={`${j.at}-${j.taskId}-${i}`} className="grid grid-cols-(--grid-mission-journal) gap-2 border-b border-border/60 px-4 py-1.75 text-compact">
                   <time className="text-caption tabular-nums text-muted-foreground">{when(j.at, now)}</time>
@@ -204,7 +204,7 @@ export function MissionDetail({ board, now, row, rows, onBack, onOpenMission }: 
         </aside>
       </div>
 
-      <DonePanel board={missionBoard} now={now} tab="team" filter={filter} open={doneOpen} onClose={() => setDoneOpen(false)} onOpen={openTask} />
+      <DonePanel board={missionTasks} now={now} tab="team" filter={filter} open={doneOpen} onClose={() => setDoneOpen(false)} onOpen={openTask} />
     </div>
   );
 }
