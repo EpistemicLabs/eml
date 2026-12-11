@@ -7,7 +7,7 @@
 # "## Tools (vX.Y.Z)" header, then verifies they all agree. core and the
 # cockpit frontend are internal workspace packages and stay 0.0.0.
 #
-# A pre-release suffix is accepted: 0.22.0-alpha.1 (the alpha line).
+# A pre-release suffix is accepted: 0.22.0-alpha.1 (the alpha line), 0.22.0-beta.1 (a beta).
 #
 # Usage: bash scripts/bump-version.sh <X.Y.Z[-pre]>
 set -euo pipefail
