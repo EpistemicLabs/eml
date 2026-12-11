@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
-import { lstatSync, mkdirSync, mkdtempSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { lstatSync, mkdirSync, mkdtempSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -10,7 +10,8 @@ import { join } from 'node:path'
  */
 
 // paths.ts reads the home at import time — set it before loading the modules.
-const home = mkdtempSync(join(tmpdir(), 'cockpit-hook-paths-test-'))
+// realpath: on macOS the temp dir is a link (/var → /private/var); stableAppPath compares real paths
+const home = realpathSync(mkdtempSync(join(tmpdir(), 'cockpit-hook-paths-test-')))
 process.env.EML_COCKPIT_HOME = home
 
 describe('hook paths', () => {

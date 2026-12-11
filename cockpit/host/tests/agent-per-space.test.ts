@@ -273,7 +273,12 @@ describe('a space with its own agent', () => {
     expect(existsSync(join(configDir, 'spaces'))).toBe(false)
   })
 
-  it('reads the login state from the file, with no value in the answer', () => {
+  it.runIf(process.platform === 'darwin')('says on macOS that the keychain holds the login, without reading it', () => {
+    writeAgent()
+    expect(mods.isolation.agentLoginStatus(configDir).state).toBe('unknown here (macOS keeps it in the keychain)')
+  })
+
+  it.skipIf(process.platform === 'darwin')('reads the login state from the file, with no value in the answer', () => {
     writeAgent()
     expect(mods.isolation.agentLoginStatus(configDir).state).toMatch(/^none/)
     writeFileSync(join(configDir, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'SECRET-A', refreshToken: 'SECRET-R', expiresAt: 1_800_000_000_000 } }))
