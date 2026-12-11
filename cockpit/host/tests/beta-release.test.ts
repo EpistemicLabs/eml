@@ -1,0 +1,77 @@
+import { describe, it, expect } from 'vitest'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { assertPromotable, betaVersion, newestAlphaTag, previousBetaTag, renderBetaNotes } from '../../../scripts/beta-release.mjs'
+import { extractReleaseHighlights } from '../src/app-update.js'
+
+// The betas the updater's beta channel offers: a tested alpha build promoted (.github/workflows/beta-release.yml).
+const BUMP_FIRST = 'Bump alpha a patch first (bash scripts/bump-version.sh X.Y.(Z+1) in a PR into alpha), publish one alpha, then promote.'
+
+describe('beta release script', () => {
+  it('numbers the first beta of a base 1', () => {
+    expect(betaVersion('v0.28.0-alpha.14', [])).toBe('0.28.0-beta.1')
+  })
+
+  it('numbers the next beta one above the highest of the same base; another base and look-alikes do not count', () => {
+    expect(betaVersion('v0.28.0-alpha.14', ['v0.28.0-beta.1', 'v0.28.0-beta.2', 'v0.28.0-beta.3'])).toBe('0.28.0-beta.4')
+    expect(betaVersion('v0.28.0-alpha.14', ['v0.27.1-beta.7', 'v0.28.1-beta.2', 'v0.28.0-beta.2-fix', 'v0.28.0-alpha.20'])).toBe('0.28.0-beta.1')
+  })
+
+  it('promotes only an alpha tag', () => {
+    for (const tag of ['v0.28.0', 'v0.28.0-beta.1', 'v0.28.0-rc.1', '0.28.0-alpha.1', 'v0.28.0-alpha.1-fix']) {
+      expect(() => betaVersion(tag, []), tag).toThrow(/is not an alpha tag/)
+    }
+  })
+
+  it('takes the newest alpha of the highest base below the newest alpha base', () => {
+    const tags = ['v0.27.1', 'v0.28.0-alpha.9', 'v0.28.0-alpha.10', 'v0.28.0-alpha.2', 'v0.28.1-alpha.1', 'v0.28.0-beta.1']
+    expect(newestAlphaTag(tags)).toBe('v0.28.0-alpha.10')
+    // across bases: a lower base and a later minor
+    expect(newestAlphaTag(['v0.27.0-alpha.30', 'v0.28.0-alpha.3', 'v0.29.0-alpha.1'])).toBe('v0.28.0-alpha.3')
+    expect(newestAlphaTag(['v0.9.0-alpha.4', 'v0.10.0-alpha.1'])).toBe('v0.9.0-alpha.4')
+  })
+
+  it('says to bump alpha a patch first when no alpha is below the newest base', () => {
+    expect(() => newestAlphaTag(['v0.28.0-alpha.13', 'v0.28.0-alpha.14', 'v0.27.1'])).toThrow(BUMP_FIRST)
+    expect(() => newestAlphaTag([])).toThrow(BUMP_FIRST)
+  })
+
+  it('refuses an alpha tag of the newest base, or one that does not exist', () => {
+    const tags = ['v0.28.0-alpha.14', 'v0.28.1-alpha.1']
+    expect(() => assertPromotable('v0.28.0-alpha.14', tags)).not.toThrow()
+    expect(() => assertPromotable('v0.28.1-alpha.1', tags)).toThrow(BUMP_FIRST)
+    expect(() => assertPromotable('v0.28.0-alpha.15', tags)).toThrow('There is no tag v0.28.0-alpha.15.')
+    expect(() => assertPromotable('v0.28.0-beta.1', [...tags, 'v0.28.0-beta.1'])).toThrow(/is not an alpha tag/)
+  })
+
+  it('finds the previous beta below the version; none for the first', () => {
+    expect(previousBetaTag([], '0.28.0-beta.1')).toBeNull()
+    expect(previousBetaTag(['v0.28.0-alpha.3', 'v0.27.1'], '0.28.0-beta.1')).toBeNull()
+    expect(previousBetaTag(['v0.28.0-beta.9', 'v0.28.0-beta.10', 'v0.27.1-beta.2', 'v0.28.0-beta.11'], '0.28.0-beta.11')).toBe('v0.28.0-beta.10')
+    expect(previousBetaTag(['v0.27.1-beta.2', 'v0.28.0-beta.1'], '0.28.1-beta.1')).toBe('v0.28.0-beta.1')
+  })
+
+  it("marks the notes beta, names the alpha build, and the updater reads their What's new", () => {
+    const notes = renderBetaNotes('0.28.0-beta.1', 'v0.28.0-alpha.14', ['- one (#1)'])
+    expect(notes).toMatch(/^## EML v0\.28\.0-beta\.1 \(Beta\)/)
+    expect(notes).toContain('v0.28.0-alpha.14')
+    expect(extractReleaseHighlights(notes)).toEqual(['one (#1)'])
+    expect(extractReleaseHighlights(renderBetaNotes('0.28.0-beta.2', 'v0.28.0-alpha.15', []))).toEqual(['No changes since the previous beta.'])
+  })
+
+  it('writes notes that pass check-release-notes, also without a change', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'beta-release-notes-test-'))
+    try {
+      mkdirSync(join(dir, 'docs', 'release-notes'), { recursive: true })
+      const check = resolve(__dirname, '../../../scripts/check-release-notes.mjs')
+      for (const [version, lines] of [['0.28.0-beta.1', ['- one (#1)']], ['0.28.0-beta.2', []]] as const) {
+        writeFileSync(join(dir, 'docs', 'release-notes', `v${version}.md`), renderBetaNotes(version, 'v0.28.0-alpha.14', lines))
+        expect(execFileSync(process.execPath, [check, version], { cwd: dir, encoding: 'utf8' })).toContain(`v${version}.md: 1 highlights`)
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
