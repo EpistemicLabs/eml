@@ -12,5 +12,16 @@ export function betaVersion(alphaTag: string, tags: readonly string[]): string
 /** The highest beta tag below the version; null for the first beta. */
 export function previousBetaTag(tags: readonly string[], version: string): string | null
 
+/** What git and GitHub know about the repository, for resolveBeta. */
+export interface Repo {
+  commitOf(tag: string): string
+  isAncestor(ancestor: string, descendant: string): boolean
+  isPrerelease(tag: string): boolean
+  hasFile(sha: string, file: string): boolean
+}
+
+/** The beta to build from the requested alpha tag (empty: the default); throws when that tag may not be promoted. */
+export function resolveBeta(requested: string, tags: readonly string[], repo: Repo): { tag: string; sha: string; version: string }
+
 /** The notes of a beta built from the alpha tag, with these bullets. */
 export function renderBetaNotes(version: string, alphaTag: string, lines: readonly string[]): string

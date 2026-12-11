@@ -12,7 +12,10 @@
 // alpha still builds on would be offered to alpha cockpits as an update and hide
 // that base's later alphas: only an alpha of a base below the newest alpha base
 // is promoted. Without a tag, resolve takes the newest alpha of X.Y.Z only when
-// the newest alpha base is X.Y.(Z+1): alpha was just bumped one patch. The notes list what came in since the previous beta (or since main, for
+// the newest alpha base is X.Y.(Z+1): alpha was just bumped one patch. The tag
+// must be on alpha, published as a GitHub pre-release and new enough to know the
+// beta channel (its commit has this script); its base must not be stable yet, and
+// its commit must come after the base's last beta. The notes list what came in since the previous beta (or since main, for
 // the first): the pull requests merged into alpha by their title, other commits
 // by their subject.
 import { execFileSync } from 'node:child_process'
@@ -69,6 +72,52 @@ export function previousBetaTag(tags, version) {
   return older.length > 0 ? older[older.length - 1].tag : null
 }
 
+/**
+ * The beta to build: the alpha tag (the requested one, else the default), its
+ * commit and the beta version. `repo` answers what git and GitHub know, so the
+ * checks run without them in the tests.
+ */
+export function resolveBeta(requested, tags, repo) {
+  const tag = requested || newestAlphaTag(tags)
+  assertPromotable(tag, tags)
+  const sha = repo.commitOf(tag)
+  if (!repo.isAncestor(sha, 'origin/alpha')) throw new Error(`${tag} is not on the alpha branch: its commit is not in origin/alpha.`)
+  if (!repo.isPrerelease(tag)) throw new Error(`${tag} has no GitHub pre-release; promote a published alpha.`)
+  if (!repo.hasFile(sha, 'scripts/beta-release.mjs')) throw new Error(`${tag} predates the beta channel; promote a newer alpha`)
+  const version = betaVersion(tag, tags)
+  const base = version.replace(/-.*$/, '')
+  if (tags.includes(`v${base}`)) throw new Error(`v${base} is already a stable release; a beta of it would come after it.`)
+  const last = previousBetaTag(tags.filter((t) => t.startsWith(`v${base}-beta.`)), version)
+  if (last) {
+    const lastSha = repo.commitOf(last)
+    if (lastSha === sha || !repo.isAncestor(lastSha, sha)) throw new Error(`${tag} is older than or equal to the last beta ${last}, nothing to promote.`)
+  }
+  return { tag, sha, version }
+}
+
+/** What git and GitHub know, for resolveBeta. */
+const liveRepo = {
+  commitOf: (tag) => git('rev-list', '-n', '1', tag),
+  isAncestor: (a, b) => succeeds('git', ['merge-base', '--is-ancestor', a, b]),
+  isPrerelease: (tag) => {
+    try {
+      return execFileSync('gh', ['release', 'view', tag, '--json', 'isPrerelease', '-q', '.isPrerelease'], { encoding: 'utf8' }).trim() === 'true'
+    } catch {
+      return false
+    }
+  },
+  hasFile: (sha, file) => succeeds('git', ['cat-file', '-e', `${sha}:${file}`]),
+}
+
+function succeeds(file, args) {
+  try {
+    execFileSync(file, args, { stdio: 'ignore' })
+    return true
+  } catch {
+    return false
+  }
+}
+
 export function renderBetaNotes(version, alphaTag, lines) {
   return [
     `## EML v${version} (Beta)`,
@@ -86,12 +135,10 @@ export function renderBetaNotes(version, alphaTag, lines) {
 function main() {
   const [command, ...args] = process.argv.slice(2)
   if (command === 'resolve') {
-    const tags = git('tag', '-l', 'v*').split('\n').filter(Boolean)
-    const tag = args[0] || newestAlphaTag(tags)
-    assertPromotable(tag, tags)
+    const { tag, sha, version } = resolveBeta(args[0] ?? '', git('tag', '-l', 'v*').split('\n').filter(Boolean), liveRepo)
     console.log(`tag=${tag}`)
-    console.log(`sha=${git('rev-list', '-n', '1', tag)}`)
-    console.log(`version=${betaVersion(tag, tags)}`)
+    console.log(`sha=${sha}`)
+    console.log(`version=${version}`)
     return
   }
   const [version, alphaTag, sha, file] = args

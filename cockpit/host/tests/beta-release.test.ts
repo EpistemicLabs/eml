@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { assertPromotable, betaVersion, newestAlphaTag, previousBetaTag, renderBetaNotes } from '../../../scripts/beta-release.mjs'
+import { assertPromotable, betaVersion, newestAlphaTag, previousBetaTag, renderBetaNotes, resolveBeta, type Repo } from '../../../scripts/beta-release.mjs'
 import { extractReleaseHighlights } from '../src/app-update.js'
 
 // The betas the updater's beta channel offers: a tested alpha build promoted (.github/workflows/beta-release.yml).
@@ -32,7 +32,7 @@ describe('beta release script', () => {
   })
 
   it('by default says to bump alpha a patch first unless the newest alpha base is one patch above an alpha base', () => {
-    // today: newest base 0.28.0, no 0.28.1 — an older base (0.27.0) is not taken
+    // alpha not bumped yet (newest base 0.28.0, no 0.28.1): an older base (0.27.0) is not taken
     expect(() => newestAlphaTag(['v0.27.0-alpha.13', 'v0.28.0-alpha.13', 'v0.28.0-alpha.14', 'v0.27.1'])).toThrow(BUMP_FIRST)
     // a minor bump is not a patch bump
     expect(() => newestAlphaTag(['v0.28.0-alpha.14', 'v0.29.0-alpha.1'])).toThrow(BUMP_FIRST)
@@ -76,5 +76,56 @@ describe('beta release script', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+})
+
+describe('resolving the beta to build', () => {
+  const ALPHA = 'v0.28.0-alpha.14'
+  const TAGS = ['v0.27.1', 'v0.28.0-alpha.13', ALPHA, 'v0.28.1-alpha.1']
+  const commits: Record<string, string> = { 'v0.28.0-alpha.13': 'sha13', [ALPHA]: 'sha14', 'v0.28.1-alpha.1': 'sha15', 'v0.28.0-beta.1': 'sha13' }
+  /** A repository where every check passes; `ancestors` lists the pairs "a<b" where a is an ancestor of b. */
+  const repo = (patch: Partial<Repo> = {}): Repo => ({
+    commitOf: (tag) => commits[tag],
+    isAncestor: (a, b) => ['sha13<sha14', 'sha14<origin/alpha', 'sha13<origin/alpha'].includes(`${a}<${b}`),
+    isPrerelease: () => true,
+    hasFile: () => true,
+    ...patch,
+  })
+
+  it('names the alpha tag, its commit and the beta version', () => {
+    expect(resolveBeta('', TAGS, repo())).toEqual({ tag: ALPHA, sha: 'sha14', version: '0.28.0-beta.1' })
+    expect(resolveBeta(ALPHA, [...TAGS, 'v0.28.0-beta.1'], repo())).toEqual({ tag: ALPHA, sha: 'sha14', version: '0.28.0-beta.2' })
+  })
+
+  it('refuses a tag whose commit is not on the alpha branch', () => {
+    expect(() => resolveBeta(ALPHA, TAGS, repo({ isAncestor: () => false }))).toThrow(`${ALPHA} is not on the alpha branch: its commit is not in origin/alpha.`)
+  })
+
+  it('refuses a tag without a GitHub pre-release', () => {
+    const asked: string[] = []
+    expect(() => resolveBeta('', TAGS, repo({ isPrerelease: (tag) => { asked.push(tag); return false } }))).toThrow(`${ALPHA} has no GitHub pre-release; promote a published alpha.`)
+    expect(asked).toEqual([ALPHA])
+  })
+
+  it('refuses a commit from before the beta channel', () => {
+    const files: string[] = []
+    expect(() => resolveBeta(ALPHA, TAGS, repo({ hasFile: (sha, file) => { files.push(`${sha}:${file}`); return false } }))).toThrow(`${ALPHA} predates the beta channel; promote a newer alpha`)
+    expect(files).toEqual(['sha14:scripts/beta-release.mjs'])
+  })
+
+  it('refuses a base already released as stable', () => {
+    expect(() => resolveBeta(ALPHA, [...TAGS, 'v0.28.0'], repo())).toThrow('v0.28.0 is already a stable release; a beta of it would come after it.')
+  })
+
+  it('refuses a commit older than or equal to the last beta of the base', () => {
+    const tags = [...TAGS, 'v0.28.0-beta.1']
+    // the last beta is on the same commit
+    expect(() => resolveBeta(ALPHA, tags, repo({ commitOf: (tag) => (tag === 'v0.28.0-beta.1' ? 'sha14' : commits[tag]) })))
+      .toThrow(`${ALPHA} is older than or equal to the last beta v0.28.0-beta.1, nothing to promote.`)
+    // the last beta is on a commit that is not an ancestor of this one
+    expect(() => resolveBeta('v0.28.0-alpha.13', tags, repo({ commitOf: (tag) => (tag === 'v0.28.0-beta.1' ? 'sha14' : commits[tag]) })))
+      .toThrow('v0.28.0-alpha.13 is older than or equal to the last beta v0.28.0-beta.1, nothing to promote.')
+    // a beta of another base does not count
+    expect(resolveBeta(ALPHA, [...TAGS, 'v0.27.1-beta.4'], repo({ commitOf: (tag) => commits[tag] ?? 'other' })).version).toBe('0.28.0-beta.1')
   })
 })

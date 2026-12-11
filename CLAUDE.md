@@ -30,7 +30,8 @@ engrams, graph relations, provenance, lifecycle. This repo is the local product 
   promoted. Before promoting, bump alpha a patch (`bash scripts/bump-version.sh X.Y.(Z+1)` in a PR into alpha) and
   publish one alpha of it; without `alpha-tag` the workflow takes the newest alpha of X.Y.Z only when the newest
   alpha base is X.Y.(Z+1), else it stops with that hint; an explicit `alpha-tag` may be of any lower base. The run
-  summary names the tag and its age. `main` holds the stable releases (Stable (recommended)); a tag `vX.Y.Z` on
+  summary names the tag and its age. The cockpit's beta channel reached alpha before `scripts/beta-release.mjs`,
+  so an alpha whose commit lacks that script predates the beta channel and is refused. `main` holds the stable releases (Stable (recommended)); a tag `vX.Y.Z` on
   it is a release, cut from the commit of a beta, and its pull request runs CI on Linux, macOS and Windows. A hotfix
   goes to `main` by its own pull request and is merged back into `alpha`. One product version for the whole repo.
 - Brain schema N ↔ release v0.N: a schema change is a new minor with a migrate file and an updated
