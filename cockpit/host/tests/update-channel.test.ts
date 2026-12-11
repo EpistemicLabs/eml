@@ -195,15 +195,18 @@ describe('a check and the channels the account allows', () => {
   type Answer = { status: number; body: unknown } | 'down'
   const NOT_ALLOWED: Answer = { status: 403, body: { error: 'channel_not_allowed', message: 'the alpha channel is not open to this account; use beta' } }
   const listed = (...versions: string[]): Answer => ({ status: 200, body: { releases: versions.map((v) => release(v)) } })
-  /** The account service: /v1/me and the release list of each channel. */
-  const stubService = (me: Answer, lists: Partial<Record<string, Answer>>) => {
+  /** The account service: /v1/me and the release list of each channel; `meanwhile` runs while a list is asked for. */
+  const stubService = (me: Answer, lists: Partial<Record<string, Answer>>, meanwhile?: (channel: string) => void) => {
     const answer = (a: Answer | undefined) => {
       if (a === 'down') throw new TypeError('fetch failed')
       return new Response(JSON.stringify(a?.body ?? { error: 'not_found' }), { status: a?.status ?? 404 })
     }
     const fetch = vi.fn(async (url: string) => {
       const { pathname, searchParams } = new URL(url)
-      return answer(pathname === '/v1/me' ? me : lists[searchParams.get('channel') ?? ''])
+      if (pathname === '/v1/me') return answer(me)
+      const channel = searchParams.get('channel') ?? ''
+      meanwhile?.(channel)
+      return answer(lists[channel])
     })
     vi.stubGlobal('fetch', fetch)
     return fetch
@@ -265,5 +268,29 @@ describe('a check and the channels the account allows', () => {
     await expect(mod.releaseFor('0.28.0-alpha.15')).rejects.toThrow('The alpha channel is not open to your account.')
     await expect(mod.releaseNotesBetween('0.28.0-alpha.14', '0.28.0-alpha.15')).rejects.toThrow('The alpha channel is not open to your account.')
     expect(mod.readAppUpdateStatus()).toMatchObject({ channel: 'alpha', notice: null })
+  })
+
+  it('a refusal of a channel the user has left meanwhile moves nothing', async () => {
+    writeState({ channel: 'alpha', allowedChannels: ['stable', 'beta', 'alpha'] })
+    const fetch = stubService(me(['stable', 'beta', 'alpha']), { alpha: NOT_ALLOWED, beta: listed('0.27.1-beta.3') }, (channel) => {
+      if (channel === 'alpha') expect(mod.setUpdateChannel('stable')).toBeNull()
+    })
+    const status = await mod.checkForUpdate()
+    expect(releaseCalls(fetch)).toEqual(['alpha'])
+    expect(status).toMatchObject({ channel: 'stable', notice: null, latest: null, error: null, lastCheckAt: null })
+  })
+
+  it('a check that finishes after a switch stores nothing of the channel it listed', async () => {
+    writeState({ channel: 'beta', allowedChannels: ['stable', 'beta', 'alpha'] })
+    stubService(me(['stable', 'beta', 'alpha']), { beta: listed('0.28.0-beta.1') }, (channel) => {
+      if (channel === 'beta') expect(mod.setUpdateChannel('alpha')).toBeNull()
+    })
+    const status = await mod.checkForUpdate()
+    expect(status).toMatchObject({ channel: 'alpha', latest: null, error: null, lastCheckAt: null })
+    writeState({ channel: 'beta' })
+    stubService(me(['stable', 'beta', 'alpha']), { beta: { status: 500, body: {} } }, (channel) => {
+      if (channel === 'beta') expect(mod.setUpdateChannel('stable')).toBeNull()
+    })
+    expect(await mod.checkForUpdate()).toMatchObject({ channel: 'stable', error: null, lastCheckAt: null })
   })
 })

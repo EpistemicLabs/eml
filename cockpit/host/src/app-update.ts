@@ -448,36 +448,36 @@ async function readAllowedChannels(): Promise<UpdateChannel[] | null> {
 }
 
 /**
- * The newest release of the channel. A channel the account may not use moves
- * the cockpit to beta, with a notice, and beta is listed in the same check; a
- * refused beta stays an error.
- */
-async function latestOnOpenChannel(channel: UpdateChannel): Promise<Release> {
-  try {
-    return await findLatestRelease(channel)
-  } catch (err) {
-    if (!(err instanceof ChannelNotAllowedError) || channel === FALLBACK_CHANNEL) throw err
-    writeState({ channel: FALLBACK_CHANNEL, latest: null, notice: MOVED_TO_BETA_NOTICE })
-    return findLatestRelease(FALLBACK_CHANNEL)
-  }
-}
-
-/**
  * Ask the account service which channels the account may use and for the
- * newest release of the channel. Records the result; never installs.
+ * newest release of the channel. Records the result; never installs. A channel
+ * the account may not use moves the cockpit to beta, with a notice, and beta is
+ * listed in the same check; a refused beta stays an error. A check whose channel
+ * the user left while it ran records nothing: the result belongs to another channel.
  */
 export async function checkForUpdate(): Promise<AppUpdateStatus> {
   if (!isManaged()) return readAppUpdateStatus()
   const allowed = await readAllowedChannels()
   if (allowed) writeState({ allowedChannels: allowed })
+  let listed = readState().channel
   try {
-    const release = await latestOnOpenChannel(readState().channel)
+    let release: Release
+    try {
+      release = await findLatestRelease(listed)
+    } catch (err) {
+      if (!(err instanceof ChannelNotAllowedError) || listed === FALLBACK_CHANNEL) throw err
+      if (readState().channel !== listed) return readAppUpdateStatus()
+      writeState({ channel: FALLBACK_CHANNEL, latest: null, notice: MOVED_TO_BETA_NOTICE })
+      listed = FALLBACK_CHANNEL
+      release = await findLatestRelease(listed)
+    }
+    if (readState().channel !== listed) return readAppUpdateStatus()
     writeState({
       lastCheckAt: new Date().toISOString(),
       latest: { version: release.version, publishedAt: release.publishedAt },
       lastError: null,
     })
   } catch (err) {
+    if (readState().channel !== listed) return readAppUpdateStatus()
     writeState({ lastCheckAt: new Date().toISOString(), lastError: (err as Error).message })
   }
   return readAppUpdateStatus()
@@ -497,7 +497,7 @@ export function setUpdateChannel(channel: unknown): ChannelRefusal | null {
   if (!isUpdateChannel(channel)) return { code: 'INVALID_INPUT', message: 'The update channel is stable, beta or alpha.' }
   const state = readState()
   if (!offeredChannels(state.allowedChannels, state.channel).includes(channel)) {
-    return { code: 'CHANNEL_NOT_ALLOWED', message: `The ${channel} channel is not open to your account.` }
+    return { code: 'CHANNEL_NOT_ALLOWED', message: new ChannelNotAllowedError(channel).message }
   }
   writeState({ channel, latest: null, notice: null })
   return null
