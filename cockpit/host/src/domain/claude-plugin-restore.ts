@@ -100,10 +100,12 @@ const isObject = (value: unknown): value is Record<string, unknown> => typeof va
 
 /**
  * Whether a source had a plugin enabled: its settings.json enables it, or it has an install of scope project or local,
- * which Claude Code loads in that project (as the catalogue's enabledSomewhere takes it).
+ * which Claude Code loads in that project (as the catalogue's enabledSomewhere takes it); never when its settings.json
+ * turns it off.
  */
 const enabledIn = (source: PluginSourceFolder, id: string): boolean =>
-  source.enabled[id] === true || installsOf(source.installs[id]).some(({ install }) => install.scope === 'project' || install.scope === 'local')
+  source.enabled[id] !== false
+  && (source.enabled[id] === true || installsOf(source.installs[id]).some(({ install }) => install.scope === 'project' || install.scope === 'local'))
 
 /** The segments of a path after the last `<a>/<b>/` (either separator); null when there are none or one is empty, '.' or '..'. */
 function tailAfter(file: string, a: string, b: string): string[] | null {

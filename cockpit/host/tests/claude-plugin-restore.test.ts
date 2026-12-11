@@ -195,6 +195,13 @@ describe('the record of an agent\'s plugin', () => {
     expect(plan([source], [target('sub-a')]).records).toEqual({ 'ccplugin:review@official': { on: ['main', 'work'], newSpaces: false } })
   })
 
+  it('takes an explicit false in the agent\'s settings as off, even with a project install', () => {
+    const source = fromAgent('atlas', {}, { enabled: { 'review@official': false } })
+    source.installs['review@official'] = [install(source.dir, 'review@official', '1.0.0', { scope: 'project', projectPath: '/work/app' })]
+    source.marketplaces.official = marketplace(source.dir, 'official')
+    expect(plan([source], [target('sub-a')]).records).toEqual({ 'ccplugin:review@official': { on: [], newSpaces: false } })
+  })
+
   it('keeps a plugin only agents with spaces had on in the spaces of those that had it enabled', () => {
     const result = plan([
       fromAgent('atlas', { 'review@official': '1.0.0' }),
