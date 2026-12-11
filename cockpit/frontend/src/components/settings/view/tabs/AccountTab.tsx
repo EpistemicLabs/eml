@@ -127,7 +127,7 @@ export function AccountCard({ account }: { account: ReturnType<typeof useAccount
           </form>
         </SettingsRow>
       ) : (
-        <SettingsRow label="Enter the code" description={`We sent a 6-digit code to ${email.trim()} if an account exists for it. It is valid for 24 hours.`}>
+        <SettingsRow label="Enter the code" description={`We sent a 6-digit code to ${email.trim()}. It is valid for 24 hours.`}>
           <form
             className="flex items-center gap-2"
             onSubmit={(e) => {
