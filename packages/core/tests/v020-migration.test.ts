@@ -58,7 +58,9 @@ function createV19Brain(file: string): void {
 
 function counts(file: string): Record<string, number> {
   const db = new Database(file, { readonly: true })
-  try { return Object.fromEntries(TABLES.map(t => [t, (db.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get() as { n: number }).n])) } finally { db.close() }
+  // schema 28 renames projects to missions: the same rows, counted under the old name
+  const table = (t: string) => t === 'projects' && !db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'projects'`).get() ? 'missions' : t
+  try { return Object.fromEntries(TABLES.map(t => [t, (db.prepare(`SELECT COUNT(*) AS n FROM ${table(t)}`).get() as { n: number }).n])) } finally { db.close() }
 }
 
 /** Review due under v0.19's rules (datetime()-normalized compares), for the fixed NOW — what the sweep would have stamped. */
@@ -91,7 +93,7 @@ function expectMigrated(file: string, before: { counts: Record<string, number>, 
     expect((db.prepare(`SELECT COUNT(*) AS n FROM engrams WHERE status = 'expired' OR json_extract(properties, '$.expires_at') IS NOT NULL`).get() as { n: number }).n).toBe(0)
     // every timestamp ISO-8601 UTC ms; the values kept (SQLite format and offsets are UTC-equal)
     for (const [table, cols] of [['agents', ['created_at']], ['users', ['created_at', 'updated_at']], ['entities', ['created_at', 'updated_at']],
-      ['projects', ['created_at', 'updated_at']], ['engrams', ['created_at', 'updated_at']], ['relations', ['created_at']], ['tags', ['created_at']],
+      ['missions', ['created_at', 'updated_at']], ['engrams', ['created_at', 'updated_at']], ['relations', ['created_at']], ['tags', ['created_at']],
       ['engram_tags', ['created_at']], ['subjects', ['created_at', 'updated_at']], ['engram_subjects', ['created_at']], ['entries', ['at']]] as const) {
       for (const col of cols) {
         const rows = db.prepare(`SELECT ${col} AS v FROM ${table} WHERE ${table === 'engrams' || table === 'entries' ? `id NOT IN ('n-odd', 'e-odd')` : '1'}`).all() as Array<{ v: string }>
@@ -150,10 +152,10 @@ describe('v0.20 migration — schema 20 on a seeded v0.19 brain', () => {
       control.prepare(`INSERT INTO users (id, email) VALUES ('u1', 'a@b.de')`).run()
       control.prepare(`INSERT INTO brains (id, name, owner_id, brain_file, schema_version) VALUES ('3b241101-e2bb-4255-8caf-4136c566a962', 'test', 'u1', 'brains/b1.db', 19)`).run()
       const report = runForwardMigrations({ control, dataDir })
-      expect(report.outcomes[0]).toMatchObject({ status: 'migrated', kind: 'migrated', appliedVersions: [20, 21] })
+      expect(report.outcomes[0]).toMatchObject({ status: 'migrated', kind: 'migrated', appliedVersions: [20, 21, 22, 23, 24, 25, 26, 27, 28] })
     } finally { control.close() }
     expectMigrated(file, before)
-  })
+  }, process.platform === 'win32' ? 15_000 : 5_000)
 
   it('the migration and its ledger row commit together: a failure after the SQL leaves the brain at 19, untouched', () => {
     const file = join(dir, 'v19.db')

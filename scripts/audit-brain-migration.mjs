@@ -55,16 +55,20 @@ const FORMAT = `CASE
 function stats(file) {
   const db = new Database(file, { readonly: true })
   const has = (t) => !!db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`).get(t)
+  // schema 28 renames projects to missions: the same rows, read under the name the brain has
+  const tableOf = (t) => (t === 'projects' && !has('projects') ? 'missions' : t)
   try {
     const formats = {}
     for (const [table, cols] of Object.entries(TIME_COLUMNS)) {
       for (const col of cols) {
-        formats[`${table}.${col}`] = Object.fromEntries(db.prepare(`SELECT ${FORMAT} AS f, COUNT(*) AS n FROM (SELECT ${col} AS v FROM ${table}) GROUP BY f ORDER BY f`).all().map(r => [r.f, r.n]))
+        formats[`${table}.${col}`] = Object.fromEntries(db.prepare(`SELECT ${FORMAT} AS f, COUNT(*) AS n FROM (SELECT ${col} AS v FROM ${tableOf(table)}) GROUP BY f ORDER BY f`).all().map(r => [r.f, r.n]))
       }
     }
     return {
       schema: db.prepare('SELECT MAX(version) AS v FROM _eml_migrations').get().v,
-      rows: Object.fromEntries(ROW_TABLES.map(t => [t, db.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get().n])),
+      rows: Object.fromEntries(ROW_TABLES.map(t => [t, db.prepare(`SELECT COUNT(*) AS n FROM ${tableOf(t)}`).get().n])),
+      // schema 28: project.<id> scopes become mission.<id>, one for one
+      scopes: db.prepare(`SELECT SUM(substr(scope, 1, 8) = 'project.') AS project, SUM(substr(scope, 1, 8) = 'mission.') AS mission FROM engrams`).get(),
       labels: has('labels') ? { labels: db.prepare('SELECT COUNT(*) AS n FROM labels').get().n, engram_labels: db.prepare('SELECT COUNT(*) AS n FROM engram_labels').get().n } : null,
       byTypeStatus: Object.fromEntries(db.prepare(`SELECT type || ' · ' || status AS k, COUNT(*) AS n FROM engrams GROUP BY k ORDER BY k`).all().map(r => [r.k, r.n])),
       expired: db.prepare(`SELECT COUNT(*) AS n FROM engrams WHERE status = 'expired'`).get().n,
@@ -119,6 +123,45 @@ function sizes(db, file) {
   return { file: statSync(file).size + wal, op_log: pages.op_log ?? 0, op_snapshots: pages.op_snapshots ?? 0 }
 }
 
+/** The log's last entry (seq and hash) and the shared brain it belongs to, or null for a private brain. */
+function logHead(file) {
+  const db = new Database(file, { readonly: true })
+  try {
+    const head = db.prepare('SELECT seq, hash FROM op_log ORDER BY seq DESC LIMIT 1').get() ?? null
+    const genesis = db.prepare('SELECT payload FROM op_log WHERE seq = 1').get()
+    return { head, team: genesis ? (JSON.parse(genesis.payload).team?.brain ?? null) : null }
+  } finally {
+    db.close()
+  }
+}
+
+/**
+ * From 21 on: the log verifies, and after a step its last entry is the checkpoint of the current schema. A shared
+ * brain's step writes no checkpoint (its first live device sends it through the relay, writeCheckpoint in log.ts):
+ * its step must leave the log as it was, and the log is verified by the replay at the new schema only after that.
+ */
+function liveLogProblems(file, stepped, headBefore) {
+  if (headBefore.team !== null) {
+    const { head } = logHead(file)
+    return stepped && JSON.stringify(head) !== JSON.stringify(headBefore.head)
+      ? [`the step changed the shared brain's op log (head ${JSON.stringify(headBefore.head)} before, ${JSON.stringify(head)} after)`]
+      : []
+  }
+  const db = new Database(file, { readonly: true })
+  try {
+    const result = verify(db)
+    const problems = result.ok ? [] : [`the op log does not verify: ${JSON.stringify(result).slice(0, 300)}`]
+    const last = db.prepare('SELECT payload FROM op_log ORDER BY seq DESC LIMIT 1').get()
+    const payload = last ? JSON.parse(last.payload) : null
+    if (stepped && (payload?.call !== 'brain.checkpoint' || payload.schema !== CURRENT_BRAIN_SCHEMA_VERSION)) {
+      problems.push(`the op log does not end in the checkpoint of schema ${CURRENT_BRAIN_SCHEMA_VERSION} (last: ${payload?.call} at ${payload?.schema})`)
+    }
+    return problems
+  } finally {
+    db.close()
+  }
+}
+
 /** Schema 21: the log holds exactly the genesis, its link is valid, and it and its snapshot hold the brain's state. */
 function genesisProblems(file) {
   const db = new Database(file, { readonly: true })
@@ -154,12 +197,18 @@ for (const ext of ['-wal', '-shm']) if (existsSync(source + ext)) copyFileSync(s
 
 try {
   const before = stats(copy)
+  const headBefore = before.schema >= 21 ? logHead(copy) : null
   new EML({ namespace: 'audit', dbPath: copy }).close()
   const after = stats(copy)
 
   const problems = []
   for (const t of ROW_TABLES) if (before.rows[t] !== after.rows[t]) problems.push(`${t}: ${before.rows[t]} rows before, ${after.rows[t]} after`)
   if (after.schema !== CURRENT_BRAIN_SCHEMA_VERSION) problems.push(`schema ${after.schema}, expected ${CURRENT_BRAIN_SCHEMA_VERSION}`)
+  if (after.schema >= 28) {
+    if ((after.scopes.project ?? 0) > 0) problems.push(`${after.scopes.project} engrams still in a project.<id> scope`)
+    const want = (before.scopes.project ?? 0) + (before.scopes.mission ?? 0)
+    if ((after.scopes.mission ?? 0) !== want) problems.push(`${after.scopes.mission ?? 0} engrams in a mission scope, expected ${want}`)
+  }
   if (after.labels) problems.push('labels tables still there')
   if (after.expired > 0) problems.push(`${after.expired} engrams still expired`)
   if (after.expiresAt > 0) problems.push(`${after.expiresAt} engrams still carry expires_at`)
@@ -183,11 +232,20 @@ try {
   }
   if (after.integrity !== 'ok') problems.push(`integrity_check: ${after.integrity}`)
   if (after.fkViolations > 0) problems.push(`${after.fkViolations} foreign-key violations`)
-  problems.push(...genesisProblems(copy))
+  // The step to 21 creates the log (its genesis alone) and fills ord in rowid order. A brain from 21 on has a live log
+  // and ord in write order: its step must leave a log that verifies and ends in the new schema's checkpoint.
   const ord = ordFacts(copy)
-  for (const [t, f] of Object.entries(ord)) {
-    if (f.rows > 0 && (f.distinct_ord !== f.rows || f.min_ord !== 1 || f.max_ord !== f.rows)) problems.push(`${t}.ord is not 1…${f.rows} without gaps or repeats`)
-    if (f.out_of_rowid_order > 0) problems.push(`${t}.ord: ${f.out_of_rowid_order} rows out of rowid order`)
+  if (before.schema <= 20) {
+    problems.push(...genesisProblems(copy))
+    for (const [t, f] of Object.entries(ord)) {
+      if (f.rows > 0 && (f.distinct_ord !== f.rows || f.min_ord !== 1 || f.max_ord !== f.rows)) problems.push(`${t}.ord is not 1…${f.rows} without gaps or repeats`)
+      if (f.out_of_rowid_order > 0) problems.push(`${t}.ord: ${f.out_of_rowid_order} rows out of rowid order`)
+    }
+  } else {
+    problems.push(...liveLogProblems(copy, before.schema < after.schema, headBefore))
+    for (const [t, f] of Object.entries(ord)) {
+      if (f.rows > 0 && f.distinct_ord !== f.rows) problems.push(`${t}.ord repeats a value`)
+    }
   }
   // from 20, the one step to 21 adds the log and ord and turns a task's assignee into a list: nothing else may change
   if (before.schema === 20 && after.comparableHash !== before.comparableHash) problems.push('the state changed beyond what the step to 21 does (the op log, ord, assignee_ids)')

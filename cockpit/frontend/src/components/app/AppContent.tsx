@@ -1,4 +1,4 @@
-// Kept: the Sidebar column + DeskTabBar + per-desk pane grids; every
+// Kept: the Sidebar column (spaces, desks, task views) + per-desk pane grids; every
 // visited desk stays MOUNTED and only the active one is shown
 // (display:none), so a terminal's xterm + WebSocket survive a desk switch;
 // lazy mount on first activation; the sidebar → pane handlers
@@ -13,11 +13,16 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { useProviders } from '@/lib/providers';
 import Sidebar from '../sidebar/view/Sidebar';
+import { TasksCard } from '../tasks-card/TasksCard';
+import { useTasksCardShown } from '@/stores/useTasksCardStore';
 import BrainDashboard from '../brain/BrainDashboard';
-import { ReviewScreen } from '../review/ReviewScreen';
+import { TaskBoard } from '../task-board/TaskBoard';
+import { taskSessionsKey, useTaskBoard } from '@/lib/task-board';
+import { loadTimeZone } from '@/lib/time-zone';
 import CommandPalette from '../command-palette/CommandPalette';
 import Settings from '../settings/view/Settings';
-import ProjectFolderDialog from '../project-creation-wizard/ProjectFolderDialog';
+import { ProjectModals } from '../projects/ProjectModals';
+import { useProjectActions } from '../projects/useProjectActions';
 import { EngramDrawer } from '../engram-drawer';
 import { PaletteOpsProvider, usePaletteOpsRegister } from '@/contexts/PaletteOpsContext';
 import { FirstRunSignIn } from '@/components/first-run/FirstRun';
@@ -25,32 +30,44 @@ import { findProjectOwningSession, projectsOfSpace, spaceLoaded, useProjectsStat
 import { usePaneContext } from '@/hooks/usePaneContext';
 import * as paneStore from '@/stores/usePaneStore';
 import { getTopView, setTopView, useTopView } from '@/stores/useTopViewStore';
-import { connectTurnEvents, countNeedsYou, markSeen, useTurnStore, waitingSessions, type SpawnRequest, type TurnEvent } from '@/stores/useTurnStateStore';
+import { connectTurnEvents, countNeedsYou, markSeen, useTurnStore, waitingSessions, type SpawnRequest } from '@/stores/useTurnStateStore';
 import { setSessionDeskMain } from '@/lib/session-actions';
 import { useSeenResults } from './useSeenResults';
+import { usePushLinks } from './usePushLinks';
 import { api } from '@/utils/api';
-import { readSettings, setHostChatView } from '@/components/settings/utils/settingsStorage';
+import { useCloseFallbacksWhenOff } from '@/lib/terminal-fallback';
+import { tellOnDesk } from '@/components/command-palette/openTask';
+import { spawnProblem } from '@/lib/spawn-problem';
 import { useDocumentTitle } from '@/hooks/useDocumentTitle';
 import { useNotesLiveSync } from '@/lib/notes';
 import { useTimeBeat } from '@/components/time-plugin/useTimeBeat';
 import type { Project, ProjectSession } from '@/types/app';
 
+import { NoDesk } from './NoDesk';
 import { PaneGridLayout } from './PaneGrid';
-import DeskTabBar from './DeskTabBar';
-import CompactNavBar from './CompactNavBar';
+import { ShortcutSheet } from '../top-bar/ShortcutSheet';
+import { useCockpitShortcuts } from '../top-bar/useCockpitShortcuts';
+import { setLauncherProjects } from '../session-launcher/launcher-projects';
+import CompactNavBar, { usePhoneOwnHeader } from './CompactNavBar';
+import { PhoneNavContext } from './phone-nav';
 import { SPACE_CHANGED_EVENT } from '@/stores/useSpaceStore';
 import { useQueryClient } from '@tanstack/react-query';
 import UpdateBanner from './UpdateBanner';
 import AgentUpgradeBanner from './AgentUpgradeBanner';
+import RuntimeMigrationBanner from './RuntimeMigrationBanner';
 import BrainHygieneBanner from './BrainHygieneBanner';
+import LinkFoldersBanner from './LinkFoldersBanner';
 import TeamBanner from './TeamBanner';
-import { useAboutInfo } from '@/hooks/useAboutInfo';
 import { useCompactLayout } from '@/hooks/useCompactLayout';
 import { cn } from '@/lib/utils';
 import { useDrawerSwipe } from '@/hooks/useDrawerSwipe';
 import { useSoftKeyboardOpen } from '@/hooks/useSoftKeyboardOpen';
 import { APP_HEIGHT_VAR, useVisibleViewportHeight } from '@/hooks/useVisibleViewportHeight';
-import { Brain } from 'lucide-react';
+import { OpenTaskToast } from '@/components/command-palette/OpenTaskToast';
+import { FileSlideOver } from '@/components/media/FileSlideOver';
+import { BrainPageHeader } from '@/components/brain/BrainPageHeader';
+import { TasksPageHeader } from '@/components/task-board/TasksPageHeader';
+import { MissionsPage } from '@/components/missions/MissionsPage';
 
 export default function AppContent() {
   return (
@@ -61,7 +78,6 @@ export default function AppContent() {
 }
 
 function AppContentInner() {
-  const { info: about } = useAboutInfo();
   const compact = useCompactLayout();
   useVisibleViewportHeight();
   // The compact layout's sidebar drawer; closed again whenever the layout widens.
@@ -70,9 +86,12 @@ function AppContentInner() {
   const closeDrawer = useCallback(() => setDrawerOpen(false), []);
   const openDrawer = useCallback(() => setDrawerOpen(true), []);
   useDrawerSwipe(compact, drawerOpen, openDrawer, closeDrawer);
+  const ownHeader = usePhoneOwnHeader();
+  const phoneNav = useMemo(() => ({ openDrawer }), [openDrawer]);
   const keyboardOpen = useSoftKeyboardOpen();
   const {
     projects,
+    projectsSpaceId,
     projectsBySpace,
     isLoadingProjects,
     showSettings,
@@ -89,19 +108,24 @@ function AppContentInner() {
     openSettings,
     refreshProjects: refreshProjectsSilently,
   });
+  // The empty panes' launcher offers the open space's projects.
+  useEffect(() => { setLauncherProjects(projects); }, [projects]);
+  // ⌘. Inbox, ⌘, Settings, G then I / N / P, ? (top-bar/shortcuts.ts lists them all).
+  const openSettingsDefault = useCallback(() => openSettings(), [openSettings]);
+  useCockpitShortcuts(openSettingsDefault);
+
+  // Every time reads and shows in the user's time zone (Settings): read it from the host. A browser fills it in
+  // only while none is saved; it never replaces a saved one (lib/time-zone.ts).
+  useEffect(() => { void loadTimeZone(); }, []);
 
   // Header-level view: the fixed Brain tab vs the desk/pane grid.
   const topView = useTopView();
-  // The phone has no way back from the Brain tab, so it stays on the desks.
-  useEffect(() => {
-    if (compact && topView === 'brain') setTopView('desks');
-  }, [compact, topView]);
 
   // ── Turn state (finished / working / waiting) ─────────────────────────
   // Streams from the host (Claude Code hooks → /api/events). A finished
   // session counts as unseen until the user is looking at its desk with
-  // the window in front; that drives the tab badges, the title count and
-  // the opt-in browser notification.
+  // the window in front; that drives the tab badges and the title count.
+  // Notifications are web push from the host (lib/push.ts).
   const turnSnapshot = useTurnStore();
   const projectsRef = React.useRef(projects);
   projectsRef.current = projects;
@@ -109,17 +133,29 @@ function AppContentInner() {
   projectsBySpaceRef.current = projectsBySpace;
   const refreshProjectsRef = React.useRef(refreshProjectsSilently);
   refreshProjectsRef.current = refreshProjectsSilently;
-  const { data: providers } = useProviders();
-  paneStore.setDefaultProvider((providers?.find((provider) => provider.isDefault) ?? providers?.[0])?.id ?? null);
-  const hostChatView = providers?.find((provider) => provider.id === 'claude')?.settings?.chatView;
+  // A session with a task is called by its task and waits for you only while its task does: a task renamed, closed or
+  // answered anywhere changes its sessions in the list too.
+  const { data: taskBoard } = useTaskBoard();
+  const taskSessions = taskBoard ? taskSessionsKey(taskBoard) : null;
+  const seenTaskSessionsRef = React.useRef<string | null>(null);
   React.useEffect(() => {
-    if (typeof hostChatView === 'boolean') setHostChatView(hostChatView);
-  }, [hostChatView]);
-  // One test for "empty pane" everywhere: a terminal pane whose projectId and
+    if (taskSessions === null) return;
+    // The first board too: the list may have been read before the host had a board.
+    if (seenTaskSessionsRef.current !== taskSessions) void refreshProjectsRef.current();
+    seenTaskSessionsRef.current = taskSessions;
+  }, [taskSessions]);
+  const { data: providers } = useProviders();
+  paneStore.setProviders(providers);
+  paneStore.setDefaultProvider((providers?.find((provider) => provider.isDefault) ?? providers?.[0])?.id ?? null);
+  // A pane in the terminal fallback goes back to the chat when the switch (Settings › Advanced) is off.
+  useCloseFallbacksWhenOff();
+  // One test for "empty pane" everywhere: a session pane whose projectId and
   // pre-minted session both resolve to no project (Choose Your Project), or a
   // note pane with neither a note nor a project (Pick a project…). Against the
   // projects of the pane's own space.
   paneStore.setEmptyPaneTest((pane) => {
+    // A file pane is never empty while it names its file; it needs no project.
+    if (pane.paneView === 'file') return !pane.filePath;
     const desk = paneStore.getDeskOfPane(pane.id);
     // Projects not loaded yet (a space first opened from the All view): nothing
     // can be told about the pane, so only one without a project counts as empty,
@@ -130,40 +166,12 @@ function AppContentInner() {
       : projectsRef.current;
     const known = spaceProjects.some((project) => project.projectId === pane.projectId);
     if (pane.paneView === 'note') return !pane.noteId && !known;
-    return (pane.paneView === 'terminal' || pane.paneView === 'chat') && !known &&
+    return pane.paneView === 'chat' && !known &&
       !findProjectOwningSession(spaceProjects, pane.sessionId ?? '');
   });
 
-  // The last "Session finished" notification per session, closed when the next one comes.
-  const sessionNotifications = useRef(new Map<string, Notification>());
-
   useEffect(() => {
-    const onTurn = (event: TurnEvent) => {
-      if ((event.state !== 'done' && event.state !== 'waiting') || event.silent || event.repeated || !readSettings().notifyOnDone) return;
-      if (document.visibilityState === 'visible' && document.hasFocus()) return;
-      if (!('Notification' in window) || Notification.permission !== 'granted') return;
-      const session = projectsRef.current
-        .flatMap((project) => project.sessions ?? [])
-        .find((candidate) => candidate.id === event.sessionId);
-      try {
-        // A fresh tag per turn: a notification that reuses a tag replaces the
-        // old one without a banner, and on macOS `renotify` does not bring the
-        // banner back — so only a session's first turn alerted. Closing the
-        // session's previous notification keeps one entry per session.
-        sessionNotifications.current.get(event.sessionId)?.close();
-        const name = event.title || session?.summary;
-        const heading = event.state === 'waiting' ? 'Needs you' : event.batch && event.batch > 1 ? `All ${event.batch} workers finished` : 'Session finished';
-        const notification = new Notification(heading, {
-          body: name || (event.state === 'waiting' ? 'A session is waiting for you' : 'Claude finished a turn'),
-          tag: `${event.sessionId}:${Date.now()}`,
-        });
-        sessionNotifications.current.set(event.sessionId, notification);
-        notification.onclose = () => {
-          if (sessionNotifications.current.get(event.sessionId) === notification) sessionNotifications.current.delete(event.sessionId);
-        };
-      } catch { /* notifications unavailable */ }
-    };
-    // Worker sessions requested by a session (skill spawn-session) or by the
+    // Sessions the cockpit starts for a session (a split, a scheduled run, a task run) or by the
     // host (first run: sign-in, getting started): claim each one — only one tab
     // gets it — and open its pane on the requester's desk. A project the page
     // doesn't know yet (just made by the host) is loaded first: a pane with an
@@ -172,9 +180,11 @@ function AppContentInner() {
     // worker of another space would wait out the whole loop (minutes in a
     // background tab, where the browser throttles the timers).
     const knownProject = (projectId: string) => projectsRef.current.some((project) => project.projectId === projectId);
-    const openWorker = async (request: SpawnRequest, inChat: boolean) => {
+    const openWorker = async (request: SpawnRequest) => {
       // Decided before loading the project — that can auto-select it into the empty pane.
       const replacePaneId = request.placement === 'replace-empty-desk' ? paneStore.findEmptyDeskPane() : null;
+      // The first run's session is what the user waits for: the cockpit shows its desk, whatever view was open.
+      if (request.placement === 'replace-empty-desk') setTopView('desks');
       const inOpenSpace = (request.spaceId ?? null) === paneStore.getActiveSpaceId();
       if (inOpenSpace && !knownProject(request.projectId)) {
         await refreshProjectsRef.current();
@@ -182,20 +192,24 @@ function AppContentInner() {
       }
       // The request names a further space by brain id; absent = main, which the pane store calls null.
       // Its id is the worker's session id — the requester already got the worker's address from it.
-      paneStore.addWorkerPane({ ...request, sessionId: request.id, spaceId: request.spaceId ?? null, replacePaneId, inChat });
+      // The host started it in the chat with its prompt: the pane only joins.
+      const { prompt: _prompt, ...worker } = request;
+      paneStore.addWorkerPane({ ...worker, sessionId: request.id, spaceId: request.spaceId ?? null, replacePaneId });
     };
     const onSpawns = (requests: SpawnRequest[]) => {
       for (const request of requests) {
-        // A session's worker runs on the host and shows in the sidebar, unless it asked for a pane.
-        if (request.fromSessionId && !request.open) continue;
+        // A session's worker, a job's run and a background task run stay on the host and show in the sidebar, unless they asked for a pane.
+        if ((request.fromSessionId || request.origin === 'job' || request.origin === 'runner') && !request.open) continue;
+        // The host starts the worker in the chat, or says why it could not: no terminal to fall back to.
         void api.claimSpawn(request.id).then(async (response) => {
-          if (!response.ok) return;
-          const { runtime } = await response.json() as { runtime?: string };
-          return openWorker(request, runtime === 'sdk');
+          if (response.ok) return openWorker(request);
+          const body = await response.json().catch(() => null) as { error?: { code?: string; message?: string } } | null;
+          const why = spawnProblem(body?.error);
+          if (why) tellOnDesk(why);
         }).catch(() => { /* host gone — the request is dropped with it */ });
       }
     };
-    return connectTurnEvents(onTurn, onSpawns);
+    return connectTurnEvents(onSpawns);
   }, []);
   // Note changes on the same stream → note queries + the sidebar's unseen dot.
   useNotesLiveSync();
@@ -228,6 +242,7 @@ function AppContentInner() {
   }, [desks]);
 
   useSeenResults();
+  usePushLinks();
 
   // "Seen" has two triggers. Explicit: the user switches to a desk (or
   // back from the Brain view) — that is looking, regardless of window
@@ -260,44 +275,26 @@ function AppContentInner() {
     [desks, turnSnapshot],
   );
   const activeDeskId = paneStore.useActiveDeskId();
+  const tasksCardOn = useTasksCardShown(activeDeskId) && !compact && topView === 'desks';
+  // Undefined while the space shown has no desk open (its last one closed): the desk area shows NoDesk.
   const activeDesk = useMemo(
-    () => desks.find(s => s.id === activeDeskId) ?? desks[0],
+    () => desks.find(s => s.id === activeDeskId),
     [desks, activeDeskId],
   );
-  const activePaneId = activeDesk.activePaneId;
+  const activePaneId = activeDesk?.activePaneId ?? '';
 
   // Lazy-mount: a desk is added the first time it becomes active (or gets a
   // waiting worker pane) and never removed (until deleted, when it drops out
   // of `desks`), so a desk you never open doesn't start its terminals.
   const [mountedDeskIds, setMountedDeskIds] = React.useState<Set<string>>(
-    () => new Set([activeDeskId]),
+    () => new Set(activeDeskId ? [activeDeskId] : []),
   );
-  // A desk holding a worker pane that still waits for its first message is
-  // mounted right away (hidden), so the worker starts without being looked at.
+  // Workers start in the chat on the host, so a desk with a new worker pane waits to be opened like any other.
   useEffect(() => {
-    setMountedDeskIds(prev => {
-      const wanted = desks
-        .filter(s => s.id === activeDeskId || s.panes.some(p => paneStore.hasPendingShellCommand(p.id)))
-        .map(s => s.id)
-        .filter(id => !prev.has(id));
-      return wanted.length ? new Set([...prev, ...wanted]) : prev;
-    });
-  }, [activeDeskId, desks]);
+    setMountedDeskIds(prev => (!activeDeskId || prev.has(activeDeskId) ? prev : new Set([...prev, activeDeskId])));
+  }, [activeDeskId]);
 
   // ── Sidebar handlers (drive the active pane) ────────────────────────
-  const handleProjectSelect = useCallback((_project: Project) => {
-    // Clicking a project is PURE sidebar navigation — it expands the project
-    // and reveals its sessions (handled inside the sidebar). It must NOT
-    // touch the active pane.
-    //
-    // Re-homing the active pane's projectId here used to silently swap a
-    // running terminal: the project path is part of the host's PTY key, so
-    // changing the pane's project tore down the live PTY and reconnected to
-    // a different one — the "active terminal got swapped" bug.
-    //
-    // A pane only adopts a project when the user opens an actual session in
-    // it (handleSessionSelect) or starts a new one (handleNewSession).
-  }, []);
 
   // The project a sidebar session belongs to. Callers tag it (__projectId);
   // when that is missing, derive it from the projects list so a pane never
@@ -312,106 +309,53 @@ function AppContentInner() {
   // on its desk, in its view, leaving the Brain tab — never duplicated; else
   // an empty active pane takes it; else it opens next to the active pane.
   const handleSessionSelect = useCallback((session: ProjectSession) => {
-    const target = { surface: 'terminal' as const, projectId: projectIdForSession(session), sessionId: session.id, chat: session.runtime === 'sdk' };
+    const target = { surface: 'session' as const, projectId: projectIdForSession(session), sessionId: session.id };
     if (session.__spaceKey !== undefined) paneStore.openSessionInSpace(session.__spaceKey, target);
     else paneStore.openInPane(target);
   }, [projectIdForSession]);
 
-  // "Set folder…" from the sidebar. (A project without a folder no longer
-  // needs one before its first session — the host makes a cockpit folder.)
-  const [folderTarget, setFolderTarget] = React.useState<{ project: Project } | null>(null);
+  // Project management (Plan) and its dialogs: here, so the launcher's "New project…" opens the
+  // wizard from any view.
+  const projectActions = useProjectActions({ onChanged: handleSidebarRefresh, onRemoved: handleProjectDelete });
 
   // A new session never overwrites what the active pane shows.
   const handleNewSession = useCallback((project: Project) => {
-    paneStore.openInPane({ surface: 'terminal', projectId: project.projectId });
+    paneStore.openInPane({ surface: 'session', projectId: project.projectId });
   }, []);
+
+  // The tasks card is not shown any more (decision tasks-card-out-of-ui); its code goes in the cleanup at the end.
 
   // ── Sidebar derives its selection from the active pane.
   const activePaneCtx = usePaneContext(activePaneId, projects);
   useDocumentTitle(activePaneCtx.project?.displayName, unseenTotal);
 
-  // In the drawer a pick is the end of the errand: show what was picked.
-  const closingDrawer = <A extends unknown[]>(handler: (...args: A) => void) =>
-    (...args: A) => { handler(...args); setDrawerOpen(false); };
-
   return (
+    <PhoneNavContext.Provider value={phoneNav}>
     <div
       data-app-root
       className="fixed inset-x-0 top-0 flex flex-col bg-background"
       style={{ height: `var(${APP_HEIGHT_VAR}, 100dvh)` }}
     >
-      {/* One top row across the full width (cockpit layout): the brand label at the left, the desk tabs beside it.
-          The sidebar rail and the pane grid start below it, top-aligned. */}
-      {!compact && (
-      <div className="flex h-[54px] flex-shrink-0 items-stretch border-b border-foreground/15 bg-background/60 pt-[env(safe-area-inset-top)] backdrop-blur-sm box-content">
-        {/* Brand: the same coral brain mark as Settings › About, then the wordmark. */}
-        <div className="flex flex-shrink-0 items-center gap-2.5 pr-4 pl-3 text-[18px] font-semibold tracking-wide text-primary">
-          <span className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-lg bg-primary/90 shadow-sm">
-            <Brain className="h-4 w-4 text-primary-foreground" />
-          </span>
-          EML COCKPIT
-          {about && (
-            <button
-              type="button"
-              onClick={() => openSettings('about')}
-              title="About EML Cockpit"
-              className="font-mono text-[11px] font-normal tracking-normal text-muted-foreground/70 transition-colors hover:text-foreground"
-            >
-              v{about.version}
-            </button>
-          )}
-          {about?.runMode === 'dev' && (
-            <span
-              className="rounded border border-warning/50 bg-warning/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold tracking-wider text-warning"
-              title={`Development cockpit (v${about.version}) — not your production cockpit`}
-            >
-              DEV
-            </span>
-          )}
-        </div>
-        {/* Per brain space: its Brain tab (the dashboard) and its desks (DeskTabBar). */}
-        {/* Many spaces scroll sideways; the mouse wheel scrolls it too. */}
-        <div
-          className="scrollbar-hide min-w-0 flex-1 overflow-x-auto"
-          onWheel={(e) => { if (e.deltaY !== 0 && e.deltaX === 0) e.currentTarget.scrollLeft += e.deltaY; }}
-        >
-          <DeskTabBar />
-        </div>
-      </div>
-      )}
-
-      {/* Full width under the header, in this order: update (available → installing → outcome),
-          a space without an agent (the agent upgrade), a shared brain that is not live, brain hygiene. */}
-      <div className={cn(compact && 'pt-[env(safe-area-inset-top)] empty:hidden')}>
-        <UpdateBanner />
-        <AgentUpgradeBanner />
-        <TeamBanner />
-        <BrainHygieneBanner />
-      </div>
 
       <div className="relative flex min-h-0 flex-1">
       {/* Card styling (frosted/rounded/overflow) lives inside Sidebar: it
           renders the icon rail plus a hover overlay that must extend past
-          this wrapper — overflow-hidden here would clip it. z-40 lifts the
-          overlay above the pane grid. */}
-      <div className={compact ? 'contents' : 'relative z-40 my-2 ml-2 h-[calc(100%-1rem)] flex-shrink-0'}>
+          this wrapper — overflow-hidden here would clip it. The chrome layer
+          lifts the overlay above the pane grid; the row stretches it to its
+          height less the margins. */}
+      <div className={compact ? 'contents' : 'relative z-(--z-chrome) flex-shrink-0 self-stretch'}>
         <Sidebar
           drawer={compact ? { open: drawerOpen, onClose: closeDrawer } : undefined}
-          projects={projects}
-          projectsBySpace={projectsBySpace}
-          selectedProject={activePaneCtx.project}
-          selectedSession={activePaneCtx.session}
-          onProjectSelect={compact ? closingDrawer(handleProjectSelect) : handleProjectSelect}
-          onSessionSelect={compact ? closingDrawer(handleSessionSelect) : handleSessionSelect}
-          onNewSession={compact ? closingDrawer(handleNewSession) : handleNewSession}
-          onSessionDelete={handleSessionDelete}
-          onProjectDelete={handleProjectDelete}
-          isLoading={isLoadingProjects}
-          onRefresh={handleSidebarRefresh}
-          onShowSettings={() => { setDrawerOpen(false); openSettings(); }}
-          onSetFolder={(project) => setFolderTarget({ project })}
+          onShowSettings={(tab) => { setDrawerOpen(false); openSettings(tab); }}
         />
       </div>
+
+      {/* The desk's tasks card, next to the sidebar while it is on for the desk in front (Dominik 2026-12-04). */}
+      {tasksCardOn && (
+        <div className="relative flex-shrink-0 self-stretch">
+          <TasksCard projects={projectsBySpace} />
+        </div>
+      )}
 
       {/* The home indicator's inset is only needed at the screen's bottom edge. With the keyboard
           up the app already ends above it, but iOS keeps reporting the inset. */}
@@ -419,18 +363,46 @@ function AppContentInner() {
         className={cn('relative flex min-w-0 flex-1 flex-col', !compact && !keyboardOpen && 'pb-[env(safe-area-inset-bottom)]')}
         style={compact ? ({ '--bottom-inset': keyboardOpen ? '0px' : 'env(safe-area-inset-bottom)' } as React.CSSProperties) : undefined}
       >
+        {/* Over the panes, in this order: update (available → installing → outcome), a space without
+            an agent (the agent upgrade), a shared brain that is not live, brain hygiene, folders not in a brain project. */}
+        {/* On a phone the top banner sits between the floating menu and close buttons. */}
+        <div className={cn('peer', compact && 'pt-[env(safe-area-inset-top)] empty:hidden', compact && !ownHeader && '[&>:first-child]:mx-[calc(var(--inset-phone-nav)+--spacing(1))]')}>
+          <UpdateBanner />
+          <AgentUpgradeBanner />
+          <RuntimeMigrationBanner />
+          <TeamBanner />
+          <BrainHygieneBanner />
+          <LinkFoldersBanner space={projectsSpaceId} projects={projects} onChanged={handleSidebarRefresh} onRemoved={handleProjectDelete} />
+        </div>
         {compact && <CompactNavBar onOpenMenu={openDrawer} />}
+        {/* The Inbox and a session's chat have their own header row: it sits under the status bar itself (PhoneScreen). */}
         <div className="relative min-h-0 min-w-0 flex-1">
           {/* The brain dashboard overlays the grid box when the Brain tab is
               active; the desks below stay mounted (hidden) so terminals
               keep running. */}
           {topView === 'brain' && (
-            <div className="absolute inset-0 flex min-h-0 min-w-0 flex-col">
-              <BrainDashboard />
+            <div className="absolute inset-0 flex min-h-0 min-w-0 flex-col bg-card">
+              {!compact && <BrainPageHeader />}
+              <div className="relative flex min-h-0 flex-1 flex-col">
+                <BrainDashboard />
+              </div>
             </div>
           )}
-          {/* The review screen lies over the desks the same way: they stay as they are. */}
-          {topView === 'review' && <ReviewScreen />}
+          {/* With no banner above, the task views start below the phone's floating buttons, as a pane does. */}
+          {topView === 'tasks' && (
+            <div className={cn('absolute inset-0 flex min-h-0 min-w-0 flex-col bg-background', compact && !ownHeader && '[.peer:empty~*_&]:pt-[calc(env(safe-area-inset-top)+var(--pad-pane-compact-top))]')}>
+              {!compact && <TasksPageHeader />}
+              <div className="relative flex min-h-0 flex-1 flex-col">
+                <TaskBoard />
+              </div>
+            </div>
+          )}
+          {topView === 'missions' && (
+            <div className="absolute inset-0 flex min-h-0 min-w-0 flex-col">
+              <MissionsPage />
+            </div>
+          )}
+          {topView === 'desks' && !activeDesk && <NoDesk />}
           {/* All visited desks stay mounted, stacked in the same box; only
               the active one is shown. Hiding (not unmounting) keeps each
               desk's terminals/WebSockets alive across switches. */}
@@ -471,13 +443,7 @@ function AppContentInner() {
       <EngramDrawer projects={projects} />
       </div>
 
-      {folderTarget && (
-        <ProjectFolderDialog
-          project={folderTarget.project}
-          onClose={() => setFolderTarget(null)}
-          onSaved={() => { void refreshProjectsSilently(); }}
-        />
-      )}
+      <ProjectModals actions={projectActions} />
 
       <Settings
         isOpen={showSettings}
@@ -486,7 +452,10 @@ function AppContentInner() {
       />
 
       <FirstRunSignIn />
+      <ShortcutSheet />
 
+      <OpenTaskToast />
+      <FileSlideOver />
       <CommandPalette
         projects={projects}
         selectedProject={activePaneCtx.project}
@@ -502,5 +471,7 @@ function AppContentInner() {
         }}
       />
     </div>
+    </PhoneNavContext.Provider>
   );
 }
+

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll } from 'vitest'
+import { describe, it, expect } from 'vitest'
 import { createHash, createPrivateKey, createPublicKey, verify } from 'crypto'
 import { readFileSync } from 'fs'
 import { join } from 'path'
@@ -26,7 +26,8 @@ const nodeX25519Public = (secret: Buffer): Buffer => createPublicKey(createPriva
 const nodeVerify = (publicKey: string, text: string, sig: string): boolean =>
   verify(null, Buffer.from(text, 'utf-8'), { key: Buffer.concat([ED25519_SPKI, b64(publicKey)]), format: 'der', type: 'spki' }, b64(sig))
 
-beforeAll(() => ready())
+// libsodium is loaded before collection, so a describe body may build keys too.
+await ready()
 
 describe('key pairs', () => {
   it('Ed25519 from a seed matches RFC 8032 §7.1 test 1', () => {

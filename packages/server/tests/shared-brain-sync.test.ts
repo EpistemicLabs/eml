@@ -23,7 +23,7 @@ const BROKEN = '1c9e6679-7425-40de-944b-e07fc1f90a01'  // its team file is cut o
 const RETRY = '2c9e6679-7425-40de-944b-e07fc1f90a02'   // created with a stale grant first
 const EMPTY = '4c9e6679-7425-40de-944b-e07fc1f90a04'   // provisioned for a creation that never happens; discarded
 const LOCAL = '5c9e6679-7425-40de-944b-e07fc1f90a05'   // a private brain the host deletes
-const JOINED = '3c9e6679-7425-40de-944b-e07fc1f90a03'  // juno's team brain at another relay, which lasse's server joins
+const JOINED = '3c9e6679-7425-40de-944b-e07fc1f90a03'  // juno's team brain at another relay, which lara's server joins
 const NOW = '2026-11-03T08:00:00.000Z'
 
 describe('a shared brain through the server', () => {
@@ -70,7 +70,7 @@ describe('a shared brain through the server', () => {
 
     relay = await FakeRelay.start(BRAIN)
     retryRelay = await FakeRelay.start(RETRY)
-    // juno's brain JOINED at its relay, with an open invite for lasse
+    // juno's brain JOINED at its relay, with an open invite for lara
     juno = new Team(JOINED)
     joinRelay = await FakeRelay.start(JOINED, juno.genesis())
     juno.deliver(joinRelay.log[0].record, 1, joinRelay.log[0].at)
@@ -145,11 +145,11 @@ describe('a shared brain through the server', () => {
 
   it('rescopes through the relay: 200 with the count, in the relay\'s log, the engram in its new scope', async () => {
     const id = (await get(BRAIN, '/list?search=through')).body.engrams[0].id
-    expect((await post(BRAIN, '/object/project', { id: 'moved-here', name: 'Moved here' })).status).toBe(201)
-    const r = await post(BRAIN, '/rescope', { ids: [id], scope: 'project.moved-here' })
+    expect((await post(BRAIN, '/object/mission', { goal: 'g', kpi: { due: '2027-06-30' }, mode: 'grows', id: 'moved-here', name: 'Moved here' })).status).toBe(201)
+    const r = await post(BRAIN, '/rescope', { ids: [id], scope: 'mission.moved-here' })
     expect(r).toMatchObject({ status: 200, body: { moved: 1, unchanged: 0 } })
     expect(relay.log).toHaveLength(4)
-    expect((await get(BRAIN, `/engram/${id}`)).body.scope).toBe('project.moved-here')
+    expect((await get(BRAIN, `/engram/${id}`)).body.scope).toBe('mission.moved-here')
   })
 
   it('GET /team: a private brain is not shared; the team brain shows its state, no read-only text, its member and the member set', async () => {
@@ -224,18 +224,18 @@ describe('a shared brain through the server', () => {
 
   it('refuses a join with a link that is no invite link for this brain, or a handle that is none', async () => {
     const link = inviteLink(invite)
-    expect(await post(JOINED, '/team/join', { link: 'https://relay.test/i/1/x', handle: 'lasse' })).toMatchObject({ status: 400, body: { code: 'INVALID_INVITE', error: 'This is not an invite link for this brain.' } })
-    expect(await post(JOINED, '/team/join', { link: inviteLink(newInvite(joinRelay.host, BRAIN, NOW)), handle: 'lasse' })).toMatchObject({ status: 400, body: { code: 'INVALID_INVITE' } })
-    expect(await post(JOINED, '/team/join', { link, handle: 'Lasse!' })).toMatchObject({ status: 400, body: { code: 'INVALID_HANDLE' } })
+    expect(await post(JOINED, '/team/join', { link: 'https://relay.test/i/1/x', handle: 'lara' })).toMatchObject({ status: 400, body: { code: 'INVALID_INVITE', error: 'This is not an invite link for this brain.' } })
+    expect(await post(JOINED, '/team/join', { link: inviteLink(newInvite(joinRelay.host, BRAIN, NOW)), handle: 'lara' })).toMatchObject({ status: 400, body: { code: 'INVALID_INVITE' } })
+    expect(await post(JOINED, '/team/join', { link, handle: 'Lara!' })).toMatchObject({ status: 400, body: { code: 'INVALID_HANDLE' } })
     // a host that is no relay origin: credentials, a path before the invite path
-    expect(await post(JOINED, '/team/join', { link: link.replace('https://', 'https://user@'), handle: 'lasse' })).toMatchObject({ status: 400, body: { code: 'INVALID_INVITE' } })
-    expect(await post(JOINED, '/team/join', { link: link.replace('/i/1/', '/path/i/1/'), handle: 'lasse' })).toMatchObject({ status: 400, body: { code: 'INVALID_INVITE' } })
+    expect(await post(JOINED, '/team/join', { link: link.replace('https://', 'https://user@'), handle: 'lara' })).toMatchObject({ status: 400, body: { code: 'INVALID_INVITE' } })
+    expect(await post(JOINED, '/team/join', { link: link.replace('/i/1/', '/path/i/1/'), handle: 'lara' })).toMatchObject({ status: 400, body: { code: 'INVALID_INVITE' } })
     expect(joinRelay.joins).toEqual([])
     expect(existsSync(teamFilePath(tmpDir, JOINED))).toBe(false)
   })
 
   it('a join of an invite the relay does not have: 410 INVITE_CLOSED, and the brain stays new and empty', async () => {
-    const r = await post(JOINED, '/team/join', { link: inviteLink(newInvite(joinRelay.host, JOINED, NOW)), handle: 'lasse' })
+    const r = await post(JOINED, '/team/join', { link: inviteLink(newInvite(joinRelay.host, JOINED, NOW)), handle: 'lara' })
     expect(r).toMatchObject({ status: 410, body: { code: 'INVITE_CLOSED', error: 'This invite is closed (unknown); ask the owner for a new link.' } })
     expect(joinRelay.joins).toHaveLength(1)
     expect(existsSync(teamFilePath(tmpDir, JOINED))).toBe(false)
@@ -243,32 +243,32 @@ describe('a shared brain through the server', () => {
 
   it('joins the team brain: 202 while the owner has not accepted, read-only meanwhile, 201 once the member is added and holds the key, then writes as the member', async () => {
     const link = inviteLink(invite)
-    const r = await post(JOINED, '/team/join', { link, handle: 'lasse' })
-    expect(r).toMatchObject({ status: 202, body: { code: 'TEAM_JOIN_PENDING', message: 'The join is with the relay; the brain is live once the owner has accepted it and this device holds the key.', brain: JOINED, handle: 'lasse' } })
+    const r = await post(JOINED, '/team/join', { link, handle: 'lara' })
+    expect(r).toMatchObject({ status: 202, body: { code: 'TEAM_JOIN_PENDING', message: 'The join is with the relay; the brain is live once the owner has accepted it and this device holds the key.', brain: JOINED, handle: 'lara' } })
     expect(r.body.member).toMatch(/^([0-9a-f]{5} ){7}[0-9a-f]{5}$/)
     const note = flat(validNote({ title: 't-while-joining' }))
     const early = await post(JOINED, `/engram/${note.type}`, note.body)
     expect(early).toMatchObject({ status: 503, body: { code: 'SHARED_BRAIN_READ_ONLY' } })
     expect(early.body.error).toBe('This shared brain is read-only right now: it is still joining its team brain. Reads still work; try the write again once it is back.')
     expect((await get(JOINED, '/list')).status).toBe(200)
-    // the inviter: opens the join, accepts it, adds the member, wraps the key for lasse's device
+    // the inviter: opens the join, accepts it, adds the member, wraps the key for lara's device
     const join = openJoin(invite, joinRelay.joinOf(invite.invite_id), NOW)
-    expect(join.handle).toBe('lasse')
+    expect(join.handle).toBe('lara')
     joinRelay.acceptJoin(joinAccept(invite, join.join_hash, cert(juno.owner, JOINED), juno.anchor()))
     joinRelay.inject(juno.addJoiner(join))
     joinRelay.putKey(join.device_cert.device_sign, juno.wrappedFor(0, join.device_cert.device_sign))
-    let again = await post(JOINED, '/team/join', { link, handle: 'lasse' })
+    let again = await post(JOINED, '/team/join', { link, handle: 'lara' })
     for (let i = 0; i < 60 && again.status !== 201; i++) {
       await new Promise(resolve => setTimeout(resolve, 250))
-      again = await post(JOINED, '/team/join', { link, handle: 'lasse' })
+      again = await post(JOINED, '/team/join', { link, handle: 'lara' })
     }
-    expect(again).toMatchObject({ status: 201, body: { brain: JOINED, member: r.body.member, handle: 'lasse' } })
+    expect(again).toMatchObject({ status: 201, body: { brain: JOINED, member: r.body.member, handle: 'lara' } })
     const file = JSON.parse(readFileSync(teamFilePath(tmpDir, JOINED), 'utf-8'))
     expect(file.join).toBeUndefined()
     expect(file.accept).toBeUndefined()
     expect(file.identity).toBeDefined()
     const written = await post(JOINED, `/engram/${note.type}`, note.body)
-    expect(written).toMatchObject({ status: 201, body: { title: 't-while-joining', ingested_by: 'lasse' } })
+    expect(written).toMatchObject({ status: 201, body: { title: 't-while-joining', ingested_by: 'lara' } })
     expect(joinRelay.log).toHaveLength(3)
     expect(joinRelay.joins).toHaveLength(2)
   }, 30000)
@@ -280,54 +280,60 @@ describe('a shared brain through the server', () => {
     expect(invited.body.link).toMatch(new RegExp(`^https://${relay.host}/i/1/${BRAIN}/${invited.body.invite_id}#[A-Za-z0-9_-]{43}$`))
     expect((await get(BRAIN, '/team')).body.invites).toEqual([{ invite_id: invited.body.invite_id, expires_at: invited.body.expires_at, role: 'member', pending: null }])
     expect(JSON.stringify((await get(BRAIN, '/team')).body)).not.toContain(invited.body.link.split('#')[1])
-    // lasse joins from another cockpit: an empty brain with the team brain's id, its Sync in join mode (here in-process), through the same relay
+    // lara joins from another cockpit: an empty brain with the team brain's id, its Sync in join mode (here in-process), through the same relay
     const lasseDb = initDatabase(':memory:', undefined, BRAIN, { log: false })
-    const lasseFile = joinTeamBrain({ brain: BRAIN, link: invited.body.link, handle: 'lasse', now: NOW })
-    const lasse = new Sync(lasseDb, lasseFile, { deadlineMs: 3000, backoffMs: [20, 100] })
-    lasse.start()
+    const lasseFile = joinTeamBrain({ brain: BRAIN, link: invited.body.link, handle: 'lara', now: NOW })
+    const lara = new Sync(lasseDb, lasseFile, { deadlineMs: 3000, backoffMs: [20, 100] })
+    lara.start()
     try {
-      expect(await lasse.whenLive()).toEqual({ kind: 'joining', waiting: 'accept' })
+      expect(await lara.whenLive()).toEqual({ kind: 'joining', waiting: 'accept' })
       const lasseFingerprint = fingerprint(lasseFile.identity!.publicKey)
       let team = await get(BRAIN, '/team')
       for (let i = 0; i < 40 && !team.body.invites[0]?.pending; i++) {
         await new Promise(resolve => setTimeout(resolve, 100))
         team = await get(BRAIN, '/team')
       }
-      expect(team.body.invites[0].pending).toMatchObject({ handle: 'lasse', fingerprint: lasseFingerprint })
+      expect(team.body.invites[0].pending).toMatchObject({ handle: 'lara', fingerprint: lasseFingerprint })
       expect(await post(BRAIN, '/team/invites', { role: 'admin' })).toMatchObject({ status: 400, body: { code: 'INVALID_ROLE' } })
       expect(await post(BRAIN, '/team/invites/AAAAAAAAAAAAAAAAAAAAAA/accept', {})).toMatchObject({ status: 404, body: { code: 'NO_PENDING_JOIN', error: 'This invite has no join to confirm.' } })
       const confirmed = await post(BRAIN, `/team/invites/${invited.body.invite_id}/accept`, {})
-      expect(confirmed).toMatchObject({ status: 200, body: { member: { handle: 'lasse', role: 'member', devices: 1, self: false, fingerprint: lasseFingerprint } } })
+      expect(confirmed).toMatchObject({ status: 200, body: { member: { handle: 'lara', role: 'member', devices: 1, self: false, fingerprint: lasseFingerprint } } })
       expect((await get(BRAIN, '/team')).body.invites).toEqual([])
-      for (let i = 0; i < 100 && lasse.state.kind !== 'live'; i++) await new Promise(resolve => setTimeout(resolve, 50))
-      expect(lasse.state).toEqual({ kind: 'live' })
-      expect(lasse.ownHandle()).toBe('lasse')
+      for (let i = 0; i < 100 && lara.state.kind !== 'live'; i++) await new Promise(resolve => setTimeout(resolve, 50))
+      expect(lara.state).toEqual({ kind: 'live' })
+      expect(lara.ownHandle()).toBe('lara')
       const lasseEml = EML.fromConnection(lasseDb, 'test')
-      const written = await lasse.write({ name: 'engram.create', input: validNote({ title: 't-by-lasse' }) }, lasseEml.env({ handle: 'x', ingestion_method: 'mcp' }))
-      expect(written).toMatchObject({ title: 't-by-lasse', ingested_by: 'lasse' })
+      const written = await lara.write({ name: 'engram.create', input: validNote({ title: 't-by-lara' }) }, lasseEml.env({ handle: 'x', ingestion_method: 'mcp' }))
+      expect(written).toMatchObject({ title: 't-by-lara', ingested_by: 'lara' })
       let owner = await get(BRAIN, '/team')
       for (let i = 0; i < 40 && owner.body.members.length < 2; i++) {
         await new Promise(resolve => setTimeout(resolve, 100))
         owner = await get(BRAIN, '/team')
       }
-      expect(owner.body.members.map((m: { handle: string, role: string, self: boolean }) => [m.handle, m.role, m.self])).toEqual([['juno', 'owner', true], ['lasse', 'member', false]])
-      expect(lasse.snapshot().member).toMatchObject({ handle: 'lasse', role: 'member', self: true })
+      expect(owner.body.members.map((m: { handle: string, role: string, self: boolean }) => [m.handle, m.role, m.self])).toEqual([['juno', 'owner', true], ['lara', 'member', false]])
+      expect(lara.snapshot().member).toMatchObject({ handle: 'lara', role: 'member', self: true })
       expect((await get(BRAIN, '/list')).body.engrams ?? (await get(BRAIN, '/list')).body).toBeTruthy()
     } finally {
-      lasse.close()
+      lara.close()
     }
   }, 30000)
 
   it('who works in the shared brain: its members as users, the agents that wrote in it, both in the boot; assignee_ids names only them', async () => {
     const asPilot = { Authorization: `Bearer ${tokens[BRAIN]}`, 'x-eml-agent': 'pilot' }
-    const task = (assignee_ids: string[]) => request('POST', `${baseUrl}/engram/task`, asPilot, JSON.stringify(flat(validTask({ title: `t-for-${assignee_ids.join('-')}`, properties: { assignee_ids } })).body))
-    expect(await task(['lasse'])).toMatchObject({ status: 201, body: { properties: { assignee_ids: ['lasse'] }, ingested_by: 'juno' } })
+    expect((await post(BRAIN, '/object/mission', { goal: 'g', kpi: { due: '2027-06-30' }, mode: 'grows', id: 'shared-work', name: 'Shared work' })).status).toBe(201)
+    const task = (assignee_ids: string[]) => request('POST', `${baseUrl}/engram/task`, asPilot, JSON.stringify(flat(validTask({ title: `t-for-${assignee_ids.join('-')}`, scope: 'mission.shared-work', properties: { assignee_ids } })).body))
+    expect(await task(['lara'])).toMatchObject({ status: 201, body: { properties: { assignee_ids: ['lara'] }, ingested_by: 'juno' } })
+    // a member is a person: an agent's task may name any member as its owner, never only an agent
+    expect((await task(['pilot'])).body.error).toBe('Invalid engram: assignee_ids names the agent "pilot" — assignee_ids is the task\'s owner, a person; the agent working on it is the task\'s agent (agent).')
     const typo = await task(['lase', 'juno'])
     expect(typo).toMatchObject({ status: 400 })
-    expect(typo.body.error).toBe('Invalid engram: assignee_ids names "lase", who does not work in this brain. Known handles: juno, lasse, pilot (eml_read_object object=user · agent).')
+    expect(typo.body.error).toBe('Invalid engram: assignee_ids names "lase", who does not work in this brain. Known handles: juno, lara, pilot (eml_read_object object=user · agent).')
+    // no owner given: the member this device writes as, never the agent
+    const unowned = await task([])
+    expect(unowned).toMatchObject({ status: 201, body: { properties: { assignee_ids: ['juno'] }, owner_set: { assignee_ids: ['juno'], from: 'writer' } } })
 
-    expect((await get(BRAIN, '/object/user')).body).toEqual({ count: 2, objects: [{ id: 'juno', name: 'juno', self: true }, { id: 'lasse', name: 'lasse' }] })
-    expect((await get(BRAIN, '/object/user/lasse')).body).toEqual({ object: { id: 'lasse', name: 'lasse' } })
+    expect((await get(BRAIN, '/object/user')).body).toEqual({ count: 2, objects: [{ id: 'juno', name: 'juno', self: true }, { id: 'lara', name: 'lara' }] })
+    expect((await get(BRAIN, '/object/user/lara')).body).toEqual({ object: { id: 'lara', name: 'lara' } })
     expect((await get(BRAIN, '/object/agent')).body).toEqual({ count: 1, objects: [{ id: 'pilot', name: 'pilot', works_for: ['juno'] }] })
     expect(await post(BRAIN, '/object/user', { name: 'sam' })).toMatchObject({ status: 409, body: { code: 'SHARED_BRAIN_MEMBERS' } })
     expect((await request('PUT', `${baseUrl}/object/agent/pilot`, { Authorization: `Bearer ${tokens[BRAIN]}` }, JSON.stringify({ name: 'P' }))).status).toBe(409)
@@ -338,10 +344,33 @@ describe('a shared brain through the server', () => {
       'This space is shared: every member reads and writes the same brain, and what you write here they see.',
       'Members:',
       '- juno · agents: pilot (you)',
-      '- lasse',
-      "Assign work with assignee_ids (a member's or an agent's handle); eml_read_object object=user · agent lists them.",
+      '- lara',
+      "A task's owner (assignee_ids) is a member; its agent (one of the owner's agents) works on it, autonomous or with them. eml_read_object object=user · agent lists them.",
     ].join('\n'))
     expect((await post(OTHER, '/boot', { part: 'system' })).body.markdown).not.toContain('## Shared space')
+  })
+
+  it('a task\'s agent is one of its owner\'s agents, and only the owner (or their agent) sets it autonomous', async () => {
+    const asPilot = { Authorization: `Bearer ${tokens[BRAIN]}`, 'x-eml-agent': 'pilot' }
+    expect((await post(BRAIN, '/object/mission', { goal: 'g', kpi: { due: '2027-06-30' }, mode: 'grows', id: 'agent-mode', name: 'Agent and mode' })).status).toBe(201)
+    const create = (title: string, properties: Record<string, unknown>) => request('POST', `${baseUrl}/engram/task`, asPilot,
+      JSON.stringify(flat(validTask({ title, scope: 'mission.agent-mode', properties })).body))
+    // the writer owns it: its own agent is filled in, and it may be autonomous
+    const own = await create('mine', { assignee_ids: ['juno'], mode: 'autonomous', goal: 'it is done' })
+    expect(own).toMatchObject({ status: 201, body: { properties: { agent: 'pilot', mode: 'autonomous', checkpoint: 'after' } } })
+    // another member's task: no agent works for lara yet, so none is filled in; it works with her
+    const hers = await create('hers', { assignee_ids: ['lara'] })
+    expect(hers).toMatchObject({ status: 201, body: { properties: { mode: 'with_you' } } })
+    expect(hers.body.properties.agent).toBeUndefined()
+    expect((await create('hers-autonomous', { assignee_ids: ['lara'], mode: 'autonomous', goal: 'it is done' })).body.error)
+      .toBe('Invalid engram: only the task\'s owner (lara) or their agent sets it autonomous — their agent then works on it on its own. Leave it with_you; lara switches it when they want.')
+    expect((await create('hers-by-pilot', { assignee_ids: ['lara'], agent: 'pilot' })).body.error)
+      .toBe('Invalid engram: agent "pilot" does not work for the task\'s owner lara — a task\'s agent is one of its owner\'s agents (none yet). To have another member\'s agent do it, make that member the owner.')
+    const start = await request('POST', `${baseUrl}/task/${hers.body.id}/track`, asPilot, JSON.stringify({ start: true }))
+    expect(start.body.error).toContain('only the task\'s owner (lara)')
+    // handing her own task to lara: the mode goes back to with_you
+    const moved = await request('POST', `${baseUrl}/task/${own.body.id}/track`, asPilot, JSON.stringify({ assignee_ids: ['lara'] }))
+    expect(moved).toMatchObject({ status: 200, body: { properties: { assignee_ids: ['lara'], mode: 'with_you' } } })
   })
 
   it('who works in a private brain: its user and agent objects; assignee_ids names only them, the writer or its agent', async () => {
@@ -349,13 +378,16 @@ describe('a shared brain through the server', () => {
     expect((await get(OTHER, '/object/agent')).body.objects.map((a: { id: string, works_for: string[] }) => [a.id, a.works_for])).toEqual([['pilot', []]])
     const task = (assignee_ids: string[], agent?: string) => request('POST', `${baseUrl}/engram/task`,
       { Authorization: `Bearer ${tokens[OTHER]}`, ...(agent ? { 'x-eml-agent': agent } : {}) },
-      JSON.stringify(flat(validTask({ title: `p-for-${assignee_ids.join('-')}`, properties: { assignee_ids } })).body))
+      JSON.stringify(flat(validTask({ title: `p-for-${assignee_ids.join('-')}`, scope: 'mission.private-work', properties: { assignee_ids } })).body))
+    expect((await post(OTHER, '/object/mission', { goal: 'g', kpi: { due: '2027-06-30' }, mode: 'grows', id: 'private-work', name: 'Private work' })).status).toBe(201)
     expect((await task(['juno', 'pilot'])).status).toBe(201)
-    expect((await task(['scout'], 'scout')).status).toBe(201)
+    // the writer's agent is no owner; the person it writes for is
+    expect((await task(['scout'], 'scout')).status).toBe(400)
+    expect((await task(['juno'], 'scout')).status).toBe(201)
     expect((await get(OTHER, '/object/agent')).body.objects.map((a: { id: string, works_for: string[] }) => [a.id, a.works_for])).toEqual([['pilot', []], ['scout', ['juno']]])
-    const unknown = await task(['lasse'])
+    const unknown = await task(['lara'])
     expect(unknown.status).toBe(400)
-    expect(unknown.body.error).toBe('Invalid engram: assignee_ids names "lasse", who does not work in this brain. Known handles: juno, pilot, scout (eml_read_object object=user · agent).')
+    expect(unknown.body.error).toBe('Invalid engram: assignee_ids names "lara", who does not work in this brain. Known handles: juno, pilot, scout (eml_read_object object=user · agent).')
     const id = (await task(['juno'])).body.id
     expect((await post(OTHER, `/task/${id}/track`, { assignee_ids: ['nobody'] })).status).toBe(400)
     expect((await post(OTHER, `/task/${id}/track`, { assignee_ids: ['pilot', 'pilot'] })).body.properties.assignee_ids).toEqual(['pilot'])

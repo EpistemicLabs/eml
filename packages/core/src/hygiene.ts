@@ -4,6 +4,7 @@ import { CURRENT_BRAIN_SCHEMA_VERSION } from './control'
 import { formatProblems, PROFILE_SCOPE, RULE_CONTENT_MAX_CHARS, PROFILE_CONTENT_MAX_CHARS, RULE_TRIGGER_MAX_CHARS } from './validate'
 import { extractSalientTerms, CONFLICT_CANDIDATE_LIMIT, CONFLICT_TYPES } from './engrams'
 import { filterConflictCandidates } from './write/conflicts'
+import { spacePeople, MISSION_GOAL_MAX } from './objects'
 import type { Engram } from './types'
 
 type EngramRow = Record<string, any>
@@ -297,12 +298,12 @@ const SCHEMA_21_CHECKS: readonly HygieneCheck[] = [
     decides: 'agent',
     since_schema: 21,
     what:
-      'A rule has an owner: agent.<id> for how an agent works, project.<id> for work in a project. Global holds no rules.',
+      'A rule has an owner: agent.<id> for how an agent works, mission.<id> for work in a mission. Global holds no rules.',
     how:
       'A rule that says how the agent works (the usual case for a rule written before v0.21): write it anew with eml_rule ' +
       'in agent.<id> (in a brain with one agent, that agent), content, why, trigger and agreed carried over, then ' +
-      'invalidate the old one with eml_update(status=invalidated). A rule that governs a project: re-scope it with ' +
-      'eml_update(scope) to project.<id>.',
+      'invalidate the old one with eml_update(status=invalidated). A rule that governs a mission: re-scope it with ' +
+      'eml_update(scope) to mission.<id>.',
     detect(eml) {
       return ACTIVE(eml)
         .filter(c => c.type === 'rule' && c.scope === 'global')
@@ -316,7 +317,7 @@ const SCHEMA_21_CHECKS: readonly HygieneCheck[] = [
     decides: 'agent',
     since_schema: 21,
     what:
-      'A rule belongs to an agent (agent.<id>) or to a project (project.<id>). user.<id> holds the person\'s profile; ' +
+      'A rule belongs to an agent (agent.<id>) or to a mission (mission.<id>). user.<id> holds the person\'s profile; ' +
       'a rule there was written before v0.21, when a person could own rules.',
     how:
       'Write the rule anew with eml_rule in agent.<id> (in a brain with one agent, that agent), content, why, trigger ' +
@@ -335,7 +336,7 @@ const SCHEMA_21_CHECKS: readonly HygieneCheck[] = [
     since_schema: 21,
     what:
       'A learning is the agent\'s own (agent.<id>): what it learned about how it works, also with a person. ' +
-      'user.<id> holds the person\'s profile, a project and global hold work; a learning there was written before v0.21, ' +
+      'user.<id> holds the person\'s profile, a mission and global hold work; a learning there was written before v0.21, ' +
       'and some are knowledge about the work rather than a lesson.',
     how:
       'Decide per entry what it is. A lesson about how the agent works: write it anew with eml_learning in agent.<id> ' +
@@ -346,6 +347,164 @@ const SCHEMA_21_CHECKS: readonly HygieneCheck[] = [
       return ACTIVE(eml)
         .filter(c => c.type === 'learning' && !c.scope.startsWith('agent.'))
         .map(c => finding(c, `a learning in ${c.scope} is the agent's.`))
+    },
+  },
+]
+
+// --- Schema 22: a task's display title ---------------------------------------
+//
+// An open task gets display_title, the name a person reads in a list (verb +
+// object + scope, about 60 characters). Writing it needs judgement, so it is a
+// check, not a migrate rewrite: the agent proposes one per open task and the
+// user confirms the list.
+
+const OPEN_TASKS = (eml: EML): EngramRow[] => [
+  ...eml.engrams.query({ limit: 100000, status: 'planned', type: 'task' }),
+  ...eml.engrams.query({ limit: 100000, status: 'active', type: 'task' }),
+] as EngramRow[]
+
+const SCHEMA_22_CHECKS: readonly HygieneCheck[] = [
+  {
+    id: 'task-without-display-title',
+    kind: 'migration',
+    decides: 'user',
+    since_schema: 22,
+    what:
+      'An open task has a display title: its name as a person reads it in a list — verb + object + scope, about ' +
+      '60 characters (at most 80), the customer or product named, the distinguishing words first. The kebab title ' +
+      'stays the recall anchor.',
+    how:
+      'Propose one display title per task from its content, context and journal, all in one list, and ask the user ' +
+      'to confirm or change them; then eml_track_task(display_title=…) for each confirmed one, without text.',
+    detect(eml) {
+      return OPEN_TASKS(eml)
+        .filter(c => c.properties?.display_title === undefined)
+        .map(c => finding(c, 'an open task without a display title.'))
+    },
+  },
+]
+
+// --- Task owner and mission (recurring) ------------------------------------------
+//
+// A task an agent writes has a mission — or the space, scope global, when it serves no mission (decision
+// space-level-tasks-allowed) — and a person as its owner; the server refuses one without
+// (packages/server/src/write.ts checkAgentTask, decision task-assignee-owner-and-agent-delegate). That
+// check runs where a write is authored, not on replay, so the brain's schema stays and older tasks
+// keep what they had — and a person may still write a task without either. This check finds the open
+// ones, now and later.
+
+const TASK_CHECKS: readonly HygieneCheck[] = [
+  {
+    id: 'task-without-owner-or-mission',
+    kind: 'review',
+    decides: 'user',
+    what:
+      'An open task belongs to a mission (scope mission.<id>), or to the space (scope global) when it serves no ' +
+      'mission, and has an owner: a person in assignee_ids. The agent ' +
+      'working on it is its agent (the task field agent), never its owner.',
+    how:
+      'Propose for every task, in one list: the owner — the parent task\'s owner for a sub-task, else the person who ' +
+      'wrote it (ingested_by) — and the mission — the parent\'s for a sub-task, else the mission its content is ' +
+      'about, else global. A task nobody needs any more: propose closing it instead (status invalidated). Ask the user to confirm ' +
+      'or change the list; then one eml_track_task per confirmed task with assignee_ids and scope, without text.',
+    detect(eml) {
+      // an agent that is also a user of the brain counts as the person
+      const { users, agents: all } = spacePeople(eml)
+      const people = new Set(users.map(u => u.id as string))
+      const agents = new Set(all.map(a => a.id).filter(id => !people.has(id)))
+      return OPEN_TASKS(eml)
+        .map(c => {
+          const owners = (c.properties?.assignee_ids as string[] | undefined) ?? []
+          const problems = [
+            ...(owners.length === 0 ? ['no owner'] : owners.every(h => agents.has(h)) ? [`only an agent as owner (${owners.join(', ')})`] : []),
+            ...(c.scope.startsWith('mission.') || c.scope === 'global' ? [] : [`no mission (scope ${c.scope})`]),
+          ]
+          return problems.length > 0 ? finding(c, `an open task with ${problems.join(' and ')}.`) : null
+        })
+        .filter((f): f is HygieneFinding => f !== null)
+    },
+  },
+]
+
+// --- Schema 27: a task's agent and mode (migration) ------------------------------
+//
+// Schema 27 gives every task an agent, one of its owner's agents, and a mode
+// (decision task-agent-and-mode-fields). The migrate step sets the mode and takes
+// the agent from the delegate, or from the one agent that wrote for the owner.
+// What it cannot decide is left here: a task whose owner has no agent or several,
+// a delegate that works for another member, and an autonomous task without a goal.
+
+const SCHEMA_27_CHECKS: readonly HygieneCheck[] = [
+  {
+    id: 'task-agent-and-mode',
+    kind: 'migration',
+    decides: 'user',
+    since_schema: 27,
+    what:
+      "An open task has an agent, one of its owner's agents (the task field agent), and a mode: autonomous (the agent " +
+      'works on its own) or with_you. An autonomous task has a goal.',
+    how:
+      "Propose for every task, in one list: the agent — the owner's agent that works on it (eml_read_object " +
+      "object=agent lists whom each works for); for an agent that works for another member, either the owner's own " +
+      'agent or that member as the new owner (the task then works with them until they set it autonomous) — and, ' +
+      'for an autonomous task without a goal, a goal in one checkable sentence, or mode with_you. Ask the user to ' +
+      'confirm or change the list; then one eml_track_task per confirmed task, without text.',
+    detect(eml) {
+      const { agents } = spacePeople(eml)
+      const worksFor = new Map(agents.map(a => [a.id, new Set(a.works_for)]))
+      return OPEN_TASKS(eml)
+        .map(c => {
+          const p = c.properties ?? {}
+          const owner = (p.assignee_ids as string[] | undefined)?.[0] ?? c.ingested_by ?? null
+          const agent = typeof p.agent === 'string' ? p.agent : null
+          const problems = [
+            ...(agent === null ? ['no agent'] : owner !== null && !worksFor.get(agent)?.has(owner) ? [`an agent (${agent}) that does not work for its owner ${owner}`] : []),
+            ...(p.mode === 'autonomous' && (typeof p.goal !== 'string' || p.goal.trim() === '') ? ['mode autonomous without a goal'] : []),
+          ]
+          return problems.length > 0 ? finding(c, `an open task with ${problems.join(' and ')}.`) : null
+        })
+        .filter((f): f is HygieneFinding => f !== null)
+    },
+  },
+]
+
+// --- Schema 28: a mission's goal and KPI (migration) -----------------------------
+//
+// Schema 28 turns every project into a mission (decision
+// missions-replace-projects-with-workspaces). A new mission needs a goal of at
+// most MISSION_GOAL_MAX characters and a KPI; a migrated one kept the goal its
+// project had, if any, and a KPI only when the cockpit had stored one with a
+// target. What it lacks needs its owner's word.
+
+const SCHEMA_28_CHECKS: readonly HygieneCheck[] = [
+  {
+    id: 'mission-goal-and-kpi',
+    kind: 'migration',
+    decides: 'user',
+    since_schema: 28,
+    what:
+      `A mission has a goal — what is true when it is reached, in one line of at most ${MISSION_GOAL_MAX} characters — ` +
+      'and a KPI that measures it: a number with a target (label, value, target, unit), a target date (due), or both. ' +
+      'A mission that ends is done when its goal is reached; one that grows moves on milestone by milestone.',
+    how:
+      'Go through the missions one by one with their owner. Read what the mission is about (eml_show mission.<id>: its ' +
+      'status, open tasks, intent) and propose a goal and a KPI — for a mission that grows, the next milestone as the ' +
+      'goal — and whether it ends or grows. Ask the owner to confirm or change it; then one eml_update_object ' +
+      '(object=mission, id, goal, kpi, mode if it changes). A mission nobody works on any more: propose archiving it ' +
+      '(status archived). Never invent a number the owner has not named: a target date alone is a valid KPI.',
+    detect(eml) {
+      return eml.missions.list()
+        .filter(m => m.status === 'active' || m.status === 'paused')
+        .map(m => {
+          const problems = [
+            ...(m.goal === null || m.goal.trim() === '' ? ['no goal'] : m.goal.length > MISSION_GOAL_MAX ? [`a goal of ${m.goal.length} characters (at most ${MISSION_GOAL_MAX})`] : []),
+            ...(m.kpi === null || (m.kpi.target === undefined && m.kpi.due === undefined) ? ['no KPI'] : []),
+          ]
+          return problems.length > 0
+            ? { id: m.id, type: 'mission', scope: `mission.${m.id}`, title: m.name as string | null, reason: `a mission with ${problems.join(' and ')}.` } as HygieneFinding
+            : null
+        })
+        .filter((f): f is HygieneFinding => f !== null)
     },
   },
 ]
@@ -363,6 +522,7 @@ const SCHEMA_21_CHECKS: readonly HygieneCheck[] = [
 // surfaces the rest.
 
 const CONFLICT_SCAN_MAX_FINDINGS = 20
+const CONFLICT_SCAN = 'conflict-scan'
 const EMPTY_SET = new Set<string>()
 
 interface ConflictPair {
@@ -372,9 +532,105 @@ interface ConflictPair {
   lineage: boolean
 }
 
+/**
+ * What a sweep over a part of the brain starts from (hygieneSweep): the active
+ * engrams the last sweep saw, each with its rev, and the engrams its pairs
+ * named. The next sweep compares the engrams that are new to it or changed —
+ * every write to an engram raises its rev, whenever it was made and however it
+ * arrived (a rescope, an import, an op another member wrote earlier) — and
+ * those of the known pairs again: a pair that got its verdict, or lost an
+ * engram, drops out.
+ */
+export interface ConflictSweepState {
+  /** The rev of every active engram the sweep could compare (id → rev). */
+  revs: Record<string, number>
+  /** Both engrams of every unresolved pair that sweep knew. */
+  ids: string[]
+}
+
+/**
+ * Every unresolved pair the write-time filter finds for the active engrams
+ * `subject` accepts (default: all of them), each once. Scopes without a
+ * subject are not read.
+ */
+function conflictPairs(eml: EML, now: Date, subject: (e: EngramRow) => boolean = () => true): ConflictPair[] {
+  const byScope = new Map<string, EngramRow[]>()
+  for (const e of ACTIVE(eml)) {
+    // The write-time scan runs for CONFLICT_TYPES only — log and learning
+    // are never sweep subjects either (they stay candidates, never owners).
+    // Every scope in the order its first engram comes, so a sweep over all gives the pairs in one order.
+    let list = byScope.get(e.scope)
+    if (!list) byScope.set(e.scope, list = [])
+    if (CONFLICT_TYPES.has(e.type) && subject(e)) list.push(e)
+  }
+  const pairs = new Map<string, ConflictPair>() // pairKey → the pair, once
+  for (const [scope, engrams] of byScope) {
+    if (engrams.length === 0) continue
+    const rels = eml.engrams.relationsInScope(scope)
+    // Any typed edge to the engram is a prior verdict about that pair —
+    // built once per scope (not per engram).
+    const linkedOf = new Map<string, Set<string>>()
+    for (const r of rels) {
+      for (const [a, b] of [[r.source_id, r.target_id], [r.target_id, r.source_id]] as const) {
+        let set = linkedOf.get(a)
+        if (!set) linkedOf.set(a, set = new Set())
+        set.add(b)
+      }
+    }
+    // Mirrors the write-time boundTaskOf: the bound task of any status,
+    // also in another scope.
+    const boundTask = new Map(eml.engrams.taskBindings(scope).map(b => [b.id, b.task]))
+    for (const e of engrams) {
+      const salient = extractSalientTerms(e.title, e.content)
+      if (salient.length === 0) continue
+      const candidates = eml.engrams.query({
+        search: salient.join(' '),
+        search_mode: 'or',
+        scope,
+        statuses: ['active', 'planned'],
+        order_by: 'score',
+        limit: CONFLICT_CANDIDATE_LIMIT,
+        now: now.toISOString(),
+      })
+      const rawBy = new Map(candidates.map(c => [c.id, c]))
+      for (const cand of filterConflictCandidates({ engram: e as Engram, linkedOf: id => linkedOf.get(id) ?? EMPTY_SET, boundTask: id => boundTask.get(id) }, candidates)) {
+        const c = rawBy.get(cand.id)! // the filter's view drops status/created_at
+        const key = [e.id, c.id].sort().join('|')
+        const prev = pairs.get(key)
+        if (prev) {
+          prev.coverage = Math.max(prev.coverage, cand.coverage)
+          prev.lineage = prev.lineage || cand.lineage === true
+          continue
+        }
+        // One finding per pair: the newer active engram carries it (a planned
+        // candidate is never a sweep subject, so the active side owns it).
+        const cNewer = c.status === 'active' && (String(c.created_at) > String(e.created_at)
+          || (String(c.created_at) === String(e.created_at) && (c as EngramRow).ord > e.ord)) // one time, two writes: insertion order
+        pairs.set(key, {
+          owner: cNewer ? c : e,
+          other: cNewer ? e : c,
+          coverage: cand.coverage,
+          lineage: cand.lineage === true,
+        })
+      }
+    }
+  }
+  return [...pairs.values()]
+}
+
+/** The conflict-scan check's findings for `pairs`: the closest ones, up to the cap. */
+function conflictFindings(pairs: ConflictPair[]): HygieneFinding[] {
+  return [...pairs]
+    .sort((p, q) => q.coverage - p.coverage)
+    .slice(0, CONFLICT_SCAN_MAX_FINDINGS)
+    .map(p => finding(p.owner,
+      `possible conflict with ${p.other.id.slice(0, 8)} (${p.other.type}${p.other.title ? ` · ${p.other.title}` : ''}): ` +
+      `${Math.round(p.coverage * 100)} % word overlap${p.lineage ? '; same title — check the lineage link' : ''}.`))
+}
+
 const CONFLICT_CHECKS: readonly HygieneCheck[] = [
   {
-    id: 'conflict-scan',
+    id: CONFLICT_SCAN,
     kind: 'review',
     decides: 'agent',
     what:
@@ -389,90 +645,50 @@ const CONFLICT_CHECKS: readonly HygieneCheck[] = [
       'distinct_from and the reason as explanation, which keeps the pair off the next sweep. When unsure, ask the ' +
       'user instead of dismissing.',
     detect(eml, now) {
-      const active = ACTIVE(eml)
-      const byScope = new Map<string, EngramRow[]>()
-      for (const e of active) {
-        const list = byScope.get(e.scope)
-        if (list) list.push(e)
-        else byScope.set(e.scope, [e])
-      }
-      const pairs = new Map<string, ConflictPair>() // pairKey → the pair, once
-      for (const [scope, engrams] of byScope) {
-        const rels = eml.engrams.relationsInScope(scope)
-        // Any typed edge to the engram is a prior verdict about that pair —
-        // built once per scope (not per engram).
-        const linkedOf = new Map<string, Set<string>>()
-        for (const r of rels) {
-          for (const [a, b] of [[r.source_id, r.target_id], [r.target_id, r.source_id]] as const) {
-            let set = linkedOf.get(a)
-            if (!set) linkedOf.set(a, set = new Set())
-            set.add(b)
-          }
-        }
-        // Mirrors the write-time boundTaskOf: the bound task of any status,
-        // also in another scope.
-        const boundTask = new Map(eml.engrams.taskBindings(scope).map(b => [b.id, b.task]))
-        for (const e of engrams) {
-          // The write-time scan runs for CONFLICT_TYPES only — log and learning
-          // are never sweep subjects either (they stay candidates, never owners).
-          if (!CONFLICT_TYPES.has(e.type)) continue
-          const salient = extractSalientTerms(e.title, e.content)
-          if (salient.length === 0) continue
-          const candidates = eml.engrams.query({
-            search: salient.join(' '),
-            search_mode: 'or',
-            scope,
-            statuses: ['active', 'planned'],
-            order_by: 'score',
-            limit: CONFLICT_CANDIDATE_LIMIT,
-            now: now.toISOString(),
-          })
-          const rawBy = new Map(candidates.map(c => [c.id, c]))
-          for (const cand of filterConflictCandidates({ engram: e as Engram, linkedOf: id => linkedOf.get(id) ?? EMPTY_SET, boundTask: id => boundTask.get(id) }, candidates)) {
-            const c = rawBy.get(cand.id)! // the filter's view drops status/created_at
-            const key = [e.id, c.id].sort().join('|')
-            const prev = pairs.get(key)
-            if (prev) {
-              prev.coverage = Math.max(prev.coverage, cand.coverage)
-              prev.lineage = prev.lineage || cand.lineage === true
-              continue
-            }
-            // One finding per pair: the newer active engram carries it (a planned
-            // candidate is never a sweep subject, so the active side owns it).
-            const cNewer = c.status === 'active' && (String(c.created_at) > String(e.created_at)
-              || (String(c.created_at) === String(e.created_at) && (c as EngramRow).ord > e.ord)) // one time, two writes: insertion order
-            pairs.set(key, {
-              owner: cNewer ? c : e,
-              other: cNewer ? e : c,
-              coverage: cand.coverage,
-              lineage: cand.lineage === true,
-            })
-          }
-        }
-      }
-      return [...pairs.values()]
-        .sort((p, q) => q.coverage - p.coverage)
-        .slice(0, CONFLICT_SCAN_MAX_FINDINGS)
-        .map(p => finding(p.owner,
-          `possible conflict with ${p.other.id.slice(0, 8)} (${p.other.type}${p.other.title ? ` · ${p.other.title}` : ''}): ` +
-          `${Math.round(p.coverage * 100)} % word overlap${p.lineage ? '; same title — check the lineage link' : ''}.`))
+      return conflictFindings(conflictPairs(eml, now))
     },
   },
 ]
 
-/** Every check, migration checks by schema, then the recurring review. */
 export const HYGIENE_CHECKS: readonly HygieneCheck[] = [
   ...SCHEMA_18_CHECKS.filter(c => c.kind === 'migration'),
   ...SCHEMA_19_CHECKS,
   ...SCHEMA_21_CHECKS,
+  ...SCHEMA_22_CHECKS,
+  ...SCHEMA_27_CHECKS,
+  ...SCHEMA_28_CHECKS,
   ...SCHEMA_18_CHECKS.filter(c => c.kind === 'review'),
+  ...TASK_CHECKS,
   ...LEARNING_CHECKS,
   ...CONFLICT_CHECKS,
 ]
 
 /** Run every hygiene check against the brain. */
 export function hygieneCheck(eml: EML, opts: { now?: Date } = {}): HygieneReport {
+  return hygieneSweep(eml, opts).report
+}
+
+/**
+ * Every hygiene check, and what the next sweep starts from. The conflict scan
+ * costs one search per engram, so a caller that keeps the report (the server,
+ * which sweeps in the background) passes the state of its last sweep as
+ * `previous`: the scan then compares only the engrams that are new or changed
+ * since (by rev) and those of the pairs it knew. A pair only the unchanged
+ * side would find is seen by the next sweep without `previous`; the caller
+ * runs one from time to time.
+ */
+export function hygieneSweep(eml: EML, opts: { now?: Date, previous?: ConflictSweepState } = {}): { report: HygieneReport, conflicts: ConflictSweepState } {
   const now = opts.now ?? new Date(eml.now())
-  const checks = HYGIENE_CHECKS.map(({ detect, ...meta }) => ({ ...meta, findings: detect(eml, now) }))
-  return { schema: CURRENT_BRAIN_SCHEMA_VERSION, checks, total: checks.reduce((n, c) => n + c.findings.length, 0) }
+  const previous = opts.previous
+  const known = new Set(previous?.ids)
+  const revs: Record<string, number> = {}
+  const pairs = conflictPairs(eml, now, (e) => {
+    revs[e.id] = e.rev
+    return !previous || known.has(e.id) || previous.revs[e.id] !== e.rev
+  })
+  const checks = HYGIENE_CHECKS.map(({ detect, ...meta }) => ({ ...meta, findings: meta.id === CONFLICT_SCAN ? conflictFindings(pairs) : detect(eml, now) }))
+  return {
+    report: { schema: CURRENT_BRAIN_SCHEMA_VERSION, checks, total: checks.reduce((n, c) => n + c.findings.length, 0) },
+    conflicts: { revs, ids: [...new Set(pairs.flatMap(p => [p.owner.id, p.other.id]))] },
+  }
 }

@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, existsSync }
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import type { CockpitConfig } from '../src/config.js'
 
 // The agent upgrade (agent-upgrade.ts) on a home from before agent brains,
 // built with core: two spaces named after their agent motti, the identity
@@ -52,14 +53,14 @@ function legacyHome(dataDir: string) {
   const m = open(main.brainFile)
   const motti = m.env({ handle: 'motti', agent: null, ingestion_method: 'mcp', session_id: 's1' })
   const w = (input: Row, env = motti) => m.apply({ name: 'engram.create', input }, env)
-  m.apply({ name: 'object.create', input: { object: 'project', fields: { id: 'demo', name: 'Demo' } } }, motti)
+  m.apply({ name: 'object.create', input: { object: 'mission', fields: { goal: 'g', kpi: { due: '2027-06-30' }, mode: 'grows', id: 'demo', name: 'Demo' } } }, motti)
   m.apply({ name: 'object.create', input: { object: 'agent', fields: { id: 'argus', name: 'Argus' } } }, motti)
   m.apply({ name: 'object.create', input: { object: 'tag', fields: { name: 'ops' } } }, motti)
-  const task = w({ type: 'task', scope: 'project.demo', title: 'hub', content: 'the work', status: 'active' })
+  const task = w({ type: 'task', scope: 'mission.demo', title: 'hub', content: 'the work', status: 'active' })
   m.apply({ name: 'task.track', input: { id: task.id, text: 'went on' } }, motti)
   const learning = w({ type: 'learning', scope: 'agent.motti', title: 'ask-first', content: 'Ask before pushing.', tags: ['ops'], evidence: { source: 'user', happened: 'pushed unasked', quote: 'frag vorher' } })
   const profile = one(join(dataDir, main.brainFile), "SELECT id FROM engrams WHERE scope = 'agent.motti' AND type = 'profile'")
-  const log1 = w({ type: 'log', scope: 'project.demo', title: 'session-1', content: 'x', properties: { what: 'w', landed: 'l', next: 'n' } })
+  const log1 = w({ type: 'log', scope: 'mission.demo', title: 'session-1', content: 'x', properties: { what: 'w', landed: 'l', next: 'n' } })
   // crossing out: the learning refines the task; crossing in: the log relates to the persona; inner: the learning relates to a rule
   m.apply({ name: 'relation.create', input: { source_id: learning.id, target_id: task.id, relation: 'refines', detection_method: 'manual', explanation: 'came from the task' } }, motti)
   m.apply({ name: 'relation.create', input: { source_id: log1.id, target_id: profile.id, relation: 'related_to', detection_method: 'manual' } }, motti)
@@ -137,8 +138,8 @@ describe('agent upgrade', () => {
     src.prepare('VACUUM INTO ?').run(copy)
     src.close()
     const two = new Database(copy)
-    two.prepare("INSERT INTO users (id, name, created_at, updated_at) VALUES ('lasse', 'Lasse', '2026-11-04T00:00:00.000Z', '2026-11-04T00:00:00.000Z')").run()
-    expect(deriveHandle(two, fixture.config)).toEqual({ reason: 'the main space names 2 human users (dominik, lasse), so your handle cannot be told' })
+    two.prepare("INSERT INTO users (id, name, created_at, updated_at) VALUES ('lara', 'Lara', '2026-11-04T00:00:00.000Z', '2026-11-04T00:00:00.000Z')").run()
+    expect(deriveHandle(two, fixture.config)).toEqual({ reason: 'the main space names 2 human users (dominik, lara), so your handle cannot be told' })
     two.prepare("DELETE FROM users WHERE id != 'dominik'").run()
     two.prepare("DELETE FROM users").run()
     expect(deriveHandle(two, fixture.config)).toEqual({ reason: 'the main space names no human user, so your handle cannot be told' })
@@ -150,11 +151,12 @@ describe('agent upgrade', () => {
 
   it('the run: motti gets its brain with the identity, its history, the references and the handle; the spaces are bound', async () => {
     const { upgradeHome, needsUpgrade } = await import('../src/agent-upgrade.js')
-    const written: Row[] = []
+    const written: CockpitConfig[] = []
     const { report, dir } = await upgradeHome({
       dataDir, config: fixture.config, backupsDir: join(home, 'backups'), modules,
       writeConfig: async (c) => { written.push(c) },
     })
+    if (dir === null) throw new Error('the run kept no folder')
     expect(report.reason).toBeUndefined()
     expect(report.status).toBe('ok')
     expect(report.mode).toBe('run')
@@ -170,11 +172,11 @@ describe('agent upgrade', () => {
     expect(written[0]).toMatchObject({ handle: 'dominik', agents: [{ id: 'motti' }] })
     expect(written[0].agent).toBeUndefined()
     expect(written[1]).toMatchObject({ agent: 'motti', spaces: [{ name: 'Privat' }] })
-    expect(written[1].spaces[0].agent).toBeUndefined()
+    expect(written[1].spaces?.[0].agent).toBeUndefined()
     const config = written[3]
     expect(config).toMatchObject({ handle: 'dominik', agent: 'motti', spaces: [{ name: 'Privat', agent: 'motti' }] })
     expect(config.token).not.toBe(fixture.config.token)
-    expect(config.spaces[0].token).not.toBe(fixture.config.spaces[0].token)
+    expect(config.spaces?.[0].token).not.toBe(fixture.config.spaces[0].token)
     expect(config.agents).toHaveLength(1)
     expect(needsUpgrade(config)).toBe(false)
     const control = join(dataDir, 'control.db')
@@ -275,7 +277,7 @@ describe('agent upgrade', () => {
     expect(q(main2, 'SELECT COUNT(*) AS n FROM relations')[0].n).toBe(0)
     expect(existsSync(join(backups, 'agent-upgrade', 'pending', `${f.main.brainId}.json`))).toBe(true)
     // The next start: the same config as before (nothing was written), the orphan found and taken up.
-    const written: Row[] = []
+    const written: CockpitConfig[] = []
     const second = await upgradeHome({ dataDir: data2, config: f.config, backupsDir: backups, modules, writeConfig: async (c) => { written.push(c) } })
     expect(second.report.reason).toBeUndefined()
     expect(second.report.status).toBe('ok')
@@ -296,7 +298,7 @@ describe('agent upgrade', () => {
     expect(q(agentFile, "SELECT COUNT(*) AS n FROM engrams WHERE scope = 'global'")[0].n).toBe(0)
     expect(q(agentFile, "SELECT COUNT(*) AS n FROM engrams WHERE ingested_by = 'motti'")[0].n).toBe(0)
     expect(written.at(-1)).toMatchObject({ handle: 'dominik', agent: 'motti', agents: [{ id: 'motti' }], spaces: [{ name: 'Privat', agent: 'motti' }] })
-    expect(withDb(control, (db) => core.verifyToken(db, written.at(-1).agents[0].token))).toMatchObject({ brainId: orphan.id, caller: 'dominik' })
+    expect(withDb(control, (db) => core.verifyToken(db, written.at(-1)?.agents?.[0].token))).toMatchObject({ brainId: orphan.id, caller: 'dominik' })
     expect(q(control, "SELECT COUNT(*) AS n FROM tokens WHERE brain_id = ? AND revoked_at IS NULL", orphan.id)[0].n).toBe(1)
     expect(existsSync(join(backups, 'agent-upgrade', 'pending', `${f.main.brainId}.json`))).toBe(false)
   })
@@ -315,7 +317,7 @@ describe('agent upgrade', () => {
     expect(q(main3, 'SELECT COUNT(*) AS n FROM relations')[0].n).toBe(0)
     const journal = JSON.parse(readFileSync(join(backups, 'agent-upgrade', 'pending', `${f.main.brainId}.json`), 'utf8'))
     expect(journal.map((r: Row) => [r.direction, r.relation])).toEqual([['out', 'refines'], ['in', 'related_to']])
-    const written: Row[] = []
+    const written: CockpitConfig[] = []
     const second = await upgradeHome({ dataDir: data3, config: written.at(-1) ?? f.config, backupsDir: backups, modules, writeConfig: async (c) => { written.push(c) } })
     expect(second.report.reason).toBeUndefined()
     const main = second.report.spaces[0]
@@ -370,12 +372,12 @@ describe('agent upgrade', () => {
     const f = legacyHome(data4)
     const backups = join(home, 'home4', 'backups')
     // The config file as the host keeps it: every write lands, until the one that would bind Privat.
-    let file: Row = f.config
+    let file: CockpitConfig = f.config
     let writes = 0
     const fail = { on: 3 }
     const io = {
       readConfig: async () => structuredClone(file),
-      writeConfig: async (c: Row) => { if (++writes === fail.on) throw new Error('disk full'); file = structuredClone(c) },
+      writeConfig: async (c: CockpitConfig) => { if (++writes === fail.on) throw new Error('disk full'); file = structuredClone(c) },
     }
     const lines: string[] = []
     const start = await upgradeAtStart({ dataDir: data4, backupsDir: backups, modules, log: (l) => lines.push(l), ...io })

@@ -3,17 +3,21 @@
 // live on the host, not in this browser: they hold for every device.
 import { useEffect, useState } from 'react';
 
+import { Select } from '@/shared/view/ui';
+import { roomText, rowText, type LineRoom, type LineRow } from '@/lib/waiting-line';
+
 import SettingsRow from '../SettingsRow';
 
 type Limits = { memoryGb: number; idleHours: number; maxRunning: number };
-type Answer = { limits: Limits; ceilingUnavailable: string | null };
+type Answer = { limits: Limits; ceilingUnavailable: string | null; line?: LineRoom & { waiting: LineRow[] } };
+
+// How often the line is read again while the page is open.
+const LINE_MS = 10_000;
+const LINE_ROWS = 10;
 
 const MEMORY = [0, 1, 1.5, 2, 3, 4, 6, 8];
 const IDLE = [0.25, 0.5, 1, 2, 4, 8, 24];
 const RUNNING = [0, 4, 6, 8, 10, 12, 16, 20];
-
-const inlineSelectClass =
-  'rounded-md border border-foreground/8 bg-transparent p-2 text-sm text-foreground focus:border-foreground/40 focus:outline-none';
 
 const memoryLabel = (gb: number) => (gb === 0 ? 'No ceiling' : `${gb} GB`);
 const idleLabel = (hours: number) => (hours < 1 ? `${hours * 60} min` : `${hours} h`);
@@ -28,10 +32,17 @@ export default function SessionLimitsRows() {
 
   useEffect(() => {
     let live = true;
-    fetch('/api/limits')
-      .then(async (res) => { if (live && res.ok) setAnswer(await res.json() as Answer); })
-      .catch(() => { /* rows stay hidden */ });
-    return () => { live = false; };
+    const read = async () => {
+      if (document.hidden) return;
+      const next = await fetch('/api/limits').then(async (res) => (res.ok ? await res.json() as Answer : null)).catch(() => null);
+      if (!live) return;
+      // After the first read only the line is taken: an answer from before a change must not put a setting back. A host
+      // that does not answer has no line to show.
+      setAnswer((shown) => (shown ? { ...shown, line: next?.line } : next));
+    };
+    void read();
+    const timer = setInterval(() => void read(), LINE_MS);
+    return () => { live = false; clearInterval(timer); };
   }, []);
 
   const change = async (patch: Partial<Limits>) => {
@@ -43,16 +54,16 @@ export default function SessionLimitsRows() {
   };
 
   if (!answer) return null;
-  const { limits, ceilingUnavailable } = answer;
+  const { limits, ceilingUnavailable, line } = answer;
   const select = (label: string, value: number, options: number[], text: (n: number) => string, key: keyof Limits) => (
-    <select
+    <Select
       value={value}
       onChange={(event) => void change({ [key]: Number(event.target.value) })}
-      className={`${inlineSelectClass} w-36`}
+      className="w-36"
       aria-label={label}
     >
       {withValue(options, value).map((n) => <option key={n} value={n}>{text(n)}</option>)}
-    </select>
+    </Select>
   );
 
   return (
@@ -71,11 +82,23 @@ export default function SessionLimitsRows() {
       </SettingsRow>
       <SettingsRow
         label="Sessions running at once"
-        description="At the cap, the session quiet longest stops to make room; when all are busy, new workers wait. A session you open yourself never waits."
+        description="At the cap, the session quiet longest stops to make room; when all are busy, what the cockpit starts on its own (tasks, workers, scheduled runs, messages to a stopped session) waits in one line, longest waiting first. A session you open or write in yourself never waits."
       >
         {select('Sessions running at once', limits.maxRunning, RUNNING, runningLabel, 'maxRunning')}
       </SettingsRow>
-      {problem && <div role="alert" className="px-4 pb-3 text-sm text-destructive">{problem}</div>}
+      {line && line.waiting.length > 0 && (
+        <div className="py-2.5">
+          <div role="status" className="text-body font-medium text-foreground">Waiting for a free place: {line.waiting.length}</div>
+          <div className="mt-px text-ui leading-4.5 text-(--color-v2-faint)">
+            {roomText(line) ? `Nothing starts now: ${roomText(line)}. Longest waiting first.` : 'A place is free for the next one. Longest waiting first.'}
+          </div>
+          <ol className="mt-2 list-decimal pl-5 text-ui leading-4.5 text-muted-foreground wrap-anywhere" aria-label="Waiting line">
+            {line.waiting.slice(0, LINE_ROWS).map((row) => <li key={row.key}>{rowText(row)}</li>)}
+          </ol>
+          {line.waiting.length > LINE_ROWS && <div className="mt-1 text-ui text-(--color-v2-faint)">and {line.waiting.length - LINE_ROWS} more</div>}
+        </div>
+      )}
+      {problem && <div role="alert" className="py-2.5 text-ui leading-4.5 text-stopped-ink">{problem}</div>}
     </>
   );
 }

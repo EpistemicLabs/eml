@@ -12,7 +12,7 @@
 export interface BrainProject {
   id: string
   name: string
-  status: 'active' | 'paused' | 'archived'
+  status: 'active' | 'paused' | 'done' | 'archived'
   goal: string | null
 }
 
@@ -21,7 +21,7 @@ const CACHE_TTL_MS = 5_000
 /** The brain answered a rename with a non-2xx status (404: no such project). */
 export class BrainRenameError extends Error {
   constructor(public status: number) {
-    super(`brain PUT /project → ${status}`)
+    super(`brain PUT /object/mission → ${status}`)
   }
 }
 
@@ -56,7 +56,7 @@ export class BrainProjectsClient {
    * answer and the fetch error when the brain is unreachable.
    */
   async rename(id: string, name: string): Promise<void> {
-    const res = await fetch(`${this.loopbackUrl}/object/project/${encodeURIComponent(id)}`, {
+    const res = await fetch(`${this.loopbackUrl}/object/mission/${encodeURIComponent(id)}`, {
       method: 'PUT',
       headers: { Authorization: `Bearer ${this.token}`, 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({ name }),
@@ -66,15 +66,15 @@ export class BrainProjectsClient {
   }
 
   private async fetch(): Promise<BrainProject[]> {
-    const res = await fetch(`${this.loopbackUrl}/projects`, {
+    const res = await fetch(`${this.loopbackUrl}/missions`, {
       headers: { Authorization: `Bearer ${this.token}`, Accept: 'application/json' },
     })
-    if (!res.ok) throw new Error(`brain /projects → ${res.status}`)
-    const body = (await res.json()) as { projects?: Array<Record<string, unknown>> }
+    if (!res.ok) throw new Error(`brain /missions → ${res.status}`)
+    const body = (await res.json()) as { missions?: Array<Record<string, unknown>> }
     const projects: BrainProject[] = []
-    for (const p of body.projects ?? []) {
+    for (const p of body.missions ?? []) {
       if (typeof p.id !== 'string' || typeof p.name !== 'string') continue
-      const status = p.status === 'paused' || p.status === 'archived' ? p.status : 'active'
+      const status = p.status === 'paused' || p.status === 'archived' || p.status === 'done' ? p.status : 'active'
       projects.push({ id: p.id, name: p.name, status, goal: typeof p.goal === 'string' ? p.goal : null })
     }
     this.cache = { at: Date.now(), projects }

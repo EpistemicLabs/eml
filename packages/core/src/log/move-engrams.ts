@@ -94,7 +94,7 @@ export async function moveEngrams(args: MoveArgs, env: Env): Promise<MoveResult>
   })
 }
 
-const empty = (): EngramImportResult['created'] => ({ projects: [], entities: [], users: [], agents: [], tags: [], subjects: [] })
+const empty = (): EngramImportResult['created'] => ({ missions: [], entities: [], users: [], agents: [], tags: [], subjects: [] })
 
 /** The two ops, inside the source lock, against a plan made there. */
 async function runMove(
@@ -282,7 +282,7 @@ export interface ProjectMovePlan extends MovePlan {
  * imported.
  */
 function keptStatuses(source: Database.Database, target: Database.Database, tree: ProjectTreeEntry[], ids: string[]): Array<{ id: string, scope: string }> {
-  const scopes = JSON.stringify(tree.map(t => `project.${t.id}`))
+  const scopes = JSON.stringify(tree.map(t => `mission.${t.id}`))
   const statuses = source.prepare(`SELECT id, scope FROM engrams WHERE type = 'status' AND scope IN (SELECT value FROM json_each(?)) ORDER BY ord`)
     .all(scopes) as Array<{ id: string, scope: string }>
   const imported = new Set((target.prepare('SELECT id FROM engrams WHERE id IN (SELECT value FROM json_each(?))')
@@ -311,15 +311,15 @@ function projectPlanned(source: Database.Database, target: Database.Database, pr
   const kept_statuses = kept.map(s => s.id)
   const ids = all.filter(id => !kept_statuses.includes(id))
   // the tree counts what moves: a kept status stays with its project
-  const tree = held.map(t => ({ ...t, engrams: t.engrams - kept.filter(s => s.scope === `project.${t.id}`).length }))
-  if (ids.length === 0) throw new CommandError('INVALID', `Invalid move: project ${project} has no engrams to move.`)
+  const tree = held.map(t => ({ ...t, engrams: t.engrams - kept.filter(s => s.scope === `mission.${t.id}`).length }))
+  if (ids.length === 0) throw new CommandError('INVALID', `Invalid move: mission ${project} has no engrams to move.`)
   const { plan, set } = planned(source, target, ids)
   const legacy = legacyAuthorship(source, ids)
   if (legacy.engrams + legacy.entries > 0) {
     plan.collisions.unshift(`${legacy.engrams} engrams and ${legacy.entries} journal entries are written under an agent's name (${legacy.agents.join(', ')}); run the agent upgrade first`)
   }
   // on a resume the import made the projects it created: they are not joined
-  const joins = plan.resume ? [] : tree.map(t => t.id).filter(id => target.prepare('SELECT 1 FROM projects WHERE id = ?').get(id) !== undefined)
+  const joins = plan.resume ? [] : tree.map(t => t.id).filter(id => target.prepare('SELECT 1 FROM missions WHERE id = ?').get(id) !== undefined)
   return { plan: { ...plan, project, tree, legacy, joins, kept_statuses }, set, ids, held }
 }
 
@@ -370,10 +370,10 @@ export async function moveProject(args: ProjectMoveArgs, env: Env): Promise<Proj
     // every project the move took engrams out of, also one whose only engrams are kept statuses
     for (const entry of held) {
       if (entry.engrams === 0) continue
-      const row = source.prepare('SELECT metadata FROM projects WHERE id = ?').get(entry.id) as { metadata: string | null }
+      const row = source.prepare('SELECT metadata FROM missions WHERE id = ?').get(entry.id) as { metadata: string | null }
       // metadata is a flat map of text: where it went, under which name, and when; the move_out op in the log names the import
       const metadata = { ...(row.metadata ? JSON.parse(row.metadata) as Record<string, unknown> : {}), moved_to: to, moved_at: env.now(), ...(target_name === undefined ? {} : { moved_to_name: target_name }) }
-      writeOp(stores, { name: 'object.update', input: { object: 'project', id: entry.id, patch: { status: 'archived', metadata } } }, env)
+      writeOp(stores, { name: 'object.update', input: { object: 'mission', id: entry.id, patch: { status: 'archived', metadata } } }, env)
       archived.push(entry.id)
     }
     return { ...result, project, tree: plan.tree, archived }

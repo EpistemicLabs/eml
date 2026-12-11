@@ -4,14 +4,21 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
     <title>EML Cockpit</title>
+    <link rel="manifest" href="/manifest.json" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="icon" type="image/png" href="/icon-192.png" />
+    <meta name="apple-mobile-web-app-title" content="Cockpit" />
     <script>
       // Apply the saved theme before first paint (ThemeContext owns it afterwards):
-      // 'light' | 'dark' | 'system' in localStorage.themeMode, default system.
+      // 'light' | 'dark' | 'system' in localStorage.themeMode, default light.
       (function () {
         var mode = null;
         try { mode = localStorage.getItem('themeMode'); } catch (e) {}
-        var dark = mode === 'dark' || (mode !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+        var dark = mode === 'dark' || (mode === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+        // The redesigned UI's tokens, light and dark (html.ui-v2, html.ui-v2.dark in index.css).
+        var v2 = true;
         document.documentElement.classList.toggle('dark', dark);
+        document.documentElement.classList.toggle('ui-v2', v2);
       })();
     </script>
   </head>

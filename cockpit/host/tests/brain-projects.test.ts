@@ -17,9 +17,9 @@ async function fakeBrain(): Promise<{ url: string; seen: Seen[]; project: { id: 
     req.on('end', () => {
       seen.push({ method: req.method ?? '', url: req.url ?? '', auth: req.headers.authorization, body })
       res.setHeader('Content-Type', 'application/json')
-      if (req.method === 'GET' && req.url === '/projects') {
-        res.end(JSON.stringify({ projects: [project] }))
-      } else if (req.method === 'PUT' && req.url === `/object/project/${project.id}`) {
+      if (req.method === 'GET' && req.url === '/missions') {
+        res.end(JSON.stringify({ missions: [project] }))
+      } else if (req.method === 'PUT' && req.url === `/object/mission/${project.id}`) {
         project.name = (JSON.parse(body) as { name: string }).name
         res.end(JSON.stringify({ project }))
       } else {
@@ -46,7 +46,7 @@ describe('BrainProjectsClient.rename', () => {
     await client.rename('alpha', 'Completely different')
 
     const put = brain.seen.find((r) => r.method === 'PUT')
-    expect(put).toMatchObject({ url: '/object/project/alpha', auth: 'Bearer tok' })
+    expect(put).toMatchObject({ url: '/object/mission/alpha', auth: 'Bearer tok' })
     expect(JSON.parse(put!.body)).toEqual({ name: 'Completely different' })
     expect(client.cached()).toBeNull()
     expect((await client.list())[0]).toMatchObject({ id: 'alpha', name: 'Completely different' })

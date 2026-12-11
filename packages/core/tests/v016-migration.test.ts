@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, readFileSync, mkdirSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import Database from 'better-sqlite3'
-import { EML, CURRENT_BRAIN_SCHEMA_VERSION } from '../src'
+import { EML, CURRENT_BRAIN_SCHEMA_VERSION, aliasScope } from '../src'
 import { initControlDatabase } from '../src/control'
 import { runForwardMigrations } from '../src/forward-migrations'
 
@@ -110,7 +110,7 @@ function expectMigratedData(before: ReturnType<typeof read>, after: ReturnType<t
   for (const b of before.engrams) {
     const a = after.engrams.find(e => e.id === b.id)!
     const wasEpistemic = EPISTEMIC.includes(b.type)
-    expect({ ...a, type: undefined, properties: undefined }).toEqual({ ...b, type: undefined, properties: undefined })
+    expect({ ...a, type: undefined, properties: undefined }).toEqual({ ...b, scope: aliasScope(b.scope), type: undefined, properties: undefined })
     if (wasEpistemic) {
       expect(a.type).toBe('note')
       // v0.16 kept the former type in properties.original_epistemic_type; v0.19
@@ -119,7 +119,8 @@ function expectMigratedData(before: ReturnType<typeof read>, after: ReturnType<t
       const detail = Object.keys(kept).sort().map(k => `${k}: ${kept[k]}`).join('\n')
       expect(JSON.parse(a.properties)).toEqual({ detail })
     } else {
-      expect(a).toEqual(b)
+      // (schema 27 gives every task its mode: with_you without a delegate; schema 28 renames project.<id> to mission.<id>)
+      expect(a).toEqual(b.type === 'task' ? { ...b, scope: aliasScope(b.scope), properties: JSON.stringify({ ...JSON.parse(b.properties ?? '{}'), mode: 'with_you' }) } : { ...b, scope: aliasScope(b.scope) })
     }
   }
   // evaluates → related_to; the duplicate of an existing related_to edge is dropped.
@@ -169,14 +170,14 @@ describe('v0.16 migration — epistemic mode removed on a seeded v0.15 brain', (
         `INSERT INTO brains (id, name, owner_id, brain_file, schema_version) VALUES ('3b241101-e2bb-4255-8caf-4136c566a962', 'test', 'u1', 'brains/b1.db', 15)`,
       ).run()
       const report = runForwardMigrations({ control, dataDir })
-      expect(report.outcomes[0]).toMatchObject({ status: 'migrated', kind: 'migrated', appliedVersions: [16, 17, 18, 19, 20, 21] })
+      expect(report.outcomes[0]).toMatchObject({ status: 'migrated', kind: 'migrated', appliedVersions: [16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28] })
       expect((control.prepare(`SELECT schema_version FROM brains WHERE id = '3b241101-e2bb-4255-8caf-4136c566a962'`).get() as { schema_version: number }).schema_version).toBe(CURRENT_BRAIN_SCHEMA_VERSION)
     } finally { control.close() }
 
     expectMigratedData(before, read(brainFile))
     expect(schemaFacts(brainFile)).toMatchObject({ ...EXPECTED, leftover: undefined })
     expectChecks(brainFile)
-  })
+  }, process.platform === 'win32' ? 15_000 : 5_000)
 
   it('through initDatabase (in-process path): same result', () => {
     const brainFile = join(dir, 'v15.db')

@@ -45,8 +45,3 @@ export function useBrainInfo(spaceId?: string): { info: BrainInfo | null; failed
   return { info, failed };
 }
 
-/** The agent this brain was set up with (its id is the brain's name), else the first one. */
-export function mainAgent(info: BrainInfo | null): { id: string; name: string } | null {
-  if (!info) return null;
-  return info.agents.find((agent) => agent.id === info.brainName) ?? info.agents[0] ?? null;
-}

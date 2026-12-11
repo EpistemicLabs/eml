@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { inviteLink, inviteNotice, joinAccept, newInvite, openJoin, openRecord, ready, type Invite } from '@engramprotocol/protocol'
 import { EML, CommandError, CURRENT_BRAIN_SCHEMA_VERSION, initDatabase } from '@engramprotocol/core'
 import { validNote } from '../../core/tests/fixtures'
@@ -20,7 +20,8 @@ import { BRAIN, Team, cert, person } from './team'
 let relay: FakeRelay | null = null
 let sync: Sync | null = null
 
-beforeAll(async () => { await ready() })
+// libsodium is loaded before collection, so a describe body may build keys too.
+await ready()
 afterEach(async () => {
   sync?.close()
   await relay?.stop()
@@ -398,7 +399,7 @@ describe('joining a team brain', () => {
     return { team, invite, link: inviteLink(invite) }
   }
   /** An empty brain and its join (team file in memory). */
-  function joiner(link: string, handle = 'lasse') {
+  function joiner(link: string, handle = 'lara') {
     const db = initDatabase(':memory:', undefined, BRAIN, { log: false })
     return { db, eml: EML.fromConnection(db, 'test'), file: joinTeamBrain({ brain: BRAIN, link, handle, now: NOW }) }
   }
@@ -432,7 +433,7 @@ describe('joining a team brain', () => {
     expect((await failure(sync.write({ name: 'engram.create', input: validNote({ title: 't-joining' }) }, env(eml))) as Error).message).toBe(READ_ONLY)
     const play = inviter(team, invite)
     const join = play.accept()
-    expect(join.handle).toBe('lasse')
+    expect(join.handle).toBe('lara')
     await until(() => waiting(sync) === 'membership')
     expect(file.join).toBeUndefined()
     expect(file.accept?.inviter).toEqual(cert(team.owner))
@@ -449,10 +450,10 @@ describe('joining a team brain', () => {
     play.key(file.device.sign.publicKey)
     await until(() => sync.state.kind === 'live')
     expect(file.accept).toBeUndefined()
-    expect(sync.ownHandle()).toBe('lasse')
+    expect(sync.ownHandle()).toBe('lara')
     expect(persisted).toEqual([['accept', 'identity'], ['identity']])
     const engram = await sync.write({ name: 'engram.create', input: validNote({ title: 't-joined' }) }, env(eml))
-    expect(engram).toMatchObject({ title: 't-joined', ingested_by: 'lasse' })
+    expect(engram).toMatchObject({ title: 't-joined', ingested_by: 'lara' })
     expect(relay.log).toHaveLength(3)
   })
 
@@ -471,9 +472,9 @@ describe('joining a team brain', () => {
     play.key(file.device.sign.publicKey, team.owner.device, 1)
     await until(() => sync.state.kind === 'live')
     expect(titles(eml)).toEqual(['t-epoch-0', 't-epoch-1'])
-    expect(sync.ownHandle()).toBe('lasse')
+    expect(sync.ownHandle()).toBe('lara')
     const engram = await sync.write({ name: 'engram.create', input: validNote({ title: 't-after-rotation' }) }, env(eml))
-    expect(engram).toMatchObject({ title: 't-after-rotation', ingested_by: 'lasse' })
+    expect(engram).toMatchObject({ title: 't-after-rotation', ingested_by: 'lara' })
     expect(relay.log).toHaveLength(6)
   })
 
@@ -694,6 +695,45 @@ describe('checkpoints', () => {
   })
 })
 
+describe('the crossing before an update', () => {
+  const opened = (team: Team, entry: { record: Record<string, unknown> }) => openRecord(entry.record, BRAIN, epoch => team.keys[epoch]?.key).envelope
+
+  it('writes a crossing stamped with the new schema, stops at it, and takes no write after it', async () => {
+    const { team, relay, sync, eml } = await connected()
+    expect(await sync.cross(CURRENT_BRAIN_SCHEMA_VERSION + 1)).toEqual({ schema: CURRENT_BRAIN_SCHEMA_VERSION + 1 })
+    const op = opened(team, relay.log[1])
+    expect(op).toMatchObject({ call: 'brain.crossing', args: {}, schema: CURRENT_BRAIN_SCHEMA_VERSION + 1 })
+    expect(op.provenance.handle).toBe('juno')
+    expect(sync.state).toMatchObject({ kind: 'update_needed', schema: CURRENT_BRAIN_SCHEMA_VERSION + 1 })
+    expect(team.head).toBe(1)
+    expect(((await failure(sync.write({ name: 'engram.create', input: validNote({ title: 't-after' }) }, env(eml)))) as Error).message)
+      .toMatch(/needs an update: juno moved this shared brain to brain schema/)
+    // asked again (an update tried a second time): nothing more is written
+    expect(await sync.cross(CURRENT_BRAIN_SCHEMA_VERSION + 1)).toEqual({ schema: CURRENT_BRAIN_SCHEMA_VERSION + 1 })
+    expect(relay.log).toHaveLength(2)
+  })
+
+  it('is done when another member crossed first', async () => {
+    const { team, relay, sync } = await connected()
+    const mira = person('mira')
+    relay.inject(team.addMember(mira))
+    await until(() => team.head === 2)
+    relay.inject(team.write(mira, '', { call: 'brain.crossing', args: {}, schema: CURRENT_BRAIN_SCHEMA_VERSION + 1 }))
+    await until(() => sync.state.kind === 'update_needed')
+    expect(await sync.cross(CURRENT_BRAIN_SCHEMA_VERSION + 1)).toEqual({ schema: CURRENT_BRAIN_SCHEMA_VERSION + 1 })
+    expect(relay.log).toHaveLength(3)
+  })
+
+  it('refuses a schema this cockpit runs already, and a brain that is not live', async () => {
+    const { relay, sync } = await connected()
+    expect(await failure(sync.cross(CURRENT_BRAIN_SCHEMA_VERSION))).toBeInstanceOf(CommandError)
+    relay.closeAll()
+    await until(() => sync.state.kind === 'offline')
+    expect(((await failure(sync.cross(CURRENT_BRAIN_SCHEMA_VERSION + 1))) as Error).message).toMatch(/read-only right now: it is not connected/)
+    expect(relay.log).toHaveLength(1)
+  })
+})
+
 describe('inviting into a team brain', () => {
   const NOW = '2026-10-28T09:00:00.000Z'  // the fake relay's clock starts here; a notice may expire at most 7 days after the relay's now
   const clock = () => NOW  // every Sync here checks invites against the same fixed now, not the calendar
@@ -715,7 +755,7 @@ describe('inviting into a team brain', () => {
     return { team, relay, sync, eml: EML.fromConnection(team.db, 'test'), file }
   }
   /** An invitee's empty brain joining with `link`; its Sync is closed with the test. */
-  function joiner(link: string, handle = 'lasse') {
+  function joiner(link: string, handle = 'lara') {
     const db = initDatabase(':memory:', undefined, BRAIN, { log: false })
     const file = joinTeamBrain({ brain: BRAIN, link, handle, now: NOW })
     const s = new Sync(db, file, { deadlineMs: 3000, backoffMs: [20, 100], clock })
@@ -735,30 +775,30 @@ describe('inviting into a team brain', () => {
     expect(persisted).toEqual([[invite.invite_id]])
     expect(sync.snapshot().invites).toEqual([{ invite_id: invite.invite_id, expires_at: invite.expires_at, role: 'member', pending: null }])
     expect(JSON.stringify(sync.snapshot())).not.toContain(Buffer.from(file.invites![0].secret).toString('base64url'))
-    const lasse = joiner(invite.link)
+    const lara = joiner(invite.link)
     await until(() => pendingOf(sync, invite.invite_id) !== null)
-    expect(pendingOf(sync, invite.invite_id)).toMatchObject({ member: lasse.file.identity!.publicKey, handle: 'lasse', received_at: expect.stringMatching(/Z$/) })
+    expect(pendingOf(sync, invite.invite_id)).toMatchObject({ member: lara.file.identity!.publicKey, handle: 'lara', received_at: expect.stringMatching(/Z$/) })
     expect(pendingOf(sync, invite.invite_id)!.fingerprint).toMatch(/^[0-9a-f]{5}( [0-9a-f]{5}){7}$/)
-    expect(lasse.sync.state).toEqual({ kind: 'joining', waiting: 'accept' })
+    expect(lara.sync.state).toEqual({ kind: 'joining', waiting: 'accept' })
   })
 
   it('confirms: the member added with the role, the key wrapped for the new device, the join answered — the joiner goes live and both see two members', async () => {
     const { sync, team, eml } = await owner()
     const invite = await sync.createInvite(NOW)
-    const lasse = joiner(invite.link)
+    const lara = joiner(invite.link)
     await until(() => pendingOf(sync, invite.invite_id) !== null)
     const member = await sync.confirmJoin(invite.invite_id, NOW)
-    expect(member).toMatchObject({ id: lasse.file.identity!.publicKey, handle: 'lasse', role: 'member', devices: 1, self: false })
+    expect(member).toMatchObject({ id: lara.file.identity!.publicKey, handle: 'lara', role: 'member', devices: 1, self: false })
     expect(sync.snapshot().invites).toEqual([])
     expect(relay!.accepts).toEqual([invite.invite_id])
-    expect(relay!.keyPuts).toContain(lasse.file.device.sign.publicKey)
-    await until(() => lasse.sync.state.kind === 'live')
-    expect(lasse.sync.ownHandle()).toBe('lasse')
-    const written = await lasse.sync.write({ name: 'engram.create', input: validNote({ title: 't-by-lasse' }) }, env(lasse.eml))
-    expect(written).toMatchObject({ title: 't-by-lasse', ingested_by: 'lasse' })
-    await until(() => titles(eml).includes('t-by-lasse'))
-    expect(sync.snapshot().members.map(m => [m.handle, m.role, m.self])).toEqual([['juno', 'owner', true], ['lasse', 'member', false]])
-    expect(lasse.sync.snapshot().members.map(m => [m.handle, m.role, m.self])).toEqual([['juno', 'owner', false], ['lasse', 'member', true]])
+    expect(relay!.keyPuts).toContain(lara.file.device.sign.publicKey)
+    await until(() => lara.sync.state.kind === 'live')
+    expect(lara.sync.ownHandle()).toBe('lara')
+    const written = await lara.sync.write({ name: 'engram.create', input: validNote({ title: 't-by-lara' }) }, env(lara.eml))
+    expect(written).toMatchObject({ title: 't-by-lara', ingested_by: 'lara' })
+    await until(() => titles(eml).includes('t-by-lara'))
+    expect(sync.snapshot().members.map(m => [m.handle, m.role, m.self])).toEqual([['juno', 'owner', true], ['lara', 'member', false]])
+    expect(lara.sync.snapshot().members.map(m => [m.handle, m.role, m.self])).toEqual([['juno', 'owner', false], ['lara', 'member', true]])
     expect(team.db.prepare("SELECT COUNT(*) AS n FROM op_log WHERE json_extract(payload, '$.call') = 'team.add_member'").get()).toEqual({ n: 1 })
   })
 
@@ -767,22 +807,22 @@ describe('inviting into a team brain', () => {
     const invite = await sync.createInvite(NOW, 'owner')
     expect(invite.role).toBe('owner')
     expect(sync.snapshot().invites).toMatchObject([{ invite_id: invite.invite_id, role: 'owner' }])
-    const lasse = joiner(invite.link)
+    const lara = joiner(invite.link)
     await until(() => pendingOf(sync, invite.invite_id) !== null)
-    expect(await sync.confirmJoin(invite.invite_id, NOW)).toMatchObject({ handle: 'lasse', role: 'owner' })
-    await until(() => lasse.sync.state.kind === 'live')
-    const second = await lasse.sync.createInvite(NOW)
+    expect(await sync.confirmJoin(invite.invite_id, NOW)).toMatchObject({ handle: 'lara', role: 'owner' })
+    await until(() => lara.sync.state.kind === 'live')
+    const second = await lara.sync.createInvite(NOW)
     expect(relay!.invitePuts).toEqual([invite.invite_id, second.invite_id])
   })
 
   it('a member who is no owner cannot invite; a confirm without a waiting join is null; nobody confirms an unknown invite', async () => {
     const { sync } = await owner()
     const invite = await sync.createInvite(NOW)
-    const lasse = joiner(invite.link)
+    const lara = joiner(invite.link)
     await until(() => pendingOf(sync, invite.invite_id) !== null)
     await sync.confirmJoin(invite.invite_id, NOW)
-    await until(() => lasse.sync.state.kind === 'live')
-    const err = await failure(lasse.sync.createInvite(NOW)) as InviteError
+    await until(() => lara.sync.state.kind === 'live')
+    const err = await failure(lara.sync.createInvite(NOW)) as InviteError
     expect(err).toBeInstanceOf(InviteError)
     expect([err.status, err.code, err.message]).toEqual([403, 'NOT_OWNER', 'Only an owner can invite.'])
     expect(await sync.confirmJoin(invite.invite_id, NOW)).toBeNull()
@@ -793,43 +833,43 @@ describe('inviting into a team brain', () => {
   it('cancels: the waiting invitee stops, the invite is gone from the file and the snapshot', async () => {
     const { sync } = await owner()
     const invite = await sync.createInvite(NOW)
-    const lasse = joiner(invite.link)
+    const lara = joiner(invite.link)
     await until(() => pendingOf(sync, invite.invite_id) !== null)
     expect(await sync.cancelInvite(invite.invite_id)).toBe(true)
-    await until(() => lasse.sync.state.kind === 'stopped')
-    expect(lasse.sync.state).toEqual({ kind: 'stopped', why: 'its invite was closed (cancelled)', relay: { code: 'invite_closed', message: 'cancelled' } })
+    await until(() => lara.sync.state.kind === 'stopped')
+    expect(lara.sync.state).toEqual({ kind: 'stopped', why: 'its invite was closed (cancelled)', relay: { code: 'invite_closed', message: 'cancelled' } })
     expect(sync.snapshot().invites).toEqual([])
     expect(persisted.at(-1)).toEqual([])
-    expect(lasse.eml.hasGenesis()).toBe(false)
+    expect(lara.eml.hasGenesis()).toBe(false)
   })
 
   it('finishes a confirm that was cut short: the member already in the log is not added again, the key is put, the join answered', async () => {
     const { sync, team } = await owner()
     const invite = await sync.createInvite(NOW)
-    const lasse = joiner(invite.link)
+    const lara = joiner(invite.link)
     await until(() => pendingOf(sync, invite.invite_id) !== null)
     // as if an earlier confirm had appended add_member and died: the record is in the relay's log already
     const join = pendingOf(sync, invite.invite_id)!
     relay!.inject(team.addJoiner({ member: join.member, device_cert: relay!.joinOf(invite.invite_id)!.device_cert, handle: join.handle }))
     await until(() => sync.snapshot().members.length === 2)
-    expect(await sync.confirmJoin(invite.invite_id, NOW)).toMatchObject({ handle: 'lasse', role: 'member' })
+    expect(await sync.confirmJoin(invite.invite_id, NOW)).toMatchObject({ handle: 'lara', role: 'member' })
     expect(team.db.prepare("SELECT COUNT(*) AS n FROM op_log WHERE json_extract(payload, '$.call') = 'team.add_member'").get()).toEqual({ n: 1 })
-    await until(() => lasse.sync.state.kind === 'live')
-    expect(lasse.sync.ownHandle()).toBe('lasse')
+    await until(() => lara.sync.state.kind === 'live')
+    expect(lara.sync.ownHandle()).toBe('lara')
   })
 
   it('refuses a join whose handle the log binds already: HANDLE_TAKEN, the invite stays open for a decline', async () => {
     const { sync } = await owner()
     const first = await sync.createInvite(NOW)
-    const lasse = joiner(first.link)
+    const lara = joiner(first.link)
     await until(() => pendingOf(sync, first.invite_id) !== null)
     await sync.confirmJoin(first.invite_id, NOW)
-    await until(() => lasse.sync.state.kind === 'live')
+    await until(() => lara.sync.state.kind === 'live')
     const second = await sync.createInvite(NOW)
-    joiner(second.link, 'lasse')
+    joiner(second.link, 'lara')
     await until(() => pendingOf(sync, second.invite_id) !== null)
     const err = await failure(sync.confirmJoin(second.invite_id, NOW)) as InviteError
-    expect([err.status, err.code, err.message]).toEqual([409, 'HANDLE_TAKEN', 'The handle lasse is taken in this brain; the invitee has to choose another.'])
+    expect([err.status, err.code, err.message]).toEqual([409, 'HANDLE_TAKEN', 'The handle lara is taken in this brain; the invitee has to choose another.'])
     expect(sync.snapshot().invites.map(i => i.invite_id)).toEqual([second.invite_id])
     expect(await sync.cancelInvite(second.invite_id)).toBe(true)
   })
@@ -864,7 +904,7 @@ describe('inviting into a team brain', () => {
     sync = new Sync(team.db, written, { deadlineMs: 3000, backoffMs: [20, 100], persist, clock })
     sync.start()
     await until(() => pendingOf(sync!, invite.invite_id) !== null)
-    expect(pendingOf(sync!, invite.invite_id)).toMatchObject({ handle: 'lasse' })
+    expect(pendingOf(sync!, invite.invite_id)).toMatchObject({ handle: 'lara' })
   })
 })
 

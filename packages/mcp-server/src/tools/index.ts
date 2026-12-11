@@ -16,11 +16,37 @@ import { registerTrackTaskTool } from './track-task'
 import { registerUpdateTool } from './update'
 import { registerRelateTool } from './relate'
 import { registerReadObjectTool, registerCreateObjectTool, registerUpdateObjectTool } from './objects'
+import { legacyNamesIn } from '../aliases'
+
+/**
+ * v0.28: the project names still work (core aliases.ts) — scope project.<id>,
+ * object project, parent_project. A call that used one gets a last line naming
+ * the new one, so the agent switches over; the call itself is answered as usual.
+ */
+export function aliasHint(args: unknown): string | null {
+  if (!args || typeof args !== 'object') return null
+  const names = legacyNamesIn(args as Record<string, unknown>)
+  return names.length > 0 ? `Note: ${names.join('; ')} — use the new name from now on.` : null
+}
+
+function withAliasHint(server: McpServer): McpServer {
+  return new Proxy(server, {
+    get(target, prop, receiver) {
+      if (prop !== 'registerTool') return Reflect.get(target, prop, receiver)
+      return (name: string, config: unknown, handler: (args: unknown, extra: unknown) => Promise<{ content: Array<{ type: 'text', text: string }>, isError?: boolean }>) =>
+        (target.registerTool as (...a: unknown[]) => unknown)(name, config, async (args: unknown, extra: unknown) => {
+          const result = await handler(args, extra)
+          const hint = aliasHint(args)
+          return hint ? { ...result, content: [...result.content, { type: 'text' as const, text: hint }] } : result
+        })
+    },
+  })
+}
 
 /**
  * v0.19 — 22 tools (was 24; decision mcp-tool-surface-v2). One create tool per
  * engram type, a task's life through create_task + track_task, eml_update for
- * every other engram, objects (project · entity · tag · subject) through three
+ * every other engram, objects (mission · workspace · entity · tag · subject) through three
  * generic tools. Hard cut, no aliases: an older client gets the upgrade hint
  * from the server.
  *
@@ -32,7 +58,8 @@ import { registerReadObjectTool, registerCreateObjectTool, registerUpdateObjectT
  *
  * Order only affects the tools/list ordering; the most-used come first.
  */
-export function registerAllTools(server: McpServer, http: EmlApi): void {
+export function registerAllTools(mcp: McpServer, http: EmlApi): void {
+  const server = withAliasHint(mcp)
   registerBootTool(server, http)
   registerRecallTool(server, http)
   registerShowTool(server, http)

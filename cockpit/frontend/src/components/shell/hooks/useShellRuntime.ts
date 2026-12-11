@@ -6,7 +6,7 @@ import { WebLinksAddon } from '@xterm/addon-web-links';
 import { WebglAddon } from '@xterm/addon-webgl';
 
 import { useTheme } from '@/contexts/ThemeContext';
-import { RECLAIM_TERMINAL_EVENT } from '@/stores/useReviewStore';
+import { isFallbackOff } from '@/lib/terminal-fallback';
 import { getDeskOfPane, getPane } from '@/stores/usePaneStore';
 import { readSettings } from '@/components/settings/utils/settingsStorage';
 import {
@@ -60,10 +60,12 @@ export interface ShellRuntimeOptions {
    * autocorrect, capitalize or suggest, which would rewrite commands.
    */
   touchInput: boolean;
-  /** Outside the desks (the review screen): the session's space, which a pane takes from its desk. */
+  /** Outside the desks (the task panel): the session's space, which a pane takes from its desk. */
   spaceId?: string | null;
   /** 'shell': the Shell plugin's terminal, `sessionId` its shell id; no project, no agent. */
   kind?: 'session' | 'shell';
+  /** An agent session's terminal: the host refused it, since the terminal fallback is off (lib/terminal-fallback.ts). */
+  onFallbackOff?: (message: string) => void;
 }
 
 /** Input from outside the terminal: the compact layout's key row and its extras. */
@@ -133,10 +135,8 @@ export function useShellRuntime(options: ShellRuntimeOptions) {
 
   // Values read at init time rather than reacting to them.
   const latestRef = useRef(options);
-  const isDarkRef = useRef(isDarkMode);
   useLayoutEffect(() => {
     latestRef.current = options;
-    isDarkRef.current = isDarkMode;
   });
 
   useEffect(() => {
@@ -224,6 +224,7 @@ export function useShellRuntime(options: ShellRuntimeOptions) {
     try {
       const msg = parseTextFrame(payload);
       if (msg.kind === 'output') terminal.write(msg.data);
+      else if (msg.kind === 'error' && latestRef.current.kind !== 'shell' && isFallbackOff(msg)) latestRef.current.onFallbackOff?.(msg.message);
       else if (msg.kind === 'error') terminal.write(`\r\n\x1b[31m${msg.message}\x1b[0m\r\n`);
     } catch (error) {
       console.error('[Shell] Error handling WebSocket message:', payload, error);
@@ -354,7 +355,7 @@ export function useShellRuntime(options: ShellRuntimeOptions) {
     const terminal = new Terminal({
       ...TERMINAL_OPTIONS,
       fontSize: getTerminalFontSize(),
-      theme: getXtermTheme(isDarkRef.current),
+      theme: getXtermTheme(container),
     });
     const fit = new FitAddon();
     terminal.loadAddon(fit);
@@ -467,7 +468,7 @@ export function useShellRuntime(options: ShellRuntimeOptions) {
     const terminal = terminalRef.current;
     if (!terminal || appliedDarkRef.current === isDarkMode) return;
     appliedDarkRef.current = isDarkMode;
-    terminal.options.theme = getXtermTheme(isDarkMode);
+    terminal.options.theme = getXtermTheme(containerRef.current ?? document.documentElement);
     terminal.clearTextureAtlas();
   }, [isDarkMode]);
 
@@ -493,7 +494,7 @@ export function useShellRuntime(options: ShellRuntimeOptions) {
       setSearchResults(null);
       return;
     }
-    const searchOptions = { incremental, decorations: getSearchDecorations(isDarkRef.current) };
+    const searchOptions = { incremental, decorations: getSearchDecorations(containerRef.current ?? document.documentElement) };
     if (direction === 'next') search.findNext(term, searchOptions);
     else search.findPrevious(term, searchOptions);
   }, []);
@@ -507,15 +508,6 @@ export function useShellRuntime(options: ShellRuntimeOptions) {
   useEffect(() => {
     if (autoConnect && initialized && !connecting && !connected && !superseded) void connect();
   }, [autoConnect, initialized, connecting, connected, superseded, connect]);
-
-  // The review screen borrowed this terminal's session and is done with it: take it back.
-  useEffect(() => {
-    const onReclaim = (event: Event) => {
-      if ((event as CustomEvent<{ sessionId: string }>).detail?.sessionId === sessionId) setSuperseded(false);
-    };
-    window.addEventListener(RECLAIM_TERMINAL_EVENT, onReclaim);
-    return () => window.removeEventListener(RECLAIM_TERMINAL_EVENT, onReclaim);
-  }, [sessionId]);
 
   useEffect(() => {
     if (!isActive || !initialized || !connected) return;

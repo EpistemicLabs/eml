@@ -96,8 +96,8 @@ export function newInvite(relay: string, brain: string, now: string): Invite {
   if (!UUID.test(brain)) throw new ProtocolError('the brain is not a lowercase UUID')
   const invite: Invite = {
     relay, brain,
-    invite_id: toBase64url(sodium.randombytes_buf(INVITE_ID_BYTES)),
-    secret: sodium.randombytes_buf(SECRET_BYTES),
+    invite_id: toBase64url(sodium().randombytes_buf(INVITE_ID_BYTES)),
+    secret: sodium().randombytes_buf(SECRET_BYTES),
     expires_at: new Date(Date.parse(now) + INVITE_DAYS * 86400_000).toISOString(),
     redeemed: false,
   }
@@ -182,7 +182,7 @@ export function checkInviteOpen(invite: { expires_at: string, redeemed: boolean 
  * the invite's join key.
  */
 export function joinRequest(link: string, member: KeyPair, deviceCert: DeviceCert, handle: string): JoinRequest {
-  return joinRequestWith(sodium.randombytes_buf(NONCE_BYTES), link, member, deviceCert, handle)
+  return joinRequestWith(sodium().randombytes_buf(NONCE_BYTES), link, member, deviceCert, handle)
 }
 
 /** joinRequest with a given nonce — for the test vectors. */
@@ -294,16 +294,16 @@ function checkAnchorFields(anchor: Record<string, unknown> | LogAnchor): void {
 
 // The secret keys three things, so it is split into three keys (BLAKE2b keyed with the secret, one label each).
 function macKey(secret: Uint8Array): Uint8Array {
-  return sodium.crypto_generichash(KEY_BYTES, sodium.from_string('eml-invite-mac-v1'), secret)
+  return sodium().crypto_generichash(KEY_BYTES, sodium().from_string('eml-invite-mac-v1'), secret)
 }
 
 function encKey(secret: Uint8Array): Uint8Array {
-  return sodium.crypto_generichash(KEY_BYTES, sodium.from_string('eml-invite-enc-v1'), secret)
+  return sodium().crypto_generichash(KEY_BYTES, sodium().from_string('eml-invite-enc-v1'), secret)
 }
 
 /** The Ed25519 key a join is signed with: its seed derived from the secret, its public half in the notice. */
 function joinKey(secret: Uint8Array): KeyPair {
-  return signingKeyFromSeed(sodium.crypto_generichash(KEY_BYTES, sodium.from_string('eml-invite-join-key-v1'), secret))
+  return signingKeyFromSeed(sodium().crypto_generichash(KEY_BYTES, sodium().from_string('eml-invite-join-key-v1'), secret))
 }
 
 function handleAad(brain: string, invite_id: string, member: string): string {
@@ -312,10 +312,10 @@ function handleAad(brain: string, invite_id: string, member: string): string {
 
 /** HMAC-SHA-512-256 (crypto_auth) under the invite's MAC key over the type tag and the canonical body. */
 function mac(secret: Uint8Array, t: string, body: object): string {
-  return toBase64url(sodium.crypto_auth(sodium.from_string(canonicalJson({ t, ...body })), macKey(secret)))
+  return toBase64url(sodium().crypto_auth(sodium().from_string(canonicalJson({ t, ...body })), macKey(secret)))
 }
 
 function checkMac(secret: Uint8Array, t: string, body: object, given: unknown): void {
   const tag = fromBase64url(given, MAC_BYTES, 'the MAC')
-  if (!sodium.crypto_auth_verify(tag, sodium.from_string(canonicalJson({ t, ...body })), macKey(secret))) throw new ProtocolError('the MAC is not the invite\'s')
+  if (!sodium().crypto_auth_verify(tag, sodium().from_string(canonicalJson({ t, ...body })), macKey(secret))) throw new ProtocolError('the MAC is not the invite\'s')
 }

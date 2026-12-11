@@ -21,7 +21,7 @@ export interface AgentBrain {
   /** Base URL of the brain server the agent brain lives on. */
   url: string
   token: string
-  /** It runs in a runtime of its own (agent-runtime.ts). */
+  /** It runs in a runtime of its own (domain/agent-runtime.ts). */
   runtime?: boolean
 }
 

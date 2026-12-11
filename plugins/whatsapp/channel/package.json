@@ -1,0 +1,19 @@
+{
+  "name": "@engramprotocol/plugin-whatsapp-channel",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The whatsapp plugin's channel part: the chats of a WhatsApp number linked as a device",
+  "license": "AGPL-3.0-only",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc -b",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "@engramprotocol/channel-bridge-sdk": "workspace:*",
+    "baileys": "7.1.0",
+    "zod": "^4.6.7"
+  }
+}

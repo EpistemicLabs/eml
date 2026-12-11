@@ -6,9 +6,10 @@ import {
 } from './types'
 import { significanceWeight, recencyBoost } from './decay'
 import { TYPE_FIELDS } from './fields'
+import { CALL_KEYS } from './contract/calls'
 import { listEntries, type Entry, type EntryKind } from './entries'
 import { learningState, type LearningState } from './learning'
-import { ProjectStore } from './projects'
+import { MissionStore } from './missions'
 import { UserStore } from './users'
 import { AgentStore } from './agents'
 import { EntityStore } from './entities'
@@ -158,11 +159,6 @@ export function termCoverage(salient: string[], candidateText: string): number {
 
 // --- v0.19 write inputs -------------------------------------------------------------
 
-/** What store() takes besides the type's fields (EngramInput). */
-export const STORE_INPUT_KEYS: ReadonlySet<string> = new Set([
-  'type', 'content', 'scope', 'title', 'status', 'properties', 'tags', 'subjects',
-  'parent_id', 'task_id', 'supersedes', 'from_learning', 'origin', 'app',
-])
 
 /** eml_update's patch: the universal fields; the type's fields go in properties. */
 export interface EngramPatch {
@@ -178,9 +174,7 @@ export interface EngramPatch {
   /** The software's own state, replaced as a whole; only on an engram with an origin. */
   app?: Record<string, string>
 }
-export const UPDATE_PATCH_KEYS: ReadonlySet<string> = new Set([
-  'content', 'title', 'scope', 'status', 'properties', 'tags', 'subjects', 'supersedes', 'review_note', 'app',
-])
+export const UPDATE_PATCH_KEYS: ReadonlySet<string> = new Set(Object.keys(CALL_KEYS['engram.update'].patch))
 
 /** eml_track_task: everything that happens to an existing task. */
 export interface TrackTaskInput {
@@ -203,11 +197,32 @@ export interface TrackTaskInput {
   supersedes?: string[]
   tags?: string[]
   subjects?: string[]
+  /** v0.22 task system: steps that must be done first; null clears. */
+  depends_on?: string[] | null
+  /** v0.22 task system: where an autonomous agent stops for its owner — before · after · none; null clears (not while autonomous). */
+  checkpoint?: string | null
+  /** v0.22 task system: who acts next, set by the cockpit's router; null clears. */
+  waiting_on?: Record<string, string> | null
+  /** v0.22 task system: what has to be true for the task to be done; null clears. */
+  goal?: string | null
+  /** v0.27: the agent that works on the task, one of its owner's agents; it cannot be cleared. */
+  agent?: string | null
+  /** v0.27: autonomous · with_you (task-state.ts settleTaskMode). */
+  mode?: string | null
+  /** v0.27: the start request (the runner's trigger); only on an autonomous task, null clears. */
+  requested_at?: string | null
+  /** v0.27: true = a new start request now (requested_at = the write's time); needs an autonomous task without a schedule. */
+  start?: boolean
+  display_title?: string | null
+  /** v0.25: the task's schedule ({ crons?, at?, why?, by?, by_session?, time_zone?, paused?, ends_at? }, see task-state.ts); null ends it. */
+  schedule?: Record<string, unknown> | null
+  /** v0.26: the agent CLI the task's runs use (claude · codex · qwen); null clears (the cockpit's default). */
+  provider?: string | null
+  /** v0.23: everyone the task waits on ({ id, who, kind?, why?, since?, session_id?, snoozed_until?, due? }); waiting_on follows the most urgent; null or [] clears both. */
+  waits?: Array<Record<string, string>> | null
 }
-export const TRACK_TASK_KEYS: ReadonlySet<string> = new Set([
-  'text', 'status', 'outcome', 'keep', 'stage', 'content', 'title', 'intent', 'context', 'priority',
-  'assignee_ids', 'due_date', 'blockers', 'parent_id', 'scope', 'supersedes', 'tags', 'subjects',
-])
+/** What a track takes besides the task's id and base_rev. */
+export const TRACK_TASK_KEYS: ReadonlySet<string> = new Set(Object.keys(CALL_KEYS['task.track']).filter(k => k !== 'id' && k !== 'base_rev'))
 
 /** eml_learning: a new lesson, or an incident added to one (id). */
 export interface LearnInput {
@@ -224,6 +239,7 @@ export interface LearnInput {
   tags?: string[]
   subjects?: string[]
 }
+/** The flat keys of eml_learning, as its unknown-field answer lists them; what each call takes is in contract/calls.ts. */
 export const LEARN_KEYS: ReadonlySet<string> = new Set([
   'id', 'content', 'scope', 'title', 'source', 'happened', 'quote', 'stance', 'new_topic',
   'rule_id', 'tags', 'subjects',
@@ -281,7 +297,7 @@ export class EngramStore {
     // v0.9.1 Cluster 1: namespace stays in the constructor as a display aid
     // (e.g. brain.name for logs). No longer used for filtering.
     protected namespace: string,
-    protected projectStore?: ProjectStore,
+    protected missionStore?: MissionStore,
     protected userStore?: UserStore,
     protected agentStore?: AgentStore,
     protected entityStore?: EntityStore,
@@ -303,11 +319,11 @@ export class EngramStore {
     return row ? this.rowToEngram(row) : null
   }
 
-  /** status_tracks of the scope's object (project, entity); agent / user / global have none. */
+  /** status_tracks of the scope's object (mission, entity); agent / user / global have none. */
   statusTracksOf(scope: string): { hasObject: boolean, value: string | null } {
-    const m = /^(project|entity)\.(.+)$/.exec(scope)
+    const m = /^(mission|entity)\.(.+)$/.exec(scope)
     if (!m) return { hasObject: false, value: null }
-    const table = m[1] === 'project' ? 'projects' : 'entities'
+    const table = m[1] === 'mission' ? 'missions' : 'entities'
     const row = this.db.prepare(`SELECT status_tracks FROM ${table} WHERE id = ?`).get(m[2]) as { status_tracks: string | null } | undefined
     return { hasObject: !!row, value: row?.status_tracks ?? null }
   }
@@ -472,10 +488,6 @@ export class EngramStore {
       conditions.push('c.status = ?')
       params.push(q.status)
     }
-    if (q.significance) {
-      conditions.push('c.significance = ?')
-      params.push(q.significance)
-    }
     if (q.before) {
       conditions.push('c.created_at < ?')
       params.push(q.before)
@@ -518,6 +530,14 @@ export class EngramStore {
     if (q.priority) {
       conditions.push("json_extract(c.properties, '$.priority') = ?")
       params.push(q.priority)
+    }
+    if (q.waiting_on) {
+      conditions.push("json_extract(c.properties, '$.waiting_on.who') = ?")
+      params.push(q.waiting_on)
+    }
+    if (q.task_agent) {
+      conditions.push("json_extract(c.properties, '$.agent') = ?")
+      params.push(q.task_agent)
     }
     if (q.change_type) {
       conditions.push("json_extract(c.properties, '$.change_type') = ?")
@@ -587,7 +607,6 @@ export class EngramStore {
     } else {
       switch (q.order_by) {
         case 'updated_at':     orderClause = 'c.updated_at DESC'; break
-        case 'significance':   orderClause = "CASE c.significance WHEN 'critical' THEN 5 WHEN 'high' THEN 4 WHEN 'normal' THEN 3 WHEN 'low' THEN 2 WHEN 'trivial' THEN 1 END DESC"; break
         case 'score':          orderClause = 'c.created_at DESC'; break // score computed post-query
         case 'created_at':
         default:               orderClause = 'c.created_at DESC'; break
@@ -664,6 +683,12 @@ export class EngramStore {
     return (this.db.prepare('SELECT COUNT(*) AS n FROM engrams WHERE scope = ?').get(scope) as { n: number }).n
   }
 
+  /** The ids that start with `prefix`, at most `limit` of them (a short id's lookup: server id-prefix.ts). */
+  idsWithPrefix(prefix: string, limit: number): string[] {
+    return (this.db.prepare('SELECT id FROM engrams WHERE id >= ? AND id < ? ORDER BY id LIMIT ?')
+      .all(prefix, prefix + '\uffff', limit) as Array<{ id: string }>).map(r => r.id)
+  }
+
   /** Does an engram with this id exist? (for relate-target validation) */
   exists(id: string): boolean {
     return !!this.db.prepare('SELECT 1 FROM engrams WHERE id = ?').get(id)
@@ -672,7 +697,7 @@ export class EngramStore {
   /**
    * v0.9 Cluster 4: generic BrainState for any scope.
    *
-   * Works for `global`, `project.X`, `entity.X`, `agent.X`, `user.X`.
+   * Works for `global`, `mission.X`, `entity.X`, `agent.X`, `user.X`.
    * Returns a curated snapshot:
    *   - current_status: active status engrams in the scope (top 3 by updated_at DESC)
    *   - open_tasks: planned/active tasks in the scope, sorted by priority, due_date, last activity (limit 10)
@@ -680,7 +705,7 @@ export class EngramStore {
    *   - recent_logs: top 5 logs by created_at DESC
    *   - relations: relations where source or target is in the scope (limit 20)
    *
-   * The caller checks itself whether the scope exists (e.g. a project lookup
+   * The caller checks itself whether the scope exists (e.g. a mission lookup
    * before the call, or an existence check via validate.ts). We only return the
    * engram snapshot here.
    */
@@ -732,17 +757,24 @@ export class EngramStore {
       LIMIT 15
     `, [scope, ...reviewDueParams(now)], now)
 
-    // v0.19: the scope's object (project / entity).
-    const m = /^(project|entity)\.(.+)$/.exec(scope)
+    // v0.19: the scope's object (mission / entity).
+    const m = /^(mission|entity)\.(.+)$/.exec(scope)
     const object = m
-      ? this.db.prepare(`SELECT status_tracks, metadata FROM ${m[1] === 'project' ? 'projects' : 'entities'} WHERE id = ?`).get(m[2]) as { status_tracks: string | null, metadata: string | null } | undefined
+      ? this.db.prepare(`SELECT status_tracks, metadata FROM ${m[1] === 'mission' ? 'missions' : 'entities'} WHERE id = ?`).get(m[2]) as { status_tracks: string | null, metadata: string | null } | undefined
       : undefined
     const metadata = object?.metadata ? JSON.parse(object.metadata) as Record<string, unknown> : null
+    // v0.28: a mission's goal, KPI and workspaces
+    const mission = m?.[1] === 'mission' ? this.missionStore?.get(m[2]) ?? null : null
+    const workspaces = mission
+      ? (this.db.prepare(`SELECT w.id, w.name, w.repo_url FROM workspaces w JOIN mission_workspaces mw ON mw.workspace_id = w.id
+           WHERE mw.mission_id = ? AND w.status = 'active' ORDER BY w.name COLLATE NOCASE, w.id`).all(mission.id) as Array<{ id: string, name: string, repo_url: string | null }>)
+      : []
     return {
       scope, current_status, open_tasks, open_tasks_total, backlog_tasks, recent_decisions, recent_logs, rules, pending_reviews,
       status_tracks: object?.status_tracks ?? null,
       metadata,
       moved: movedFrom(metadata),
+      ...(mission ? { mission_facts: { goal: mission.goal, kpi: mission.kpi, mode: mission.mode, status: mission.status, intent: mission.intent, workspaces } } : {}),
     }
   }
 

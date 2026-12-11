@@ -5,14 +5,17 @@
 // a closed beta, Pro is announced. Changing the name comes later.
 import { useState } from 'react';
 
+import { Button } from '@/shared/view/ui';
+import { SETTINGS_BUTTON_CLASS, SETTINGS_INPUT_CLASS } from '../../constants/constants';
+
 import { useAccount, type AccountStatus } from '../../hooks/useAccount';
 import { useAgents } from '../../hooks/useAgents';
 import SettingsCard from '../SettingsCard';
 import SettingsRow from '../SettingsRow';
 import SettingsSection from '../SettingsSection';
 
-const button = 'rounded-md border border-border px-2.5 py-1 text-xs font-medium text-foreground hover:bg-foreground/5 disabled:opacity-50';
-const input = 'rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground outline-none focus:border-foreground/40';
+const button = SETTINGS_BUTTON_CLASS;
+const input = SETTINGS_INPUT_CLASS;
 
 export default function AccountTab() {
   const { handle, name, loaded, failed } = useAgents();
@@ -21,19 +24,20 @@ export default function AccountTab() {
   const beta = account.status?.signedIn === true && account.status.beta;
 
   return (
-    <div className="space-y-8">
+    <div className="flex flex-col gap-7">
       <SettingsSection
-        description="Shared spaces need an EML account. Accounts are invite-only during the beta. Sign in with your email; the code arrives by mail."
+        title="EML account"
+        description="Shared spaces need an EML account. Sign in with your email; the code arrives by mail."
       >
         <AccountCard account={account} />
       </SettingsSection>
 
       <SettingsSection title="You">
         <SettingsCard divided>
-          <SettingsRow label="Name" description="How your agent knows you">
-            <span className="text-sm text-foreground">{loaded ? name ?? '—' : fallback}</span>
+          <SettingsRow label="Name" description="How your agent knows you" inline>
+            <span className="text-body text-muted-foreground">{loaded ? name ?? '—' : fallback}</span>
           </SettingsRow>
-          <SettingsRow label="Writes as" description="The handle stamped on every engram your sessions write">
+          <SettingsRow label="Writes as" description="The handle stamped on every engram your sessions write" inline>
             <Mono>{loaded ? handle ?? '—' : fallback}</Mono>
           </SettingsRow>
         </SettingsCard>
@@ -41,14 +45,14 @@ export default function AccountTab() {
 
       <SettingsSection title="Plan">
         <SettingsCard divided>
-          <SettingsRow label="Free" description="Open source, from GitHub.">
-            <Pill active>current</Pill>
+          <SettingsRow label="Free" description="Open source, from GitHub." inline>
+            <PlanState>Current</PlanState>
           </SettingsRow>
-          <SettingsRow label="Pro">
-            <Pill>coming soon</Pill>
+          <SettingsRow label="Pro" inline>
+            <PlanState>Coming soon</PlanState>
           </SettingsRow>
-          <SettingsRow label="Team" description={beta ? 'Your account is in the closed beta.' : undefined}>
-            {beta ? <Pill active>beta</Pill> : <Pill>coming soon</Pill>}
+          <SettingsRow label="Team" description={beta ? 'Your account is in the closed beta.' : undefined} inline>
+            <PlanState>{beta ? 'Beta' : 'Coming soon'}</PlanState>
           </SettingsRow>
         </SettingsCard>
       </SettingsSection>
@@ -56,23 +60,28 @@ export default function AccountTab() {
   );
 }
 
-/** Sign-in by email and code, or the signed-in account with sign-out. */
-function AccountCard({ account }: { account: ReturnType<typeof useAccount> }) {
-  const { status, failed, step, busy, error, sendCode, signIn, signOut, restart } = account;
+/** Sign-in by email and code, or the signed-in account with sign-out. The cockpit's sign-in screen (AccountGate) shows it too. */
+export function AccountCard({ account, stacked }: { account: ReturnType<typeof useAccount>; stacked?: boolean }) {
+  const { status, failed, step, busy, error, refresh, sendCode, signIn, signOut, restart } = account;
   const [email, setEmail] = useState('');
   const [code, setCode] = useState('');
 
   if (failed) {
     return (
-      <SettingsCard>
-        <div className="px-4 py-4 text-sm text-muted-foreground">The cockpit could not read the account state.</div>
+      <SettingsCard divided>
+        <div role="alert" className="py-2.5 text-ui leading-4.5 text-stopped-ink">
+          The cockpit could not read your account. Check that the cockpit is running, then try again.
+        </div>
+        <div className="flex justify-end py-2.5">
+          <Button variant="outline" size="sm" onClick={() => void refresh()}>Try again</Button>
+        </div>
       </SettingsCard>
     );
   }
   if (!status) {
     return (
       <SettingsCard>
-        <div className="px-4 py-4 text-sm text-muted-foreground">…</div>
+        <div className="py-2.5 text-ui leading-4.5 text-(--color-v2-faint)">…</div>
       </SettingsCard>
     );
   }
@@ -83,6 +92,7 @@ function AccountCard({ account }: { account: ReturnType<typeof useAccount> }) {
         <SettingsRow
           label={`Signed in as ${status.email}`}
           description={signedInDescription(status)}
+          stacked={stacked}
         >
           <button type="button" className={button} disabled={busy} onClick={() => void signOut()}>
             Sign out
@@ -96,7 +106,7 @@ function AccountCard({ account }: { account: ReturnType<typeof useAccount> }) {
   return (
     <SettingsCard divided>
       {step === 'email' ? (
-        <SettingsRow label="Sign in" description="Enter the email of your EML account. We mail you a code.">
+        <SettingsRow label="Sign in" description="Enter the email of your EML account. We mail you a code." stacked={stacked}>
           <form
             className="flex items-center gap-2"
             onSubmit={(e) => {
@@ -118,7 +128,7 @@ function AccountCard({ account }: { account: ReturnType<typeof useAccount> }) {
           </form>
         </SettingsRow>
       ) : (
-        <SettingsRow label="Enter the code" description={`We sent a 6-digit code to ${email.trim()} if an account exists for it. It is valid for 24 hours.`}>
+        <SettingsRow label="Enter the code" description={`We sent a 6-digit code to ${email.trim()}. It is valid for 24 hours.`} stacked={stacked}>
           <form
             className="flex items-center gap-2"
             onSubmit={(e) => {
@@ -133,7 +143,7 @@ function AccountCard({ account }: { account: ReturnType<typeof useAccount> }) {
               placeholder="123456"
               value={code}
               onChange={(e) => setCode(e.target.value)}
-              className={`w-28 font-mono ${input}`}
+              className={`w-28 font-code ${input}`}
             />
             <button type="submit" className={button} disabled={busy || code.replace(/\s/g, '').length !== 6}>
               {busy ? 'Signing in…' : 'Sign in'}
@@ -155,21 +165,14 @@ function signedInDescription(status: Extract<AccountStatus, { signedIn: true }>)
 }
 
 function Problem({ children }: { children: React.ReactNode }) {
-  return <div className="px-4 py-3 text-xs text-destructive">{children}</div>;
+  return <div className="py-2.5 text-ui leading-4.5 text-stopped-ink">{children}</div>;
 }
 
-function Pill({ children, active = false }: { children: React.ReactNode; active?: boolean }) {
-  return (
-    <span
-      className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
-        active ? 'bg-primary/15 text-primary' : 'bg-muted text-muted-foreground'
-      }`}
-    >
-      {children}
-    </span>
-  );
+/** Where a plan stands, in plain words on the right. */
+function PlanState({ children }: { children: React.ReactNode }) {
+  return <span className="text-body text-muted-foreground">{children}</span>;
 }
 
 function Mono({ children }: { children: React.ReactNode }) {
-  return <span className="block font-mono text-xs text-foreground">{children}</span>;
+  return <span className="block font-code text-ui text-foreground">{children}</span>;
 }

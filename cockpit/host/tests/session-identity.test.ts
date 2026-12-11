@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { AgentProvider, ProviderId, TurnSignal } from '../src/domain/agent-provider.js'
+import { fakeOwnRuntime } from './helpers/space-runtime.js'
 
 // paths.ts reads the home at import time — set it before loading the modules.
 const home = mkdtempSync(join(tmpdir(), 'cockpit-session-identity-test-'))
@@ -21,11 +22,11 @@ writeFileSync(join(home, 'sessions.json'), JSON.stringify({
 const fakeProvider = (adoptsSessionId: boolean): AgentProvider => ({
   id: 'claude' as ProviderId,
   adoptsSessionId,
-  messaging: false,
+  capabilities: { chat: { supported: true }, endTurnTool: { supported: true }, messaging: { supported: false, reason: 'no address' }, terminalTools: { supported: false, reason: 'built in' } },
   runtime: { problem: () => null },
   turnSignal: (payload): TurnSignal | null =>
     typeof payload.id === 'string'
-      ? { kind: 'turn', providerSessionId: payload.id, state: payload.state as 'working' | 'done' | 'waiting' }
+      ? { kind: 'turn', providerSessionId: payload.id, state: payload.state as 'working' | 'done' | 'waiting', ...(payload.prompt === true ? { prompt: true as const } : {}) }
       : typeof payload.label === 'string' ? { kind: 'unclassified', label: payload.label } : null,
 } as AgentProvider)
 
@@ -54,7 +55,10 @@ describe('session identity', () => {
     const ledger = new SessionLedger()
     expect(ledger.get('legacy')).toMatchObject({ provider: 'claude', providerSessionId: null, projectId: 'p1' })
     expect(ledger.get('odd')?.provider).toBe('claude')
-    expect(ledger.ref('legacy', '/some/path')).toEqual({ sessionId: 'legacy', providerSessionId: null, projectPath: '/some/path', greeted: null })
+    // Without its space's runtime it names no folder; with one, that runtime's.
+    expect(ledger.ref('legacy', '/some/path')).toEqual({ sessionId: 'legacy', providerSessionId: null, projectPath: '/some/path', greeted: null, runtime: null })
+    const runtime = fakeOwnRuntime()
+    expect(ledger.ref('legacy', '/some/path', runtime).runtime).toBe(runtime)
   })
 
   it('records the greeting on the first spawn only, and keeps the agent\'s title apart from the user\'s', () => {
@@ -142,22 +146,100 @@ describe('session identity', () => {
     expect(seen).toEqual(['working', 'working', 'waiting'])
   })
 
-  it('takes a terminal session back from its mark and the archive when a prompt is typed, not a chat session', () => {
-    const { ledger, hook } = setup(false)
+  it('leaves a session\'s mark and the archive to its chat: a hook moves only the turn state, in a terminal too', () => {
+    const { ledger, turns, hook } = setup(false)
     for (const id of ['s-term', 's-chat']) {
       ledger.recordSpawn(id, null, 'p1', 'claude')
-      ledger.setAttention(id, { kind: 'review', reason: 'Look at this' })
       ledger.archive(id)
+      ledger.setAttention(id, { kind: 'done', reason: 'Rescheduled' })
     }
     ledger.setRuntime('s-chat', 'sdk')
-    ledger.setAttention('s-term', { kind: 'question', reason: 'Which one?' })
-    ledger.setAttention('s-chat', { kind: 'question', reason: 'Which one?' })
+    hook('s-term', { id: 'term-id', state: 'working', prompt: true })
+    hook('s-chat', { id: 'chat-id', state: 'working', prompt: true })
+    for (const id of ['s-term', 's-chat']) {
+      expect(turns.get(id)?.state).toBe('working')
+      expect(ledger.get(id)?.attention?.kind).toBe('done')
+      expect(ledger.get(id)?.archivedAt).not.toBeNull()
+    }
+  })
+
+  it('a turn that ends with a question ends as done; only a live prompt is waiting', () => {
+    const { ledger, turns, hook } = setup(false)
+    ledger.recordSpawn('s-ask', null, 'p1', 'claude')
+    ledger.setAttention('s-ask', { kind: 'question', reason: 'A or B?' })
+    hook('s-ask', { id: 'ask-id', state: 'done' })
+    expect(turns.get('s-ask')?.state).toBe('done')
+    expect(ledger.get('s-ask')?.attention?.kind).toBe('question')
+    hook('s-ask', { id: 'ask-id', state: 'waiting' })
+    expect(turns.get('s-ask')?.state).toBe('waiting')
+  })
+
+  it('a terminal fallback session\'s done records no result: it has no turn routing', () => {
+    const { ledger, hook } = setup(false)
+    ledger.recordSpawn('s-term', null, 'p1', 'claude')
     hook('s-term', { id: 'term-id', state: 'working' })
-    hook('s-chat', { id: 'chat-id', state: 'working' })
-    expect(ledger.get('s-term')).toMatchObject({ attention: null, archivedAt: null })
-    // A chat session is settled by its own messages (chat-bridge.ts).
-    expect(ledger.get('s-chat')?.attention?.kind).toBe('question')
-    expect(ledger.get('s-chat')?.archivedAt).not.toBeNull()
+    hook('s-term', { id: 'term-id', state: 'done' })
+    expect(ledger.get('s-term')?.resultAt).toBeNull()
+  })
+
+
+  it('holds a done back while the session waits on its helpers, and applies any other signal', () => {
+    const { ledger, providers, turns } = setup(false)
+    ledger.recordSpawn('s-helpers', null, 'p1', 'claude', true)
+    ledger.setRuntime('s-helpers', 'sdk')
+    let waits = true
+    const asked: string[] = []
+    const hook = (payload: Record<string, unknown>) => applySessionHook(
+      { ledger, providers, turns, waitsOnHelpers: (sessionId) => { asked.push(sessionId); return waits } }, 's-helpers', payload,
+    )
+    hook({ id: 'c1', state: 'working' })
+    expect(ledger.get('s-helpers')?.turnInFlight).toBeTruthy()
+    hook({ id: 'c1', state: 'done' })
+    expect(turns.get('s-helpers')?.state).toBe('working')
+    // The turn itself is over all the same: nothing is cut off should the host go down.
+    expect(ledger.get('s-helpers')?.turnInFlight).toBeFalsy()
+    hook({ id: 'c1', state: 'waiting' })
+    expect(turns.get('s-helpers')?.state).toBe('waiting')
+    hook({ id: 'c1', state: 'working' })
+    // Only a done asks: a question or the helpers being back make it false (chat-bridge.ts waitsOnHelpers).
+    expect(asked).toEqual(['s-helpers'])
+    waits = false
+    hook({ id: 'c1', state: 'done' })
+    expect(turns.get('s-helpers')?.state).toBe('done')
+  })
+
+  it('leaves the turn state of a session whose chat reports its turns to the chat, and still binds its conversation and folder', () => {
+    const { ledger, providers, turns } = setup(false)
+    ledger.recordSpawn('s-reports-turns', null, 'p1', 'claude', true)
+    ledger.setRuntime('s-reports-turns', 'sdk')
+    const hook = (payload: Record<string, unknown>) => applySessionHook({ ledger, providers, turns, reportsTurns: (id) => id === 's-reports-turns' }, 's-reports-turns', payload)
+    hook({ id: 'thread-1', state: 'working', cwd: '/work/tree' })
+    hook({ id: 'thread-1', state: 'done' })
+    expect(turns.get('s-reports-turns')).toBeUndefined()
+    expect(ledger.get('s-reports-turns')).toMatchObject({ providerSessionId: 'thread-1', workdir: '/work/tree' })
+    expect(ledger.get('s-reports-turns')?.turnInFlight).toBeFalsy()
+  })
+
+  it('says how many subagents a working session waits for, until its state changes', () => {
+    const turns = new TurnTracker()
+    const events: Array<{ state: string; since: string; helpers?: number }> = []
+    turns.on('turn', (event) => events.push(event))
+    turns.waitOn('s-wait', 2)
+    expect(turns.get('s-wait')).toBeUndefined()
+    turns.apply({ sessionId: 's-wait', state: 'working' })
+    const since = turns.get('s-wait')!.since
+    turns.waitOn('s-wait', 2)
+    turns.waitOn('s-wait', 2)
+    expect(turns.get('s-wait')).toEqual({ state: 'working', since, helpers: 2 })
+    expect(turns.snapshot()).toEqual([{ sessionId: 's-wait', state: 'working', since, helpers: 2 }])
+    turns.waitOn('s-wait', 0)
+    expect(turns.get('s-wait')).toEqual({ state: 'working', since })
+    expect(events.map((e) => e.helpers ?? 0)).toEqual([0, 2, 0])
+    turns.waitOn('s-wait', 1)
+    turns.apply({ sessionId: 's-wait', state: 'done' })
+    expect(turns.get('s-wait')?.helpers).toBeUndefined()
+    turns.waitOn('s-wait', 1)
+    expect(turns.get('s-wait')?.helpers).toBeUndefined()
   })
 
   it('passes hooks without a turn state on as notes', () => {

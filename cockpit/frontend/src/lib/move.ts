@@ -6,6 +6,8 @@
 // how each answer reads. The reasons a move is refused are the server's texts
 // shown as they are; the sentences here are the only wording of the UI's own.
 // No DOM in this module, so it is unit-tested as it is.
+import { count } from './count';
+import { SPACE_HEADER } from './space-header';
 import { errorText, hostCall, stateTitle, writable, type HostAnswer, type Team } from './team';
 import type { SpaceInfo } from '@/stores/useSpaceStore';
 
@@ -40,18 +42,20 @@ export interface MoveDoneView {
 
 const projectPath = (projectId: string, rest = '') => `/api/projects/${encodeURIComponent(projectId)}${rest}`;
 
-export const fetchMovePlan = (projectId: string, targetId: string): Promise<HostAnswer<MovePlanView>> =>
-  hostCall<MovePlanView>(projectPath(projectId, `/move-plan?target=${encodeURIComponent(targetId)}`), { cache: 'no-store' });
+/** The space the project moves out of, as a header; without one the host takes the main space. */
+const fromSpace = (source?: string): Record<string, string> => (source ? { [SPACE_HEADER]: source } : {});
 
-export const runMove = (projectId: string, targetId: string, planHash: string): Promise<HostAnswer<MoveDoneView>> =>
-  hostCall<MoveDoneView>(projectPath(projectId, '/move'), { method: 'POST', body: JSON.stringify({ target: targetId, plan_hash: planHash }) });
+export const fetchMovePlan = (projectId: string, targetId: string, source?: string): Promise<HostAnswer<MovePlanView>> =>
+  hostCall<MovePlanView>(projectPath(projectId, `/move-plan?target=${encodeURIComponent(targetId)}`), { cache: 'no-store', headers: fromSpace(source) });
+
+export const runMove = (projectId: string, targetId: string, planHash: string, source?: string): Promise<HostAnswer<MoveDoneView>> =>
+  hostCall<MoveDoneView>(projectPath(projectId, '/move'), { method: 'POST', body: JSON.stringify({ target: targetId, plan_hash: planHash }), headers: fromSpace(source) });
 
 /** One op into a shared brain carries at most this much (protocol MAX_PAYLOAD); the plan's size line names it. */
 export const MOVE_LIMIT_BYTES = 16 * 1024 * 1024;
 
 /** Bytes as the size line says them: whole KB under a megabyte, else MB with one decimal; the limit as a whole number. */
 const size = (bytes: number): string => (bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);
-const count = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
 
 /** A target the chooser offers: a shared space of this cockpit, chosen only while it takes writes. */
 export interface MoveTargetOption {

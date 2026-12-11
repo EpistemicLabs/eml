@@ -90,8 +90,8 @@ describe('hook user-prompt-submit', () => {
     expect(userPromptSubmit(ctx(), { session_id: '../escape' }).output).toBe('')
   })
 
-  it('names the project from cwd, but not for the home dir', () => {
-    expect(reminderFor('/work/eml', '/home/u')).toMatch(/eml_show project\.eml/)
+  it('names the mission from cwd, but not for the home dir', () => {
+    expect(reminderFor('/work/eml', '/home/u')).toMatch(/eml_show mission\.eml/)
     expect(reminderFor('/home/u', '/home/u')).toBe(REMINDER_TEXT)
   })
 
@@ -122,6 +122,6 @@ describe('hook output format', () => {
       hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: '[EML Reminder]\n- x' },
     })
     expect(JSON.parse(formatHookOutput('session-start', '# EML Boot', true)).hookSpecificOutput.hookEventName).toBe('SessionStart')
-    expect(JSON.parse(formatHookOutput('project-block', '# Project', true)).hookSpecificOutput.hookEventName).toBe('SessionStart')
+    expect(JSON.parse(formatHookOutput('mission-block', '# Project', true)).hookSpecificOutput.hookEventName).toBe('SessionStart')
   })
 })

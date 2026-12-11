@@ -1,17 +1,22 @@
-// Settings tabs: Account · Agent · Models · Brain · Preferences · Plugins ·
-// Data · About.
+// Settings tabs: Account · Spaces · Subscriptions & APIs · Agents · EML Plugins · Skills · Preferences ·
+// Data · Advanced · About.
 export type SettingsMainTab =
   | 'account'
-  | 'models'
+  | 'subscriptions'
   | 'agents'
   | 'spaces'
   | 'preferences'
   | 'plugins'
+  | 'skills'
   | 'data'
-  | 'about';
+  | 'advanced'
+  | 'about'
+  | 'help';
 
 export type ProjectSortOrder = 'name' | 'date';
-export type SaveStatus = 'success' | 'error' | null;
+/** The Preferences settings that show "Saved" next to themselves. */
+export type SavedSetting = 'theme' | 'projectSortOrder' | 'greetOnStart';
+export type SaveStatus = { key: SavedSetting; status: 'success' | 'error' } | null;
 
 export type SettingsProps = {
   isOpen: boolean;
@@ -19,16 +24,14 @@ export type SettingsProps = {
   initialTab?: string;
 };
 
+/** "Do you like EML?" was put away with ×: when last, and how often (lib/referral.ts likePromptDue). */
+export type LikePromptDismissal = { dismissedAt: string; dismissCount: number };
+
 /** What the cockpit persists client-side (localStorage `cockpit-settings`). */
 export type CockpitSettings = {
   projectSortOrder: ProjectSortOrder;
-  /** Browser notification when a session finishes while the cockpit isn't in front. */
-  notifyOnDone: boolean;
   /** A plain new session opens with a greeting and the project's state (default on). */
   greetOnStart: boolean;
-  /** Claude sessions open in the chat view instead of the terminal: this browser's choice, else the cockpit's chat view switch. */
-  chatDefault: boolean;
-  /** This browser's own choice of view; undefined follows the cockpit's switch. */
-  chatOverride?: boolean;
+  likePrompt?: LikePromptDismissal;
   lastUpdated?: string;
 };

@@ -20,7 +20,7 @@ export function registerListTool(server: McpServer, http: EmlApi): void {
           'Engram type filter (task, decision, status, rule, event, …). Omit for all.',
         ),
         scope: z.string().optional().describe(
-          'global | project.<id> | entity.<id> | agent.<id> | user.<id>. Omit for all.',
+          'global | mission.<id> | entity.<id> | agent.<id> | user.<id>. Omit for all.',
         ),
         title: z.string().optional().describe(
           'Exact title slug — traces one anchor across status changes.',
@@ -38,6 +38,12 @@ export function registerListTool(server: McpServer, http: EmlApi): void {
         ),
         stage: z.enum(['ideation', 'planning', 'ready', 'implementation']).optional().describe(
           'Filter tasks by stage: ideation · planning · ready · implementation.',
+        ),
+        waiting_on: z.string().optional().describe(
+          'Tasks whose turn it is for this handle (task system): waiting_on=alice lists what waits for Alice.',
+        ),
+        agent: z.string().optional().describe(
+          'Tasks an agent works on (task system): agent=scout lists the tasks whose agent is scout.',
         ),
         review_due: z.boolean().optional().describe(
           'true = due for a review: a standing decision, rule or profile past its review_due_at, or an active task ' +

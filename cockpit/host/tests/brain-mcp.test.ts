@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { createBrainMcpHandler, type BrainMcpDeps } from '../src/brain-mcp.js'
+import { createBrainMcpHandler, sessionWriter, type BrainMcpDeps } from '../src/brain-mcp.js'
 import { AgentBrains } from '../src/agents.js'
 import type { BrainSpace, BrainSpaces } from '../src/brain-space.js'
 
@@ -25,6 +25,8 @@ let host: http.Server
 let mcpUrl: string
 let hooksUrl: string
 let close: () => Promise<void>
+let deps: BrainMcpDeps
+let spaceOf: (id: string) => BrainSpace
 const seen: Seen[] = []
 
 const listen = (server: http.Server) =>
@@ -61,7 +63,8 @@ beforeAll(async () => {
     ['session-other', { spaceId: 'brain-other', projectId: null }],
     ['session-unbound', { spaceId: 'brain-unbound', projectId: null }],
   ])
-  const deps: BrainMcpDeps = {
+  spaceOf = (id) => all.find((s) => s.id === id)!
+  deps = {
     spaces,
     agents: new AgentBrains([{ id: 'atlas', brainId: 'brain-atlas', url: brainUrl, token: 'brain-token-atlas' }]),
     ledger: { get: (id: string) => ledger.get(id), ref: () => ({}) } as unknown as BrainMcpDeps['ledger'],
@@ -181,13 +184,13 @@ describe('hook routes', () => {
 
   it('proxies the reads the hooks make (project block, list) to the space with the query as given', async () => {
     seen.length = 0
-    expect((await hook('/project-block', TOKEN_A, { scope: 'project.demo', budget: 100 })).status).toBe(200)
-    expect((await hook('/list?scope=project.demo&type=note&limit=5', TOKEN_A)).status).toBe(200)
+    expect((await hook('/mission-block', TOKEN_A, { scope: 'mission.demo', budget: 100 })).status).toBe(200)
+    expect((await hook('/list?scope=mission.demo&type=note&limit=5', TOKEN_A)).status).toBe(200)
     expect(seen.map((s) => [s.method, s.path, s.auth])).toEqual([
-      ['POST', '/project-block', 'Bearer brain-token-brain-main'],
-      ['GET', '/list?scope=project.demo&type=note&limit=5', 'Bearer brain-token-brain-main'],
+      ['POST', '/mission-block', 'Bearer brain-token-brain-main'],
+      ['GET', '/list?scope=mission.demo&type=note&limit=5', 'Bearer brain-token-brain-main'],
     ])
-    expect(seen[0].body).toEqual({ scope: 'project.demo', budget: 100 })
+    expect(seen[0].body).toEqual({ scope: 'mission.demo', budget: 100 })
   })
 
   it('refuses a bad token (403), a space without an agent (503, with the reason), an unknown route and a bad body', async () => {
@@ -201,5 +204,17 @@ describe('hook routes', () => {
     expect((await hook('/engram/x', TOKEN_A)).status).toBe(404)
     expect((await fetch(`${hooksUrl}/boot`, { method: 'POST', headers: { authorization: `Bearer ${TOKEN_A}` }, body: 'not json' })).status).toBe(400)
     expect(seen).toEqual([])
+  })
+})
+
+describe('the brain as a session writes to it, for what the host writes on its behalf', () => {
+  it('stamps the session and the agent on a write', async () => {
+    seen.length = 0
+    await sessionWriter(deps, spaceOf('brain-main'), 'session-main')!.post('/task/t1/track', { text: 'Handoff' })
+    expect(seen.map((s) => [s.method, s.path, s.session, s.agent])).toEqual([['POST', '/task/t1/track', 'session-main', 'atlas']])
+  })
+
+  it('is none while the space has no agent', () => {
+    expect(sessionWriter(deps, spaceOf('brain-unbound'), 'session-unbound')).toBeNull()
   })
 })

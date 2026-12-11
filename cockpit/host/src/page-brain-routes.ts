@@ -9,32 +9,36 @@
  * so `..` or an encoded slash never matches.
  *
  * A new brain call in the page goes into this table with it
- * (tests/page-brain-routes.test.ts reads the page's brainGet/brainPost calls).
+ * (tests/page-brain-routes.test.ts reads the page's brainGet/brainPost/brainPut calls).
  */
 
 const ID = '[A-Za-z0-9_-]+'
 
-type Route = readonly [method: 'GET' | 'POST', path: RegExp]
+type Route = readonly [method: 'GET' | 'POST' | 'PUT', path: RegExp]
 
-const route = (method: 'GET' | 'POST', path: string): Route => [method, new RegExp(`^${path.replaceAll(':id', ID)}$`)]
+const route = (method: 'GET' | 'POST' | 'PUT', path: string): Route => [method, new RegExp(`^${path.replaceAll(':id', ID)}$`)]
 
-/** /api/brain/* — the Brain views, the review queue, the project wizard (cockpit/frontend/src/lib/queries.ts, ProjectCreationWizard.tsx). */
+/** /api/brain/* — the Brain views, the review queue, the project wizard, the Missions page's mission actions (cockpit/frontend/src/lib/queries.ts, ProjectCreationWizard.tsx, lib/missions.ts). */
 export const SPACE_BRAIN_ROUTES: readonly Route[] = [
   route('GET', '/list'),
-  route('GET', '/projects'),
+  route('GET', '/missions'),
   route('GET', '/stats'),
   route('GET', '/subjects'),
   route('GET', '/engram/:id'),
-  route('GET', '/project/:id'),
-  route('GET', '/project/:id/engrams'),
-  route('GET', '/project/:id/relations'),
+  route('GET', '/mission/:id'),
+  route('GET', '/mission/:id/engrams'),
+  route('GET', '/mission/:id/relations'),
   route('POST', '/engram/task'),
   route('POST', '/recall'),
   route('POST', '/relate'),
   route('POST', '/update'),
   route('POST', '/engram/:id/confirm-review'),
   route('POST', '/task/:id/track'),
-  route('POST', '/object/project'),
+  route('POST', '/object/mission'),
+  // Brain schema 28: the workspaces a mission works in, for the Missions page (lib/missions.ts useMissionWorkspaces).
+  route('GET', '/object/workspace'),
+  // A mission's goal, why, mode, KPI and archive (status), from the Missions page.
+  route('PUT', '/object/mission/:id'),
 ]
 
 /** /api/agents/:id/brain/* — Settings › Agent reads the agent's brain (AgentTab.tsx). */

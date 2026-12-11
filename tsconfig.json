@@ -15,6 +15,30 @@
     },
     {
       "path": "packages/bench"
+    },
+    {
+      "path": "packages/channel-bridge-sdk"
+    },
+    {
+      "path": "plugins/gmail/channel"
+    },
+    {
+      "path": "plugins/gmail/mcp"
+    },
+    {
+      "path": "plugins/slack/channel"
+    },
+    {
+      "path": "plugins/slack/mcp"
+    },
+    {
+      "path": "plugins/whatsapp/channel"
+    },
+    {
+      "path": "plugins/whatsapp/mcp"
+    },
+    {
+      "path": "packages/channel-bridge"
     }
   ]
 }

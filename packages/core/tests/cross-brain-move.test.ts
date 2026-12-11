@@ -49,24 +49,24 @@ function source() {
   const eml = brain('source')
   const kai = eml.env({ handle: 'kai', session_id: 's1', model: 'm1', harness: 'h1', ingestion_method: 'mcp' })
   const ada = eml.env({ handle: 'ada', session_id: 's2', ingestion_method: 'direct' })
-  createObject(eml, 'project', { id: 'root', name: 'Root' }, kai)
-  createObject(eml, 'project', { id: 'p', name: 'P', parent_project: 'root', metadata: { repo: 'r' }, status_tracks: 'the launch of P, in prose', started_at: '2026-03-15' }, kai)
-  createObject(eml, 'project', { id: 'elsewhere', name: 'Elsewhere' }, kai)
+  createObject(eml, 'mission', { id: 'root', name: 'Root' }, kai)
+  createObject(eml, 'mission', { id: 'p', name: 'P', parent_mission: 'root', metadata: { repo: 'r' }, status_tracks: 'the launch of P, in prose', started_at: '2026-03-15' }, kai)
+  createObject(eml, 'mission', { id: 'elsewhere', name: 'Elsewhere' }, kai)
   createObject(eml, 'agent', { id: 'juno', name: 'Juno' }, kai)
   createObject(eml, 'user', { id: 'ada', name: 'Ada' }, kai)
   createObject(eml, 'tag', { name: 'ops', description: 'source ops' }, kai)
   createObject(eml, 'subject', { name: 'launch' }, kai)
-  const task = writes(eml).store(validTask({ scope: 'project.p', title: 'hub', status: 'active', tags: ['ops'], subjects: ['launch'] }), kai)
-  const sub = writes(eml).store(validTask({ scope: 'project.p', title: 'sub', parent_id: task.id }), kai)
-  const bound = writes(eml).store(validDecision({ scope: 'project.p', title: 'bound', task_id: task.id, properties: { binding: 'task' } }), ada)
-  const old = writes(eml).store(validDecision({ scope: 'project.p', title: 'old' }), kai)
-  const next = writes(eml).store(validDecision({ scope: 'project.p', title: 'next', supersedes: [old.id] }), ada)
+  const task = writes(eml).store(validTask({ scope: 'mission.p', title: 'hub', status: 'active', tags: ['ops'], subjects: ['launch'] }), kai)
+  const sub = writes(eml).store(validTask({ scope: 'mission.p', title: 'sub', parent_id: task.id }), kai)
+  const bound = writes(eml).store(validDecision({ scope: 'mission.p', title: 'bound', task_id: task.id, properties: { binding: 'task' } }), ada)
+  const old = writes(eml).store(validDecision({ scope: 'mission.p', title: 'old' }), kai)
+  const next = writes(eml).store(validDecision({ scope: 'mission.p', title: 'next', supersedes: [old.id] }), ada)
   writes(eml).trackTask(sub.id, { status: 'resolved', outcome: 'done', text: 'finished' }, ada)
   writes(eml).trackTask(task.id, { text: 'progress', stage: 'implementation' }, kai)
-  const rule = writes(eml).store(validRule({ scope: 'project.elsewhere', title: 'outside-rule' }), kai)
+  const rule = writes(eml).store(validRule({ scope: 'mission.elsewhere', title: 'outside-rule' }), kai)
   const learned = writes(eml).learn({ scope: 'agent.juno', title: 'ask-first', content: 'Ask first.', source: 'user', happened: 'once', quote: 'ask', rule_id: rule.id }, kai)
   if (!learned.written) throw new Error('learning not written')
-  const outside = writes(eml).store(validDecision({ scope: 'project.elsewhere', title: 'outside' }), kai)
+  const outside = writes(eml).store(validDecision({ scope: 'mission.elsewhere', title: 'outside' }), kai)
   writes(eml).relate({ source_id: outside.id, target_id: task.id, relation: 'supports', detection_method: 'manual' }, kai)
   writes(eml).relate({ source_id: next.id, target_id: outside.id, relation: 'related_to', detection_method: 'manual' }, kai)
   const set = [task.id, sub.id, bound.id, old.id, next.id, learned.engram.id]
@@ -90,7 +90,7 @@ describe('exportSet', () => {
     expect(rows.engrams.map(e => e.id)).toEqual(ids(s.eml).filter(id => s.set.includes(id)))
     expect(rows.engrams.every(e => !('ord' in e))).toBe(true)
     // the project with its parent first; the learning's agent
-    expect(rows.projects.map(p => p.id)).toEqual(['root', 'p'])
+    expect(rows.missions.map(p => p.id)).toEqual(['root', 'p'])
     expect(rows.users).toEqual([])
     expect(rows.entities).toEqual([])
     expect(rows.agents.map(a => a.id)).toEqual(['juno'])
@@ -136,10 +136,10 @@ describe('exportSet', () => {
     expect(agent.code).toBe('NOT_FOUND')
     expect(agent.message).toMatch(/agents juno not found/)
     raw(s.eml).pragma('foreign_keys = OFF')
-    raw(s.eml).prepare("DELETE FROM projects WHERE id = 'root'").run()
+    raw(s.eml).prepare("DELETE FROM missions WHERE id = 'root'").run()
     const parent = reject(() => exportSet(raw(s.eml), [s.task.id]))
     expect(parent.code).toBe('NOT_FOUND')
-    expect(parent.message).toMatch(/project root not found .*a parent/)
+    expect(parent.message).toMatch(/mission root not found .*a parent/)
     s.eml.close()
   })
 
@@ -158,7 +158,7 @@ describe('exportSet', () => {
     updateObject(s.eml, 'project', 'p', { description: 'changed' })
     updateObject(s.eml, 'tag', 'ops', { description: 'changed' })
     const after = exportSet(raw(s.eml), s.set)
-    expect(after.rows.projects).not.toEqual(before.rows.projects)
+    expect(after.rows.missions).not.toEqual(before.rows.missions)
     expect(after.set_hash).toBe(before.set_hash)
     writes(s.eml).trackTask(s.task.id, { text: 'a new entry' })
     expect(exportSet(raw(s.eml), s.set).set_hash).not.toBe(before.set_hash)
@@ -173,14 +173,14 @@ describe('engram.import', () => {
     const target = brain('target', '2026-10-26T08:00:00.000Z')
     const env = target.env({ handle: 'mover', ingestion_method: 'other' })
     createObject(target, 'project', { id: 'there', name: 'There' }, env)
-    writes(target).store(validDecision({ scope: 'project.there', title: 'already-here' }), env)
+    writes(target).store(validDecision({ scope: 'mission.there', title: 'already-here' }), env)
     const before = { engrams: ids(target).length }
 
     const result = target.apply({ name: 'engram.import', input: importOf(s.eml, set) }, env)
     expect(result.moved).toEqual({ engrams: 6, entries: set.rows.entries.length, relations: set.rows.relations.length })
-    expect(result.created).toEqual({ projects: ['root', 'p'], entities: [], users: [], agents: ['juno'], tags: ['ops'], subjects: ['launch'] })
+    expect(result.created).toEqual({ missions: ['root', 'p'], entities: [], users: [], agents: ['juno'], tags: ['ops'], subjects: ['launch'] })
     // free-text status_tracks and a date-only started_at go in as they are
-    expect(target.projects.get('p')).toMatchObject({ status_tracks: 'the launch of P, in prose', started_at: '2026-03-15' })
+    expect(target.missions.get('p')).toMatchObject({ status_tracks: 'the launch of P, in prose', started_at: '2026-03-15' })
 
     // the target's export of the set is the source's, row for row
     expect(exportSet(raw(target), s.set).rows).toEqual(set.rows)
@@ -209,9 +209,9 @@ describe('engram.import', () => {
     createObject(target, 'project', { id: 'root', name: 'Target root' }, env)
     createObject(target, 'tag', { name: 'ops', description: 'target ops' }, env)
     const result = target.apply({ name: 'engram.import', input: importOf(s.eml, set) }, env)
-    expect(result.created.projects).toEqual(['p'])
+    expect(result.created.missions).toEqual(['p'])
     expect(result.created.tags).toEqual([])
-    expect(target.projects.get('root')!.name).toBe('Target root')
+    expect(target.missions.get('root')!.name).toBe('Target root')
     expect(target.tags.get('ops')!.description).toBe('target ops')
     expect(verify(raw(target))).toMatchObject({ ok: true })
     target.close()
@@ -224,9 +224,9 @@ describe('engram.import', () => {
     const target = brain('target')
     createObject(target, 'project', { id: 'p', name: 'P here' })
     const result = target.apply({ name: 'engram.import', input: importOf(s.eml, set) })
-    expect(result.created.projects).toEqual([])
-    expect(target.projects.get('root')).toBeNull()
-    expect(target.projects.get('p')!.name).toBe('P here')
+    expect(result.created.missions).toEqual([])
+    expect(target.missions.get('root')).toBeNull()
+    expect(target.missions.get('p')!.name).toBe('P here')
     expect(verify(raw(target))).toMatchObject({ ok: true })
     target.close(); s.eml.close()
   })
@@ -260,16 +260,16 @@ describe('engram.import', () => {
       const s = source()
       const env = s.eml.env({ handle: 'kai' })
       const profile = writes(s.eml).store(validProfile({ scope: 'user.ada', title: 'ada', properties: { core: true } }), env)
-      const status = writes(s.eml).store(validStatus({ scope: 'project.p' }), env)
+      const status = writes(s.eml).store(validStatus({ scope: 'mission.p' }), env)
       const target = brain('target')
       createObject(target, 'user', { id: 'ada', name: 'Ada' })
       createObject(target, 'project', { id: 'p', name: 'P' })
       writes(target).store(validProfile({ scope: 'user.ada', title: 'ada-here', properties: { core: true } }))
-      writes(target).store(validStatus({ scope: 'project.p' }))
+      writes(target).store(validStatus({ scope: 'mission.p' }))
       const err = attempt(target, importOf(s.eml, exportSet(raw(s.eml), [profile.id, status.id])))
       expect(err.code).toBe('CONFLICT')
       expect(err.message).toMatch(/user\.ada has an active core profile/)
-      expect(err.message).toMatch(/project\.p has an active status/)
+      expect(err.message).toMatch(/mission\.p has an active status/)
       target.close(); s.eml.close()
     })
 
@@ -289,16 +289,16 @@ describe('engram.import', () => {
       expect(attempt(target, edited(s, rows => { rows.engrams = rows.engrams.filter(e => e.id !== s.sub.id) })).message).toMatch(/is not in the set/)
       expect(attempt(target, edited(s, rows => { rows.agents = [] })).message).toMatch(/scope object of agent\.juno is not carried/)
       expect(attempt(target, edited(s, rows => { delete rows.engrams[0].rev })).message).toMatch(/has the columns/)
-      expect(attempt(target, edited(s, rows => { rows.projects.reverse() })).message).toMatch(/comes before its parent/)
+      expect(attempt(target, edited(s, rows => { rows.missions.reverse() })).message).toMatch(/comes before its parent/)
       target.close(); s.eml.close()
     })
 
     it('a project whose parent is neither carried nor in the target', () => {
       const s = source()
       const target = brain('target')
-      const err = attempt(target, edited(s, rows => { rows.projects = rows.projects.filter(p => p.id !== 'root') }))
+      const err = attempt(target, edited(s, rows => { rows.missions = rows.missions.filter(p => p.id !== 'root') }))
       expect(err.code).toBe('CONFLICT')
-      expect(err.message).toMatch(/project p needs its parent root/)
+      expect(err.message).toMatch(/mission p needs its parent root/)
       target.close(); s.eml.close()
     })
 
@@ -311,7 +311,7 @@ describe('engram.import', () => {
         expect(err.message).toMatch(message)
       }
       refused(rows => { rows.engrams[0].properties = '{not json' }, /rows\.engrams\[0\] \(.+\)\.properties is JSON text/)
-      refused(rows => { rows.projects[0].metadata = 'nope' }, /rows\.projects\[0\] \(root\)\.metadata is JSON text/)
+      refused(rows => { rows.missions[0].metadata = 'nope' }, /rows\.missions\[0\] \(root\)\.metadata is JSON text/)
       refused(rows => { rows.entries[0].id = 7 }, /rows\.entries\[0\]\.id is text/)
       refused(rows => { rows.entries.push({ ...rows.entries[0] }) }, /appears twice in rows\.entries/)
       refused(rows => { rows.engrams[1].created_at = '2026-10-20' }, /rows\.engrams\[1\] .*created_at is an ISO-8601 UTC time/)
@@ -327,7 +327,7 @@ describe('engram.import', () => {
       refused(rows => { rows.engrams[0].content = 7 }, /\.content is text\./)
       refused(rows => { rows.engrams[0].content = null }, /\.content is text/)
       refused(rows => { rows.relations[0].strength = 'strong' }, /rows\.relations\[0\] .*\.strength is a number/)
-      refused(rows => { rows.projects[1].started_at = 'last spring' }, /rows\.projects\[1\] \(p\)\.started_at is an ISO-8601 date/)
+      refused(rows => { rows.missions[1].started_at = 'last spring' }, /rows\.missions\[1\] \(p\)\.started_at is an ISO-8601 date/)
       expect(ids(target)).toEqual([])
       target.close(); s.eml.close()
     })
@@ -336,7 +336,7 @@ describe('engram.import', () => {
       const s = source()
       const target = brain('target')
       expect(attempt(target, edited(s, rows => { rows.tags.push({ ...rows.tags[0], id: 'extra' }) })).message).toMatch(/rows\.tags carries extra, which no engram of the set needs/)
-      expect(attempt(target, edited(s, rows => { rows.projects.push({ ...rows.projects[0], id: 'stray', parent_project: null }) })).message).toMatch(/rows\.projects carries stray/)
+      expect(attempt(target, edited(s, rows => { rows.missions.push({ ...rows.missions[0], id: 'stray', parent_mission: null }) })).message).toMatch(/rows\.missions carries stray/)
       expect(attempt(target, edited(s, rows => { rows.entities.push({ id: 'acme', name: 'Acme', kind: 'org', status: 'active', description: null, metadata: null, status_tracks: null, created_at: '2026-10-20T08:00:00.000Z', updated_at: '2026-10-20T08:00:00.000Z' }) })).message).toMatch(/rows\.entities carries acme/)
       target.close(); s.eml.close()
     })
@@ -391,7 +391,7 @@ describe('engram.move_out', () => {
     expect(s.eml.engrams.get(s.rule.id)).toBeTruthy()
     expect(s.eml.tags.get('ops')).toBeTruthy()
     expect(s.eml.subjects.get('launch')).toBeTruthy()
-    expect(s.eml.projects.get('p')).toBeTruthy()
+    expect(s.eml.missions.get('p')).toBeTruthy()
     expect(s.eml.agents.get('juno')).toBeTruthy()
     // the op names the import in the target
     const op = JSON.parse((raw(s.eml).prepare('SELECT payload FROM op_log ORDER BY seq DESC LIMIT 1').get() as { payload: string }).payload)
@@ -426,7 +426,7 @@ describe('engram.move_out', () => {
       expect(attempt(s.eml, { ...input, drop_relations: input.drop_relations.slice(1) }).code).toBe('CONFLICT')
       expect(attempt(s.eml, { ...input, drop_relations: [...input.drop_relations, 'another'] }).message).toMatch(/must name exactly the relations crossing/)
       // a new crossing relation after the import
-      const other = writes(s.eml).store(validDecision({ scope: 'project.elsewhere', title: 'later' }))
+      const other = writes(s.eml).store(validDecision({ scope: 'mission.elsewhere', title: 'later' }))
       writes(s.eml).relate({ source_id: other.id, target_id: s.old.id, relation: 'supports', detection_method: 'manual' })
       expect(attempt(s.eml, input).code).toBe('CONFLICT')
       target.close(); s.eml.close()
@@ -456,8 +456,8 @@ describe('moveEngrams', () => {
   /** A target with rows of its own. */
   function target() {
     const eml = brain('target', '2026-10-26T08:00:00.000Z')
-    createObject(eml, 'project', { id: 'there', name: 'There' })
-    writes(eml).store(validDecision({ scope: 'project.there', title: 'already-here' }))
+    createObject(eml, 'mission', { id: 'there', name: 'There' })
+    writes(eml).store(validDecision({ scope: 'mission.there', title: 'already-here' }))
     return eml
   }
   const args = (s: ReturnType<typeof source>, to: EML, backup_path: string) =>
@@ -473,7 +473,7 @@ describe('moveEngrams', () => {
   }
   const unlocked = (eml: EML) => {
     expect(raw(eml).inTransaction).toBe(false)
-    writes(eml).store(validDecision({ scope: 'project.elsewhere', title: `written-after-${opCount(eml)}` }))
+    writes(eml).store(validDecision({ scope: 'mission.elsewhere', title: `written-after-${opCount(eml)}` }))
   }
 
   it('planMove: what would move, what crosses, what the target would create; reads only', () => {
@@ -488,12 +488,12 @@ describe('moveEngrams', () => {
     expect(plan.external_refs).toEqual(set.external_refs)
     expect(plan.incoming_refs).toEqual([])
     expect(planMove({ source: raw(s.eml), target: raw(to), ids: [s.rule.id] }).incoming_refs).toEqual([expect.objectContaining({ engram_id: s.learned.id })])
-    expect(plan.created).toEqual({ projects: ['root', 'p'], entities: [], users: [], agents: ['juno'], tags: ['ops'], subjects: ['launch'] })
+    expect(plan.created).toEqual({ missions: ['root', 'p'], entities: [], users: [], agents: ['juno'], tags: ['ops'], subjects: ['launch'] })
     expect(plan.collisions).toEqual([])
     // a set the import would refuse for its rows is not shown as clean
-    raw(s.eml).prepare("UPDATE projects SET metadata = 'not json' WHERE id = 'p'").run()
-    expect(planMove({ source: raw(s.eml), target: raw(to), ids: s.set }).collisions).toEqual([expect.stringMatching(/rows\.projects\[1\] \(p\)\.metadata is JSON text/)])
-    raw(s.eml).prepare(`UPDATE projects SET metadata = '{"repo":"r"}' WHERE id = 'p'`).run()
+    raw(s.eml).prepare("UPDATE missions SET metadata = 'not json' WHERE id = 'p'").run()
+    expect(planMove({ source: raw(s.eml), target: raw(to), ids: s.set }).collisions).toEqual([expect.stringMatching(/rows\.missions\[1\] \(p\)\.metadata is JSON text/)])
+    raw(s.eml).prepare(`UPDATE missions SET metadata = '{"repo":"r"}' WHERE id = 'p'`).run()
     expect(plan.resume).toBeNull()
     // a collision the import would refuse is listed: part of the set is in the target already
     to.apply({ name: 'engram.import', input: importOf(s.eml, exportSet(raw(s.eml), [s.set[0]])) })
@@ -515,7 +515,7 @@ describe('moveEngrams', () => {
     expect(result).toEqual({
       backup_path: backup, ids: s.set, import: last(to), move_out: last(s.eml),
       moved: { engrams: 6, entries: set.rows.entries.length, relations: set.rows.relations.length },
-      created: { projects: ['root', 'p'], entities: [], users: [], agents: ['juno'], tags: ['ops'], subjects: ['launch'] },
+      created: { missions: ['root', 'p'], entities: [], users: [], agents: ['juno'], tags: ['ops'], subjects: ['launch'] },
       dropped_relations: set.crossing.map(r => r.id).sort(), external_refs: set.external_refs, incoming_refs: [], resumed: false,
     })
     expect(exportSet(raw(to), s.set).rows).toEqual(set.rows)
@@ -534,15 +534,15 @@ describe('moveEngrams', () => {
 
   it('an import the target refuses: both brains unchanged, the source unlocked', async () => {
     const s = source()
-    const status = writes(s.eml).store(validStatus({ scope: 'project.p' }))
+    const status = writes(s.eml).store(validStatus({ scope: 'mission.p' }))
     const to = target()
     createObject(to, 'project', { id: 'p', name: 'P' })
-    writes(to).store(validStatus({ scope: 'project.p' }))
+    writes(to).store(validStatus({ scope: 'mission.p' }))
     const before = [opCount(s.eml), opCount(to)]
     const ids = [...s.set, status.id]
     const err = await rejected(() => moveEngrams({ ...args(s, to, join(dir(), 'a.db')), ids, plan_hash: planMove({ source: raw(s.eml), target: raw(to), ids }).plan_hash }, s.eml.env()))
     expect(err.code).toBe('CONFLICT')
-    expect(err.message).toMatch(/project\.p has an active status/)
+    expect(err.message).toMatch(/mission\.p has an active status/)
     // a plan that is not the current one: refused before the import
     expect((await rejected(() => moveEngrams({ ...args(s, to, join(dir(), 'b.db')), plan_hash: 'stale' }, s.eml.env()))).message).toMatch(/plan changed .* Nothing was moved/)
     expect([opCount(s.eml), opCount(to)]).toEqual(before)
@@ -566,7 +566,7 @@ describe('moveEngrams', () => {
     const result = await moveEngrams(args(s, to, join(dir(), 'b.db')), s.eml.env())
     expect(result.resumed).toBe(true)
     expect(result.import).toEqual(imported)
-    expect(result.created).toEqual({ projects: [], entities: [], users: [], agents: [], tags: [], subjects: [] })
+    expect(result.created).toEqual({ missions: [], entities: [], users: [], agents: [], tags: [], subjects: [] })
     // no second import in the target
     expect(raw(to).prepare('SELECT seq, op_id FROM op_log ORDER BY seq DESC LIMIT 1').get()).toEqual(imported)
     expect(count(s.eml, 'engrams WHERE id IN (SELECT value FROM json_each(?))', JSON.stringify(s.set))).toBe(0)
@@ -595,7 +595,7 @@ describe('moveEngrams', () => {
     expect(result.resumed).toBe(true)
     expect(count(s.eml, 'engrams WHERE id IN (SELECT value FROM json_each(?))', JSON.stringify(s.set))).toBe(0)
     // the target keeps the registry rows it got with the import
-    expect(to.projects.get('p')!.description).not.toBe('edited after the import')
+    expect(to.missions.get('p')!.description).not.toBe('edited after the import')
     expect(verify(raw(s.eml))).toMatchObject({ ok: true })
     expect(verify(raw(to))).toMatchObject({ ok: true })
     to.close(); s.eml.close()

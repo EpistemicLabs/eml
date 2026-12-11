@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
-import { mkdtempSync, rmSync, readFileSync, readdirSync } from 'node:fs'
+import { mkdtempSync, rmSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expectOwnerOnly } from './helpers/owner-only.js'
@@ -45,6 +45,75 @@ describe('cockpit config writes', () => {
     })
     // Back to the shape the other tests build on.
     await config.writeCockpitConfig({ token: 't', onboarding: 'done', mainName: 'Work', spaces: [{ token: 'u', name: 'Privat' }] })
+  })
+
+  it('reads a config that still names a task system switch, and drops it on the next write', async () => {
+    writeFileSync(join(home, 'config'), JSON.stringify({
+      token: 't', mainTaskSystem: true, spaces: [{ token: 'u', name: 'Privat', taskSystem: true }, { token: 'v' }],
+    }))
+    expect(await config.readCockpitConfig()).toEqual({ token: 't', spaces: [{ token: 'u', name: 'Privat' }, { token: 'v' }] })
+    await config.updateCockpitConfig((c) => c && { ...c, mainName: 'Work' })
+    const written = readFileSync(join(home, 'config'), 'utf8')
+    expect(written).not.toContain('askSystem')
+  })
+
+  it('keeps the keys it does not know, top level and per space, through a write', async () => {
+    // The login keys of 0.26/0.27: the migration still reads them, and a rollback to those versions needs them.
+    writeFileSync(join(home, 'config'), JSON.stringify({
+      token: 't', mainLogin: 'work', defaultLogin: 'work', homeLoginLabel: 'Private', logins: [{ id: 'work', label: 'Work' }], fromNewer: { x: 1 },
+      spaces: [{ token: 'u', name: 'Privat', login: 'home', later: true }, { token: 'v' }],
+    }))
+    await config.updateCockpitConfig((c) => c && { ...c, mainName: 'Work', spaces: [...(c.spaces ?? []).map((s) => ({ ...s, name: `${s.name ?? 'x'}!` })), { token: 'w' }] })
+    const written = JSON.parse(readFileSync(join(home, 'config'), 'utf8')) as Record<string, unknown>
+    expect(written).toEqual({
+      token: 't', mainName: 'Work', mainLogin: 'work', defaultLogin: 'work', homeLoginLabel: 'Private', logins: [{ id: 'work', label: 'Work' }], fromNewer: { x: 1 },
+      spaces: [{ token: 'u', name: 'Privat!', login: 'home', later: true }, { token: 'v', name: 'x!' }, { token: 'w' }],
+    })
+  })
+
+  it('drops a known key that a write leaves out', async () => {
+    writeFileSync(join(home, 'config'), JSON.stringify({ token: 't', mainName: 'Work', mainUse: { claude: null, codex: null, qwen: null }, spaces: [{ token: 'u', name: 'Privat', use: { claude: null, codex: null, qwen: null } }] }))
+    await config.updateCockpitConfig((c) => {
+      if (!c) return null
+      const { mainUse: _main, ...rest } = c
+      return { ...rest, spaces: (c.spaces ?? []).map(({ use: _use, ...s }) => s) }
+    })
+    expect(JSON.parse(readFileSync(join(home, 'config'), 'utf8'))).toEqual({ token: 't', mainName: 'Work', spaces: [{ token: 'u', name: 'Privat' }] })
+  })
+
+  it('keeps independent subscription choices for the main and additional spaces through config updates', async () => {
+    const mainUse = { claude: 'sub-aaaaaa', codex: null, qwen: null }
+    const use = { claude: 'sub-bbbbbb', codex: null, qwen: null }
+    await config.writeCockpitConfig({ token: 't', mainUse, spaces: [{ token: 'u', use }] })
+
+    await config.updateCockpitConfig((c) => c && { ...c, mainName: 'Work' })
+
+    expect(await config.readCockpitConfig()).toEqual({
+      token: 't', mainName: 'Work', mainUse, spaces: [{ token: 'u', use }],
+    })
+  })
+
+  it('keeps each space\'s session settings next to its subscriptions, and drops them when a write leaves them out', async () => {
+    const mainRun = { start: 'codex' as const, ask: false, chrome: false, codex: { sandboxNetwork: true, reasoningEffort: 'high' } }
+    const run = { start: 'claude' as const, ask: true, chrome: true, codex: { sandboxNetwork: false, reasoningEffort: 'default' } }
+    await config.writeCockpitConfig({ token: 't', mainRun, spaces: [{ token: 'u', run }] })
+    await config.updateCockpitConfig((c) => c && { ...c, mainName: 'Work' })
+    expect(await config.readCockpitConfig()).toEqual({ token: 't', mainName: 'Work', mainRun, spaces: [{ token: 'u', run }] })
+    await config.updateCockpitConfig((c) => {
+      if (!c) return null
+      const { mainRun: _main, ...rest } = c
+      return { ...rest, spaces: (c.spaces ?? []).map(({ run: _run, ...s }) => s) }
+    })
+    expect(await config.readCockpitConfig()).toEqual({ token: 't', mainName: 'Work', spaces: [{ token: 'u' }] })
+  })
+
+  it('never writes what is not a config: a change returning something without its token is refused, the file kept', async () => {
+    await config.writeCockpitConfig({ token: 't', mainName: 'Work' })
+    const before = readFileSync(join(home, 'config'), 'utf8')
+    // What a stale build once wrote: the carry's result in place of the config.
+    await expect(config.updateCockpitConfig((c) => ({ carried: 0, config: c }) as never)).rejects.toThrow('The cockpit config was not written: it has no token')
+    await expect(config.writeCockpitConfig({ token: '' })).rejects.toThrow('The cockpit config was not written: it has no token')
+    expect(readFileSync(join(home, 'config'), 'utf8')).toBe(before)
   })
 
   it('leaves the file as it is when the change returns null', async () => {

@@ -1,14 +1,14 @@
-// Settings › Models — the cockpit's own copy of an agent CLI (host
+// Settings › About — the cockpit's own copy of an agent CLI (host
 // managed-runtime.ts): version, background updates, check now, roll back.
 // Independent of any copy installed on this computer; updates apply to new
 // sessions, running ones keep their version. Rows for a SettingsCard.
 import { useRuntimeAction, type AgentProviderInfo, type RuntimeResult } from '@/lib/providers';
-import { Button } from '@/shared/view/ui';
+import { Button, Switch } from '@/shared/view/ui';
 import SettingsRow from '../SettingsRow';
-import SettingsToggle from '../SettingsToggle';
+import { when as pointInTime } from '@/lib/task-board';
 
 function when(iso: string | null): string {
-  return iso ? new Date(iso).toLocaleString() : 'never';
+  return iso ? pointInTime(iso, Date.now()) : 'never';
 }
 
 function resultLabel(result: RuntimeResult | null): string | null {
@@ -44,6 +44,7 @@ export default function RuntimeRows({ provider, notSetUpHint }: RuntimeRowsProps
             ? [`Channel: ${state.channel}`, `last check: ${when(state.lastCheckAt)}`].join(' · ')
             : notSetUpHint
         }
+        inline={!!state.current}
       >
         <Button variant="ghost" size="sm" onClick={() => action.mutate({ check: true })} disabled={busy}>
           {busy ? (state.current ? 'Checking…' : 'Setting up…') : state.current ? 'Check now' : 'Set up now'}
@@ -51,6 +52,7 @@ export default function RuntimeRows({ provider, notSetUpHint }: RuntimeRowsProps
       </SettingsRow>
       {state.current && (
         <SettingsRow
+          inline
           label="Update in the background"
           description={
             state.autoUpdate === false
@@ -58,7 +60,7 @@ export default function RuntimeRows({ provider, notSetUpHint }: RuntimeRowsProps
               : 'On — the cockpit checks every few hours and switches new sessions to a verified new version.'
           }
         >
-          <SettingsToggle
+          <Switch
             checked={state.autoUpdate !== false}
             onChange={(checked: boolean) => action.mutate({ autoUpdate: checked })}
             ariaLabel={`Update ${provider.label} in the background`}
@@ -68,6 +70,7 @@ export default function RuntimeRows({ provider, notSetUpHint }: RuntimeRowsProps
       )}
       {state.previous && (
         <SettingsRow
+          inline
           label={`Previous version ${state.previous}`}
           description="Go back if the current version misbehaves. The current one is then skipped by updates."
         >
@@ -77,7 +80,7 @@ export default function RuntimeRows({ provider, notSetUpHint }: RuntimeRowsProps
         </SettingsRow>
       )}
       {(result || error) && (
-        <p className={`px-4 py-3 text-sm ${error || state.lastResult?.outcome === 'failed' ? 'text-destructive' : 'text-muted-foreground'}`}>
+        <p className={`py-2.5 text-ui leading-4.5 ${error || state.lastResult?.outcome === 'failed' ? 'text-stopped-ink' : 'text-(--color-v2-faint)'}`}>
           {error ?? result}
         </p>
       )}

@@ -178,20 +178,28 @@ describe('eml-mcp-server E2E (built server + MCP client via stdio)', () => {
       expect(textOf(r)).toMatch(/significance|Unrecognized|unrecognized/)
     })
 
-    it('eml_create_object / eml_read_object / eml_update_object for project, entity, tag, subject', async () => {
-      const project = await call('eml_create_object', { object: 'project', name: 'EML', id: 'eml', goal: 'memory layer' })
+    it('eml_create_object / eml_read_object / eml_update_object for mission, workspace, entity, tag, subject', async () => {
+      // v0.28: a new mission needs goal, KPI and mode, and says so in one answer
+      const bare = await call('eml_create_object', { object: 'mission', name: 'EML', id: 'eml', goal: 'memory layer' })
+      expect(bare.isError).toBe(true)
+      expect(textOf(bare)).toMatch(/a new mission needs kpi .*mode/)
+      // object=project still works: the old name lands on the mission
+      const project = await call('eml_create_object', { object: 'project', name: 'EML', id: 'eml', goal: 'memory layer', kpi: { due: '2027-06-30' }, mode: 'grows' })
       expect(project.isError).toBeFalsy()
       expect(jsonOf(project).created).toBe(true)
+      const ws = await call('eml_create_object', { object: 'workspace', name: 'EML repo', kind: 'repo', repo_url: 'https://github.com/example/eml', missions: ['eml'] })
+      expect(ws.isError).toBeFalsy()
+      expect(jsonOf(ws).object).toMatchObject({ id: 'eml-repo', missions: ['eml'] })
       expect((await call('eml_create_object', { object: 'entity', id: 'bob', name: 'Bob', kind: 'person' })).isError).toBeFalsy()
       expect((await call('eml_create_object', { object: 'tag', name: 'deploy' })).isError).toBeFalsy()
       expect((await call('eml_create_object', { object: 'subject', name: 'v0-19-build' })).isError).toBeFalsy()
 
-      const list = await call('eml_read_object', { object: 'project' })
+      const list = await call('eml_read_object', { object: 'mission' })
       expect(textOf(list)).toContain('"id": "eml"')
       const one = await call('eml_read_object', { object: 'entity', id: 'bob' })
       expect(jsonOf(one).object.kind).toBe('person')
 
-      const upd = await call('eml_update_object', { object: 'project', id: 'eml', goal: 'engram protocol', status_tracks: 'brain schema version' })
+      const upd = await call('eml_update_object', { object: 'mission', id: 'eml', goal: 'engram protocol', status_tracks: 'brain schema version' })
       expect(upd.isError).toBeFalsy()
       expect(jsonOf(upd).diff.goal).toEqual(['memory layer', 'engram protocol'])
 
@@ -239,6 +247,33 @@ describe('eml-mcp-server E2E (built server + MCP client via stdio)', () => {
       const second = await call('eml_set_status', { scope: 'project.eml', state: 'schema 19', content: 'migrated' })
       expect(textOf(second)).toContain('status schema 18 → schema 19')
       expect(jsonOf(second).superseded).toHaveLength(1)
+    })
+
+    it('task system: a task gets its agent; mode autonomous starts it, with_you takes it back; eml_list finds it by agent', async () => {
+      const t = jsonOf(await call('eml_create_task', validTaskArgs({ scope: 'project.eml', title: 'hand-me-over' })))
+      // the writer's own agent is filled in; a new task works with its owner
+      expect(t.properties).toMatchObject({ agent: 'mcp', mode: 'with_you' })
+      const noGoal = await call('eml_track_task', { task_id: t.id, mode: 'autonomous' })
+      expect(noGoal.isError).toBe(true)
+      expect(textOf(noGoal)).toContain('mode autonomous needs a goal')
+      const handed = jsonOf(await call('eml_track_task', { task_id: t.id, mode: 'autonomous', goal: 'it is done', text: 'the agent works on it on its own' }))
+      expect(handed.properties).toMatchObject({ agent: 'mcp', mode: 'autonomous', checkpoint: 'after' })
+      const requested = handed.properties.requested_at
+      expect(requested).toMatch(/^\d{4}-\d{2}-\d{2}T/)
+      // changing only the checkpoint keeps the request as it was; start=true is a new one
+      expect(jsonOf(await call('eml_track_task', { task_id: t.id, checkpoint: 'before' })).properties.requested_at).toBe(requested)
+      const again = jsonOf(await call('eml_track_task', { task_id: t.id, start: true, text: 'one more round' }))
+      expect(again.properties.requested_at >= requested).toBe(true)
+      const back = jsonOf(await call('eml_track_task', { task_id: t.id, mode: 'with_you', text: 'with its owner' }))
+      expect(back.properties).toMatchObject({ agent: 'mcp', mode: 'with_you', checkpoint: 'before' })
+      expect(back.properties.requested_at).toBeUndefined()
+      const notAutonomous = await call('eml_track_task', { task_id: t.id, start: true })
+      expect(textOf(notAutonomous)).toContain('set mode autonomous')
+      expect(textOf(await call('eml_list', { type: 'task', agent: 'mcp' }))).toContain(t.id)
+      expect(textOf(await call('eml_list', { type: 'task', agent: 'nobody' }))).not.toContain(t.id)
+      const unknown = await call('eml_track_task', { task_id: t.id, agent: 'nobody', text: 'typo' })
+      expect(unknown.isError).toBe(true)
+      expect(textOf(unknown)).toContain('is not an agent of this brain')
     })
 
     it('eml_set_status on an entity without status_tracks asks for it', async () => {
@@ -296,13 +331,11 @@ describe('eml-mcp-server E2E (built server + MCP client via stdio)', () => {
       expect(ghost.isError).toBe(true)
     })
 
-    it('eml_create_task + eml_track_task carry the intent (set on create, changed and cleared on track)', async () => {
-      const t = jsonOf(await call('eml_create_task', validTaskArgs({ scope: 'project.eml', title: 'why-task', intent: 'users see X' })))
-      expect(t.properties.intent).toBe('users see X')
-      const changed = await call('eml_track_task', { task_id: t.id, intent: 'users see X sooner' })
-      expect(changed.isError).toBeFalsy()
-      expect(jsonOf(changed).properties.intent).toBe('users see X sooner')
-      expect(jsonOf(await call('eml_track_task', { task_id: t.id, intent: null })).properties.intent).toBeUndefined()
+    it('eml_create_task and eml_track_task take no intent or blockers any more (v0.23: intent is part of the goal; a wait comes from the handoff)', async () => {
+      expect((await call('eml_create_task', validTaskArgs({ scope: 'project.eml', title: 'why-task', intent: 'users see X' }))).isError).toBe(true)
+      const t = jsonOf(await call('eml_create_task', validTaskArgs({ scope: 'project.eml', title: 'why-task' })))
+      expect((await call('eml_track_task', { task_id: t.id, intent: 'users see X sooner' })).isError).toBe(true)
+      expect((await call('eml_track_task', { task_id: t.id, blockers: ['vendor'] })).isError).toBe(true)
     })
 
     it('eml_create_task supersedes: open sub-tasks banner points to eml_track_task parent_id', async () => {
@@ -416,8 +449,11 @@ describe('eml-mcp-server E2E (built server + MCP client via stdio)', () => {
     })
 
     it('eml_show(scope) returns the brain state', async () => {
-      const text = textOf(await call('eml_show', { scope: 'project.eml' }))
-      expect(text).toContain('project.eml — brain state')
+      const shown = await call('eml_show', { scope: 'project.eml' })
+      const text = textOf(shown)
+      expect(text).toContain('mission.eml — brain state')
+      // v0.28: the old name works, and the answer names the new one
+      expect(shown.content.at(-1)).toEqual({ type: 'text', text: 'Note: project.eml is now mission.eml — use the new name from now on.' })
       expect(text).toContain('_tracks: brain schema version_')
       expect(text).toContain('## Open tasks')
     })
@@ -460,9 +496,9 @@ describe('eml-mcp-server E2E (built server + MCP client via stdio)', () => {
       expect(textOf(r)).toContain('EML API error')
     })
 
-    it('a removed REST route answers 410 with the upgrade hint (old clients)', async () => {
+    it('a removed REST route is gone (404)', async () => {
       await expect(httpPost(port, '/context', { type: 'note', content: 'x', scope: 'global' }, prov.tokenPlaintext))
-        .rejects.toThrow(/410.*upgrade @engramprotocol\/mcp-server/)
+        .rejects.toThrow(/404/)
     })
   })
 

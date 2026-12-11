@@ -1,30 +1,41 @@
-// Cockpit addition: Settings › Spaces. Spaces, where this cockpit keeps its
-// files, and WAL-safe backups — all from the host (GET /api/brain-info,
-// /api/brain-backups). Who is in the brain shows in Account and Agent. Read-only except "Back up now"; switching the source
-// to a remote brain and restoring a backup are later steps.
-import { useCallback, useEffect, useState } from 'react';
-import { Brain, FolderSearch, HardDriveDownload, Loader2, Pencil, Plus, Trash2 } from 'lucide-react';
+// Cockpit addition: Settings › Spaces, built as Settings › Agents: one tab per space, local and shared alike (a shared
+// one marked, one that can't start for a missing sign-in warned), sideways-scrolling, with "New space" at their right
+// (its form opens under them: Local, Shared or Join with an invite). The picked space opens under the tabs (without
+// opening it in the cockpit; the active space at first): who works in it, its details (name, colour, agent), what it
+// runs on and starts with, saying first what stops it (a missing sign-in orange, a CLI it runs nothing on grey), what
+// its sessions may do and its tools (SpaceSession.tsx), its brain (local) or members and invites (shared), WAL-safe
+// backups, the technical details of a shared space, and deleting it — all from the host (GET /api/brain-info,
+// /api/brain-backups). Switching the source to a remote brain and restoring a backup are later steps.
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { ChevronRight, FolderSearch, HardDriveDownload, Loader2, Pencil, Plus, Trash2, TriangleAlert, Users } from 'lucide-react';
 
+import { useSignInNeeds, type SignInNeed } from '@/lib/sign-in-needs';
+import { CLI_NAMES, type SubscriptionCli } from '@/lib/subscriptions';
 import { spaceTone } from '@/lib/space-color';
 import { SPACE_HEADER } from '@/lib/space-header';
+import type { Team } from '@/lib/team';
 import { cn } from '@/lib/utils';
-import { createSharedSpace, createSpace, joinSharedSpace, loadSpaces, removeSpace, renameSpace, switchSpace, useActiveSpace, useSpaces, type SpaceInfo } from '@/stores/useSpaceStore';
-import { Button } from '@/shared/view/ui';
+import { createSharedSpace, createSpace, joinSharedSpace, loadSpaces, moveSpaceToAgent, removeSpace, renameSpace, spaceRuns, switchSpace, useActiveSpace, useSpaces, type SpaceInfo } from '@/stores/useSpaceStore';
+import { Button, FOCUS, Select } from '@/shared/view/ui';
 import SettingsCard from '../SettingsCard';
 import { SpaceColorPicker } from '../SpaceColorPicker';
 import SettingsRow from '../SettingsRow';
 import SettingsSection from '../SettingsSection';
-import SettingsPicker from '../SettingsPicker';
-import SettingsHeading from '../SettingsHeading';
+import SettingsSign from '../SettingsSign';
 import SettingsSegmented from '../SettingsSegmented';
-import type { SettingsMainTabMeta } from '../../constants/constants';
+import SettingsTabs from '../SettingsTabs';
+import { SETTINGS_INPUT_CLASS } from '../../constants/constants';
 import { useAccount } from '../../hooks/useAccount';
 import { useBrainInfo } from '../../hooks/useBrainInfo';
-import { agentName, useAgents } from '../../hooks/useAgents';
+import { agentName, takeSpaceForSettings, useAgents, type AgentInfo } from '../../hooks/useAgents';
+import { joinsLabel, pendingJoins } from '../../hooks/useSettingsMarkers';
 import { refreshTeams, useTeams } from '@/stores/useTeamStore';
+import { SpacePermissions, SpaceRunsOn, SpaceTools } from './SpaceSession';
 import TeamSections, { TeamDetailRows, teamStatus } from './TeamSections';
+import { when } from '@/lib/task-board';
 
 type BrainBackup = { name: string; kind: 'manual' | 'pre-migration'; sizeBytes: number; createdAt: string };
+type NewKind = 'local' | 'shared' | 'join';
 
 const formatBytes = (bytes: number | null): string => {
   if (bytes === null) return '—';
@@ -37,7 +48,7 @@ const formatBytes = (bytes: number | null): string => {
 const formatDate = (value: string | null): string => {
   if (!value) return '—';
   const date = new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(value) ? value : `${value.replace(' ', 'T')}Z`);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+  return Number.isNaN(date.getTime()) ? value : when(date.toISOString(), Date.now());
 };
 
 async function getJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -46,75 +57,309 @@ async function getJson<T>(url: string, init?: RequestInit): Promise<T> {
   return (await res.json()) as T;
 }
 
-/** What a space row says: where it comes from and which agent works in it; an unbound one points at the banner. */
 /** The cockpit's main space, or the first space an agent is bound to (host isAgentMain): neither is deleted. */
 function isMainSpace(space: SpaceInfo, spaces: SpaceInfo[]): boolean {
   return space.main || (space.agent !== null && spaces.find((s) => s.agent === space.agent)?.id === space.id);
 }
 
-function mainSpaceNote(space: SpaceInfo): string {
-  return space.agentName ? `This is ${space.agentName}'s main space. It cannot be deleted.` : 'This is the main space. It cannot be deleted.';
+/** Why it can't be deleted: "Main space" is the cockpit's only; an agent's first space is that agent's one. */
+function undeletableNote(space: SpaceInfo): string {
+  if (space.main || !space.agentName) return 'This is the main space. It cannot be deleted.';
+  return `This is ${space.agentName}'s first space: the agent needs one. Give ${space.agentName} another space first to delete it.`;
 }
 
-export default function SpacesTab({ tab: meta }: { tab: SettingsMainTabMeta }) {
+const NO_AGENT = 'No agent bound — see the banner above';
+
+/** The agent working in a space, by name. */
+const agentOf = (space: SpaceInfo, agents: AgentInfo[]): string | null => space.agentName ?? agentName(agents, space.agent);
+
+const CLIS: SubscriptionCli[] = ['claude', 'codex', 'qwen'];
+
+/** "A", "A or B", "A, B or C". */
+const orWords = (names: string[]): string => (names.length > 1 ? `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}` : names.join(''));
+
+/**
+ * What stops a space, said on top of its Runs on: a missing sign-in, which keeps it from starting (orange), else the
+ * CLIs it runs nothing on (grey); null when nothing does, or when it starts nothing at all (its problem says why).
+ */
+function spaceStatus(space: SpaceInfo, needs: SignInNeed[]): ReactNode {
+  if (!spaceRuns(space)) return null;
+  const unsigned = unsignedOf(space, needs);
+  if (unsigned) {
+    return (
+      <>
+        <TriangleAlert aria-hidden className="mr-1 inline size-3.5 align-text-bottom text-warn-ink" />
+        <span className="text-warn-ink">{`${CLI_NAMES[unsigned.subscription.cli]} needs a sign-in`}</span>
+      </>
+    );
+  }
+  const missing = CLIS.filter((cli) => !space.use?.[cli]);
+  return missing.length ? `No ${orWords(missing.map((cli) => CLI_NAMES[cli]))}` : null;
+}
+
+/** The colour dot that tells a space apart. */
+function SpaceDot({ space, className }: { space: SpaceInfo; className?: string }) {
+  return <span aria-hidden className={cn('size-2.5 flex-shrink-0 rounded-full', className)} style={{ backgroundColor: spaceTone(space) }} />;
+}
+
+export default function SpacesTab() {
   const spaces = useSpaces();
   const activeSpace = useActiveSpace();
-  // The space shown below: picked here, without opening it in the cockpit.
-  const [pickedId, setPickedId] = useState<string | null>(null);
-  const [kind, setKind] = useState<'local' | 'shared' | null>(null);
-  const tab = kind ?? (activeSpace?.shared ? 'shared' : 'local');
-  const listed = spaces.filter((space) => (tab === 'shared' ? space.shared : !space.shared));
-  const shown = listed.find((space) => space.id === pickedId) ?? listed.find((space) => space.id === activeSpace?.id) ?? listed[0];
-  const shownId = shown?.id;
-  const { info, failed: infoFailed } = useBrainInfo(shownId);
+  // The space shown: picked here (or on an agent's "Works in"), without opening it in the cockpit; the active one first.
+  const [pickedId, setPickedId] = useState<string | null>(takeSpaceForSettings);
+  const shown = spaces.find((space) => space.id === pickedId) ?? spaces.find((space) => space.id === activeSpace?.id) ?? spaces[0];
+  const { agents } = useAgents();
+  const teams = useTeams();
+  const needs = useSignInNeeds();
+  const [adding, setAdding] = useState(false);
+  useEffect(() => { void loadSpaces(); }, []);
+
+  return (
+    <>
+      <div className="flex flex-wrap items-end gap-2 border-b border-border max-md:items-center">
+        {spaces.length === 0 ? (
+          <div className="min-w-0 flex-1 py-2.5 text-ui leading-4.5 text-(--color-v2-faint)">No space yet. Create one under New space.</div>
+        ) : (
+          <SettingsTabs
+            items={spaces.map((space) => ({ id: space.id, label: <SpaceTabLabel space={space} team={teams[space.id]} unsigned={unsignedOf(space, needs)} /> }))}
+            value={shown?.id}
+            onChange={(id) => { setPickedId(id); setAdding(false); }}
+            ariaLabel="Spaces"
+            className="min-w-0 flex-1 border-b-0"
+          />
+        )}
+        {!adding && (
+          <Button variant="outline" size="sm" className="mb-1" onClick={() => setAdding(true)}><Plus aria-hidden />New space</Button>
+        )}
+      </div>
+
+      {adding && <NewSpace agents={agents} spaces={spaces} onClose={() => setAdding(false)} onMade={(id) => { setPickedId(id); setAdding(false); }} />}
+
+      {shown && (
+        <SpacePage
+          key={shown.id}
+          space={shown}
+          spaces={spaces}
+          agents={agents}
+          team={teams[shown.id]}
+          status={spaceStatus(shown, needs)}
+          onDeleted={() => setPickedId(null)}
+        />
+      )}
+    </>
+  );
+}
+
+/** The sign-in a space can't start without; undefined when none is missing. */
+const unsignedOf = (space: SpaceInfo, needs: SignInNeed[]): SignInNeed | undefined => needs.find((need) => need.spaces.some((item) => item.id === space.id));
+
+/**
+ * A space's tab: its colour dot and name, then one mark at most, the most important: a warning while it can't start for
+ * a missing sign-in, else the joins waiting, else that it is shared.
+ */
+function SpaceTabLabel({ space, team, unsigned }: { space: SpaceInfo; team: Team | undefined; unsigned: SignInNeed | undefined }) {
+  const joins = pendingJoins(team);
+  const mark = unsigned
+    ? <TriangleAlert role="img" aria-label={`${CLI_NAMES[unsigned.subscription.cli]} needs a sign-in`} className="size-3.5 flex-shrink-0 text-warn-ink" />
+    : joins > 0
+      ? <SettingsSign tone="you" label={joinsLabel(joins)}>{joins}</SettingsSign>
+      : space.shared ? <Users role="img" aria-label="Shared" className="size-3.5 flex-shrink-0 text-(--color-v2-faint)" /> : null;
+  return (
+    <>
+      <SpaceDot space={space} />
+      {space.name}
+      {mark}
+    </>
+  );
+}
+
+/** A new space, under the tabs: a local one, a shared one, or one joined with an invite. */
+function NewSpace({ agents, spaces, onClose, onMade }: { agents: AgentInfo[]; spaces: SpaceInfo[]; onClose: () => void; onMade: (id: string) => void }) {
+  const [kind, setKind] = useState<NewKind>('local');
+  return (
+    <SettingsCard divided>
+      <div className="py-2.5">
+        <SettingsSegmented
+          value={kind}
+          options={[{ value: 'local', label: 'Local' }, { value: 'shared', label: 'Shared' }, { value: 'join', label: 'Join with an invite' }]}
+          onChange={setKind}
+          ariaLabel="Kind of new space"
+        />
+      </div>
+      {kind === 'local' && <NewLocalSpace agents={agents} spaces={spaces} onCancel={onClose} onMade={onMade} />}
+      {kind === 'shared' && <NewSharedSpace onMade={onMade} />}
+      {kind === 'join' && <JoinSharedSpace onMade={onMade} />}
+      {kind !== 'local' && <div className="py-2"><Button size="sm" variant="ghost" onClick={onClose}>Cancel</Button></div>}
+    </SettingsCard>
+  );
+}
+
+/** The agent picker's value for an agent made with the new space. */
+const NEW_AGENT = 'new';
+
+/** A new local brain and who works in it: an agent the home has (the main space's first), or a new one. */
+function NewLocalSpace({ agents, spaces, onCancel, onMade }: { agents: AgentInfo[]; spaces: SpaceInfo[]; onCancel: () => void; onMade: (id: string) => void }) {
+  const mainAgent = spaces.find((s) => s.main)?.agent ?? null;
+  const [name, setName] = useState('');
+  const [pickedAgent, setPickedAgent] = useState<string | null>(null);
+  const [agentDraft, setAgentDraft] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const agentValue = pickedAgent ?? (agents.find((a) => a.id === mainAgent) ?? agents[0])?.id ?? null;
+  const making = agentValue === NEW_AGENT;
+  const agent = agents.find((a) => a.id === agentValue);
+
+  const add = async () => {
+    const trimmed = name.trim();
+    if (!trimmed || (making && !agentDraft.trim())) return;
+    setBusy(true);
+    setError(null);
+    // Its sessions run on its agent's subscriptions.
+    const result = await createSpace(trimmed, making ? { newAgent: { name: agentDraft.trim() } } : agent ? { agent: agent.id } : {});
+    setBusy(false);
+    if ('error' in result) { setError(result.error); return; }
+    setName('');
+    setAgentDraft('');
+    switchSpace(result.space);
+    onMade(result.space.id);
+  };
+
+  return (
+    <div className="pb-2.5">
+      <SettingsRow
+        label="New space"
+        description={error ? <Problem>{error}</Problem> : 'A new local brain for your work, and the agent that works in it.'}
+      />
+      <form className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); void add(); }}>
+        {agentValue && (
+          <Select aria-label="Agent of the new space" value={agentValue} onChange={(e) => setPickedAgent(e.target.value)} disabled={busy} className={cn(SETTINGS_INPUT_CLASS, 'w-auto')}>
+            {agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+            <option value={NEW_AGENT}>New agent…</option>
+          </Select>
+        )}
+        {making && (
+          <>
+            <input
+              value={agentDraft}
+              onChange={(e) => setAgentDraft(e.target.value)}
+              placeholder="Agent name"
+              aria-label="Name of the new agent"
+              maxLength={60}
+              disabled={busy}
+              className={cn(SETTINGS_INPUT_CLASS, 'w-36 max-md:w-auto max-md:flex-1')}
+            />
+          </>
+        )}
+        <input
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          placeholder="Name"
+          aria-label="Space name"
+          maxLength={40}
+          disabled={busy}
+          className={cn(SETTINGS_INPUT_CLASS, 'w-40 max-md:w-auto max-md:flex-1')}
+        />
+        <Button size="sm" type="submit" disabled={busy || !name.trim() || (making && !agentDraft.trim())}>
+          {busy ? <Loader2 aria-hidden className="animate-spin" /> : <Plus aria-hidden />}
+          Create
+        </Button>
+        <Button size="sm" variant="ghost" disabled={busy} onClick={onCancel}>Cancel</Button>
+      </form>
+    </div>
+  );
+}
+
+function SpaceAgentRow({ space, agents }: { space: SpaceInfo; agents: AgentInfo[] }) {
+  const [pending, setPending] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const current = space.agent;
+  if (!current || agents.length === 0) return null;
+  const target = agents.find((a) => a.id === pending);
+
+  const move = async () => {
+    if (!target) return;
+    setBusy(true);
+    setError(null);
+    const result = await moveSpaceToAgent(space, target.id);
+    setBusy(false);
+    if ('error' in result) {
+      setError(result.code === 'SESSIONS_RUNNING' ? 'Sessions are running in this space. Stop its sessions first, then move it.' : result.error);
+      return;
+    }
+    setPending(null);
+  };
+
+  return (
+    <>
+      <SettingsRow label="Agent" description={error ? <Problem>{error}</Problem> : undefined}>
+        <Select
+          aria-label="Agent"
+          value={target?.id ?? current}
+          onChange={(e) => { setError(null); setPending(e.target.value === current ? null : e.target.value); }}
+          disabled={busy}
+          className={cn(SETTINGS_INPUT_CLASS, 'w-auto')}
+        >
+          {agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+        </Select>
+      </SettingsRow>
+      {target && (
+        <div className="space-y-3 py-2.5">
+          <p className="text-ui leading-4.5 text-muted-foreground">
+            Move “{space.name}” to {target.name}? Its chats move along and continue with {target.name}'s persona, subscriptions and tools. Its sessions have to be stopped first.
+          </p>
+          <div className="flex items-center gap-2">
+            <Button variant="outline" size="sm" onClick={() => void move()} disabled={busy}>
+              {busy && <Loader2 aria-hidden className="animate-spin" />}
+              Move
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => { setPending(null); setError(null); }} disabled={busy}>Cancel</Button>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+/** One space's page: details, brain or team, backups, technical details, delete. */
+function SpacePage({ space, spaces, agents, team, status, onDeleted }: { space: SpaceInfo; spaces: SpaceInfo[]; agents: AgentInfo[]; team: Team | undefined; status: ReactNode; onDeleted: () => void }) {
+  const shownTeam = space.shared && team?.shared ? team : undefined;
+  const agent = agentOf(space, agents);
+  const blurb = space.shared
+    ? ['Shared', shownTeam ? teamStatus(shownTeam) : null, shownTeam?.member ? `you are ${shownTeam.member.role === 'owner' ? 'an owner' : 'a member'}` : null].filter(Boolean).join(' · ')
+    : `${space.main ? 'Main space' : 'Local'} · ${agent ? `${agent} works here` : NO_AGENT}`;
+
+  const { info, failed: infoFailed } = useBrainInfo(space.id);
   const [backups, setBackups] = useState<BrainBackup[]>([]);
   const [backingUp, setBackingUp] = useState(false);
   const [backupError, setBackupError] = useState<string | null>(null);
-  const { agents } = useAgents();
-  const mainAgentName = agentName(agents, spaces.find((s) => s.main)?.agent ?? null);
-  // v0.21: a shared space's team (useTeamStore) — the row says where it lives, the sections below show it.
-  const teams = useTeams();
-  const shownTeam = shown?.shared ? teams[shown.id] : undefined;
-  const [spaceName, setSpaceName] = useState('');
-  const [spaceBusy, setSpaceBusy] = useState(false);
-  const [spaceError, setSpaceError] = useState<string | null>(null);
-  const [renaming, setRenaming] = useState<SpaceInfo | null>(null);
+  const [renaming, setRenaming] = useState(false);
   const [renameDraft, setRenameDraft] = useState('');
   const [renameError, setRenameError] = useState<string | null>(null);
-  useEffect(() => { void loadSpaces(); }, []);
+  const [colorError, setColorError] = useState<string | null>(null);
+
   const commitRename = async () => {
-    if (!renaming) return;
     const name = renameDraft.trim();
-    if (!name || name === renaming.name) { setRenaming(null); return; }
-    const result = await renameSpace(renaming, name);
+    if (!name || name === space.name) { setRenaming(false); return; }
+    const result = await renameSpace(space, name);
     if ('error' in result) { setRenameError(result.error); return; }
-    setRenaming(null);
+    setRenaming(false);
     setRenameError(null);
   };
-  const addSpace = async () => {
-    const name = spaceName.trim();
-    if (!name) return;
-    setSpaceBusy(true);
-    setSpaceError(null);
-    const result = await createSpace(name);
-    setSpaceBusy(false);
-    if ('error' in result) { setSpaceError(result.error); return; }
-    setSpaceName('');
-    switchSpace(result.space);
-  };
 
-  const inShown = useCallback(
-    (init?: RequestInit): RequestInit => ({ ...init, headers: shownId ? { [SPACE_HEADER]: shownId } : {} }),
-    [shownId],
+  const inSpace = useCallback(
+    (init?: RequestInit): RequestInit => ({ ...init, headers: { [SPACE_HEADER]: space.id } }),
+    [space.id],
   );
 
   const loadBackups = useCallback(async () => {
     try {
-      return (await getJson<{ backups: BrainBackup[] }>('/api/brain-backups', inShown())).backups;
+      return (await getJson<{ backups: BrainBackup[] }>('/api/brain-backups', inSpace())).backups;
     } catch {
       return null;
     }
-  }, [inShown]);
+  }, [inSpace]);
 
   useEffect(() => {
     let current = true;
@@ -128,7 +373,7 @@ export default function SpacesTab({ tab: meta }: { tab: SettingsMainTabMeta }) {
     setBackingUp(true);
     setBackupError(null);
     try {
-      await getJson('/api/brain-backups', inShown({ method: 'POST' }));
+      await getJson('/api/brain-backups', inSpace({ method: 'POST' }));
       const list = await loadBackups();
       if (list) setBackups(list);
     } catch {
@@ -139,212 +384,166 @@ export default function SpacesTab({ tab: meta }: { tab: SettingsMainTabMeta }) {
   };
 
   const reveal = () => {
-    void fetch('/api/brain-info/reveal', inShown({ method: 'POST' }));
+    void fetch('/api/brain-info/reveal', inSpace({ method: 'POST' }));
   };
 
   const fallback = infoFailed ? 'unavailable' : '…';
 
   const brainRows = (
     <>
-      <SettingsRow label="Brain file" description={info?.brainFile ?? undefined}>
-        <Button variant="outline" size="sm" className="h-8 gap-1.5 text-xs" onClick={reveal} disabled={!info?.brainFile}>
-          <FolderSearch className="h-3.5 w-3.5" />
+      <SettingsRow label="Brain file" description={info?.brainFile ? <span className="font-code break-all">{info.brainFile}</span> : undefined}>
+        <Button variant="ghost" size="sm" onClick={reveal} disabled={!info?.brainFile}>
+          <FolderSearch aria-hidden />
           Show in Finder
         </Button>
       </SettingsRow>
-      <SettingsRow label="Schema version">
+      <SettingsRow label="Schema version" inline>
         <Mono>{info?.schemaVersion ?? fallback}</Mono>
       </SettingsRow>
-      <SettingsRow label="Size">
+      <SettingsRow label="Size" inline>
         <Mono>{info ? formatBytes(info.sizeBytes) : fallback}</Mono>
       </SettingsRow>
-      <SettingsRow label="Last write">
+      <SettingsRow label="Last write" inline>
         <Mono>{info ? formatDate(info.modifiedAt) : fallback}</Mono>
       </SettingsRow>
-      <SettingsRow label="Created">
+      <SettingsRow label="Created" inline>
         <Mono>{info ? formatDate(info.createdAt) : fallback}</Mono>
       </SettingsRow>
     </>
   );
 
-  const pick = (id: string) => { setPickedId(id); setRenaming(null); setRenameError(null); };
-
-  const spaceLabel = (space: SpaceInfo) => (
-    <>
-      <Brain className="h-3.5 w-3.5 flex-shrink-0" strokeWidth={1.8} style={{ color: spaceTone(space) }} />
-      <span className="truncate">{space.name}</span>
-    </>
-  );
-
-  const renameControl = (space: SpaceInfo) => (renaming?.id === space.id ? (
-    <form className="flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); void commitRename(); }}>
-      <input
-        value={renameDraft}
-        onChange={(e) => setRenameDraft(e.target.value)}
-        onKeyDown={(e) => { if (e.key === 'Escape') { setRenaming(null); setRenameError(null); } }}
-        maxLength={40}
-        autoFocus
-        aria-label="Space name"
-        className="h-8 w-40 rounded-md border border-border bg-background px-2 text-xs text-foreground outline-none focus:border-primary"
-      />
-      <Button size="sm" className="h-8 text-xs" type="submit">Save</Button>
-    </form>
-  ) : (
-    <Button variant="outline" size="sm" className="h-8 gap-1.5 text-xs" onClick={() => { setRenaming(space); setRenameDraft(space.name); setRenameError(null); }}>
-      <Pencil className="h-3.5 w-3.5" />
-      Rename
-    </Button>
-  ));
-
-  const spaceRow = (space: SpaceInfo) => (
-    <SettingsRow
-      key={space.id}
-      label={
-        <button type="button" aria-pressed={space.id === shownId} onClick={() => pick(space.id)} className="flex max-w-full items-center gap-2 text-left hover:underline">
-          {spaceLabel(space)}
-        </button>
-      }
-      className={cn(space.id === shownId && 'bg-foreground/[0.05]')}
-    >
-      <SpaceColorPicker space={space} onError={setSpaceError} />
-    </SettingsRow>
-  );
-
   return (
-    <div className="space-y-8">
-      <SettingsHeading tab={meta}>
-        <SettingsSegmented
-          value={tab}
-          options={[{ value: 'local', label: 'Local' }, { value: 'shared', label: 'Shared' }]}
-          onChange={(value) => { setKind(value); setPickedId(null); }}
-          ariaLabel="Local or shared spaces"
-        />
-      </SettingsHeading>
+    <>
+      <p className="text-ui leading-4.5 text-(--color-v2-faint)">{blurb}</p>
 
-      <SettingsSection title="Overview" description="Each space has its own brain and never sees another space's brain.">
+      <SettingsSection title="Details">
         <SettingsCard divided>
-          {listed.map(spaceRow)}
-          {tab === 'local' ? (
-            <SettingsRow label="New space" description={spaceError ?? (mainAgentName ? `A new local brain for your work; ${mainAgentName} works in it from the start.` : 'A new local brain for your work.')}>
-              <form className="flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); void addSpace(); }}>
+          <SettingsRow label="Name" description={renameError ? <Problem>{renameError}</Problem> : undefined} inline={!renaming}>
+            {renaming ? (
+              <form className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); void commitRename(); }}>
                 <input
-                  value={spaceName}
-                  onChange={(e) => setSpaceName(e.target.value)}
-                  placeholder="Name"
+                  value={renameDraft}
+                  onChange={(e) => setRenameDraft(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Escape') { setRenaming(false); setRenameError(null); } }}
                   maxLength={40}
-                  disabled={spaceBusy}
-                  className="h-8 w-40 rounded-md border border-border bg-background px-2 text-xs text-foreground outline-none focus:border-primary"
+                  autoFocus
+                  aria-label="Space name"
+                  className={cn(SETTINGS_INPUT_CLASS, 'w-40 max-md:w-auto max-md:flex-1')}
                 />
-                <Button size="sm" className="h-8 gap-1.5 text-xs" type="submit" disabled={spaceBusy || !spaceName.trim()}>
-                  {spaceBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
-                  Create
-                </Button>
+                <Button size="sm" type="submit">Save</Button>
+                <Button size="sm" variant="ghost" onClick={() => { setRenaming(false); setRenameError(null); }}>Cancel</Button>
               </form>
-            </SettingsRow>
+            ) : (
+              <>
+                <span className="min-w-0 truncate text-body text-muted-foreground">{space.name}</span>
+                <Button variant="ghost" size="sm" onClick={() => { setRenaming(true); setRenameDraft(space.name); setRenameError(null); }}>
+                  <Pencil aria-hidden />
+                  Rename
+                </Button>
+              </>
+            )}
+          </SettingsRow>
+          <SettingsRow label="Colour" description={colorError ? <Problem>{colorError}</Problem> : undefined}>
+            <SpaceColorPicker space={space} onError={setColorError} />
+          </SettingsRow>
+          <SpaceAgentRow space={space} agents={agents} />
+        </SettingsCard>
+      </SettingsSection>
+
+      {spaceRuns(space) ? (
+        <>
+          <SpaceRunsOn space={space} status={status} />
+          <SpacePermissions space={space} />
+          <SpaceTools space={space} />
+        </>
+      ) : space.problem && (
+        <SettingsSection title="Runs on">
+          <SettingsCard>
+            <p role="status" className="py-2.5 text-ui leading-4.5 text-muted-foreground">{space.problem}</p>
+          </SettingsCard>
+        </SettingsSection>
+      )}
+
+      {!space.shared && (
+        <SettingsSection title="Brain">
+          <SettingsCard divided>{brainRows}</SettingsCard>
+        </SettingsSection>
+      )}
+
+      {shownTeam && <TeamSections spaceId={space.id} team={shownTeam} />}
+
+      <SettingsSection
+        title="Backups"
+        description="Consistent copies of the brain file, even while sessions write — kept in the backups folder (see Settings › Data). A copy is also taken automatically before every brain update; the newest 3 are kept."
+      >
+        <SettingsCard divided>
+          <SettingsRow label="Back up now" description={backupError ? <Problem>{backupError}</Problem> : 'A full copy of the brain as it is right now'}>
+            <Button variant="outline" size="sm" onClick={() => void backUpNow()} disabled={backingUp || !info?.brainFile}>
+              {backingUp ? <Loader2 aria-hidden className="animate-spin" /> : <HardDriveDownload aria-hidden />}
+              {backingUp ? 'Backing up…' : 'Back up now'}
+            </Button>
+          </SettingsRow>
+          {backups.length === 0 ? (
+            <div className="py-2.5 text-ui leading-4.5 text-(--color-v2-faint)">No backups yet.</div>
           ) : (
-            <>
-              <NewSharedSpace />
-              <JoinSharedSpace />
-            </>
+            backups.map((b) => (
+              <div key={b.name} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-2.5">
+                <span className="flex min-w-0 items-baseline gap-2">
+                  <Mono className="min-w-0 truncate">{b.name}</Mono>
+                  {b.kind === 'pre-migration' && <span className="flex-shrink-0 text-ui text-(--color-v2-faint)">before update</span>}
+                </span>
+                <span className="flex-shrink-0 text-ui text-muted-foreground tabular-nums">
+                  {formatDate(b.createdAt)} · {formatBytes(b.sizeBytes)}
+                </span>
+              </div>
+            ))
           )}
         </SettingsCard>
       </SettingsSection>
 
-      {listed.length > 0 && (
-        <div>
-          <SettingsPicker
-            items={listed.map((space) => ({ id: space.id, label: spaceLabel(space) }))}
-            value={shownId}
-            onChange={pick}
-            ariaLabel="Spaces"
-          />
-          {shown && (
-          <div className="space-y-8 rounded-xl rounded-tl-none border border-foreground/10 p-4">
-            <SettingsSection title="Details">
-              <SettingsCard divided>
-                <SettingsRow label={shown.name} description={renameError ?? (shownTeam?.shared ? teamStatus(shownTeam) : shown.agent ? undefined : 'No agent bound — see the banner above')}>{renameControl(shown)}</SettingsRow>
-                {shown.ownRuntime && (
-                  <SettingsRow
-                    label="Login and tools"
-                    description={`Sessions here use ${shown.agentName}'s own Claude login and tools, not the ones in Settings › Models.`}
-                  >
-                    <span className="text-sm text-foreground">Own</span>
-                  </SettingsRow>
-                )}
-                {!shown.shared && brainRows}
-              </SettingsCard>
-            </SettingsSection>
-
-            {shownTeam?.shared && <TeamSections spaceId={shown.id} team={shownTeam} />}
-
-            <SettingsSection
-              title={`Backups of ${shown.name}`}
-              description="Consistent copies of the brain file, even while sessions write — kept in the backups folder (see Settings › Data). A copy is also taken automatically before every brain update; the newest 3 are kept."
-            >
-              <SettingsCard divided>
-                <SettingsRow label="Back up now" description={backupError ?? 'A full copy of the brain as it is right now'}>
-                  <Button size="sm" className="h-8 gap-1.5 text-xs" onClick={() => void backUpNow()} disabled={backingUp || !info?.brainFile}>
-                    {backingUp ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <HardDriveDownload className="h-3.5 w-3.5" />}
-                    {backingUp ? 'Backing up…' : 'Back up now'}
-                  </Button>
-                </SettingsRow>
-                {backups.length === 0 ? (
-                  <div className="px-4 py-4 text-sm text-muted-foreground">No backups yet.</div>
-                ) : (
-                  backups.map((b) => (
-                    <div key={b.name} className="flex items-center justify-between gap-4 px-4 py-3">
-                      <span className="flex min-w-0 items-center gap-2">
-                        <Mono className="min-w-0 truncate">{b.name}</Mono>
-                        {b.kind === 'pre-migration' && (
-                          <span className="flex-shrink-0 rounded bg-foreground/10 px-1.5 py-0.5 text-[10px] text-muted-foreground">before update</span>
-                        )}
-                      </span>
-                      <span className="flex-shrink-0 text-xs text-muted-foreground">
-                        {formatDate(b.createdAt)} · {formatBytes(b.sizeBytes)}
-                      </span>
-                    </div>
-                  ))
-                )}
-              </SettingsCard>
-            </SettingsSection>
-
-            {shown.shared && (
-              <details className="group">
-                <summary className="cursor-pointer list-none text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-                  <span className="mr-2 inline-block transition-transform group-open:rotate-90">›</span>
-                  Technical details
-                </summary>
-                <SettingsCard divided className="mt-3">
-                  {shownTeam?.shared && <TeamDetailRows team={shownTeam} />}
-                  {brainRows}
-                </SettingsCard>
-              </details>
-            )}
-
-            {shown.shared === false && (
-              isMainSpace(shown, spaces)
-                ? <SettingsSection title={`Delete ${shown.name}`}><SettingsCard><div className="px-4 py-4 text-sm text-muted-foreground">{mainSpaceNote(shown)}</div></SettingsCard></SettingsSection>
-                : <DeleteSpace key={shown.id} space={shown} onDeleted={() => setPickedId(null)} />
-            )}
-          </div>
-          )}
-        </div>
+      {space.shared && (
+        <details className="group border-y border-border">
+          <summary className={cn('flex min-h-(--target-comfortable) cursor-pointer list-none items-center gap-2 text-body font-medium text-foreground max-md:min-h-(--target-touch)', FOCUS)}>
+            <ChevronRight aria-hidden className="size-3.5 flex-shrink-0 text-(--color-v2-faint) transition-transform duration-(--duration-fast) group-open:rotate-90" />
+            Technical details
+            <span className="ml-auto truncate text-ui font-normal text-(--color-v2-faint) max-md:hidden">relay, brain ID, your fingerprint, brain file</span>
+          </summary>
+          <SettingsCard divided className="*:last:border-b-0">
+            {shownTeam && <TeamDetailRows team={shownTeam} />}
+            {brainRows}
+          </SettingsCard>
+        </details>
       )}
-    </div>
+
+      {space.shared === false && (
+        isMainSpace(space, spaces)
+          ? (
+            <SettingsSection title={`Delete ${space.name}`}>
+              <SettingsCard><div className="py-2.5 text-ui leading-4.5 text-(--color-v2-faint)">{undeletableNote(space)}</div></SettingsCard>
+            </SettingsSection>
+          )
+          : <DeleteSpace space={space} onDeleted={onDeleted} />
+      )}
+    </>
   );
 }
 
-const spaceInput = 'h-8 rounded-md border border-border bg-background px-2 text-xs text-foreground outline-none focus:border-primary';
+const spaceInput = SETTINGS_INPUT_CLASS;
+
+/** An error under its row, in the stopped ink. */
+function Problem({ children }: { children: React.ReactNode }) {
+  return <span role="alert" className="text-stopped-ink">{children}</span>;
+}
 
 /** A new shared brain on the relay; it needs the EML account in the team-brain beta. */
-function NewSharedSpace() {
+function NewSharedSpace({ onMade }: { onMade: (id: string) => void }) {
   const account = useAccount();
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   if (!(account.status?.signedIn === true && account.status.beta)) {
-    return <SettingsRow label="New shared space" description="Needs an EML account in the beta (Settings › Account)."><span /></SettingsRow>;
+    return <SettingsRow label="New shared space" description="Needs an EML account in the beta (Settings › Account)." />;
   }
 
   const create = async () => {
@@ -356,14 +555,15 @@ function NewSharedSpace() {
     setName('');
     void refreshTeams();
     switchSpace(result.space);
+    onMade(result.space.id);
   };
 
   return (
-    <SettingsRow label="New shared space" description={error ?? (busy ? 'Talking to the relay…' : 'A brain you share with others.')}>
-      <form className="flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); void create(); }}>
-        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Name" aria-label="Shared space name" maxLength={40} disabled={busy} className={`w-40 ${spaceInput}`} />
-        <Button size="sm" className="h-8 gap-1.5 text-xs" type="submit" disabled={busy || !name.trim()}>
-          {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
+    <SettingsRow label="New shared space" description={error ? <Problem>{error}</Problem> : busy ? 'Talking to the relay…' : 'A brain you share with others.'}>
+      <form className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); void create(); }}>
+        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Name" aria-label="Shared space name" maxLength={40} disabled={busy} className={cn(spaceInput, 'w-40 max-md:w-auto max-md:flex-1')} />
+        <Button size="sm" variant="outline" type="submit" disabled={busy || !name.trim()}>
+          {busy ? <Loader2 aria-hidden className="animate-spin" /> : <Plus aria-hidden />}
           Create
         </Button>
       </form>
@@ -372,7 +572,7 @@ function NewSharedSpace() {
 }
 
 /** Joining a shared space by the invite link its owner sent. */
-function JoinSharedSpace() {
+function JoinSharedSpace({ onMade }: { onMade: (id: string) => void }) {
   const [link, setLink] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -386,13 +586,14 @@ function JoinSharedSpace() {
     setLink('');
     void refreshTeams();
     switchSpace(result.space);
+    onMade(result.space.id);
   };
 
   return (
-    <SettingsRow label="Join a shared space" description={error ?? (busy ? 'Talking to the relay…' : 'With the invite link you were sent.')}>
-      <form className="flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); void join(); }}>
-        <input value={link} onChange={(e) => setLink(e.target.value)} placeholder="Invite link" aria-label="Invite link" spellCheck={false} disabled={busy} className={`w-56 font-mono ${spaceInput}`} />
-        <Button size="sm" className="h-8 text-xs" type="submit" disabled={busy || !link.trim()}>Join</Button>
+    <SettingsRow label="Join a shared space" description={error ? <Problem>{error}</Problem> : busy ? 'Talking to the relay…' : 'With the invite link you were sent.'}>
+      <form className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); void join(); }}>
+        <input value={link} onChange={(e) => setLink(e.target.value)} placeholder="Invite link" aria-label="Invite link" spellCheck={false} disabled={busy} className={cn(spaceInput, 'w-56 font-code max-md:w-auto max-md:flex-1')} />
+        <Button size="sm" variant="outline" type="submit" disabled={busy || !link.trim()}>Join</Button>
       </form>
     </SettingsRow>
   );
@@ -418,19 +619,19 @@ function DeleteSpace({ space, onDeleted }: { space: SpaceInfo; onDeleted: () => 
       <SettingsCard>
         <SettingsRow
           label="Delete this space"
-          description={error ?? 'Its brain leaves this cockpit. A backup is made first. Type the name to confirm.'}
+          description={error ? <Problem>{error}</Problem> : 'Its brain leaves this cockpit. A backup is made first. Type the name to confirm.'}
         >
-          <form className="flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); void remove(); }}>
+          <form className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); void remove(); }}>
             <input
               aria-label="Name of the space to delete"
               value={typed}
               onChange={(e) => setTyped(e.target.value)}
               placeholder={space.name}
               disabled={busy}
-              className="h-8 w-40 rounded-md border border-border bg-background px-2 text-xs text-foreground outline-none focus:border-primary"
+              className={cn(SETTINGS_INPUT_CLASS, 'w-40 max-md:w-auto max-md:flex-1')}
             />
-            <Button variant="destructive" size="sm" className="h-8 gap-1.5 text-xs" type="submit" disabled={busy || typed !== space.name}>
-              {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+            <Button variant="destructive" size="sm" type="submit" disabled={busy || typed !== space.name}>
+              {busy ? <Loader2 aria-hidden className="animate-spin" /> : <Trash2 aria-hidden />}
               Delete
             </Button>
           </form>
@@ -442,7 +643,7 @@ function DeleteSpace({ space, onDeleted }: { space: SpaceInfo; onDeleted: () => 
 
 function Mono({ children, className }: { children: React.ReactNode; className?: string }) {
   return (
-    <span className={`block font-mono text-xs text-foreground ${className ?? ''}`}>
+    <span className={`block font-code text-ui text-foreground ${className ?? ''}`}>
       {children}
     </span>
   );

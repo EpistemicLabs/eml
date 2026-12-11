@@ -11,13 +11,13 @@ describe('engram rev', () => {
   beforeEach(() => {
     eml = new EML({ dbPath: ':memory:', namespace: 'juno' })
     writes(eml).agents.store({ id: 'juno', name: 'Juno' })
-    writes(eml).projects.create({ id: 'p', name: 'P' })
+    writes(eml).missions.create({ id: 'p', name: 'P' })
   })
   afterEach(() => eml.close())
 
   const rev = (id: string) => eml.engrams.get(id)!.rev
   const w = () => writes(eml)
-  const scope = 'project.p'
+  const scope = 'mission.p'
 
   it('starts at 1 and goes up by one per command that changes the engram', () => {
     const d = w().store(validDecision({ scope, title: 'd' }))
@@ -41,7 +41,7 @@ describe('engram rev', () => {
     let at = '2026-10-23T10:00:00.000Z'
     const clocked = new EML({ dbPath: ':memory:', namespace: 'juno', clock: () => at })
     try {
-      writes(clocked).projects.create({ id: 'p', name: 'P' })
+      writes(clocked).missions.create({ id: 'p', name: 'P' })
       writes(clocked).tags.create({ name: 'ops' })
       const n = writes(clocked).store(validNote({ scope, title: 'n', content: 'same', tags: ['ops'] }))
       at = '2026-10-23T11:00:00.000Z'

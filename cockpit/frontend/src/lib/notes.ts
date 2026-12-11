@@ -1,10 +1,11 @@
 // Notes (decision cockpit-notes-pane): client for the host's /api/notes routes
 // plus the live sync from the `notes` event. The pane never talks to the brain
 // directly — these routes are the capabilities a notes plugin would declare.
-import { useEffect, useSyncExternalStore } from 'react';
+import { useEffect } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { getActiveSpaceId } from '@/stores/usePaneStore';
 import { ApiError } from './api';
+import { age } from '@/lib/time';
 
 export type Note = {
   id: string;
@@ -136,13 +137,6 @@ export function markNoteSeen(id: string): void {
   emitUnseen();
 }
 
-export function useUnseenNotes(): Set<string> {
-  return useSyncExternalStore(
-    (l) => { unseenListeners.add(l); return () => { unseenListeners.delete(l); }; },
-    () => unseen,
-  );
-}
-
 /** Ids of notes a note pane currently shows — an agent edit there is seen at once. */
 const openNoteIds = new Map<string, number>();
 export function useNoteOpen(id: string | null | undefined): void {
@@ -196,16 +190,7 @@ export function parseBrainDate(value: string): Date {
   return new Date(iso);
 }
 
-/** "now", "5m", "3h", "2d", or a date — the sidebar's compact age. */
+/** A note's age in the UI's one form (lib/time age): "now", "5m ago", "3h ago" … */
 export function noteAge(value: string, now: Date = new Date()): string {
-  const date = parseBrainDate(value);
-  if (Number.isNaN(date.getTime())) return '';
-  const minutes = Math.floor(Math.max(0, now.getTime() - date.getTime()) / 60_000);
-  if (minutes < 1) return 'now';
-  if (minutes < 60) return `${minutes}m`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h`;
-  const days = Math.floor(hours / 24);
-  if (days < 30) return `${days}d`;
-  return date.toLocaleDateString();
+  return age(parseBrainDate(value).getTime(), now.getTime());
 }

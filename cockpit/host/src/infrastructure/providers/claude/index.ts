@@ -1,18 +1,27 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import type {
-  AgentProvider, IsolationContext, LaunchRequest, LaunchSpec, SessionAgentRuntime, SessionRef, SessionSpace, SessionSummary, TurnSignal,
+  AgentProvider, IsolationContext, LaunchRequest, LaunchSpec, ProviderCapabilities, SessionAgentRuntime, SessionRef, SessionSpace, SessionSummary, TurnSignal,
 } from '../../../domain/agent-provider.js'
-import { claudeLoginStatus, invalidateAccountCache, readChatView, readPermissionMode, readRemoteControl, readRenderer, sessionToken, writeChatView } from './login.js'
-import { ensureProjectTrusted, writeIsolationFiles, writeLimitedMcpConfig, type IsolationFiles } from './isolation.js'
+import { folderFor, type FolderSet } from '../../../domain/folder-set.js'
+import { makeTempDir } from '../../agent-folders.js'
+import { chromeWorksOn } from '../../../domain/subscription.js'
+import { readClaudeJson } from './chrome-default.js'
+import { targetFolder } from './folders.js'
+import { claudeApiEnv, invalidateAccountCache, loginAccountOf, permissionModeOf, readClaudeAccount } from './login.js'
+import { ensureApiKeyApproved, ensureProjectTrusted, writeIsolationFiles, writeLimitedMcpConfig, writeLimitedSettings, writeLoginFiles } from './isolation.js'
 import { CLAUDE_BIN, CLAUDE_BIN_DIR, claudeRuntime } from './runtime.js'
 import { asAgentRuntime } from '../managed-runtime.js'
 import { deleteTranscript, readSessionSummary } from './session-summary.js'
+import { createClaudeSdkRuntimes } from './sdk-runtime.js'
+import { ClaudeSignIn } from './sign-in.js'
 
 /**
  * Claude Code as an agent provider: the cockpit's own `claude` (runtime.ts,
- * never the user's install) in the app's CLAUDE_CONFIG_DIR (isolation.ts),
- * signed in there or through a setup-token (login.ts).
+ * never the user's install) in a CLAUDE_CONFIG_DIR of the app's (isolation.ts):
+ * the folder of its space's agent's own runtime (folders.ts), signed in there
+ * (sign-in.ts, or /login in a session), or on the token or API of the
+ * subscription the space runs on.
  */
 
 // Notification types that mean "Claude stopped and needs the human".
@@ -29,19 +38,27 @@ const WAITING_TYPES = new Set([
 const transcriptId = (session: SessionRef) => session.providerSessionId ?? session.sessionId
 
 /**
- * What a session of a space with a runtime of its own runs with on top: connectors off,
- * MCP servers get only the environment their definition names, no second memory
- * beside the brain, its own temp folder. The login is the one in the runtime's
- * folder; launch() adds no token, and the session env is an allowlist (pty-bridge.ts).
+ * The temp folder a session runs with, made owner-only: its agent's (SessionSpace.tempDir: an own runtime's, else
+ * <home>/agents/<agent id>/tmp), else, in a space without an agent, one beside the space's session files
+ * (<folder>/spaces/<space id>/tmp). A session's own temp folder, when the switch gives it one
+ * (application/session-temp.ts), wins over it.
  */
-function runtimeEnv(runtime: SessionAgentRuntime): Record<string, string> {
-  fs.mkdirSync(runtime.tempDir, { recursive: true, mode: 0o700 })
+function sessionTempDir(space: SessionSpace, runtime: SessionAgentRuntime | null): string {
+  const dir = runtime?.tempDir || space.tempDir || path.join(path.dirname(space.files.settings), 'tmp')
+  makeTempDir(dir)
+  return dir
+}
+
+/**
+ * What every session runs with, whatever its space: MCP servers get only the environment their
+ * definition names, no second memory beside the brain, the agent's own temp folder.
+ */
+function agentEnv(tempDir: string): Record<string, string> {
   return {
-    ENABLE_CLAUDEAI_MCP_SERVERS: 'false',
     CLAUDE_CODE_MCP_ALLOWLIST_ENV: '1',
     CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
-    CLAUDE_CODE_TMPDIR: runtime.tempDir,
-    TMPDIR: runtime.tempDir,
+    CLAUDE_CODE_TMPDIR: tempDir,
+    TMPDIR: tempDir,
   }
 }
 
@@ -49,114 +66,146 @@ class ClaudeProvider implements AgentProvider {
   readonly id = 'claude' as const
   readonly label = 'Claude Code'
   readonly adoptsSessionId = true
-  readonly messaging = true
-  private isolation: IsolationFiles | null = null
+  /** Its chat runtime registers the end_turn tool (sdk-runtime.ts workerOptions). */
+  readonly capabilities: ProviderCapabilities = {
+    chat: { supported: true },
+    endTurnTool: { supported: true },
+    messaging: { supported: true },
+    terminalTools: { supported: false, reason: 'Claude Code sessions have the cockpit\'s tools built in in the chat; in the terminal fallback they have none.' },
+    // Its launch writes the profile's denied tools and MCP servers, which the Agent SDK takes as they are.
+    toolLimits: { supported: true },
+  }
+  /** Claude Code through the Agent SDK (sdk-runtime.ts). */
+  readonly chatRuntime = createClaudeSdkRuntimes()
 
-  readonly runtime = asAgentRuntime(claudeRuntime, 'Settings › Models › Claude Code › "Check now" sets it up; then reopen this pane.')
+  readonly runtime = asAgentRuntime(claudeRuntime, 'Settings › About › Claude Code › "Check now" sets it up; then reopen this pane.')
 
+  /** What `claude auth status` reports in the set's Claude Code folder; not signed in without one. */
   readonly auth = {
-    signedIn: async () => (await claudeLoginStatus()).account?.loggedIn === true,
-    invalidate: () => invalidateAccountCache(),
+    signedIn: async (folders: FolderSet) => {
+      const dir = folders.configDirs.claude
+      return dir ? (await readClaudeAccount(dir))?.loggedIn === true : false
+    },
+    // readClaudeAccount is null when `claude auth status` could not say.
+    signInState: async (folders: FolderSet) => {
+      const dir = folders.configDirs.claude
+      if (!dir) return false
+      return (await readClaudeAccount(dir))?.loggedIn ?? null
+    },
+    account: async (folders: FolderSet) => {
+      const dir = folders.configDirs.claude
+      return dir ? loginAccountOf(await readClaudeAccount(dir)) : null
+    },
+    invalidate: (folders?: FolderSet) => {
+      if (!folders) invalidateAccountCache()
+      else if (folders.configDirs.claude) invalidateAccountCache(folders.configDirs.claude)
+    },
   }
 
-  /** The chat view switch, read by the browser at start for the view a new session opens in. */
-  readonly settings = {
-    read: () => ({ chatView: readChatView() }),
-    write: (patch: Record<string, unknown>) => (patch.chatView === undefined ? 'Nothing to change.' : writeChatView(patch.chatView)),
+  /** `claude auth login` driven from the page (sign-in.ts), into the folder the target's sessions use. */
+  readonly signIn = new ClaudeSignIn({
+    configDirFor: targetFolder,
+    signedIn: (configDir) => invalidateAccountCache(configDir),
+  })
+
+  /** The files of every set's Claude Code folder; a space's mcp.json and settings.json are written by brain-space.ts (writeSpaceFiles). */
+  prepare(ctx: IsolationContext, folderSets: FolderSet[]): void {
+    const dirs = folderSets.flatMap((set) => set.configDirs.claude ?? [])
+    writeIsolationFiles(ctx.hookUrl, ctx.hookToken, dirs)
+    for (const dir of dirs) this.markSeeded(dir)
   }
 
-  /** The shared files; a space's mcp.json and settings.json are written by brain-space.ts (writeSpaceFiles). */
-  prepare(ctx: IsolationContext): void {
-    this.isolation = writeIsolationFiles(ctx.hookUrl, ctx.hookToken)
+  /** The folders prepared since the boot: each once, as sessions of other spaces may run in it meanwhile. */
+  private readonly prepared = new Set<string>()
+
+  /**
+   * The Claude Code folder a space runs in, as it opens (a subscription's made since the boot, an agent's main folder):
+   * the managed skills and the first-run state, as prepare writes them, once per folder and boot. Nothing is created
+   * for a missing folder.
+   */
+  prepareRuntime(runtime: SessionAgentRuntime): void {
+    const configDir = runtime.configDirs.claude
+    if (!configDir || this.prepared.has(configDir) || !fs.existsSync(configDir)) return
+    writeLoginFiles(configDir)
+    this.markSeeded(configDir)
   }
 
-  private files(): IsolationFiles {
-    if (!this.isolation) throw new Error('claude provider used before prepare()')
-    return this.isolation
-  }
-
-  /** The config folder of a session: its runtime's, never the shared one for a session that has a runtime. */
-  private configDirFor(runtime: SessionAgentRuntime | null | undefined): string | null {
-    return runtime ? runtime.configDirs.claude ?? null : this.files().configDir
+  /** Counted as prepared once its .claude.json could be read (and so seeded); one that can't is tried at the next open. */
+  private markSeeded(configDir: string): void {
+    if (readClaudeJson(configDir) !== null) this.prepared.add(configDir)
   }
 
   trustProject(projectPath: string, space?: SessionSpace): void {
-    const runtime = space?.runtime
     // A missing folder is reported at launch and must not be created here.
-    if (runtime?.problem('claude')) return
-    const configDir = this.configDirFor(runtime)
+    if (space?.runtime?.problem('claude')) return
+    const configDir = space ? folderFor(space, 'claude') : null
     // The project's trust flag lives in the APP's .claude.json — never the user's.
     if (configDir) ensureProjectTrusted(projectPath, configDir)
   }
 
-  /** The chat runtime passes no login token: token mode stays in the terminal, except for a runtime, which has its own login. */
-  workerRunsInChat(space: SessionSpace): boolean {
-    return readChatView() && (!!space.runtime || !sessionToken())
-  }
-
   launch(req: LaunchRequest): LaunchSpec {
     const runtime = req.space.runtime ?? null
-    const problem = runtime?.problem('claude')
-    if (problem) throw new Error(problem)
-    const configDir = this.configDirFor(runtime)
-    if (!configDir) throw new Error(`Agent "${runtime?.id}" has no config folder for Claude Code.`)
-    // Settings › Models: reachable from the Claude app. Not for unattended
-    // sessions (workers, task runs), which nobody drives from a phone — except
-    // a worker the host started without a pane, which the app is the way to follow.
-    const remoteControl = readRemoteControl() && (!req.unattended || req.reachable === true)
+    const configDir = targetFolder(req.space)
     const profile = req.toolProfile ?? null
-    const limitedMcp = profile?.mcpServers ? writeLimitedMcpConfig(req.space.files.mcpConfig, req.sessionId, profile.mcpServers) : null
+    // A session's own mcp.json: when its profile limits the servers, or it is given extra ones.
+    const extra = req.extraMcpServers && Object.keys(req.extraMcpServers).length > 0 ? req.extraMcpServers : null
+    const limitedMcp = profile?.mcpServers || extra
+      ? writeLimitedMcpConfig(req.space.files.mcpConfig, req.sessionId, profile?.mcpServers ?? null, extra ?? {})
+      : null
+    // The space's allowlist holds in a limited session too: servers it is given beside the space's are allowed in its own copy.
+    const settings = extra ? writeLimitedSettings(req.space.files.settings, req.sessionId, extra) : req.space.files.settings
+    // Browser control: a limited session's only when lent; else as its agent's record says. Never on a setup-token or an
+    // API, lent or not: Chrome works on the folder's sign-in only.
+    const credential = runtime?.credential?.('claude') ?? null
+    const signedInHere = !credential || chromeWorksOn(credential.kind)
+    const chrome = signedInHere && (req.chrome === true || (!limitedMcp && runtime !== null && runtime.chrome))
     const args = [
-      // No --strict-mcp-config: the brain MCP is always injected, and MCPs the
-      // user sets up inside the cockpit (claude mcp add -s user, claude.ai
-      // connectors, plugins, the project's .mcp.json) load too. The user's own
-      // ~/.claude.json never reaches a session — CLAUDE_CONFIG_DIR isolates it.
-      // Both files are the session's space's: its brain, its hooks.
+      // Every kind of space alike: the space's mcp.json (its brain and plugin servers), and its settings.json, whose
+      // allowedMcpServers names the only servers that load — those, and the claude.ai connectors and Claude Code
+      // plugin servers switched on in the space. The user's own ~/.claude.json never reaches a session:
+      // CLAUDE_CONFIG_DIR isolates it.
       '--mcp-config', limitedMcp ?? req.space.files.mcpConfig,
-      // A space with a runtime of its own, or a tool profile: exactly its mcp.json, whatever else is configured anywhere.
-      ...(runtime || limitedMcp ? ['--strict-mcp-config'] : []),
-      // A runtime given browser control: the Chrome setting lives in the shared config, not the runtime's.
-      ...(runtime?.chrome && !limitedMcp ? ['--chrome'] : []),
+      // A tool profile: exactly its own mcp.json, no connector, whatever else is configured or allowed.
+      ...(limitedMcp ? ['--strict-mcp-config'] : []),
+      ...(chrome ? ['--chrome'] : []),
       ...(profile?.deniedTools.length ? ['--disallowedTools', profile.deniedTools.join(',')] : []),
-      '--settings', req.space.files.settings, '--setting-sources', 'user,project,local',
-      // Permission mode: the user's choice (Settings › Models, default auto);
+      '--settings', settings, '--setting-sources', 'user,project,local',
+      // Permission mode: the agent's "Ask before risky actions" (Settings › Agents, default on: auto);
       // unattended sessions always auto.
-      '--permission-mode', req.unattended ? 'auto' : readPermissionMode(),
-      // The flag takes an optional name, so it must not be the last argument
-      // before the initial prompt: the next one here is always an option.
-      ...(remoteControl ? ['--remote-control'] : []),
+      '--permission-mode', req.unattended ? 'auto' : permissionModeOf(runtime),
       // The address other sessions reach this one by (ListAgents / SendMessage) — not the sidebar title.
       '--name', req.address,
       // Claude Code adopts the cockpit's id (--session-id), so both ids are the same.
       ...(req.resume ? ['--resume', req.providerSessionId ?? req.sessionId] : ['--session-id', req.sessionId]),
     ]
     if (req.initialPrompt) args.push(req.initialPrompt)
-    // Login mode (default): no token — Claude Code uses the sign-in stored in
-    // the app's config dir, or asks for one on first start. Token mode: the
-    // setup-token from Settings › Models.
-    // A space with a runtime of its own always uses the login in its folder.
-    const oauthToken = runtime ? null : sessionToken()
+    // The token or the API of the subscription the space runs on (Settings › Subscriptions & APIs), or, on a browser
+    // sign-in, none: Claude Code uses the sign-in stored in its folder.
+    const oauthToken = credential?.kind === 'token' ? credential.token : null
+    const api = credential?.kind === 'api' ? credential : null
+    // An Anthropic API key in the environment opens with Claude Code's "use this API key?" question unless approved.
+    if (api?.apiKey && api.service !== 'foundry') ensureApiKeyApproved(api.apiKey, configDir)
     return {
       bin: CLAUDE_BIN,
       args,
-      // Driven from the Claude app too: it outlives the browser tab.
-      keepRunning: remoteControl,
-      ...(profile ? { limits: { mcpConfig: limitedMcp, deniedTools: profile.deniedTools } } : {}),
+      ...(chrome ? { chrome } : {}),
+      ...(extra ? { settings } : {}),
+      ...(profile || limitedMcp ? { limits: { mcpConfig: limitedMcp, deniedTools: profile?.deniedTools ?? [] } } : {}),
       env: {
         CLAUDE_CONFIG_DIR: configDir,
         // The cockpit updates its own Claude Code (runtime.ts). Claude's own
         // updater would install a native copy into the user's ~/.local.
         DISABLE_AUTOUPDATER: '1',
-        // Settings › Models › Terminal: Claude Code's fullscreen renderer keeps
-        // the input pinned at the bottom of the pane. /tui cannot switch it
-        // inside a cockpit session (launch flags), so it is set at spawn.
-        ...(readRenderer() === 'fullscreen' ? { CLAUDE_CODE_NO_FLICKER: '1' } : {}),
+        // The terminal fallback: Claude Code's fullscreen renderer keeps the input
+        // pinned at the bottom of the pane (a launch setting, /tui cannot switch it).
+        CLAUDE_CODE_NO_FLICKER: '1',
         // `claude` typed inside a session is the cockpit's as well.
         PATH: [CLAUDE_BIN_DIR, process.env.PATH].filter(Boolean).join(path.delimiter),
         ...(oauthToken ? { CLAUDE_CODE_OAUTH_TOKEN: oauthToken } : {}),
-        // The session knows its own address — a worker it spawns is told where to answer (skill spawn-session).
+        ...(api ? claudeApiEnv(api) : {}),
+        // The session knows its own address, to name it when it messages a session.
         COCKPIT_SESSION_ADDRESS: req.address,
-        ...(runtime ? runtimeEnv(runtime) : {}),
+        ...agentEnv(sessionTempDir(req.space, runtime)),
         ...(limitedMcp ? { ENABLE_CLAUDEAI_MCP_SERVERS: 'false' } : {}),
       },
     }
@@ -169,7 +218,7 @@ class ClaudeProvider implements AgentProvider {
    * and the slug rule (truncation + hash for long paths) is Claude Code's.
    */
   canResume(session: SessionRef): boolean {
-    const configDir = this.configDirFor(session.runtime)
+    const configDir = folderFor(session, 'claude')
     if (!configDir) return false
     const projectsDir = path.join(configDir, 'projects')
     try {
@@ -195,7 +244,7 @@ class ClaudeProvider implements AgentProvider {
     const providerSessionId = payload.session_id
     if (typeof providerSessionId !== 'string' || !providerSessionId) return null
     switch (payload.hook_event_name) {
-      case 'UserPromptSubmit': return { kind: 'turn', providerSessionId, state: 'working' }
+      case 'UserPromptSubmit': return { kind: 'turn', providerSessionId, state: 'working', prompt: true }
       case 'Stop': return { kind: 'turn', providerSessionId, state: 'done' }
       case 'Notification': {
         const type = payload.notification_type
@@ -208,12 +257,13 @@ class ClaudeProvider implements AgentProvider {
   }
 
   summary(session: SessionRef): SessionSummary {
-    const configDir = this.configDirFor(session.runtime)
-    return readSessionSummary(configDir ? session.projectPath : null, transcriptId(session), session.greeted, configDir ?? undefined)
+    const configDir = folderFor(session, 'claude')
+    // Without a folder of its runtime there is nothing to read: no project path, no file.
+    return configDir ? readSessionSummary(session.projectPath, transcriptId(session), session.greeted, configDir) : readSessionSummary(null, transcriptId(session), session.greeted, '')
   }
 
   deleteTranscript(session: SessionRef): void {
-    const configDir = this.configDirFor(session.runtime)
+    const configDir = folderFor(session, 'claude')
     if (configDir) deleteTranscript(session.projectPath, transcriptId(session), configDir)
   }
 }

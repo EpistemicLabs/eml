@@ -10,7 +10,7 @@ import {
 import { request, waitForReady, flat } from './http-helpers'
 
 // v0.19 REST surface: typed create routes, task tracking, learnings, the flat
-// /update, confirm-review with text, objects, removed routes (410), provenance
+// /update, confirm-review with text, objects, removed routes, provenance
 // headers and the new list filters. Spawns the built server, one provisioned user.
 
 describe('v0.19 REST', () => {
@@ -50,6 +50,41 @@ describe('v0.19 REST', () => {
     rmSync(tmpDir, { recursive: true, force: true })
   })
 
+  describe('GET /head', () => {
+    it('answers the newest seq, and holds ?after=&wait= until a write moves it', async () => {
+      const now = await get('/head')
+      expect(now.status).toBe(200)
+      expect(typeof now.body.seq).toBe('number')
+      const started = Date.now()
+      const waiting = get(`/head?after=${now.body.seq}&wait=2500`)
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      expect((await create(validTask({ title: 'head-watch' }))).status).toBe(201)
+      const moved = await waiting
+      expect(moved.status).toBe(200)
+      expect(moved.body.seq).toBeGreaterThan(now.body.seq)
+      expect(Date.now() - started).toBeLessThan(1500)
+    })
+
+    it('lets a caller leave a waiting request; the server keeps answering', async () => {
+      const { body } = await get('/head')
+      const left = new AbortController()
+      const waiting = fetch(`${baseUrl}/head?after=${body.seq}&wait=5000`, { headers: auth(), signal: left.signal }).catch((err: Error) => err.name)
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      left.abort()
+      expect(await waiting).toBe('AbortError')
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      expect((await get('/head')).status).toBe(200)
+      expect((await get('/health')).status).toBe(200)
+    })
+
+    it('answers the same seq when nothing was written in time, and refuses a bad query', async () => {
+      const { body } = await get('/head')
+      const quiet = await get(`/head?after=${body.seq}&wait=300`)
+      expect(quiet.body.seq).toBe(body.seq)
+      expect((await get('/head?after=x')).status).toBe(400)
+    })
+  })
+
   describe('POST /engram/:type', () => {
     it('creates every type except learning with its fields flat in the body', async () => {
       const inputs: EngramInput[] = [
@@ -67,12 +102,11 @@ describe('v0.19 REST', () => {
       expect(learning.body.error).toMatch(/eml_learning/)
     })
 
-    it('an unknown field is a 400 naming the allowed ones; a removed one adds the upgrade hint', async () => {
+    it('an unknown field is a 400 naming the allowed ones', async () => {
       const { body } = flat(validDecision())
       const r = await post('/engram/decision', { ...body, significance: 'high' })
       expect(r.status).toBe(400)
       expect(r.body.error).toMatch(/unknown field significance for a decision\. Allowed: content, scope, title/)
-      expect(r.body.error).toMatch(/upgrade @engramprotocol\/mcp-server to ≥ 0\.19/)
       const plain = await post('/engram/decision', { ...body, flavour: 'x' })
       expect(plain.status).toBe(400)
       expect(plain.body.error).not.toMatch(/upgrade/)
@@ -135,6 +169,71 @@ describe('v0.19 REST', () => {
       expect(reopened.status).toBe(200)
       expect(reopened.body.properties.outcome).toBeUndefined()
       expect(reopened.body.reopen_candidates.map((k: { id: string }) => k.id)).toEqual([n.body.id])
+    })
+
+    it('a task an agent writes has a project and a person as owner; a person\'s own writes are free', async () => {
+      const asAgent = { 'X-EML-Agent': 'default' }
+      expect((await post('/object/mission', { goal: 'g', kpi: { due: '2027-06-30' }, mode: 'grows', id: 'agent-work', name: 'Agent work' })).status).toBe(201)
+      // no owner given: the person the agent works for, said in the reply and the journal
+      const noOwner = await create(validTask({ title: 'agent-no-owner', scope: 'mission.agent-work' }), asAgent)
+      expect(noOwner.status).toBe(201)
+      expect(noOwner.body.properties.assignee_ids).toEqual(['bootstrap'])
+      expect(noOwner.body.owner_set).toEqual({ assignee_ids: ['bootstrap'], from: 'writer' })
+      const stored = (await get(`/engram/${noOwner.body.id}`)).body
+      const journal = stored.entries.map((e: { text: string }) => e.text)
+      // the note moved the rev: the answer carries the current one, so a base_rev from it does not conflict
+      expect(noOwner.body.rev).toBe(stored.rev)
+      expect(journal).toContain('Owner set to bootstrap (the person the agent works for): the task was created without assignee_ids.')
+      // an empty list counts as none
+      expect((await create(validTask({ title: 'agent-empty-owner', scope: 'mission.agent-work', properties: { assignee_ids: [] } }), asAgent)).body.owner_set).toEqual({ assignee_ids: ['bootstrap'], from: 'writer' })
+      // a malformed owner is refused as sent, never replaced
+      expect((await create(validTask({ title: 'agent-bad-owner', scope: 'mission.agent-work', properties: { assignee_ids: 'bootstrap' } }), asAgent)).status).toBe(400)
+      // a sub-task takes its parent's owners
+      expect((await post('/object/user', { id: 'mara', name: 'Mara' })).status).toBe(201)
+      const parent = await create(validTask({ title: 'agent-parent', scope: 'mission.agent-work', properties: { assignee_ids: ['mara'] } }), asAgent)
+      const sub = await create(validTask({ title: 'agent-sub', scope: 'mission.agent-work', parent_id: parent.body.id }), asAgent)
+      expect(sub.status).toBe(201)
+      expect(sub.body.properties.assignee_ids).toEqual(['mara'])
+      expect(sub.body.owner_set).toEqual({ assignee_ids: ['mara'], from: 'parent' })
+      // a named owner stays and nothing is said; a person's own task gets no owner made up
+      const named = await create(validTask({ title: 'agent-named', scope: 'mission.agent-work', properties: { assignee_ids: ['mara'] } }), asAgent)
+      expect(named.body.owner_set).toBeUndefined()
+      const own = await create(validTask({ title: 'person-no-owner', scope: 'mission.agent-work' }))
+      expect(own.body.owner_set).toBeUndefined()
+      expect(own.body.properties.assignee_ids).toBeUndefined()
+      // a task of the space: scope global (decision space-level-tasks-allowed); any other scope is refused
+      const inGlobal = await create(validTask({ title: 'agent-global', properties: { assignee_ids: ['bootstrap'] } }), asAgent)
+      expect(inGlobal.body.error ?? null).toBe(null)
+      const inEntity = await create(validTask({ title: 'agent-entity', scope: 'user.mara', properties: { assignee_ids: ['bootstrap'] } }), asAgent)
+      expect(inEntity.status).toBe(400)
+      expect(inEntity.body.error).toBe('Invalid engram: a task an agent creates belongs to a mission — scope mission.<id> — or, when it serves no mission, to the space — scope global; not user.mara. Take the mission the work is for (the parent task\'s mission for a sub-task).')
+      const ok = await create(validTask({ title: 'agent-owned', scope: 'mission.agent-work', properties: { assignee_ids: ['bootstrap'] } }), asAgent)
+      expect(ok.status).toBe(201)
+      // a track keeps both: no clearing the owner, no move to a person; a move to the space and other changes pass
+      expect((await post(`/task/${ok.body.id}/track`, { assignee_ids: [] }, asAgent)).status).toBe(400)
+      expect((await post(`/task/${ok.body.id}/track`, { assignee_ids: ['default'] }, asAgent)).body.error).toContain('assignee_ids names the agent "default"')
+      expect((await post(`/task/${ok.body.id}/track`, { scope: 'user.mara', text: 'moved' }, asAgent)).status).toBe(400)
+      expect((await post(`/task/${ok.body.id}/track`, { scope: 'global', text: 'moved' }, asAgent)).status).toBe(200)
+      expect((await post(`/task/${ok.body.id}/track`, { priority: 'high' }, asAgent)).status).toBe(200)
+      // the person writes without an agent: neither is required
+      expect((await create(validTask({ title: 'person-global' }))).status).toBe(201)
+    })
+
+    it('task system: agent names an agent of the brain; anyone else is refused with the known agents; delegate is gone', async () => {
+      const task = await create(validTask({ title: 'rest-agent' }))
+      const ok = await post(`/task/${task.body.id}/track`, { agent: 'default', text: 'its agent' })
+      expect(ok.status).toBe(200)
+      expect(ok.body.properties).toMatchObject({ agent: 'default', mode: 'with_you' })
+      const typo = await post(`/task/${task.body.id}/track`, { agent: 'atlass', text: 'typo' })
+      expect(typo.status).toBe(400)
+      expect(typo.body.error).toBe('Invalid engram: agent names "atlass", who is not an agent of this brain. Agents: default (eml_read_object object=agent).')
+      expect((await create(validTask({ title: 'rest-agent-create', properties: { agent: 'atlass' } }))).status).toBe(400)
+      expect((await post(`/task/${task.body.id}/track`, { delegate: 'default' })).status).toBe(400)
+      // (every task this agent wrote got it as its agent)
+      const listed = (await get('/list?type=task&agent=default')).body.engrams as Array<{ id: string, properties: { agent?: string } }>
+      expect(listed.map(e => e.id)).toContain(task.body.id)
+      expect(listed.every(e => e.properties.agent === 'default')).toBe(true)
+      expect((await get('/list?type=task&agent=nobody')).body.engrams).toEqual([])
     })
   })
 
@@ -199,10 +298,10 @@ describe('v0.19 REST', () => {
       // an older client's nested properties object is rejected, on update and on create
       const legacy = await post('/update', { id: ref.body.id, patch: { properties: { source: 'x' } } })
       expect(legacy.status).toBe(400)
-      expect(legacy.body.error).toMatch(/unknown field properties for a reference.*upgrade/)
+      expect(legacy.body.error).toMatch(/unknown field properties for a reference/)
       const legacyCreate = await post('/engram/reference', { ...flat(validReference()).body, properties: { source: 'x' } })
       expect(legacyCreate.status).toBe(400)
-      expect(legacyCreate.body.error).toMatch(/upgrade/)
+      expect(legacyCreate.body.error).toMatch(/unknown field properties/)
     })
 
     it('supersedes after the fact, across types; a type change and superseded status are 400s', async () => {
@@ -244,19 +343,19 @@ describe('v0.19 REST', () => {
 
   describe('POST /rescope', () => {
     it('moves engrams, keeps their dates and answers refusals with a clear status', async () => {
-      await post('/object/project', { name: 'Rescope Target' })
+      await post('/object/mission', { goal: 'g', kpi: { due: '2027-06-30' }, mode: 'grows', name: 'Rescope Target' })
       const a = (await create(validDecision())).body
       const b = (await create(validNote())).body
-      const moved = await post('/rescope', { ids: [a.id, b.id], scope: 'project.rescope-target' })
+      const moved = await post('/rescope', { ids: [a.id, b.id], scope: 'mission.rescope-target' })
       expect(moved.status).toBe(200)
       expect(moved.body).toEqual({ moved: 2, unchanged: 0 })
       const after = (await get(`/engram/${a.id}`)).body
-      expect(after.scope).toBe('project.rescope-target')
+      expect(after.scope).toBe('mission.rescope-target')
       expect(after.updated_at).toBe(a.updated_at)
-      expect((await post('/rescope', { ids: [a.id], scope: 'project.rescope-target' })).body).toEqual({ moved: 0, unchanged: 1 })
-      expect((await post('/rescope', { ids: ['ghost'], scope: 'project.rescope-target' })).status).toBe(404)
-      expect((await post('/rescope', { ids: [a.id], scope: 'project.ghost' })).status).toBe(400)
-      expect((await post('/rescope', { ids: [], scope: 'project.rescope-target' })).status).toBe(400)
+      expect((await post('/rescope', { ids: [a.id], scope: 'mission.rescope-target' })).body).toEqual({ moved: 0, unchanged: 1 })
+      expect((await post('/rescope', { ids: ['ghost'], scope: 'mission.rescope-target' })).status).toBe(404)
+      expect((await post('/rescope', { ids: [a.id], scope: 'mission.ghost' })).status).toBe(400)
+      expect((await post('/rescope', { ids: [], scope: 'mission.rescope-target' })).status).toBe(400)
     })
   })
 
@@ -275,32 +374,53 @@ describe('v0.19 REST', () => {
   })
 
   describe('/object/:object', () => {
+    it('v0.23: latest=true lists the newest run of each task; for other objects it is refused', async () => {
+      const task = await create(validTask({ title: 'rest-latest-run' }))
+      const run = (id: string, started_at: string) => post('/object/run', { id, task_id: task.body.id, member: 'bootstrap', origin: 'user', driver: 'human', started_at, state: 'ended' })
+      expect((await run('rest-run-old', '2026-11-24T08:00:00.000Z')).status).toBe(201)
+      expect((await run('rest-run-new', '2026-11-24T09:00:00.000Z')).status).toBe(201)
+      const latest = await get('/object/run?latest=true')
+      expect(latest.status).toBe(200)
+      expect(latest.body.objects.filter((r: { task_id: string }) => r.task_id === task.body.id).map((r: { id: string }) => r.id)).toEqual(['rest-run-new'])
+      // a number: the newest n runs of each task, newest first; anything else is refused
+      const two = await get('/object/run?latest=2')
+      expect(two.body.objects.filter((r: { task_id: string }) => r.task_id === task.body.id).map((r: { id: string }) => r.id)).toEqual(['rest-run-new', 'rest-run-old'])
+      for (const bad of ['0', 'abc', '51']) {
+        const r = await get(`/object/run?latest=${bad}`)
+        expect(r.status, bad).toBe(400)
+        expect(r.body.error).toContain('whole number from 1 to 50')
+      }
+      const refused = await get('/object/mission?latest=true')
+      expect(refused.status).toBe(400)
+      expect(refused.body.error).toContain('for runs only')
+    })
+
     it('project: create, read one and the list, update with diff, archive sets ended_at; 404s; unknown field', async () => {
-      const c = await post('/object/project', { name: 'Rest Project', goal: 'test', metadata: { repo: 'x/y' } })
+      const c = await post('/object/mission', { kpi: { due: '2027-06-30' }, mode: 'grows', name: 'Rest Project', goal: 'test', metadata: { repo: 'x/y' } })
       expect(c.status).toBe(201)
       expect(c.body.object).toMatchObject({ id: 'rest-project', name: 'Rest Project', metadata: { repo: 'x/y' } })
 
-      const one = await get('/object/project?id=rest-project')
+      const one = await get('/object/mission?id=rest-project')
       expect(one.status).toBe(200)
       expect(one.body.object).toMatchObject({ id: 'rest-project', engram_count: 0 })
-      expect((await get('/object/project?id=ghost')).status).toBe(404)
-      expect((await get('/object/project/rest-project')).body.object).toMatchObject({ id: 'rest-project' })
-      expect((await get('/object/project/ghost')).status).toBe(404)
-      const list = await get('/object/project')
+      expect((await get('/object/mission?id=ghost')).status).toBe(404)
+      expect((await get('/object/mission/rest-project')).body.object).toMatchObject({ id: 'rest-project' })
+      expect((await get('/object/mission/ghost')).status).toBe(404)
+      const list = await get('/object/mission')
       expect(list.body.objects.map((p: { id: string }) => p.id)).toContain('rest-project')
 
-      const u = await put('/object/project/rest-project', { status_tracks: 'released version', status: 'archived' })
+      const u = await put('/object/mission/rest-project', { status_tracks: 'released version', status: 'archived' })
       expect(u.status).toBe(200)
       expect(u.body.diff.status_tracks).toEqual([null, 'released version'])
       expect(u.body.object.ended_at).toBeTruthy()
-      expect((await get('/object/project')).body.objects.map((p: { id: string }) => p.id)).not.toContain('rest-project')
-      expect((await get('/object/project?status=archived')).body.objects.map((p: { id: string }) => p.id)).toContain('rest-project')
+      expect((await get('/object/mission')).body.objects.map((p: { id: string }) => p.id)).not.toContain('rest-project')
+      expect((await get('/object/mission?status=archived')).body.objects.map((p: { id: string }) => p.id)).toContain('rest-project')
 
-      expect((await put('/object/project/ghost', { goal: 'x' })).status).toBe(404)
-      const bad = await post('/object/project', { name: 'Tagged', tags: ['a'] })
+      expect((await put('/object/mission/ghost', { goal: 'x' })).status).toBe(404)
+      const bad = await post('/object/mission', { goal: 'g', kpi: { due: '2027-06-30' }, mode: 'grows', name: 'Tagged', tags: ['a'] })
       expect(bad.status).toBe(400)
-      expect(bad.body.error).toMatch(/^Invalid object: unknown field tags for a project/)
-      const meta = await post('/object/project', { name: 'Nested', metadata: { a: { b: 1 } } })
+      expect(bad.body.error).toMatch(/^Invalid object: unknown field tags for a mission/)
+      const meta = await post('/object/mission', { goal: 'g', kpi: { due: '2027-06-30' }, mode: 'grows', name: 'Nested', metadata: { a: { b: 1 } } })
       expect(meta.status).toBe(400)
       expect(meta.body.error).toMatch(/flat map of text values/)
       expect((await post('/object/planet', { name: 'x' })).status).toBe(400)
@@ -334,25 +454,23 @@ describe('v0.19 REST', () => {
     })
   })
 
-  describe('removed routes (410)', () => {
-    it('every old write route answers 410 with the upgrade hint', async () => {
+  describe('removed routes', () => {
+    it('every old write route is gone', async () => {
       const routes: Array<[string, string]> = [
         ['POST', '/store'], ['POST', '/context'], ['POST', '/task/x/entry'],
-        ['POST', '/project'], ['PUT', '/project/x'], ['POST', '/tag'], ['POST', '/subject'], ['PUT', '/subject/x'],
+        ['POST', '/project'], ['PUT', '/mission/x'], ['POST', '/tag'], ['POST', '/subject'], ['PUT', '/subject/x'],
         ['POST', '/entity'], ['PUT', '/entity/x'],
       ]
       for (const [method, path] of routes) {
         const r = await request(method, `${baseUrl}${path}`, auth(), JSON.stringify({}))
-        expect(r.status, `${method} ${path}`).toBe(410)
-        expect(r.body.error, `${method} ${path}`).toMatch(/removed in EML v0\.19.*upgrade/)
+        expect(r.status, `${method} ${path}`).toBe(404)
       }
     })
 
-    it('v0.20: the user and agent writes answer 410, pointing at /object; their reads stay', async () => {
-      for (const [method, path, kind] of [['POST', '/user', 'user'], ['PUT', '/user/default', 'user'], ['POST', '/agent', 'agent'], ['PUT', '/agent/default', 'agent']]) {
+    it('v0.20: the user and agent writes are gone; objects are written at /object, their reads stay', async () => {
+      for (const [method, path] of [['POST', '/user'], ['PUT', '/user/default'], ['POST', '/agent'], ['PUT', '/agent/default']]) {
         const r = await request(method, `${baseUrl}${path}`, auth(), JSON.stringify({ id: 'x', name: 'X' }))
-        expect(r.status, `${method} ${path}`).toBe(410)
-        expect(r.body.error).toContain(`removed in EML v0.20 — a ${kind} is an object: POST /object/${kind}`)
+        expect(r.status, `${method} ${path}`).toBe(404)
       }
       const created = await post('/object/agent', { id: 'scout', name: 'Scout', domains: ['btc'] })
       expect(created.status).toBe(201)
@@ -363,7 +481,7 @@ describe('v0.19 REST', () => {
     })
 
     it('the read routes the cockpit uses stay', async () => {
-      for (const path of ['/projects', '/tags', '/subjects', '/entities', '/users', '/agents']) expect((await get(path)).status, path).toBe(200)
+      for (const path of ['/missions', '/tags', '/subjects', '/entities', '/users', '/agents']) expect((await get(path)).status, path).toBe(200)
     })
   })
 
@@ -376,7 +494,7 @@ describe('v0.19 REST', () => {
       expect(await ids(`task_id=${task.body.id}`)).toEqual([bound.body.id, standing.body.id].sort())
       expect(await ids(`task_id=${task.body.id}&binding=task`)).toEqual([bound.body.id])
       expect(await ids(`task_id=${task.body.id}&binding=standing`)).toEqual([standing.body.id])
-      expect((await get('/list?significance=high')).status).toBe(200)
+      expect((await get('/list?significance=high')).status).toBe(400)
       expect((await get('/list?flavour=x')).status).toBe(400)
     })
 
@@ -388,6 +506,107 @@ describe('v0.19 REST', () => {
       expect(binding.status).toBe(400)
       expect(binding.body.error).toBe('binding is one of task, standing')
       expect((await get('/list?type=task&binding=task')).status).toBe(200)
+    })
+
+    it('v0.22: with_parent names each task\'s parent, and only when asked', async () => {
+      const parent = (await create(validTask({ title: 'plan-parent' }))).body as { id: string }
+      const child = (await post('/engram/task', { ...flat(validTask({ title: 'plan-child' })).body, parent_id: parent.id })).body as { id: string }
+      const rows = ((await get('/list?type=task&with_parent=true&limit=500')).body as { engrams: Array<{ id: string; parent_id?: string | null }> }).engrams
+      expect(rows.find((r) => r.id === child.id)?.parent_id).toBe(parent.id)
+      expect(rows.find((r) => r.id === parent.id)?.parent_id).toBeNull()
+      const plain = ((await get('/list?type=task&limit=500')).body as { engrams: Array<{ id: string; parent_id?: unknown }> }).engrams
+      expect(plain.find((r) => r.id === child.id)).not.toHaveProperty('parent_id')
+    })
+
+    it('with_origin names the task a task was spun off from (derived_from), and only when asked', async () => {
+      const origin = (await create(validTask({ title: 'origin-task' }))).body as { id: string }
+      const spun = (await create(validTask({ title: 'spun-off-task' }))).body as { id: string }
+      const note = (await create(validNote({ title: 'origin-note' }))).body as { id: string }
+      const fromNote = (await create(validTask({ title: 'derived-from-a-note' }))).body as { id: string }
+      expect((await post('/relate', { source_id: spun.id, target_id: origin.id, relation: 'derived_from', detection_method: 'manual' })).status).toBeLessThan(300)
+      expect((await post('/relate', { source_id: fromNote.id, target_id: note.id, relation: 'derived_from', detection_method: 'manual' })).status).toBeLessThan(300)
+      const rows = ((await get('/list?type=task&with_origin=true&limit=500')).body as { engrams: Array<{ id: string; origin_task_id?: string | null }> }).engrams
+      expect(rows.find((r) => r.id === spun.id)?.origin_task_id).toBe(origin.id)
+      expect(rows.find((r) => r.id === origin.id)?.origin_task_id).toBeNull()
+      expect(rows.find((r) => r.id === fromNote.id)?.origin_task_id).toBeNull()
+      const both = ((await get('/list?type=task&with_parent=true&with_origin=true&limit=500')).body as { engrams: Array<{ id: string; parent_id?: unknown; origin_task_id?: unknown }> }).engrams
+      expect(both.find((r) => r.id === spun.id)).toMatchObject({ parent_id: null, origin_task_id: origin.id })
+      const plain = ((await get('/list?type=task&limit=500')).body as { engrams: Array<{ id: string; origin_task_id?: unknown }> }).engrams
+      expect(plain.find((r) => r.id === spun.id)).not.toHaveProperty('origin_task_id')
+    })
+
+    it('v0.22: with_latest_note carries each task\'s newest journal note, and only when asked', async () => {
+      const task = (await create(validTask({ title: 'status-line-task' }))).body as { id: string }
+      const quiet = (await create(validTask({ title: 'quiet-task' }))).body as { id: string }
+      expect((await post(`/task/${task.id}/track`, { text: 'first note' })).status).toBeLessThan(300)
+      expect((await post(`/task/${task.id}/track`, { text: '### Handoff\nResult: the newest one.' })).status).toBeLessThan(300)
+      const rows = ((await get('/list?type=task&with_latest_note=true&limit=500')).body as { engrams: Array<{ id: string; latest_note?: { text: string; at: string } | null }> }).engrams
+      expect(rows.find((r) => r.id === task.id)?.latest_note).toMatchObject({ text: '### Handoff\nResult: the newest one.' })
+      expect(rows.find((r) => r.id === quiet.id)?.latest_note).toBeNull()
+      const plain = ((await get('/list?type=task&limit=500')).body as { engrams: Array<{ id: string; latest_note?: unknown }> }).engrams
+      expect(plain.find((r) => r.id === task.id)).not.toHaveProperty('latest_note')
+    })
+
+    it('with_latest_result carries the newest handoff with a result, also when a note came after it', async () => {
+      const task = (await create(validTask({ title: 'result-task' }))).body as { id: string }
+      const quiet = (await create(validTask({ title: 'no-result-task' }))).body as { id: string }
+      const handoff = '### Handoff\nResult: The links work.'
+      for (const text of ['first', '### Handoff\nResult: Older.', handoff, '### Handoff\nChecked: nothing', 'a note on the way']) expect((await post(`/task/${task.id}/track`, { text })).status).toBeLessThan(300)
+      const rows = ((await get('/list?type=task&with_latest_result=true&limit=500')).body as { engrams: Array<{ id: string; latest_result?: { text: string; at: string } | null }> }).engrams
+      expect(rows.find((r) => r.id === task.id)?.latest_result).toMatchObject({ text: handoff, at: expect.any(String) })
+      expect(rows.find((r) => r.id === quiet.id)?.latest_result).toBeNull()
+      const failed = '### Handoff\nFailed: No access.'
+      expect((await post(`/task/${task.id}/track`, { text: failed })).status).toBeLessThan(300)
+      await post(`/task/${task.id}/track`, { text: `# Handoff${' '.repeat(50_000)}x` })
+      await post(`/task/${quiet.id}/track`, { status: 'resolved', outcome: 'Done.', text: 'done', keep: [] })
+      await post(`/task/${quiet.id}/track`, { priority: 'high' })
+      const started = Date.now()
+      const later = ((await get('/list?type=task&with_latest_result=true&limit=500')).body as { engrams: Array<{ id: string; updated_at: string; closed_at: string | null; latest_result?: { text: string } | null }> }).engrams
+      expect(Date.now() - started).toBeLessThan(1000)
+      expect(later.find((r) => r.id === task.id)).toMatchObject({ latest_result: { text: failed }, closed_at: null })
+      const closed = later.find((r) => r.id === quiet.id)!
+      expect(closed.closed_at).not.toBeNull()
+      expect(closed.closed_at! <= closed.updated_at).toBe(true)
+      const plain = ((await get('/list?type=task&limit=500')).body as { engrams: Array<{ id: string }> }).engrams
+      expect(plain.find((r) => r.id === task.id)).not.toHaveProperty('latest_result')
+    })
+
+    type Result = { id: string; closed_at: string | null; latest_result: { text: string } | null }
+    const results = async (): Promise<Result[]> => ((await get('/list?type=task&with_latest_result=true&limit=500')).body as { engrams: Result[] }).engrams
+    const newTask = async (title: string) => ((await create(validTask({ title }))).body as { id: string }).id
+
+    it.each([
+      ['bold', '## **Handoff**\nResult: x', false], ['a bold label', '### Handoff\n**Result:** x', true], ['in a list', '### Handoff\n- Result: x', true], ['a colon', '  #  handoff:  \n\n  result : x', true],
+      ['failed alone', '### Handoff\nFailed: x', true], ['an empty result', '### Handoff\nResult:', false], ['before the heading', 'Result: x\n### Handoff', false], ['no heading', 'Result: x', false], ['in a sentence', '### Handoff\nThe Result: x', false],
+    ])('a note is a result or not: %s', async (what, text, is) => {
+      const id = await newTask(`result-form ${what}`)
+      await post(`/task/${id}/track`, { text })
+      expect((await results()).find((r) => r.id === id)!.latest_result?.text ?? null).toBe(is ? text : null)
+    })
+
+    it('closed_at is when a task closed, dropped or was replaced, newest close last, whatever was edited since', async () => {
+      const close = { status: 'resolved', outcome: 'Done.', text: 'done', keep: [] }
+      const closedAt = async (id: string) => (await results()).find((r) => r.id === id)!.closed_at
+      const pause = () => new Promise((resolve) => setTimeout(resolve, 10))
+      const id = await newTask('closes-twice')
+      await post(`/task/${id}/track`, close)
+      const first = (await closedAt(id))!
+      await pause()
+      await post(`/task/${id}/track`, { priority: 'high' })
+      expect(await closedAt(id)).toBe(first)
+      await post(`/task/${id}/track`, { status: 'active', text: 'again' })
+      expect(await closedAt(id)).toBeNull()
+      await pause()
+      await post(`/task/${id}/track`, close)
+      expect((await closedAt(id))! > first).toBe(true)
+      const dropped = await newTask('dropped')
+      await post(`/task/${dropped}/track`, { ...close, status: 'invalidated' })
+      expect(await closedAt(dropped)).toEqual(expect.any(String))
+      const replaced = await newTask('replaced')
+      expect((await create(validTask({ title: 'replacing', supersedes: [replaced] }))).status).toBeLessThan(300)
+      expect(await closedAt(replaced)).toEqual(expect.any(String))
+      const plain = ((await get('/list?type=task&with_parent=true&limit=500')).body as { engrams: Array<{ id: string }> }).engrams
+      expect(plain.find((r) => r.id === id)).not.toHaveProperty('closed_at')
     })
 
     it('v0.20: review_due on every row, filtered both ways; label is gone', async () => {

@@ -1,13 +1,20 @@
-// Adapted: the views come from lib/pane-views.ts, in two groups — the
-// session's (Terminal, Chat) and the plugins switched on; a group with none shows no pill.
+// Adapted: the views come from lib/pane-views.ts — the session's (its chat) and the plugins switched on — and sit in
+// one view button's menu, the chat first (mockup ChatHeaderDesk); with the chat alone there is no button.
+// The "+" menu's sessions are the agent picker's (components/agent-picker): a new chat per agent and model.
+// The ··· menu holds the rest: main pane, the session's terminal fallback while it is on (lib/terminal-fallback.ts), rename,
+// and the desk's tasks card.
+// The tools sit 2px apart: view ⌄ · + · ··· · ×.
 // Trimmed: additive sub-pane toggles (Files / Source Control), i18n.
 import { Fragment, useEffect, useRef, useState } from 'react';
-import { PanelLeft, Plus, X, type LucideIcon } from 'lucide-react';
+import { ChevronDown, LayoutGrid, ListTree, PanelLeft, Pencil, Plus, SquareTerminal, type LucideIcon } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
-import Tooltip from '@/shared/view/ui/Tooltip';
+import { LABEL, Menu, type MenuItem, POPOVER, ROW } from '@/shared/view/ui';
+import { CloseTool, MENU_TOOL, TOOL } from '@/components/ui/pane-tools';
 import { PANE_VIEW_DEFS, useViewEnabled, type PaneViewDef } from '@/lib/pane-views';
-import { newSessionEntries, useProviders } from '@/lib/providers';
+import { useAgentChoice } from '@/components/agent-picker/AgentPicker';
+import { newSessionLabel, useProviders } from '@/lib/providers';
+import { useTerminalFallback } from '@/lib/terminal-fallback';
 import type { PaneView } from '@/stores/usePaneStore';
 import type { LLMProvider } from '@/types/app';
 
@@ -19,16 +26,26 @@ type MainContentTabSwitcherProps = {
   // hides it (e.g. the last remaining pane).
   onClosePane?: () => void;
   // Cockpit: "+" next to the close action opens a new
-  // pane to the right of this one — Terminal or Brain, asked via a tiny menu
-  // because a terminal pane spawns an agent session the moment it mounts.
-  // With more than one agent CLI set up, the menu offers a session per CLI
-  // (like the sidebar's "+"); `provider` is then the chosen one.
-  onAddPane?: (view: PaneView, provider?: LLMProvider) => void;
+  // pane to the right of this one — a session or a plugin, asked via a tiny menu
+  // because a session pane starts its agent the moment it mounts.
+  // The sessions are a new chat per agent with a chat, and per model it offers;
+  // `provider` and `model` are then the chosen ones (model null: the agent's default).
+  // An agent without a chat is offered only while the terminal fallback is on, and
+  // opens in it (`terminalFallback`).
+  onAddPane?: (view: PaneView, provider?: LLMProvider, model?: string | null, terminalFallback?: boolean) => void;
   // This pane is its desk's main pane; the toggle makes it one, or ends that.
   isMainPane?: boolean;
   onToggleMainPane?: () => void;
-  // A terminal/chat handoff is under way: why those two can't be switched now.
+  // A handoff of the session is under way: why its view can't be switched now.
   switchBlocked?: string | null;
+  // Which groups of views it offers: outside a pane none or only the session's own.
+  groups?: ReadonlyArray<PaneViewDef['group']>;
+  // The session's terminal fallback, while it is on or the pane shows it: the ··· menu's one action.
+  fallback?: { label: string; run: () => void } | null;
+  // Renames the pane's title (the title itself also renames on a click): offered in the ··· menu.
+  onRename?: () => void;
+  // The desk's tasks card: whether it shows, and switching it (decision desk-task-panel-and-section-bands).
+  tasksCard?: { on: boolean; toggle: () => void };
 };
 
 const GROUPS = [
@@ -36,14 +53,7 @@ const GROUPS = [
   { group: 'plugin', title: 'Plugins' },
 ] as const;
 
-const TO_TERMINAL_HINT = 'Terminal: stops a running turn; background tasks and session grants do not carry over';
-
-/**
- * Apple-style toolbar: a Segmented Control for the pane's view mode
- * (mutually exclusive, grouped: session views │ plugins). Active segment gets a subtle
- * frosted background highlight on top of a shared pill. A dezenter divider
- * separates it from the pane-level close action.
- */
+/** A pane's tools at the right of its header row: view ⌄, +, ··· and ×. */
 export default function MainContentTabSwitcher({
   paneView,
   onSetPaneView,
@@ -52,25 +62,48 @@ export default function MainContentTabSwitcher({
   isMainPane = false,
   onToggleMainPane,
   switchBlocked = null,
+  groups = ['session', 'plugin'],
+  fallback = null,
+  onRename,
+  tasksCard,
 }: MainContentTabSwitcherProps) {
   const closeLabel = 'Close this pane';
   const addLabel = 'New pane next to this one';
   const [addOpen, setAddOpen] = useState(false);
-  const sessionEntries = newSessionEntries(useProviders().data ?? []);
+  const providers = useProviders().data ?? [];
+  const fallbackOn = useTerminalFallback();
+  // A toolbar without "+" (a task's panel) offers no session: it asks for no model list.
+  const agents = useAgentChoice({ models: !!onAddPane }).groups;
   const enabled = useViewEnabled();
   // Mutually exclusive: each view swaps the pane's body.
-  const modes = PANE_VIEW_DEFS.filter((mode) => enabled(mode.view));
-  const groups = GROUPS.filter(({ group }) => modes.some((mode) => mode.group === group));
-  type AddItem = { key: string; label: string; icon: LucideIcon; view: PaneView; provider?: LLMProvider };
-  // Same wording as the sidebar's "+" menu (SidebarProjectNotes NewPaneButton);
-  // terminal entries come from newSessionEntries, one per ready agent CLI.
+  const modes = PANE_VIEW_DEFS.filter((mode) => enabled(mode.view) && groups.includes(mode.group));
+  // The offered groups that still have a view switched on.
+  const shown = GROUPS.filter(({ group }) => modes.some((mode) => mode.group === group));
+  type AddItem = { key: string; label: string; icon: LucideIcon | null; view: PaneView; provider?: LLMProvider; model?: string | null; note?: string | null; terminalFallback?: boolean };
+  // Sessions: per agent with a chat a new chat with its default model, then one per model it
+  // offers, indented under it. While the terminal fallback is on, an agent without a chat too,
+  // in the fallback terminal (none today).
+  const chatIcon = PANE_VIEW_DEFS.find((mode) => mode.view === 'chat')?.icon ?? null;
+  const agentItems: AddItem[] = agents.flatMap((agent) => agent.entries.map((entry, index): AddItem => ({
+    key: `chat-${entry.value}`,
+    label: index === 0 ? `New ${agent.label} chat` : entry.modelLabel ?? entry.label,
+    icon: index === 0 ? chatIcon : null,
+    view: 'chat',
+    provider: entry.choice.provider as LLMProvider,
+    model: entry.choice.model,
+    note: index === 0 ? agent.note : null,
+  })));
+  const fallbackItems: AddItem[] = fallbackOn
+    ? providers
+      .filter((provider) => provider.version !== null && provider.capabilities?.chat.supported === false)
+      .map((provider) => ({ key: `fallback-${provider.id}`, label: `${newSessionLabel(provider)} (terminal fallback)`, icon: SquareTerminal, view: 'chat', provider: provider.id, terminalFallback: true }))
+    : [];
   const addItems = (group: PaneViewDef['group']): AddItem[] =>
-    modes.filter((mode) => mode.group === group).flatMap((mode): AddItem[] =>
-      mode.view === 'terminal'
-        ? sessionEntries.map(({ label, provider }) => ({
-            key: provider ? `terminal-${provider}` : 'terminal', label, icon: mode.icon, view: mode.view, provider,
-          }))
-        : [{ key: mode.view, label: mode.newLabel, icon: mode.icon, view: mode.view }]);
+    group === 'session'
+      ? [...agentItems, ...fallbackItems]
+      : modes.filter((mode) => mode.group === group).map((mode): AddItem => ({ key: mode.view, label: mode.newLabel, icon: mode.icon, view: mode.view }));
+  // The "+" menu leaves out a group with nothing to open (no agent with a chat set up).
+  const addGroups = shown.filter(({ group }) => addItems(group).length > 0);
   const addRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!addOpen) return;
@@ -86,57 +119,35 @@ export default function MainContentTabSwitcher({
     };
   }, [addOpen]);
 
+  // One view button (mockup ChatHeaderDesk): its menu holds the chat on top, then the plugins switched on; the button
+  // shows the view the pane is in (the chat as a grid of views).
+  const current = modes.find((mode) => mode.view === paneView);
+  const ViewIcon = current && current.view !== 'chat' ? current.icon : LayoutGrid;
+  const viewItems: MenuItem[] = modes.map((mode) => ({
+    label: mode.view === 'chat' && paneView !== 'chat' ? 'Back to chat' : mode.label,
+    icon: mode.icon,
+    checked: mode.view === paneView,
+    disabled: mode.view !== paneView && !!switchBlocked && mode.group === 'session',
+    onSelect: () => { if (mode.view !== paneView) onSetPaneView(mode.view); },
+  }));
+  // The rest of the pane's actions: main pane, the terminal fallback, rename.
+  const moreItems: MenuItem[] = [
+    ...(onToggleMainPane ? [{ label: isMainPane ? 'Back to the even grid' : 'Make main pane', icon: PanelLeft, onSelect: onToggleMainPane }] : []),
+    ...(fallback ? [{ label: fallback.label, icon: SquareTerminal, onSelect: fallback.run }] : []),
+    ...(onRename ? [{ label: 'Rename', icon: Pencil, onSelect: onRename }] : []),
+    ...(tasksCard ? [{ label: tasksCard.on ? 'Hide tasks card' : 'Show tasks card', icon: ListTree, onSelect: tasksCard.toggle }] : []),
+  ];
+
   return (
-    <div className="flex items-center gap-2">
-      {/* View-mode segmented control, one pill per group: the session's views │ the plugins. */}
-      <div role="radiogroup" className="flex items-center gap-1.5">
-        {groups.map(({ group }) => (
-          <div key={group} className="flex items-center gap-0.5 rounded-md bg-foreground/10 p-0.5 ring-1 ring-foreground/10">
-            {modes.filter((mode) => mode.group === group).map((mode) => {
-              const isActive = paneView === mode.view;
-              const blocked = !isActive && !!switchBlocked && mode.group === 'session';
-              return (
-                <Tooltip key={mode.view} content={blocked ? switchBlocked : paneView === 'chat' && mode.view === 'terminal' ? TO_TERMINAL_HINT : mode.label} position="bottom">
-                  <button
-                    type="button"
-                    role="radio"
-                    aria-checked={isActive}
-                    aria-label={mode.label}
-                    disabled={blocked}
-                    onClick={() => onSetPaneView(mode.view)}
-                    className={cn(
-                      'flex h-6 w-7 items-center justify-center rounded transition-colors duration-150 disabled:opacity-40',
-                      isActive
-                        ? 'bg-foreground/20 text-foreground shadow-sm'
-                        : 'text-muted-foreground hover:text-foreground',
-                    )}
-                  >
-                    <mode.icon className="h-3.5 w-3.5" strokeWidth={isActive ? 2.2 : 1.8} />
-                  </button>
-                </Tooltip>
-              );
-            })}
-          </div>
-        ))}
-      </div>
-
-      {(onAddPane || onClosePane || onToggleMainPane) && <div className="h-5 w-px bg-foreground/15" aria-hidden="true" />}
-
-      {onToggleMainPane && (
-        <Tooltip content={isMainPane ? 'Main pane: back to the even grid (can then be closed)' : 'Make main pane'} position="bottom">
-          <button
-            type="button"
-            onClick={onToggleMainPane}
-            aria-label={isMainPane ? 'Stop being the main pane' : 'Make main pane'}
-            aria-pressed={isMainPane}
-            className={cn(
-              'flex h-7 w-7 items-center justify-center rounded-md transition-colors duration-150 hover:bg-foreground/5 hover:text-foreground',
-              isMainPane ? 'bg-foreground/10 text-foreground' : 'text-muted-foreground/80',
-            )}
-          >
-            <PanelLeft className="h-4 w-4" strokeWidth={isMainPane ? 2.2 : 1.8} />
-          </button>
-        </Tooltip>
+    <div className="flex items-center gap-0.5">
+      {modes.length > 1 && (
+        <Menu label={switchBlocked && paneView !== 'chat' ? `Switch view (${switchBlocked})` : 'Switch view'} items={viewItems}
+          className={cn(MENU_TOOL, 'size-auto h-(--size-tab) w-auto gap-0.5 px-1.5', paneView !== 'chat' && 'bg-foreground/8 text-foreground')}>
+          <span className="flex items-center gap-0.5">
+            <ViewIcon aria-hidden className="size-4" strokeWidth={1.8} />
+            <ChevronDown aria-hidden className="size-3" />
+          </span>
+        </Menu>
       )}
 
       {onAddPane && (
@@ -148,21 +159,18 @@ export default function MainContentTabSwitcher({
             aria-label={addLabel}
             aria-haspopup="menu"
             aria-expanded={addOpen}
-            className={cn(
-              'flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground/80 transition-colors duration-150 hover:bg-foreground/5 hover:text-foreground',
-              addOpen && 'bg-foreground/5 text-foreground',
-            )}
+            className={cn(TOOL, addOpen && 'bg-(--color-v2-selected) text-foreground')}
           >
-            <Plus className="h-4 w-4" strokeWidth={1.8} />
+            <Plus aria-hidden className="size-4" strokeWidth={1.8} />
           </button>
           {addOpen && (
             <div
               role="menu"
-              className="absolute top-full right-0 z-40 mt-1 min-w-[10rem] rounded-md border border-foreground/20 bg-muted p-1 shadow-[0_8px_24px_rgba(0,0,0,0.14)] ring-1 dark:shadow-[0_8px_24px_rgba(0,0,0,0.6)] ring-black/5 dark:ring-black/40"
+              className={cn(POPOVER, 'absolute top-full right-0 mt-1 max-h-80 min-w-(--size-menu-min) overflow-y-auto')}
             >
-              {groups.map(({ group, title }, index) => (
+              {addGroups.map(({ group, title }, index) => (
                 <Fragment key={group}>
-                  <div className={cn('px-2 pb-0.5 text-[11px] font-medium text-muted-foreground', index > 0 ? 'mt-1 border-t border-foreground/10 pt-1.5' : 'pt-1')}>
+                  <div className={cn(LABEL, 'px-2 pb-0.5', index > 0 ? 'mt-1 border-t border-border pt-1.5' : 'pt-1')}>
                     {title}
                   </div>
                   {addItems(group).map((item) => (
@@ -170,11 +178,12 @@ export default function MainContentTabSwitcher({
                       key={item.key}
                       type="button"
                       role="menuitem"
-                      onClick={() => { setAddOpen(false); onAddPane(item.view, item.provider); }}
-                      className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-ui whitespace-nowrap text-foreground transition-colors hover:bg-foreground/10"
+                      onClick={() => { setAddOpen(false); onAddPane(item.view, item.provider, item.model, item.terminalFallback); }}
+                      className={cn(ROW, 'py-1 whitespace-nowrap', !item.icon && 'pl-7.5 text-ui text-muted-foreground hover:text-foreground')}
                     >
-                      <item.icon className="h-3.5 w-3.5 text-foreground/80" strokeWidth={1.8} />
+                      {item.icon && <item.icon aria-hidden className="size-3.5 text-muted-foreground" strokeWidth={1.8} />}
                       {item.label}
+                      {item.note && <span className="text-ui text-muted-foreground">· {item.note}</span>}
                     </button>
                   ))}
                 </Fragment>
@@ -184,21 +193,9 @@ export default function MainContentTabSwitcher({
         </div>
       )}
 
-      {onClosePane && (
-        <>
-          <Tooltip content={closeLabel} position="bottom">
-            <button
-              type="button"
-              onClick={onClosePane}
-              aria-label={closeLabel}
-              data-pane-close
-              className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground/80 transition-colors duration-150 hover:bg-foreground/5 hover:text-foreground"
-            >
-              <X className="h-4 w-4" strokeWidth={1.8} />
-            </button>
-          </Tooltip>
-        </>
-      )}
+      {moreItems.length > 0 && <Menu label="More pane actions" items={moreItems} className={MENU_TOOL} />}
+
+      {onClosePane && <CloseTool label={closeLabel} onClick={onClosePane} pane />}
     </div>
   );
 }

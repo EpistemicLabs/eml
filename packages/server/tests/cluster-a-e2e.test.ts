@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { spawn, type ChildProcess } from 'child_process'
-import { mkdtempSync, rmSync, mkdirSync } from 'fs'
+import { existsSync, mkdtempSync, rmSync, mkdirSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { initControlDatabase, provisionUser, issueToken, revokeToken, type ProvisionResult } from '@engramprotocol/core'
@@ -236,22 +236,22 @@ describe('Cluster-A E2E — Token-Bound Routing + Cross-Brain-Isolation', () => 
     const post = (url: string, body: unknown) => request('POST', `${baseUrl}${url}`, auth(), JSON.stringify(body))
 
     it('POST /project-block → block within the budget, parents\' rules inherited; 404 / 400 otherwise', async () => {
-      expect((await post('/object/project', { id: 'pb-base', name: 'Base' })).status).toBe(201)
-      expect((await post('/object/project', { id: 'pb-app', name: 'App', parent_project: 'pb-base' })).status).toBe(201)
-      const rule = await create(provA.tokenPlaintext, validRule({ scope: 'project.pb-base', title: 'base-rule', content: 'Test before merge.' }))
+      expect((await post('/object/mission', { goal: 'g', kpi: { due: '2027-06-30' }, mode: 'grows', id: 'pb-base', name: 'Base' })).status).toBe(201)
+      expect((await post('/object/mission', { goal: 'g', kpi: { due: '2027-06-30' }, mode: 'grows', id: 'pb-app', name: 'App', parent_mission: 'pb-base' })).status).toBe(201)
+      const rule = await create(provA.tokenPlaintext, validRule({ scope: 'mission.pb-base', title: 'base-rule', content: 'Test before merge.' }))
       expect(rule.status).toBe(201)
 
-      const r = await post('/project-block', { scope: 'project.pb-app', budget: 10_000 })
+      const r = await post('/mission-block', { scope: 'mission.pb-app', budget: 10_000 })
       expect(r.status).toBe(200)
-      expect(r.body.markdown).toContain('# Project — project.pb-app (App)')
-      expect(r.body.markdown).toContain('- **base-rule** (inherited from project.pb-base) Test before merge.')
+      expect(r.body.markdown).toContain('# Mission — mission.pb-app (App)')
+      expect(r.body.markdown).toContain('- **base-rule** (inherited from mission.pb-base) Test before merge.')
       expect(r.body.budget).toMatchObject({ limit: 10_000, fits: true })
 
-      const show = await request('GET', `${baseUrl}/brain-state?scope=project.pb-app`, auth())
-      expect(show.body.markdown).toContain('- **base-rule** (inherited from project.pb-base) — Test before merge.')
+      const show = await request('GET', `${baseUrl}/brain-state?scope=mission.pb-app`, auth())
+      expect(show.body.markdown).toContain('- **base-rule** (inherited from mission.pb-base) — Test before merge.')
 
-      expect((await post('/project-block', { scope: 'project.no-such' })).status).toBe(404)
-      expect((await post('/project-block', { scope: 'global' })).status).toBe(400)
+      expect((await post('/mission-block', { scope: 'mission.no-such' })).status).toBe(404)
+      expect((await post('/mission-block', { scope: 'global' })).status).toBe(400)
     })
   })
 
@@ -260,7 +260,7 @@ describe('Cluster-A E2E — Token-Bound Routing + Cross-Brain-Isolation', () => 
       const r = await request('GET', `${baseUrl}/health`)
       expect(r.status).toBe(200)
       expect(r.body.status).toBe('ok')
-      expect(r.body.version).toMatch(/^\d+\.\d+\.\d+$/)
+      expect(r.body.version).toMatch(/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/)
       expect(typeof r.body.uptime_sec).toBe('number')
     })
   })
@@ -443,7 +443,7 @@ describe('Cluster-A E2E — Token-Bound Routing + Cross-Brain-Isolation', () => 
       expect(withRel.body.entries).toHaveLength(3)
     })
 
-    it('POST /task/:id/track: unknown id → 404, not a task → 400, nothing → 400; /task/:id/entry is gone (410)', async () => {
+    it('POST /task/:id/track: unknown id → 404, not a task → 400, nothing → 400; /task/:id/entry is gone (404)', async () => {
       expect((await post('/task/no-such-id/track', { text: 'x' })).status).toBe(404)
       const note = await create(tok(), validNote({ content: 'a note' }))
       const notTask = await post(`/task/${note.body.id}/track`, { text: 'x' })
@@ -454,15 +454,14 @@ describe('Cluster-A E2E — Token-Bound Routing + Cross-Brain-Isolation', () => 
       expect(nothing.status).toBe(400)
       expect(nothing.body.error).toMatch(/nothing to track/)
       const gone = await post(`/task/${t.id}/entry`, { text: 'x' })
-      expect(gone.status).toBe(410)
-      expect(gone.body.error).toMatch(/upgrade @engramprotocol\/mcp-server/)
+      expect(gone.status).toBe(404)
     })
 
     it('?stage= filters /list and /project/:id/engrams', async () => {
-      expect((await post('/object/project', { id: 'stagep', name: 'Stage project' })).status).toBe(201)
-      const r = await create(tok(), validTask({ scope: 'project.stagep', content: 'being built', properties: { stage: 'implementation' } }))
-      await create(tok(), validTask({ scope: 'project.stagep', content: 'just an idea', properties: { stage: 'ideation' } }))
-      for (const path of ['/list?stage=implementation&scope=project.stagep', '/project/stagep/engrams?stage=implementation']) {
+      expect((await post('/object/mission', { goal: 'g', kpi: { due: '2027-06-30' }, mode: 'grows', id: 'stagep', name: 'Stage project' })).status).toBe(201)
+      const r = await create(tok(), validTask({ scope: 'mission.stagep', content: 'being built', properties: { stage: 'implementation' } }))
+      await create(tok(), validTask({ scope: 'mission.stagep', content: 'just an idea', properties: { stage: 'ideation' } }))
+      for (const path of ['/list?stage=implementation&scope=mission.stagep', '/mission/stagep/engrams?stage=implementation']) {
         const l = await get(path)
         expect(l.status, path).toBe(200)
         expect(l.body.engrams.map((e: { id: string }) => e.id), path).toEqual([r.body.id])
@@ -530,12 +529,39 @@ describe('Cluster-A E2E — Token-Bound Routing + Cross-Brain-Isolation', () => 
       expect(h.body.checks.map((c: { id: string }) => c.id)).toEqual([
         'rule-profile-format', 'reference-without-source', 'profile-scope',
         'rule-without-why', 'rule-without-agreement', 'task-link-without-binding', 'decision-without-rationale',
-        'rule-in-global-scope', 'rule-in-user-scope', 'learning-outside-agent-scope', 'review-due', 'learning-unclear',
+        'rule-in-global-scope', 'rule-in-user-scope', 'learning-outside-agent-scope', 'task-without-display-title', 'task-agent-and-mode', 'mission-goal-and-kpi', 'review-due', 'task-without-owner-or-mission', 'learning-unclear',
         'conflict-scan',
       ])
       expect(h.body.checks[0]).toMatchObject({ kind: 'migration', since_schema: 18, findings: [] })
       expect(typeof h.body.total).toBe('number')
       expect(typeof h.body.schema).toBe('number')
+    })
+
+    it('a read that runs in the read pool answers its own status: a project that is not there is a 404', async () => {
+      const engrams = await get('/mission/ghost-project/engrams')
+      expect(engrams.status).toBe(404)
+      expect(engrams.body).toEqual({ error: 'mission "ghost-project" not found' })
+      expect((await get('/mission/ghost-project/relations')).status).toBe(404)
+      // the checks the route keeps in front of the pool still answer
+      expect((await get('/list?type=nope')).status).toBe(400)
+      expect((await get('/list?nope=1')).body.error).toBe('unknown query params')
+    })
+
+    it('GET /hygiene answers from the kept report; fresh=true sweeps again once the brain changed', async () => {
+      const first = await get('/hygiene?fresh=true')
+      expect(first.status).toBe(200)
+      expect(typeof first.body.seq).toBe('number')
+      expect(Number.isFinite(Date.parse(first.body.computed_at))).toBe(true)
+      // kept next to the brains, for the next start
+      expect(existsSync(join(tmpDir, 'cache', 'hygiene', `${provA.brainId}.json`))).toBe(true)
+      // the kept report is from before this write
+      const written = await create(tok(), validRule({ scope: 'agent.bob', title: 'kept-report-rule', content: 'do Z' }))
+      expect(written.status).toBe(201)
+      const kept = await get('/hygiene')
+      expect(kept.body).toMatchObject({ seq: first.body.seq, computed_at: first.body.computed_at, total: first.body.total })
+      const fresh = await get('/hygiene?fresh=true')
+      expect(fresh.body.seq).toBeGreaterThan(first.body.seq)
+      expect(fresh.body.checks.map((c: { id: string }) => c.id)).toEqual(first.body.checks.map((c: { id: string }) => c.id))
     })
   })
 
@@ -583,12 +609,11 @@ describe('Cluster-A E2E — Token-Bound Routing + Cross-Brain-Isolation', () => 
       expect(r.body.error).toBe('Invalid engram: a decision needs alternatives.')
     })
 
-    it('POST /store and /context answer 410 with the upgrade hint', async () => {
+    it('POST /store and /context are gone (404)', async () => {
       for (const path of ['/store', '/context']) {
         const r = await request('POST', `${baseUrl}${path}`, auth(),
           JSON.stringify({ type: 'decision', scope: 'global', content: 'old client' }))
-        expect(r.status, path).toBe(410)
-        expect(r.body.error).toMatch(/removed in EML v0\.19.*upgrade @engramprotocol\/mcp-server to ≥ 0\.19/)
+        expect(r.status, path).toBe(404)
       }
     })
   })

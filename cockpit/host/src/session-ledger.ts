@@ -1,3 +1,4 @@
+import type { ProjectLead } from './domain/project-lead.js'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { COCKPIT_HOME } from './paths.js'
@@ -5,6 +6,8 @@ import { PROVIDER_IDS, type ProviderId, type SessionAgentRuntime, type SessionRe
 import type { SessionRuntimeKind } from './domain/session-runtime.js'
 import type { WorkerStatus } from './domain/session-attention.js'
 import type { ToolProfile } from './domain/tool-profile.js'
+import type { EndTurn, TurnContext } from './domain/turn-end.js'
+import type { PendingRewind } from './domain/rewind.js'
 
 /**
  * Host-owned session ledger (decision cockpit-session-resume-strategy).
@@ -48,23 +51,34 @@ export interface LedgerEntry {
    */
   greeted: boolean | null
   pinned: boolean
-  /** Opened by another session (spawn-session) — always runs in auto mode. */
+  /** Started for another session (a split, a scheduled run) — always runs in auto mode. */
   worker: boolean
   /** v0.17: a task run — the brain task this session advances (skill task-run). */
   taskId: string | null
+  /** Task system: the cockpit created the task for this session (application/session-task.ts). */
+  taskAuto?: true
+  /** The project it leads, and the day (domain/project-lead.ts); it has no task of its own. */
+  leadOf?: ProjectLead
   /** The brain space the session runs in (brain-space.ts); null = the main space (pre-spaces entries). */
   spaceId: string | null
   /**
-   * The session is reachable outside the cockpit (Remote Control): it keeps
-   * running without a browser attached, and the host starts it again after
-   * a restart, until the user closes it (pty-bridge.ts).
+   * The login of 0.26/0.27 whose folders kept its conversation; only the runtime migration reads and writes it
+   * (it moves the chat, then clears it). Absent: in its space's runtime, as every session this version starts.
    */
-  keepRunning: boolean
+  loginId?: string
+  /**
+   * It keeps its temp files in a folder of its own (domain/session-temp.ts), decided at its first spawn (ownTemp) for
+   * its whole life. Absent: the system temp (an entry from before, or started while the switch was off). The folder is
+   * never stored: it follows from the platform's root and the session id.
+   */
+  ownTemp?: true
   /** How the session last ran: in a terminal, or through the chat view. The conversation is the same either way. */
   runtime: SessionRuntimeKind
   /** The permission mode and model chosen in the chat view; a resume starts with them. */
   chatMode: string | null
   chatModel: string | null
+  /** The reasoning effort chosen in the chat view, for a runtime that takes one; absent: its default. */
+  chatEffort?: string | null
   /** An outside service may send it messages (cockpit message endpoint). */
   wakeable: boolean
   /** How it stands for someone, why, and since when; null when nobody has anything to do. */
@@ -85,8 +99,57 @@ export interface LedgerEntry {
   toolProfile: ToolProfile | null
   /** A worker's turn is running: a host restart cuts it off (recover-workers.ts). `retried`: it already got its one retry. */
   turnInFlight: { retried: boolean } | null
+  /** The job whose run started it (domain/job.ts): its channel tools act for that job on every resume. */
+  jobId: string | null
   /** The folder the agent last worked in, as its hooks report it (a worktree, say); null before the first. */
   workdir: string | null
+  /**
+   * When its current run started, when that is later than the session itself: its task set autonomous continued it
+   * (application/task-runner.ts). Its run is then a run of its own (domain/runs.ts runIdOf); null: the session's first run.
+   */
+  runStartedAt: string | null
+  /**
+   * What the session said in a turn (its end_turn call, or a status: call null) that the router has not written into
+   * its task yet. Kept across restarts, so a turn that ended while the host went down is routed after it starts again
+   * (application/unrouted-turns.ts).
+   */
+  unrouted?: Unrouted
+  /**
+   * The conversation was rewound and no message has landed since (domain/rewind.ts): its stored conversation still
+   * ends after the rewind, so every start goes on from the rewind point, and what is read back is cut before the
+   * message. Cleared once the agent answers the next message.
+   */
+  pendingRewind?: PendingRewind
+  /** What the session has seen of its task's journal (application/journal-news.ts): its news goes with a prompt once. */
+  journalSeen?: JournalSeen
+}
+
+/**
+ * What the ledger itself remembers of a session having worked: a title the agent gave it, a task or a
+ * worker's prompt, a result or status it reported, a folder its hooks named, its greeting. Its transcript is no
+ * proof either way: the agent CLI deletes old ones (Claude Code after 30 days), and a session forgotten for that
+ * came back as a "new" one under its old id in every pane still holding it.
+ */
+export function ledgerShowsWork(entry: LedgerEntry): boolean {
+  return entry.agentTitle !== null || entry.taskId !== null || entry.worker || entry.greeted === true ||
+    entry.resultAt !== null || entry.lastStatus !== null || entry.attention !== null || entry.workdir !== null ||
+    entry.jobId !== null
+}
+
+/**
+ * The entries of a task's journal a session has seen, by id, the newest of them; one at or before `floor` counts as seen
+ * too (application/journal-news.ts).
+ */
+export interface JournalSeen {
+  taskId: string
+  ids: string[]
+  floor?: string
+}
+
+export interface Unrouted {
+  at: string
+  call: EndTurn | null
+  ctx: TurnContext | null
 }
 
 interface LedgerFile {
@@ -120,11 +183,17 @@ function load(): LedgerFile {
           pinned: entry.pinned === true,
           worker: entry.worker === true,
           taskId: typeof entry.taskId === 'string' && entry.taskId ? entry.taskId : null,
+          ...(entry.taskAuto === true ? { taskAuto: true as const } : {}),
+          ...(entry.leadOf && typeof entry.leadOf.projectId === 'string' && typeof entry.leadOf.day === 'string' ? { leadOf: { projectId: entry.leadOf.projectId, day: entry.leadOf.day } } : {}),
           spaceId: typeof entry.spaceId === 'string' && entry.spaceId ? entry.spaceId : null,
-          keepRunning: entry.keepRunning === true,
+          // Only a login's id: the migration makes the ledger's loginId a folder path.
+          ...(typeof entry.loginId === 'string' && LEDGER_LOGIN.test(entry.loginId) ? { loginId: entry.loginId } : {}),
+          ...(entry.ownTemp === true ? { ownTemp: true as const } : {}),
+          // keepRunning (Remote Control, gone) is dropped from older entries.
           runtime: entry.runtime === 'sdk' ? 'sdk' : 'terminal',
           chatMode: typeof entry.chatMode === 'string' && entry.chatMode ? entry.chatMode : null,
           chatModel: typeof entry.chatModel === 'string' && entry.chatModel ? entry.chatModel : null,
+          ...(typeof entry.chatEffort === 'string' && entry.chatEffort ? { chatEffort: entry.chatEffort } : {}),
           wakeable: entry.wakeable === true,
           attention: entry.attention && typeof entry.attention.kind === 'string'
             ? { kind: entry.attention.kind, reason: typeof entry.attention.reason === 'string' ? entry.attention.reason : null, at: typeof entry.attention.at === 'string' ? entry.attention.at : entry.lastAttached }
@@ -139,20 +208,59 @@ function load(): LedgerFile {
           archivedAt: typeof entry.archivedAt === 'string' ? entry.archivedAt : null,
           toolProfile: entry.toolProfile && Array.isArray(entry.toolProfile.deniedTools) ? entry.toolProfile : null,
           turnInFlight: entry.turnInFlight ? { retried: entry.turnInFlight.retried === true } : null,
+          jobId: typeof entry.jobId === 'string' && entry.jobId ? entry.jobId : null,
           workdir: typeof entry.workdir === 'string' && entry.workdir ? entry.workdir : null,
+          runStartedAt: typeof entry.runStartedAt === 'string' && entry.runStartedAt ? entry.runStartedAt : null,
+          ...(entry.unrouted && typeof entry.unrouted.at === 'string'
+            ? { unrouted: { at: entry.unrouted.at, call: entry.unrouted.call ?? null, ctx: entry.unrouted.ctx ?? null } }
+            : {}),
+          ...pendingRewindOf(entry.pendingRewind),
+          ...journalSeenOf(entry.journalSeen),
         }
       }
     }
     return { version: 1, sessions }
-  } catch {
+  } catch (err) {
+    // A new home has no file yet; anything else is worth a line, by its code alone (the file may hold anything).
+    const code = (err as NodeJS.ErrnoException).code ?? (err as Error).name
+    if (code !== 'ENOENT') process.stderr.write(`[ledger] sessions.json could not be read (${code}); starting with no sessions\n`)
     return { version: 1, sessions: {} }
   }
 }
+
+/** What a session has seen of its task's journal, as far as it is that: ids that are none are left out. */
+function journalSeenOf(value: unknown): { journalSeen?: JournalSeen } {
+  const seen = value as { taskId?: unknown; ids?: unknown; floor?: unknown } | null | undefined
+  if (typeof seen?.taskId !== 'string' || !seen.taskId || !Array.isArray(seen.ids)) return {}
+  const ids = seen.ids.filter((id): id is string => typeof id === 'string' && id !== '')
+  return { journalSeen: { taskId: seen.taskId, ids, ...(typeof seen.floor === 'string' && seen.floor ? { floor: seen.floor } : {}) } }
+}
+
+/** A stored pending rewind, as far as it is one. */
+function pendingRewindOf(value: unknown): { pendingRewind?: PendingRewind } {
+  const pending = value as { messageId?: unknown; point?: { at?: unknown; dropsTurn?: unknown } | null } | null | undefined
+  const point = pending?.point
+  if (typeof pending?.messageId !== 'string' || !pending.messageId || !point || (point.at !== null && typeof point.at !== 'string')) return {}
+  return {
+    pendingRewind: {
+      messageId: pending.messageId,
+      point: { at: point.at, ...(typeof point.dropsTurn === 'string' && point.dropsTurn ? { dropsTurn: point.dropsTurn } : {}) },
+    },
+  }
+}
+
+/** A login's id of 0.26/0.27, as the ledger kept it. */
+const LEDGER_LOGIN = /^[a-z0-9][a-z0-9-]{0,62}$/
 
 export class SessionLedger {
   private data: LedgerFile = load()
   /** Who asked for a worker that has no entry yet: its first spawn takes it. */
   private expectedParents = new Map<string, string>()
+  private expectedTaskParents = new Map<string, string>()
+  /** Sessions split off another one (expectOwn): recorded as the user's own even though they start with a prompt. */
+  private expectedOwn = new Set<string>()
+  /** Whether a new session keeps its temp files in a folder of its own (agent-temp.json); asked at its first spawn only. */
+  ownTemp: () => boolean = () => false
 
   has(sessionId: string): boolean {
     return sessionId in this.data.sessions
@@ -163,15 +271,16 @@ export class SessionLedger {
   }
 
   /** What a provider needs to find this session's conversation. */
-  ref(sessionId: string, projectPath: string | null, runtime?: SessionAgentRuntime | null): SessionRef {
+  ref(sessionId: string, projectPath: string | null, runtime: SessionAgentRuntime | null = null): SessionRef {
     const entry = this.data.sessions[sessionId]
-    return { sessionId, providerSessionId: entry?.providerSessionId ?? null, projectPath, greeted: entry?.greeted ?? null, ...(runtime ? { runtime } : {}) }
+    // Its space's runtime is all a provider needs to find the conversation; without one it reads none.
+    return { sessionId, providerSessionId: entry?.providerSessionId ?? null, projectPath, greeted: entry?.greeted ?? null, runtime }
   }
 
   /**
    * Record a spawn (new or resumed) for `sessionId` bound to `paneId` in
-   * `projectId` of `spaceId` (null = main). `provider` and `greeted` apply
-   * to a session's first spawn only.
+   * `projectId` of `spaceId` (null = main). `provider`, `greeted`, the
+   * its own temp folder (ownTemp) apply to a session's first spawn only.
    */
   recordSpawn(
     sessionId: string,
@@ -197,13 +306,18 @@ export class SessionLedger {
       agentTitle: prev?.agentTitle ?? null,
       greeted: prev ? prev.greeted : greeted,
       pinned: prev?.pinned ?? false,
-      worker: worker || prev?.worker === true,
+      worker: (worker && !this.expectedOwn.has(sessionId)) || prev?.worker === true,
       taskId: taskId ?? prev?.taskId ?? null,
+      ...(prev?.taskAuto && (taskId === null || taskId === prev.taskId) ? { taskAuto: true as const } : {}),
+      ...(prev?.leadOf ? { leadOf: prev.leadOf } : {}),
       spaceId: spaceId ?? prev?.spaceId ?? null,
-      keepRunning: prev?.keepRunning ?? false,
-      runtime: prev?.runtime ?? 'terminal',
+      ...(prev?.loginId ? { loginId: prev.loginId } : {}),
+      ...((prev ? prev.ownTemp : this.ownTemp()) ? { ownTemp: true as const } : {}),
+      // A new session runs in the chat; the terminal fallback records 'terminal' itself (pty-bridge.ts).
+      runtime: prev?.runtime ?? 'sdk',
       chatMode: prev?.chatMode ?? null,
       chatModel: prev?.chatModel ?? null,
+      ...(prev?.chatEffort ? { chatEffort: prev.chatEffort } : {}),
       wakeable: prev?.wakeable ?? false,
       attention: prev?.attention ?? null,
       lastStatus: prev?.lastStatus ?? null,
@@ -213,17 +327,14 @@ export class SessionLedger {
       resultAt: prev?.resultAt ?? null,
       archivedAt: prev?.archivedAt ?? null,
       toolProfile: prev?.toolProfile ?? null,
+      jobId: prev?.jobId ?? null,
       turnInFlight: prev?.turnInFlight ?? null,
       workdir: prev?.workdir ?? null,
+      runStartedAt: prev?.runStartedAt ?? null,
+      ...(prev?.unrouted ? { unrouted: prev.unrouted } : {}),
+      ...(prev?.pendingRewind ? { pendingRewind: prev.pendingRewind } : {}),
+      ...(prev?.journalSeen ? { journalSeen: prev.journalSeen } : {}),
     }
-    this.persist()
-  }
-
-  /** Mark a session as kept running (or not); see LedgerEntry.keepRunning. */
-  setKeepRunning(sessionId: string, keepRunning: boolean): void {
-    const entry = this.data.sessions[sessionId]
-    if (!entry || entry.keepRunning === keepRunning) return
-    entry.keepRunning = keepRunning
     this.persist()
   }
 
@@ -240,13 +351,40 @@ export class SessionLedger {
     const entry = this.data.sessions[sessionId]
     if (!entry || (entry.attention === null && attention === null)) return
     entry.attention = attention && { ...attention, at: new Date().toISOString() }
+    // Nobody has anything to do any more (answered, cleared): what it said is over, routed or not.
+    if (!attention) delete entry.unrouted
+    // It asks for someone again: back in the lists, even if it had been archived (done does not).
+    if (attention && attention.kind !== 'done') entry.archivedAt = null
     if (attention?.reason) entry.lastStatus = { kind: attention.kind, reason: attention.reason, at: entry.attention!.at }
     this.persist()
+  }
+
+  /** A session the user split off another one: their own, not a worker, though it starts with a prompt. */
+  expectOwn(sessionId: string): void {
+    this.expectedOwn.add(sessionId)
+  }
+
+  expectsOwn(sessionId: string): boolean {
+    return this.expectedOwn.has(sessionId)
   }
 
   /** A worker was asked for by this session; recorded when it starts, however it starts. */
   expectParent(sessionId: string, parentSessionId: string): void {
     this.expectedParents.set(sessionId, parentSessionId)
+  }
+
+  /** Task system: the worker's task is to be a step of this task (spawn --step); read when its task is created. */
+  expectTaskParent(sessionId: string, taskId: string): void {
+    this.expectedTaskParents.set(sessionId, taskId)
+  }
+
+  expectedTaskParent(sessionId: string): string | null {
+    return this.expectedTaskParents.get(sessionId) ?? null
+  }
+
+  /** The session's lead record, from before leads stopped being started (domain/project-lead.ts). */
+  claimLead(sessionId: string): ProjectLead | null {
+    return this.data.sessions[sessionId]?.leadOf ?? null
   }
 
   markRead(sessionId: string): void {
@@ -255,6 +393,22 @@ export class SessionLedger {
     entry.readAt = new Date().toISOString()
     entry.resultAt = null
     this.persist()
+  }
+
+  /**
+   * Undo of a mark read: the read state it had before, as markRead's caller saw it. Only while
+   * nothing happened since: a turn that ended or reported after the read is newer than the
+   * snapshot and stays. Answers whether it put the state back.
+   */
+  restoreRead(sessionId: string, before: { readAt: string | null; resultAt: string | null }): boolean {
+    const entry = this.data.sessions[sessionId]
+    if (!entry) return false
+    const newer = entry.resultAt !== null || Boolean(entry.attention && (!entry.readAt || entry.attention.at > entry.readAt))
+    if (newer) return false
+    entry.readAt = before.readAt
+    entry.resultAt = before.resultAt
+    this.persist()
+    return true
   }
 
   /** A turn ended, or a new one started and whatever it left no longer waits. */
@@ -271,6 +425,7 @@ export class SessionLedger {
     if (!entry) return
     entry.archivedAt = new Date().toISOString()
     entry.attention = null
+    delete entry.unrouted
     entry.resultAt = null
     entry.pinned = false
     entry.deskMain = false
@@ -299,6 +454,40 @@ export class SessionLedger {
     this.persist()
   }
 
+  /** The user lifted the session's limits: from its next start it may use all its space has. */
+  clearToolProfile(sessionId: string): void {
+    const entry = this.data.sessions[sessionId]
+    if (!entry?.toolProfile) return
+    entry.toolProfile = null
+    this.persist()
+  }
+
+  /** Set when a job's run starts the session; it holds on every resume. */
+  /** Task system: the brain task the session works on; `auto` when the cockpit created it (application/session-task.ts). */
+  setTask(sessionId: string, taskId: string | null, auto = false): void {
+    const entry = this.data.sessions[sessionId]
+    if (!entry) return
+    entry.taskId = taskId
+    if (auto) entry.taskAuto = true
+    else delete entry.taskAuto
+    this.persist()
+  }
+
+  /** A new run of the session starts now (its task set autonomous continued it). */
+  startRun(sessionId: string, at: string): void {
+    const entry = this.data.sessions[sessionId]
+    if (!entry) return
+    entry.runStartedAt = at
+    this.persist()
+  }
+
+  setJobId(sessionId: string, jobId: string): void {
+    const entry = this.data.sessions[sessionId]
+    if (!entry || entry.jobId === jobId) return
+    entry.jobId = jobId
+    this.persist()
+  }
+
   /** A worker's turn started (keeps a retry already used) or ended. */
   setTurnInFlight(sessionId: string, inFlight: boolean): void {
     const entry = this.data.sessions[sessionId]
@@ -314,11 +503,56 @@ export class SessionLedger {
     this.persist()
   }
 
+  /** The session said something in its turn (a call, or a status: call null) that its task does not have yet. */
+  setUnrouted(sessionId: string, said: { call: EndTurn | null; ctx: TurnContext | null }): void {
+    const entry = this.data.sessions[sessionId]
+    if (!entry) return
+    entry.unrouted = { at: new Date().toISOString(), ...said }
+    this.persist()
+  }
+
+  /** The router wrote what the session said at `at` (or it was dropped): nothing left to route, unless it said more since. */
+  clearUnrouted(sessionId: string, at: string): void {
+    const entry = this.data.sessions[sessionId]
+    if (!entry?.unrouted || entry.unrouted.at > at) return
+    delete entry.unrouted
+    this.persist()
+  }
+
+  /** What the session has seen of its task's journal now (application/journal-news.ts). */
+  setJournalSeen(sessionId: string, seen: JournalSeen): void {
+    const entry = this.data.sessions[sessionId]
+    if (!entry) return
+    entry.journalSeen = seen
+    this.persist()
+  }
+
+  /** The conversation was rewound (pending until the next message lands), or that is over: null. */
+  setPendingRewind(sessionId: string, pending: PendingRewind | null): void {
+    const entry = this.data.sessions[sessionId]
+    if (!entry || (!pending && !entry.pendingRewind)) return
+    if (pending) entry.pendingRewind = pending
+    else delete entry.pendingRewind
+    this.persist()
+  }
+
   /** Where the agent works now: the cwd of its latest hook. */
   setWorkdir(sessionId: string, workdir: string): void {
     const entry = this.data.sessions[sessionId]
     if (!entry || entry.workdir === workdir) return
     entry.workdir = workdir
+    this.persist()
+  }
+
+  /**
+   * The login whose folders kept the session's conversation (null: its agent's own runtime), set by the runtime
+   * migration for 0.26/0.27, which read it.
+   */
+  setLoginId(sessionId: string, loginId: string | null): void {
+    const entry = this.data.sessions[sessionId]
+    if (!entry || (entry.loginId ?? null) === loginId) return
+    if (loginId) entry.loginId = loginId
+    else delete entry.loginId
     this.persist()
   }
 
@@ -331,14 +565,16 @@ export class SessionLedger {
   }
 
   /** Remember what the chat view runs with. */
-  setChatSettings(sessionId: string, patch: { mode?: string; model?: string }): void {
+  setChatSettings(sessionId: string, patch: { mode?: string; model?: string; effort?: string }): void {
     const entry = this.data.sessions[sessionId]
     if (!entry) return
     const chatMode = patch.mode ?? entry.chatMode
     const chatModel = patch.model ?? entry.chatModel
-    if (entry.chatMode === chatMode && entry.chatModel === chatModel) return
+    const chatEffort = patch.effort ?? entry.chatEffort ?? null
+    if (entry.chatMode === chatMode && entry.chatModel === chatModel && (entry.chatEffort ?? null) === chatEffort) return
     entry.chatMode = chatMode
     entry.chatModel = chatModel
+    if (chatEffort) entry.chatEffort = chatEffort
     this.persist()
   }
 
@@ -381,10 +617,14 @@ export class SessionLedger {
     return entry
   }
 
+  /** What else is kept for a session goes with it. */
+  onRemoved?: (sessionId: string) => void
+
   remove(sessionId: string): boolean {
     if (!this.data.sessions[sessionId]) return false
     delete this.data.sessions[sessionId]
     this.persist()
+    this.onRemoved?.(sessionId)
     return true
   }
 
@@ -397,6 +637,18 @@ export class SessionLedger {
       .filter(([, e]) => projectId === undefined || e.projectId === projectId)
       .filter(([, e]) => spaceId === undefined || (e.spaceId ?? null) === spaceId)
       .map(([sessionId, e]) => ({ sessionId, ...e }))
+  }
+
+  /** Move a space's sessions from one project to another (a folder linked to a brain project): same folder, so they resume as before. */
+  reassignProject(from: string, to: string, spaceId: string | null): number {
+    let moved = 0
+    for (const entry of Object.values(this.data.sessions)) {
+      if (entry.projectId !== from || (entry.spaceId ?? null) !== spaceId) continue
+      entry.projectId = to
+      moved++
+    }
+    if (moved > 0) this.persist()
+    return moved
   }
 
   private persist(): void {

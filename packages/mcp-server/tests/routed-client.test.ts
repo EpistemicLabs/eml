@@ -212,7 +212,7 @@ describe('RoutedClient reads', () => {
   })
 
   it('sends the project block, stats and everything else to the space', async () => {
-    expect(target(await client.post('/project-block', { scope: 'project.demo' }))).toBe('space')
+    expect(target(await client.post('/mission-block', { scope: 'project.demo' }))).toBe('space')
     expect(target(await client.get('/stats'))).toBe('space')
   })
 })

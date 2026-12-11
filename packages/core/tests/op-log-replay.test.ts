@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import Database from 'better-sqlite3'
-import { EML } from '../src'
+import { EML, CURRENT_BRAIN_SCHEMA_VERSION } from '../src'
 import { rebuild, verify } from '../src/log/rebuild'
 import { stateDump, stateHash } from '../src/log/snapshot'
 import { createV20Brain, validDecision, validNote, validTask, writes, writeEverything } from './fixtures'
@@ -56,11 +56,13 @@ describe('rebuild from the log equals the live brain', () => {
     beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'eml-replay-')) })
     afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
-    it('replays its writes on top of the genesis snapshot of its old rows', () => {
+    it('replays its writes on top of the snapshot of its old rows', () => {
       const file = join(dir, 'v20.db')
       createV20Brain(file)
       const eml = brain(file)
-      expect(verify(raw(eml))).toMatchObject({ ok: true, entries: 1 })
+      // the genesis of schema 21, then the checkpoint of each later schema step: the replay starts from the latest
+      const migrated = 1 + (CURRENT_BRAIN_SCHEMA_VERSION - 21)
+      expect(verify(raw(eml))).toMatchObject({ ok: true, entries: migrated })
       // writes on the rows from before the log (the fixture's agent, project, tag, subject, decision and task)
       const env = eml.env({ handle: 'juno' })
       writes(eml).trackTask('t-1', { status: 'active', text: 'picked up again', subjects: ['launch'] }, env)
@@ -70,8 +72,8 @@ describe('rebuild from the log equals the live brain', () => {
       const next = writes(eml).store(validDecision({ scope: 'project.p', title: 'pick-again', supersedes: ['d-1'] }), env)
       writes(eml).trackTask('t-1', { status: 'resolved', outcome: 'done', text: 'closed', keep: [plan.id] }, env)
       writes(eml).confirmReview(next.id, 'still holds', env)
-      writes(eml).projects.update('p', { goal: 'ship' }, env)
-      expect(verify(raw(eml))).toMatchObject({ ok: true, entries: 9 })
+      writes(eml).missions.update('p', { goal: 'ship' }, env)
+      expect(verify(raw(eml))).toMatchObject({ ok: true, entries: migrated + 8 })
       eml.close()
     })
   })
@@ -96,7 +98,7 @@ describe('ties: one write stamps its rows alike, and order among equal times sur
   it('closing a task with two bound notes of the same created_at (the reviewer\'s probe b)', () => {
     let n = 0
     const fixed = new EML({ dbPath: ':memory:', namespace: 'test', clock: () => '2026-10-26T08:00:00.000Z', newId: () => `00000000-0000-4000-8000-${(n++).toString(16).padStart(12, '0')}` })
-    writes(fixed).projects.create({ id: 'p', name: 'P' })
+    writes(fixed).missions.create({ id: 'p', name: 'P' })
     const t = writes(fixed).store(validTask({ scope: 'project.p', title: 'hub', status: 'active' }))
     writes(fixed).store(validNote({ scope: 'project.p', title: 'zz-first', task_id: t.id, properties: { binding: 'task' } }))
     writes(fixed).store(validNote({ scope: 'project.p', title: 'aa-second', task_id: t.id, properties: { binding: 'task' } }))

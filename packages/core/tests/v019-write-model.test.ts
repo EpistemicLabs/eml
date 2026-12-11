@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { EML, UPGRADE_HINT, readObject, type Env } from '../src'
+import { EML, readObject, type Env } from '../src'
 import { seedDefaultBrain } from '../src/default-brain'
 import {
   validDecision, validTask, validNote, validEvent, validLog, validReference, validRule, validProfile, validStatus, writes, createObject, updateObject,
@@ -23,7 +23,7 @@ describe('v0.19 write model', () => {
     const brain = new EML({ dbPath: ':memory:', namespace: 'juno' })
     writes(brain).agents.store({ id: 'juno', name: 'Juno' })
     writes(brain).users.create({ id: 'ada', name: 'Ada' })
-    writes(brain).projects.create({ id: 'p', name: 'P' })
+    writes(brain).missions.create({ id: 'p', name: 'P' })
     return brain
   }
   beforeEach(() => { eml = openBrain() })
@@ -36,16 +36,15 @@ describe('v0.19 write model', () => {
     rawDb().prepare('SELECT 1 FROM relations WHERE source_id = ? AND target_id = ? AND relation = ?').get(from, to, rel)
 
   describe('strict fields', () => {
-    it('rejects unknown fields, naming the allowed ones; removed keys get the upgrade hint', () => {
+    it('rejects unknown fields, naming the allowed ones', () => {
       let msg = ''
       try { writes(eml).store({ ...validDecision(), significance: 'high' } as any) } catch (e) { msg = (e as Error).message }
       expect(msg).toMatch(/^Invalid engram: unknown field significance for a decision\. Allowed: content, scope, title, /)
       expect(msg).toContain('rationale, alternatives, binding, review_due_at, detail.')
-      expect(msg).toContain(UPGRADE_HINT)
       expect(msg).not.toMatch(/Allowed:.*\bstatus\b/)
 
       expect(() => writes(eml).store(validNote({ properties: { source_id: 'x' } })))
-        .toThrow(/unknown field source_id for a note\. Allowed: binding, detail\. This client predates/)
+        .toThrow(/unknown field source_id for a note\. Allowed: binding, detail\.$/)
       let plain = ''
       try { writes(eml).store(validNote({ properties: { colour: 'red' } })) } catch (e) { plain = (e as Error).message }
       expect(plain).toBe('Invalid engram: unknown field colour for a note. Allowed: binding, detail.')
@@ -83,7 +82,7 @@ describe('v0.19 write model', () => {
       expect(() => writes(eml).store(validStatus({ title: 'x' }))).toThrow(/a status has no title/)
       expect(() => writes(eml).store(validNote({ title: undefined }))).toThrow('Invalid engram: a note needs a title')
       expect(() => writes(eml).store(validEvent({ title: '  ' }))).toThrow('Invalid engram: an event needs a title')
-      const pane = writes(eml).store({ type: 'note', scope: 'project.p', content: 'pane note', origin: 'cockpit-notes', app: { user_content_hash: 'h' } })
+      const pane = writes(eml).store({ type: 'note', scope: 'mission.p', content: 'pane note', origin: 'cockpit-notes', app: { user_content_hash: 'h' } })
       expect(pane.title).toBeNull()
       expect(pane.origin).toBe('cockpit-notes')
       expect(pane.properties).toEqual({ app: { user_content_hash: 'h' } })
@@ -106,15 +105,15 @@ describe('v0.19 write model', () => {
 
     it('a profile is about someone: agent, user or entity scopes only', () => {
       expect(() => writes(eml).store(validProfile({ scope: 'global' }))).toThrow(/a profile is about someone/)
-      expect(() => writes(eml).store(validProfile({ scope: 'project.p' }))).toThrow(/a profile is about someone/)
+      expect(() => writes(eml).store(validProfile({ scope: 'mission.p' }))).toThrow(/a profile is about someone/)
       expect(writes(eml).store(validProfile({ scope: 'agent.juno' })).type).toBe('profile')
     })
   })
 
   describe('task lifecycle (trackTask)', () => {
-    const hub = () => writes(eml).store(validTask({ scope: 'project.p', title: 'hub', status: 'active' }), ctx())
+    const hub = () => writes(eml).store(validTask({ scope: 'mission.p', title: 'hub', status: 'active' }), ctx())
     const bound = (taskId: string, type: 'decision' | 'note', title: string, binding: 'task' | 'standing' = 'task') =>
-      writes(eml).store((type === 'decision' ? validDecision : validNote)({ scope: 'project.p', title, task_id: taskId, properties: { binding } }), ctx())
+      writes(eml).store((type === 'decision' ? validDecision : validNote)({ scope: 'mission.p', title, task_id: taskId, properties: { binding } }), ctx())
 
     it('closing with bound items and no keep errors with their list and changes nothing', () => {
       const t = hub()
@@ -203,7 +202,7 @@ describe('v0.19 write model', () => {
     it('a task superseded by create_task hands its bound items to the successor', () => {
       const old = hub()
       const d = bound(old.id, 'decision', 'approach')
-      const next = writes(eml).store(validTask({ scope: 'project.p', title: 'hub-2', supersedes: [old.id] }), ctx())
+      const next = writes(eml).store(validTask({ scope: 'mission.p', title: 'hub-2', supersedes: [old.id] }), ctx())
       expect(statusOf(old.id)).toBe('superseded')
       expect(edge(d.id, next.id, 'derived_from')).toBeTruthy()
       expect(edge(d.id, old.id, 'derived_from')).toBeFalsy()
@@ -216,7 +215,7 @@ describe('v0.19 write model', () => {
     it('the successor\'s journal starts with its creation entry', () => {
       const old = hub()
       bound(old.id, 'decision', 'approach')
-      const next = writes(eml).store(validTask({ scope: 'project.p', title: 'hub-2', supersedes: [old.id] }))
+      const next = writes(eml).store(validTask({ scope: 'mission.p', title: 'hub-2', supersedes: [old.id] }))
       expect(eml.engrams.entries(next.id)[0].text).toBe('created (planned)')
     })
   })
@@ -246,7 +245,7 @@ describe('v0.19 write model', () => {
     })
 
     it('a status takes only status=invalidated, tags and subjects', () => {
-      const s = writes(eml).store(validStatus({ scope: 'project.p' }))
+      const s = writes(eml).store(validStatus({ scope: 'mission.p' }))
       expect(() => writes(eml).update(s.id, { content: 'x' })).toThrow(/a status only takes status=invalidated, tags and subjects/)
       expect(() => writes(eml).update(s.id, { status: 'active' })).toThrow(/a status only takes/)
       expect(writes(eml).update(s.id, { status: 'invalidated' })!.status).toBe('invalidated')
@@ -386,12 +385,12 @@ describe('v0.19 write model', () => {
 
   describe('set_status', () => {
     it('every write is a new version: previous_state, and status_tracks only for project / entity scopes', () => {
-      const s1 = writes(eml).store(validStatus({ scope: 'project.p', properties: { state: 'v1' } }))
+      const s1 = writes(eml).store(validStatus({ scope: 'mission.p', properties: { state: 'v1' } }))
       expect(s1.previous_state).toBeNull()
       expect(s1.status_tracks).toBeNull()
       expect(s1.status_tracks_missing).toBe(true)
-      writes(eml).projects.update('p', { status_tracks: 'released version' })
-      const s2 = writes(eml).store(validStatus({ scope: 'project.p', properties: { state: 'v1' } }))
+      writes(eml).missions.update('p', { status_tracks: 'released version' })
+      const s2 = writes(eml).store(validStatus({ scope: 'mission.p', properties: { state: 'v1' } }))
       expect(s2.previous_state).toBe('v1')
       expect(s2.superseded).toEqual([s1.id])
       expect(s2.status_tracks).toBe('released version')
@@ -524,12 +523,12 @@ describe('v0.19 write model', () => {
 
   describe('objects', () => {
     it('create, read and update per kind, with usage counts and a diff', () => {
-      const { object: proj } = createObject(eml, 'project', { name: 'My App', goal: 'ship', metadata: { repo: 'x/y' } })
+      const { object: proj } = createObject(eml, 'mission', { name: 'My App', goal: 'ship', metadata: { repo: 'x/y' } })
       expect(proj).toMatchObject({ id: 'my-app', name: 'My App', goal: 'ship', metadata: { repo: 'x/y' }, status: 'active' })
-      writes(eml).store(validNote({ scope: 'project.my-app' }))
-      expect(readObject(eml, 'project', { id: 'my-app' })).toMatchObject({ engram_count: 1 })
-      const upd = updateObject(eml, 'project', 'my-app', { status_tracks: 'released version', goal: null })!
-      expect(upd.diff).toMatchObject({ status_tracks: [null, 'released version'], goal: ['ship', null] })
+      writes(eml).store(validNote({ scope: 'mission.my-app' }))
+      expect(readObject(eml, 'mission', { id: 'my-app' })).toMatchObject({ engram_count: 1 })
+      const upd = updateObject(eml, 'mission', 'my-app', { status_tracks: 'released version', goal: 'ship v2' })!
+      expect(upd.diff).toMatchObject({ status_tracks: [null, 'released version'], goal: ['ship', 'ship v2'] })
 
       const { object: ent } = createObject(eml, 'entity', { name: 'Acme', kind: 'org' })
       expect(ent).toMatchObject({ id: 'acme', status: 'active', metadata: null, status_tracks: null })
@@ -545,21 +544,21 @@ describe('v0.19 write model', () => {
     })
 
     it('unknown fields, unknown kinds, fixed fields and metadata shape error', () => {
-      expect(() => createObject(eml, 'project', { name: 'X', tags: ['a'] })).toThrow(/^Invalid object: unknown field tags for a project\. Allowed: id, name, status/)
+      expect(() => createObject(eml, 'mission', { name: 'X', tags: ['a'] })).toThrow(/^Invalid object: unknown field tags for a mission\. Allowed: id, name, status/)
       expect(() => createObject(eml, 'planet', { name: 'X' })).toThrow(/unknown object "planet"/)
-      expect(() => updateObject(eml, 'project', 'p', { id: 'q' })).toThrow(/id cannot change/)
-      expect(() => createObject(eml, 'project', { name: 'Y', metadata: { n: 1 } })).toThrow(/metadata must be a flat map of text values/)
-      expect(() => createObject(eml, 'project', { name: 'P', id: 'p' })).toThrow(/project "p" already exists/)
-      expect(() => updateObject(eml, 'project', 'p', { name: null })).toThrow(/name cannot be cleared/)
+      expect(() => updateObject(eml, 'mission', 'p', { id: 'q' })).toThrow(/id cannot change/)
+      expect(() => createObject(eml, 'mission', { name: 'Y', metadata: { n: 1 } })).toThrow(/metadata must be a flat map of text values/)
+      expect(() => createObject(eml, 'mission', { name: 'P', id: 'p' })).toThrow(/mission "p" already exists/)
+      expect(() => updateObject(eml, 'mission', 'p', { name: null })).toThrow(/name cannot be cleared/)
     })
 
     it('archiving a project sets ended_at; leaving archived clears it; archived ones only with a status filter', () => {
-      updateObject(eml, 'project', 'p', { status: 'archived' })
-      expect(eml.projects.get('p')!.ended_at).toBe(new Date().toISOString().slice(0, 10))
-      expect((readObject(eml, 'project') as Array<{ id: string }>).map(p => p.id)).not.toContain('p')
-      expect((readObject(eml, 'project', { status: 'archived' }) as Array<{ id: string }>).map(p => p.id)).toEqual(['p'])
-      updateObject(eml, 'project', 'p', { status: 'active' })
-      expect(eml.projects.get('p')!.ended_at).toBeNull()
+      updateObject(eml, 'mission', 'p', { status: 'archived' })
+      expect(eml.missions.get('p')!.ended_at).toBe(new Date().toISOString().slice(0, 10))
+      expect((readObject(eml, 'mission') as Array<{ id: string }>).map(p => p.id)).not.toContain('p')
+      expect((readObject(eml, 'mission', { status: 'archived' }) as Array<{ id: string }>).map(p => p.id)).toEqual(['p'])
+      updateObject(eml, 'mission', 'p', { status: 'active' })
+      expect(eml.missions.get('p')!.ended_at).toBeNull()
       expect(() => readObject(eml, 'tag', { status: 'closed' })).toThrow(/status for tag is one of active, archived/)
     })
 
@@ -595,17 +594,17 @@ describe('v0.19 write model', () => {
     })
 
     it('a new task is compared with planned tasks too', () => {
-      const planned = writes(eml).store(validTask({ scope: 'project.p', title: 'migrate-brain', content: 'Migrate the production brain to schema nineteen' }))
-      const dup = writes(eml).store(validTask({ scope: 'project.p', title: 'brain-migration', content: 'Migrate production brain schema nineteen' }))
+      const planned = writes(eml).store(validTask({ scope: 'mission.p', title: 'migrate-brain', content: 'Migrate the production brain to schema nineteen' }))
+      const dup = writes(eml).store(validTask({ scope: 'mission.p', title: 'brain-migration', content: 'Migrate production brain schema nineteen' }))
       expect(dup.potential_conflicts!.map(c => c.id)).toContain(planned.id)
     })
 
     it('query filters binding, task_id, origin and session_id', () => {
-      const t = writes(eml).store(validTask({ scope: 'project.p' }))
+      const t = writes(eml).store(validTask({ scope: 'mission.p' }))
       const bound = writes(eml).store(validDecision({ task_id: t.id, properties: { binding: 'task' } }), ctx('s7'))
       const standing = writes(eml).store(validDecision({ task_id: t.id, properties: { binding: 'standing' } }))
       const plain = writes(eml).store(validNote())
-      const pane = writes(eml).store({ type: 'note', scope: 'project.p', content: 'pane', origin: 'cockpit-notes' })
+      const pane = writes(eml).store({ type: 'note', scope: 'mission.p', content: 'pane', origin: 'cockpit-notes' })
       const ids = (q: Parameters<typeof eml.engrams.query>[0]) => eml.engrams.query({ limit: 100, ...q }).map(e => e.id).sort()
       expect(ids({ binding: 'task' })).toEqual([bound.id])
       expect(ids({ binding: 'standing' })).toEqual([standing.id, plain.id, pane.id].sort())

@@ -14,7 +14,7 @@ describe('explicit supersede edges (v0.13)', () => {
 
   beforeEach(() => {
     eml = new EML({ dbPath: ':memory:', namespace: 'test' })
-    writes(eml).projects.create({ id: 'eml', name: 'EML' })
+    writes(eml).missions.create({ id: 'eml', name: 'EML' })
   })
 
   afterEach(() => eml.close())
@@ -28,7 +28,7 @@ describe('explicit supersede edges (v0.13)', () => {
     (rawDb().prepare('SELECT status FROM engrams WHERE id = ?').get(id) as { status: string }).status
 
   const decision = (title: string, content: string, supersedes?: string[]) =>
-    writes(eml).store(validDecision({ scope: 'project.eml', title, content, supersedes }))
+    writes(eml).store(validDecision({ scope: 'mission.eml', title, content, supersedes }))
 
   it('flips the prior engram AND draws the supersedes edge', () => {
     const old = decision('comm', 'v1')

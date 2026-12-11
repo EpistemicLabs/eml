@@ -1,0 +1,52 @@
+// The content of a task row in every task tree (the tasks card, a task's Related block): its state icon,
+// its title and an optional caption at the end. One place, so a change to how a task row reads applies
+// everywhere a tree shows tasks.
+import type { ReactNode } from 'react';
+
+import { cn } from '@/lib/utils';
+import type { TreeLine } from '@/shared/view/ui';
+import type { NodeState } from '@/components/tasks-card/taskTree';
+
+import { StateIcon } from './StateIcon';
+
+/** How a task hangs from the row above it: a sub-task by a solid line, a spun-off task by a dashed one. */
+export function lineOf(rel: 'sub' | 'spun' | null | undefined): TreeLine | undefined {
+  return rel === 'spun' ? 'dashed' : rel === 'sub' ? 'solid' : undefined;
+}
+
+/** The words for that line, for a caption or a screen reader. */
+export function relWord(rel: 'sub' | 'spun' | null | undefined): string {
+  return rel === 'spun' ? 'spun off' : rel === 'sub' ? 'sub-task' : '';
+}
+
+export function TaskNodeContent({ state, title, muted = false, aside, icon }: {
+  state: NodeState;
+  /** Drawn instead of the state's own icon. */
+  icon?: ReactNode;
+  title: ReactNode;
+  /** The title in the muted colour (done); the row's name says why. */
+  muted?: boolean;
+  /** A short caption at the end of the row: the pane it is open in, or how it relates. */
+  aside?: ReactNode;
+}) {
+  const name = <span className={cn('min-w-0 flex-1 truncate font-medium', muted ? 'text-muted-foreground' : 'text-foreground')}>{title}</span>;
+  const end = aside && <span className="flex-shrink-0 truncate text-caption font-normal text-muted-foreground">{aside}</span>;
+  return (
+    <span className="flex min-w-0 flex-1 items-center gap-2">
+      {/* The row's name says the state in words (its aria-label and tooltip). */}
+      <span className="flex shrink-0">{icon ?? <StateIcon kind={state.icon} />}</span>
+      {name}
+      {end}
+    </span>
+  );
+}
+
+/** The legend for those lines, next to a tree's heading. */
+export function TreeLegend() {
+  return (
+    <span aria-hidden className="flex items-center gap-2.5 text-caption text-muted-foreground">
+      <span className="flex items-center gap-1"><span className="w-4 border-t border-border-strong" />sub-task</span>
+      <span className="flex items-center gap-1"><span className="w-4 border-t border-dashed border-border-strong" />spun off</span>
+    </span>
+  );
+}

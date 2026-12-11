@@ -1,15 +1,22 @@
 import { spawn, type ChildProcess } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
-import { z } from 'zod'
-import { createSdkMcpServer, query, getSessionMessages, tool, type CanUseTool, type PermissionMode, type PermissionResult, type Query, type SDKMessage, type SDKUserMessage, type SessionMessage, type SlashCommand } from '@anthropic-ai/claude-agent-sdk'
-import { CONFIG_DIR } from '../../../paths.js'
+import { createSdkMcpServer, query, getSessionMessages, tool, type CanUseTool, type HookInput, type PermissionMode, type PermissionResult, type Query, type RewindFilesResult, type SDKMessage, type SDKUserMessage, type SessionMessage, type SlashCommand } from '@anthropic-ai/claude-agent-sdk'
 import type {
-  ImageInput, CommandInfo, ModeOption, PermissionAnswer, Question, RuntimeEvent, SessionRuntime, SessionRuntimeFactory, SessionRuntimeStart, ToolKind, ToolServer,
+  ImageInput, CommandInfo, ModeOption, PermissionAnswer, Question, RuntimeEvent, SessionRuntime, SessionRuntimeFactory, SessionRuntimeStart, RuntimeFeature, ToolKind, ToolServer, ToolServerSignIn,
 } from '../../../domain/session-runtime.js'
-import { readPermissionMode } from './login.js'
+import { folderFor } from '../../../domain/folder-set.js'
+import { NO_FILE_RESTORE, type FileRestore } from '../../../domain/rewind.js'
+import { permissionModeOf } from './login.js'
 import { CLAUDE_BIN } from './runtime.js'
-import { WORKER_STATUSES } from '../../../domain/session-attention.js'
+import { readRewindPoint } from './rewind-point.js'
+import { transcriptPathFor } from './session-summary.js'
+import { SESSION_TOOLS } from '../../../domain/session-tools.js'
+import { endTurn, linkFolder, schedule, sendFeedback, taskHold, type ToolAnswer } from '../../../application/session-tools.js'
+import { newestRunDir, watchWorkflowJournal, workflowsDir, type JournalWatch, type JournalWatcher } from './workflow-journal.js'
+
+// Where these were first; their definitions are domain/session-tools.ts.
+export { OFFER_SPLIT_ANSWER, OFFER_SPLIT_TOOL, PROPOSE_SORT_ANSWER, PROPOSE_SORT_TOOL, scheduleToolDescription } from '../../../domain/session-tools.js'
 
 /**
  * Claude Code through the Agent SDK as a SessionRuntime: the same binary, config
@@ -22,6 +29,8 @@ import { WORKER_STATUSES } from '../../../domain/session-attention.js'
 const EXIT_TIMEOUT_MS = 8_000
 const MAX_TOOL_OUTPUT = 20_000
 const STDERR_TAIL = 2_000
+// A run's folder may be made a moment before its task_started arrives.
+const WORKFLOW_DIR_SLACK_MS = 5_000
 
 const TOOL_KINDS: Record<string, ToolKind> = {
   Read: 'read', NotebookRead: 'read',
@@ -32,6 +41,114 @@ const TOOL_KINDS: Record<string, ToolKind> = {
   Task: 'agent', Agent: 'agent',
 }
 
+// The mode a worker runs in, as in the terminal (index.ts launch, unattended).
+const WORKER_MODE = 'auto'
+
+/** What Claude Code offers in the chat beyond the basics (domain RuntimeFeature). */
+const FEATURES: RuntimeFeature[] = ['commands', 'stopAgent', 'toolServerToggle', 'toolServerReconnect', 'toolServerSignIn', 'rewind']
+
+// How often a sign-in under way looks whether the server is connected, and for how long. A claude.ai
+// connector signs in on claude.ai, which tells the CLI nothing: it is connected again each time, less often.
+const SIGN_IN_POLL_MS = 2_000
+const CONNECTOR_SIGN_IN_POLL_MS = 10_000
+const SIGN_IN_WATCH_MS = 10 * 60_000
+
+/**
+ * The CLI's sign-in to an MCP server, as /mcp runs it: control requests the SDK's Query sends
+ * (mcp_authenticate, mcp_oauth_callback_url) but leaves out of its typings.
+ *
+ * mcpAuthenticate answers with the page to open. For a server with its own OAuth service
+ * (`callbackExpected`), the CLI waits for the browser on a callback address on this machine
+ * (`http://localhost:<callbackPort>/callback`), trades the code and connects the server again by itself.
+ * mcpSubmitOAuthCallbackUrl hands it that address instead, from a browser elsewhere; then the CLI
+ * leaves connecting again to the caller. A claude.ai connector (`callbackExpected` false) signs in on
+ * claude.ai. Without `authUrl` the server's sign-in was still good.
+ */
+interface McpAuthAnswer {
+  authUrl?: string
+  requiresUserAction?: boolean
+  callbackExpected?: boolean
+  state?: string
+  callbackPort?: number
+}
+interface McpSignIn {
+  mcpAuthenticate(serverName: string): Promise<McpAuthAnswer | undefined>
+  mcpSubmitOAuthCallbackUrl(serverName: string, callbackUrl: string): Promise<unknown>
+}
+
+function mcpSignIn(query: Query): McpSignIn {
+  const calls = query as unknown as Partial<McpSignIn>
+  if (typeof calls.mcpAuthenticate !== 'function' || typeof calls.mcpSubmitOAuthCallbackUrl !== 'function') {
+    throw new Error('This Claude Code cannot sign in to a tool server from the chat yet. Update it (Settings › About › Claude Code › Check now), then sign in again from the chat\'s tool servers.')
+  }
+  return calls as McpSignIn
+}
+
+/**
+ * Taking back a message that waits for the CLI: a control request (cancel_async_message) the SDK's Query sends but
+ * leaves out of its typings. True: it was still waiting and is gone; false: the CLI has taken it.
+ */
+interface AsyncMessages {
+  cancelAsyncMessage(messageUuid: string): Promise<boolean>
+}
+
+function asyncMessages(query: Query): AsyncMessages {
+  const calls = query as unknown as Partial<AsyncMessages>
+  if (typeof calls.cancelAsyncMessage !== 'function') {
+    throw new Error('This Claude Code cannot take back a queued message yet. Update it (Settings › About › Claude Code › Check now), then try again.')
+  }
+  return calls as AsyncMessages
+}
+
+// What the CLI answers a restore of the files that has nothing to go back to: rewinding was off, or no checkpoint.
+const NO_CHECKPOINT = /^(No file checkpoint found|File rewinding is not enabled)/
+
+// How the CLI's result starts when it refuses a truncating resume (resumeDropsTurn).
+const REFUSAL_PREFIX = 'Resume rejected by --resume-drops-turn:'
+
+/** The CLI refused a truncating resume (the first error of its result): why, in its words; null for any other error. */
+export function refusalOf(resultText: string | undefined): string | null {
+  if (!resultText?.startsWith(REFUSAL_PREFIX)) return null
+  return resultText.slice(REFUSAL_PREFIX.length).trim()
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/** The CLI names the turn a resume drops by a UUID only. */
+export const isUuid = (id: string): boolean => UUID.test(id)
+
+/** rewindFiles' answer as the port has it. A real restore names no files; its preview does. */
+export function fileRestoreOf(result: RewindFilesResult): FileRestore {
+  if (!result.canRewind) {
+    if (NO_CHECKPOINT.test(result.error ?? '')) return NO_FILE_RESTORE
+    throw new Error(result.error || 'The files could not be restored.')
+  }
+  const files = result.filesChanged ?? []
+  return { state: files.length > 0 ? 'changes' : 'none', files, insertions: result.insertions ?? 0, deletions: result.deletions ?? 0 }
+}
+
+/** A sign-in under way: where its callback waits (secret, in memory only) and what looks for its end. */
+interface PendingSignIn {
+  port: number | null
+  state: string | null
+  timer: ReturnType<typeof setInterval>
+  finishing: boolean
+}
+
+/**
+ * What the user pasted back, as the address the CLI's callback waits for: the address the sign-in page
+ * ended on as it is, or a code alone, put into that address. Null when it is neither.
+ */
+export function callbackAddress(pasted: string, pending: { port: number | null; state: string | null } | undefined): string | null {
+  const value = pasted.trim()
+  if (/^https?:\/\//i.test(value)) return value
+  if (!value || /\s/.test(value) || !pending?.port || !pending.state) return null
+  const address = new URL(`http://localhost:${pending.port}/callback`)
+  address.searchParams.set('code', value)
+  address.searchParams.set('state', pending.state)
+  return address.toString()
+}
+
 const MODES: ModeOption[] = [
   { id: 'default', label: 'Ask first', description: 'Asks before edits and commands' },
   { id: 'acceptEdits', label: 'Accept edits', description: 'Edits go through, commands still ask' },
@@ -39,19 +156,31 @@ const MODES: ModeOption[] = [
   { id: 'auto', label: 'Auto', description: 'A classifier approves or stops each action' },
 ]
 
-/**
- * The terminal follows Chrome's "Enabled by default" setting; an SDK session ignores
- * it and needs the flag. An agent keeps to its MCP allowlist, so it gets no browser
- * unless its record gives it one.
- */
-function chromeForChat(request: SessionRuntimeStart): boolean {
-  if (request.strictMcp) return request.chrome === true
-  try {
-    const configDir = request.env.CLAUDE_CONFIG_DIR ?? CONFIG_DIR
-    const config = JSON.parse(readFileSync(join(configDir, '.claude.json'), 'utf8')) as { claudeInChromeDefaultEnabled?: unknown }
-    return config.claudeInChromeDefaultEnabled === true
-  } catch {
-    return false
+/** What a start request means for the CLI. */
+export interface ClaudeStartOptions {
+  /** The session's environment, with the setup-token in token mode (index.ts launch). */
+  env: Record<string, string>
+  /** The session's brain space, as the CLI takes it: its own MCP file when its tool profile limits the servers. */
+  files: { mcpConfig: string; settings: string }
+  /** Exactly the servers of `files.mcpConfig`, no connector: a limited session only; every other is held to its settings' allowlist. */
+  strictMcp: boolean
+  /** Browser control (Claude in Chrome): index.ts launch decides, for a chat as for a terminal. */
+  chrome: boolean
+  /** Built-in tools this session may not use (its tool profile). */
+  deniedTools: string[]
+}
+
+/** Reads a start request as Claude Code takes it: from the provider's launch and the session's space. */
+export function claudeStartOptions({ env, launch, space }: Pick<SessionRuntimeStart, 'env' | 'launch' | 'space'>): ClaudeStartOptions {
+  // In token mode the launch carries the setup-token (CLAUDE_CODE_OAUTH_TOKEN), as for a
+  // terminal: the CLI under the SDK reads it from its own environment, this session's only.
+  return {
+    env,
+    // The same files and limits as the terminal's arguments (index.ts launch).
+    files: { mcpConfig: launch.limits?.mcpConfig ?? space.files.mcpConfig, settings: launch.settings ?? space.files.settings },
+    strictMcp: !!launch.limits?.mcpConfig,
+    chrome: launch.chrome === true,
+    deniedTools: launch.limits?.deniedTools ?? [],
   }
 }
 
@@ -164,6 +293,8 @@ export class ClaudeEventMapper {
   private sawSessionState = false
   private interrupted = false
   private agentTasks = new Set<string>()
+  // Workflow runs that have started and not ended yet.
+  private workflowTasks = new Set<string>()
   // Every shell task; only one running in the background is shown (`shown`).
   private shellTasks = new Map<string, { toolId: string | null; description: string; shown: boolean }>()
   private conversationId: string | null = null
@@ -210,6 +341,20 @@ export class ClaudeEventMapper {
       if (!shell.shown) return []
       if (start) return [{ kind: 'shell_task', taskId: message.task_id, toolId: shell.toolId, description: shell.description, status: ended ?? 'running' }]
       return ended ? [{ kind: 'shell_task', taskId: message.task_id, status: ended }] : []
+    }
+    if (message.subtype === 'task_started' && message.task_type === 'local_workflow') {
+      if (message.skip_transcript || message.ambient) return []
+      const name = message.workflow_name || message.description || 'Workflow'
+      this.workflowTasks.add(message.task_id)
+      return [{ kind: 'workflow_task', taskId: message.task_id, toolId: message.tool_use_id ?? null, name, status: 'running' }]
+    }
+    if ((message.subtype === 'task_updated' || message.subtype === 'task_notification') && this.workflowTasks.has(message.task_id)) {
+      const status = message.subtype === 'task_notification' ? message.status : message.patch.status
+      const ended = status === 'completed' || status === 'failed' ? status : status === 'killed' || status === 'stopped' ? 'stopped' : undefined
+      if (!ended) return []
+      // Its end comes as an update and again as a notification: said once.
+      this.workflowTasks.delete(message.task_id)
+      return [{ kind: 'workflow_task', taskId: message.task_id, status: ended }]
     }
     if (message.subtype === 'task_started') {
       if (message.task_type !== 'local_agent' || message.skip_transcript || message.ambient) return []
@@ -328,6 +473,9 @@ export class ClaudeEventMapper {
     const interrupted = this.interrupted
     this.interrupted = false
     this.open = []
+    // A start at a rewind point the CLI refused: no turn ran, and the process ends.
+    const refusal = message.subtype !== 'success' && message.is_error ? refusalOf(message.errors?.[0]) : null
+    if (refusal !== null) return [{ kind: 'rewind_refused', detail: refusal }]
     const events: RuntimeEvent[] = [
       { kind: 'usage', inputTokens: message.usage.input_tokens, outputTokens: message.usage.output_tokens },
     ]
@@ -341,6 +489,28 @@ export class ClaudeEventMapper {
     if (!this.sawSessionState) events.push({ kind: 'activity', state: 'idle' })
     return events
   }
+}
+
+/** Where a Workflow call's run writes its journal, from the call's result (WorkflowOutput in sdk-tools.d.ts). */
+export interface WorkflowLaunch {
+  taskId: string
+  runId: string | null
+  /** The run's folder; null from a CLI that does not name it. */
+  dir: string | null
+  /** The conversation it ran in; null when the message does not say. */
+  sessionId: string | null
+}
+
+/** A Workflow call's result: the run it launched in the background; null for any other message. */
+export function workflowLaunch(message: SDKMessage): WorkflowLaunch | null {
+  if (message.type !== 'user' || message.parent_tool_use_id) return null
+  const result = message.tool_use_result as { taskId?: unknown; taskType?: unknown; runId?: unknown; transcriptDir?: unknown } | null | undefined
+  if (!result || typeof result !== 'object' || typeof result.taskId !== 'string') return null
+  const runId = typeof result.runId === 'string' && result.runId ? result.runId : null
+  // An older CLI names no task type; a run id only a workflow has.
+  if (result.taskType !== 'local_workflow' && !(result.taskType === undefined && runId)) return null
+  const dir = typeof result.transcriptDir === 'string' && result.transcriptDir ? result.transcriptDir : null
+  return { taskId: result.taskId, runId, dir, sessionId: message.session_id || null }
 }
 
 /** A stored conversation as events. Rendered from this alone, never merged with live data. */
@@ -416,50 +586,54 @@ interface OpenRequest {
   suggestions: Parameters<CanUseTool>[2]['suggestions']
 }
 
-/** The mode a run starts in: the session's own choice, else what terminal sessions start in (Settings › Models). */
+/** The mode a run starts in: the session's own choice, else what terminal sessions start in (Settings › Agents). */
 export function startingMode(chosen: string | null, setting: string): string {
   return chosen ?? setting
 }
 
-const STATUS_TOOL = 'session_status'
-const STATUS_TOOL_DESCRIPTION = 'Say how you stand at the end of your turn, whenever someone has to act; this is how people learn you need them. '
-  + 'Call it first, then write your closing reply: the person reads that reply, never this call or your thinking. '
-  + 'done: finished, nobody needs to act. question: only a person can decide. '
-  + 'review: finished, and someone should look at the result. failed: you could not do it. '
-  + 'Reason: one line that stands alone, because it is what the person reads in the list: the result, the question, or what went wrong.'
-
-// The result is what the model reads next: it asks for the closing summary right there.
-const NEXT_STEP: Record<string, string> = {
-  done: 'Now write your closing summary as visible text: what was asked, what you did, what changed (files, links).',
-  question: 'Now write your closing summary as visible text: what was asked, what you did, then the questions as a numbered list.',
-  review: 'Now write your closing summary as visible text: what was asked, what you did, what changed, then what to check.',
-  failed: 'Now write your closing summary as visible text: what was asked, what you tried, what went wrong.',
+/**
+ * What an end_turn call is answered with: why it was refused, or what was recorded and what it still lacks.
+ * `refused`: nothing was recorded. The tool then answers as an error, so the chat shows a failed tool row
+ * and not the end of the turn (frontend turn-end-line.ts turnEndOfTool).
+ */
+export async function endTurnReply(worker: Pick<NonNullable<SessionRuntimeStart['worker']>, 'endTurn'>, input: unknown): Promise<{ text: string; refused: boolean }> {
+  const { text, isError } = await endTurn(worker, input)
+  return { text, refused: isError }
 }
 
-/** The status tool and the check before a worker's turn ends, in this process: no extra server per worker. */
-function workerOptions(worker: NonNullable<SessionRuntimeStart['worker']>) {
-  const server = createSdkMcpServer({
-    name: 'cockpit',
-    tools: [tool(STATUS_TOOL, STATUS_TOOL_DESCRIPTION, { status: z.enum(WORKER_STATUSES), reason: z.string().optional() }, async ({ status, reason }) => {
-      worker.report(status, reason ?? null)
-      return { content: [{ type: 'text', text: `Recorded: ${status}. ${NEXT_STEP[status] ?? ''}`.trim() }] }
-      // In the tool list from the start: a worker that has to search for it only finds it once it is sent back.
-    }, { alwaysLoad: true })],
-  })
+/** end_turn, the schedule tool and the check before a turn ends, in this process: no extra server per session. */
+function workerOptions(worker: NonNullable<SessionRuntimeStart['worker']>, jobs: SessionRuntimeStart['jobs'], zone?: string, readThread?: SessionRuntimeStart['readThread'], readTree?: SessionRuntimeStart['readTree'], send?: SessionRuntimeStart['sendFeedback'], hold?: SessionRuntimeStart['taskHold'], link?: SessionRuntimeStart['linkFolder'], addMcp?: SessionRuntimeStart['addMcpServer']) {
+  const said = (text: string) => ({ content: [{ type: 'text' as const, text }] })
+  const answered = ({ text, isError }: ToolAnswer) => (isError ? { ...said(text), isError: true } : said(text))
+  const T = SESSION_TOOLS
+  // In the tool list from the start: a worker that has to search for it only finds it once it is sent back.
+  const endTurnTool = tool(T.endTurn.name, T.endTurn.description(zone), T.endTurn.input, async (input) => answered(await endTurn(worker, input)), { alwaysLoad: true })
+  const scheduleTool = jobs && tool(T.schedule.name, T.schedule.description(zone), T.schedule.input, async (input) => answered(await schedule({ jobs }, input)))
+  // Changes nothing: the chat renders the call as a card, and the user's choice comes back as a message.
+  const offerSplit = tool(T.offerSplit.name, T.offerSplit.description(), T.offerSplit.input, async () => said(T.offerSplit.answer))
+  const proposeSort = tool(T.proposeSort.name, T.proposeSort.description(), T.proposeSort.input, async () => said(T.proposeSort.answer))
+  const threadRead = readThread && tool(T.threadRead.name, T.threadRead.description(), T.threadRead.input, async () => answered(await readThread()))
+  const treeRead = readTree && tool(T.readTree.name, T.readTree.description(), T.readTree.input, async () => answered(await readTree()))
+  const feedbackTool = send && tool(T.sendFeedback.name, T.sendFeedback.description(), T.sendFeedback.input, async (input) => answered(await sendFeedback({ send }, input)))
+  const holdTool = hold && tool(T.taskHold.name, T.taskHold.description(), T.taskHold.input, async (input) => answered(await taskHold({ hold }, input)))
+  const linkTool = link && tool(T.linkFolder.name, T.linkFolder.description(), T.linkFolder.input, async (input) => answered(await linkFolder({ link }, input)))
+  const addMcpTool = addMcp && tool(T.addMcpServer.name, T.addMcpServer.description(), T.addMcpServer.input, async (input) => answered(await addMcp(input)))
+  const tools = [endTurnTool, offerSplit, proposeSort, ...(scheduleTool ? [scheduleTool] : []), ...(threadRead ? [threadRead] : []), ...(treeRead ? [treeRead] : []), ...(feedbackTool ? [feedbackTool] : []), ...(holdTool ? [holdTool] : []), ...(linkTool ? [linkTool] : []), ...(addMcpTool ? [addMcpTool] : [])]
+  const server = createSdkMcpServer({ name: 'cockpit', tools })
   return {
     mcpServers: { cockpit: server },
-    // Nobody may be there to answer a card about the tool that says so.
-    allowedTools: [`mcp__cockpit__${STATUS_TOOL}`],
+    // Nobody may be there to answer a card about these tools.
+    allowedTools: tools.map((t) => `mcp__cockpit__${t.name}`),
     hooks: {
       UserPromptSubmit: [{
-        hooks: [async () => {
-          const additionalContext = worker.onPrompt?.()
+        hooks: [async (input: HookInput) => {
+          const additionalContext = await worker.onPrompt?.('prompt' in input && typeof input.prompt === 'string' ? input.prompt : undefined)
           return additionalContext ? { hookSpecificOutput: { hookEventName: 'UserPromptSubmit' as const, additionalContext } } : {}
         }],
       }],
       Stop: [{
         hooks: [async () => {
-          const reason = worker.onTurnEnding()
+          const reason = await worker.onTurnEnding()
           return reason ? { decision: 'block' as const, reason } : {}
         }],
       }],
@@ -482,35 +656,52 @@ class ClaudeSdkRuntime implements SessionRuntime {
   private commands: SlashCommand[] = []
   private terminalCommands = new Set<string>()
   private models: Array<{ value: string; resolvedModel?: string }> = []
+  // The journals of running workflow runs, by task id, and when each run started (for finding its folder).
+  private journals = new Map<string, JournalWatch>()
+  private workflowStarts = new Map<string, number>()
+  // Sign-ins to tool servers under way, by server name.
+  private signIns = new Map<string, PendingSignIn>()
+  // The new conversation a rewind to before the first message starts, under an id of its own; null: none.
+  private fresh: string | null = null
+  // The CLI said which conversation it runs (its first init).
+  private initialized = false
+  // The CLI refused the rewind it was started at: its process ends, and that is no crash.
+  private refused = false
 
-  constructor(private request: SessionRuntimeStart) {
+  constructor(private request: SessionRuntimeStart, private watchJournal: JournalWatcher = watchWorkflowJournal) {
     this.exited = new Promise((resolve) => { this.markExited = resolve })
+    const start = claudeStartOptions(request)
+    if (request.rewind?.at === null) this.fresh = randomUUID()
     this.query = query({
       prompt: this.input,
       options: {
         cwd: request.cwd,
+        // The files attached to its messages: read without a card in every mode, as files in its own folder are.
+        ...(request.attachmentsDir ? { additionalDirectories: [request.attachmentsDir] } : {}),
         // Artifact is off by default in the SDK. A value already set wins, so 0 turns it off.
-        env: { CLAUDE_CODE_ARTIFACT: '1', ...request.env },
+        env: { CLAUDE_CODE_ARTIFACT: '1', ...start.env },
         pathToClaudeCodeExecutable: CLAUDE_BIN,
         // Always named: left out, the CLI picks one itself.
-        permissionMode: startingMode(request.mode, readPermissionMode()) as PermissionMode,
+        permissionMode: startingMode(request.mode, permissionModeOf(request.space.runtime)) as PermissionMode,
         ...(request.model ? { model: request.model } : {}),
         agentProgressSummaries: true,
         systemPrompt: { type: 'preset', preset: 'claude_code' },
         includePartialMessages: true,
-        settings: request.files.settings,
+        settings: start.files.settings,
         // Paths, not the servers themselves: the brain token stays in the file.
         extraArgs: {
-          'mcp-config': request.files.mcpConfig,
+          'mcp-config': start.files.mcpConfig,
           // A flag without a value.
-          ...(request.strictMcp ? { 'strict-mcp-config': null } : {}),
-          ...(chromeForChat(request) ? { chrome: null } : {}),
+          ...(start.strictMcp ? { 'strict-mcp-config': null } : {}),
+          ...(start.chrome ? { chrome: null } : {}),
           name: request.address,
         },
-        ...(request.resume ? { resume: request.conversationId ?? request.sessionId } : { sessionId: request.sessionId }),
+        ...this.conversationOptions(),
+        // Every change of a file can go back (rewindFiles), from any start on.
+        enableFileCheckpointing: true,
         canUseTool: (toolName, input, options) => this.canUseTool(toolName, input, options),
-        ...(request.worker ? workerOptions(request.worker) : {}),
-        ...(request.deniedTools?.length ? { disallowedTools: request.deniedTools } : {}),
+        ...(request.worker ? workerOptions(request.worker, request.jobs, request.timeZone, request.readThread, request.readTree, request.sendFeedback, request.taskHold, request.linkFolder, request.addMcpServer) : {}),
+        ...(start.deniedTools.length ? { disallowedTools: start.deniedTools } : {}),
         // Our own spawn: the only way to know when the process has really exited.
         spawnClaudeCodeProcess: (options) => {
           const child = spawn(options.command, options.args, {
@@ -530,6 +721,18 @@ class ClaudeSdkRuntime implements SessionRuntime {
     void this.announce()
   }
 
+  /** Which conversation the CLI runs: a new one, the stored one at its end, or the stored one at a rewind point. */
+  private conversationOptions(): { sessionId: string } | { resume: string; resumeSessionAt?: string; resumeDropsTurn?: string } {
+    const { rewind, resume, conversationId, sessionId } = this.request
+    if (this.fresh) return { sessionId: this.fresh }
+    const stored = conversationId ?? sessionId
+    if (rewind?.at) {
+      // The CLI takes the turn it drops by a UUID only; an older message's id goes without the check.
+      return { resume: stored, resumeSessionAt: rewind.at, ...(rewind.dropsTurn && isUuid(rewind.dropsTurn) ? { resumeDropsTurn: rewind.dropsTurn } : {}) }
+    }
+    return resume ? { resume: stored } : { sessionId }
+  }
+
   /** What the session offers, without waiting for a first message. */
   private async announce(): Promise<void> {
     try {
@@ -539,12 +742,13 @@ class ClaudeSdkRuntime implements SessionRuntime {
       this.emit({
         kind: 'capabilities',
         modes: MODES,
+        features: FEATURES,
         models: init.models.map((model) => ({
           id: model.value, label: model.displayName, description: model.description, resolved: model.resolvedModel ?? null,
         })),
       })
       this.emitCommands()
-      this.emit({ kind: 'settings', mode: startingMode(this.request.mode, readPermissionMode()) })
+      this.emit({ kind: 'settings', mode: startingMode(this.request.mode, permissionModeOf(this.request.space.runtime)) })
       await this.refreshContext()
     } catch { /* the session works without them; a closing one has no answers */ }
   }
@@ -570,9 +774,16 @@ class ClaudeSdkRuntime implements SessionRuntime {
   /** What the view needs from a message beyond its mapping. */
   private observe(message: SDKMessage): void {
     if (message.type === 'result') void this.refreshContext()
+    const launch = workflowLaunch(message)
+    if (launch) this.followWorkflow(launch)
     if (message.type !== 'system') return
     if (message.subtype === 'compact_boundary') void this.refreshContext()
     else if (message.subtype === 'init') {
+      // The conversation it runs is not the one the ledger has (a rewind to before the first message): the ledger's from now.
+      if (!this.initialized && message.session_id !== (this.request.conversationId ?? this.request.sessionId)) {
+        this.emit({ kind: 'conversation', conversationId: message.session_id })
+      }
+      this.initialized = true
       this.terminalCommands = new Set(message.terminal_slash_commands ?? [])
       if (this.commands.length > 0) this.emitCommands()
     } else if (message.subtype === 'commands_changed') {
@@ -582,7 +793,45 @@ class ClaudeSdkRuntime implements SessionRuntime {
   }
 
   private emit(event: RuntimeEvent): void {
+    if (event.kind === 'workflow_task') this.trackWorkflow(event)
+    if (event.kind === 'rewind_refused') this.refused = true
     this.request.onEvent(event)
+  }
+
+  /** A workflow run started or ended: an end stops following its journal. */
+  private trackWorkflow(event: Extract<RuntimeEvent, { kind: 'workflow_task' }>): void {
+    if (event.status === 'running' && !this.workflowStarts.has(event.taskId)) this.workflowStarts.set(event.taskId, Date.now())
+    else if (event.status && event.status !== 'running') {
+      this.journals.get(event.taskId)?.stop()
+      this.journals.delete(event.taskId)
+      // Kept with its time unset: a launch read after the end starts nothing.
+      this.workflowStarts.set(event.taskId, -1)
+    }
+  }
+
+  /**
+   * Follows a launched run's journal: in the folder the call's result names, else the
+   * run's folder by its id, else the newest run folder made since the run started.
+   */
+  private followWorkflow(launch: WorkflowLaunch): void {
+    if (this.journals.has(launch.taskId) || this.workflowStarts.get(launch.taskId) === -1) return
+    const since = (this.workflowStarts.get(launch.taskId) ?? Date.now()) - WORKFLOW_DIR_SLACK_MS
+    const conversation = launch.sessionId ?? this.fresh ?? this.request.conversationId ?? this.request.sessionId
+    const configDir = this.request.env.CLAUDE_CONFIG_DIR
+    // Every launch names its folder; without one there is no journal to follow.
+    if (!configDir) return
+    const runs = workflowsDir(configDir, this.request.cwd, conversation)
+    const locate = launch.dir ? () => launch.dir : launch.runId ? () => join(runs, launch.runId as string) : () => newestRunDir(runs, since)
+    this.journals.set(launch.taskId, this.watchJournal({
+      taskId: launch.taskId,
+      locate,
+      onProgress: (progress) => this.emit({ kind: 'workflow_task', taskId: launch.taskId, ...progress }),
+    }))
+  }
+
+  private stopJournals(): void {
+    for (const watch of this.journals.values()) watch.stop()
+    this.journals.clear()
   }
 
   private async pump(): Promise<void> {
@@ -592,16 +841,19 @@ class ClaudeSdkRuntime implements SessionRuntime {
         for (const event of this.mapper.map(message)) this.emit(event)
       }
     } catch (error) {
-      // The generator's errors surface as a misleading abort; a close is no failure at all.
-      if (!this.closing) {
+      // The generator's errors surface as a misleading abort; a close is no failure at all, and a refused rewind was said.
+      if (!this.closing && !this.refused) {
         const detail = this.stderrTail.trim().split('\n').pop()
         this.emit({ kind: 'error', message: detail || (error instanceof Error ? error.message : String(error)) })
       }
     }
     this.cancelOpenRequests()
+    // The runs and sign-ins went with the process.
+    this.stopJournals()
+    this.endSignIns()
     if (!this.exitReported) {
       this.exitReported = true
-      this.emit({ kind: 'runtime_exit', expected: this.closing })
+      this.emit({ kind: 'runtime_exit', expected: this.closing || this.refused })
     }
   }
 
@@ -640,7 +892,7 @@ class ClaudeSdkRuntime implements SessionRuntime {
     })
   })
 
-  send(id: string, text: string, images: ImageInput[] = []): void {
+  send(id: string, text: string, images: ImageInput[] = [], marked = false): void {
     const content = images.length === 0 ? text : [
       ...images.map(({ mediaType, data }) => ({ type: 'image', source: { type: 'base64', media_type: mediaType, data } })),
       ...(text.trim() ? [{ type: 'text', text }] : []),
@@ -648,6 +900,9 @@ class ClaudeSdkRuntime implements SessionRuntime {
     this.input.push({
       type: 'user',
       uuid: id as SDKUserMessage['uuid'],
+      // Messages that wait together are made one, stored under the last one's id, unless their origins differ
+      // (Claude Code 2.1.326): the user's words and the cockpit's must not become one message.
+      ...(marked ? {} : { origin: { kind: 'human' as const } }),
       message: { role: 'user', content: content as SDKUserMessage['message']['content'] },
       parent_tool_use_id: null,
       session_id: this.request.sessionId,
@@ -670,8 +925,93 @@ class ClaudeSdkRuntime implements SessionRuntime {
     await this.refreshContext()
   }
 
+  async setEffort(): Promise<void> {
+    throw new Error('Claude Code sessions in the chat take no reasoning effort.')
+  }
+
+  async signInToolServer(name: string): Promise<ToolServerSignIn | null> {
+    const answer = await mcpSignIn(this.query).mcpAuthenticate(name)
+    if (answer?.authUrl && !/^https?:\/\//.test(answer.authUrl)) throw new Error('Claude Code gave no page to sign in on.')
+    this.watchSignIn(name, answer ?? {})
+    if (!answer?.authUrl) return null
+    return { url: answer.authUrl, ...(answer.callbackExpected ? { takesCode: true } : {}) }
+  }
+
+  async finishToolServerSignIn(name: string, code: string): Promise<void> {
+    const pending = this.signIns.get(name)
+    const address = callbackAddress(code, pending)
+    if (!address) throw new Error(pending ? 'Paste the whole address the sign-in page ended on.' : 'No sign-in is under way for this server. Start it again.')
+    if (pending) pending.finishing = true
+    try {
+      await mcpSignIn(this.query).mcpSubmitOAuthCallbackUrl(name, address)
+    } catch (error) {
+      // The sign-in still waits, for another try.
+      if (pending) pending.finishing = false
+      throw error
+    }
+    this.endSignIn(name)
+    await this.query.reconnectMcpServer(name)
+    this.emit({ kind: 'notice', text: `Signed in to the tool server "${name}".` })
+  }
+
+  /** Until the server is connected, or the time is up: then a notice, and the panel's list shows it. */
+  private watchSignIn(name: string, answer: McpAuthAnswer): void {
+    this.endSignIn(name)
+    // A connector's sign-in happens on claude.ai: only connecting again finds out.
+    const connector = !!answer.authUrl && !answer.callbackExpected
+    const since = Date.now()
+    let looking = false
+    const timer = setInterval(() => {
+      const pending = this.signIns.get(name)
+      if (pending?.timer !== timer) return clearInterval(timer)
+      if (Date.now() - since > SIGN_IN_WATCH_MS) return this.endSignIn(name)
+      if (looking || pending.finishing) return
+      looking = true
+      void this.connected(name, connector).then((done) => {
+        if (!done || this.signIns.get(name)?.timer !== timer || this.signIns.get(name)?.finishing) return
+        this.endSignIn(name)
+        this.emit({ kind: 'notice', text: `Signed in to the tool server "${name}".` })
+      }).finally(() => { looking = false })
+    }, connector ? CONNECTOR_SIGN_IN_POLL_MS : SIGN_IN_POLL_MS)
+    timer.unref?.()
+    this.signIns.set(name, { port: answer.callbackPort ?? null, state: answer.state ?? null, timer, finishing: false })
+  }
+
+  private async connected(name: string, reconnect: boolean): Promise<boolean> {
+    if (this.closing) return false
+    try {
+      if (reconnect) await this.query.reconnectMcpServer(name).catch(() => { /* still not signed in */ })
+      return (await this.query.mcpServerStatus()).some((server) => server.name === name && server.status === 'connected')
+    } catch {
+      return false
+    }
+  }
+
+  private endSignIns(): void {
+    for (const name of [...this.signIns.keys()]) this.endSignIn(name)
+  }
+
+  private endSignIn(name: string): void {
+    const pending = this.signIns.get(name)
+    if (!pending) return
+    clearInterval(pending.timer)
+    this.signIns.delete(name)
+  }
+
   async stopAgent(taskId: string): Promise<void> {
     await this.query.stopTask(taskId)
+  }
+
+  async previewFileRestore(messageId: string): Promise<FileRestore> {
+    return fileRestoreOf(await this.query.rewindFiles(messageId, { dryRun: true }))
+  }
+
+  async restoreFiles(messageId: string): Promise<FileRestore> {
+    return fileRestoreOf(await this.query.rewindFiles(messageId))
+  }
+
+  async withdraw(messageId: string): Promise<boolean> {
+    return (await asyncMessages(this.query).cancelAsyncMessage(messageId)) === true
   }
 
   answerPermission(requestId: string, answer: PermissionAnswer): void {
@@ -679,7 +1019,7 @@ class ClaudeSdkRuntime implements SessionRuntime {
     if (!open) return
     this.requests.delete(requestId)
     if (answer.decision === 'deny') {
-      open.resolve({ behavior: 'deny', message: answer.message ?? 'The user declined this.' })
+      open.resolve({ behavior: 'deny', message: answer.message ?? 'The user declined this.', ...(answer.interrupt ? { interrupt: true } : {}) })
       this.emit({ kind: 'request_settled', requestId, outcome: 'denied' })
     } else if (answer.decision === 'answer') {
       open.resolve({ behavior: 'allow', updatedInput: { questions: open.input.questions, answers: answer.answers } })
@@ -718,6 +1058,8 @@ class ClaudeSdkRuntime implements SessionRuntime {
     this.input.end()
     this.query.close()
     this.cancelOpenRequests()
+    this.stopJournals()
+    this.endSignIns()
     if (!this.child) return
     const timer = setTimeout(() => { try { this.child?.kill('SIGKILL') } catch { /* gone */ } }, EXIT_TIMEOUT_MS)
     await this.exited
@@ -725,19 +1067,34 @@ class ClaudeSdkRuntime implements SessionRuntime {
   }
 }
 
-export function createClaudeSdkRuntimes(): SessionRuntimeFactory {
+export function createClaudeSdkRuntimes(watchJournal: JournalWatcher = watchWorkflowJournal): SessionRuntimeFactory {
   // getSessionMessages takes the config dir only from this process's environment,
-  // and agents have folders of their own: one read at a time, each under its own
-  // folder. No session inherits the variable (baseAgentEnv).
+  // and logins and agents have folders of their own: one read at a time, each
+  // under its own folder, set for the read only. No session inherits the variable (baseAgentEnv).
   let reads: Promise<unknown> = Promise.resolve()
   return {
-    start: (request) => new ClaudeSdkRuntime(request),
-    history(conversationId, cwd, runtime) {
-      const configDir = runtime ? runtime.configDirs.claude : CONFIG_DIR
-      if (!configDir) return Promise.reject(new Error(`Agent "${runtime?.id}" has no config folder for Claude Code.`))
+    workerMode: WORKER_MODE,
+    start: (request) => new ClaudeSdkRuntime(request, watchJournal),
+    // The transcript in the runtime's folder, as for the history; none without a runtime.
+    async rewindPoint(session, messageId) {
+      const configDir = folderFor(session, 'claude')
+      if (!configDir || !session.projectPath) return null
+      return readRewindPoint(transcriptPathFor(session.projectPath, session.providerSessionId ?? session.sessionId, configDir), messageId)
+    },
+    // The conversation is in the runtime's folder; none without a runtime.
+    history(session) {
+      const { sessionId, providerSessionId, projectPath, runtime } = session
+      const configDir = folderFor(session, 'claude')
+      if (!configDir) return Promise.reject(new Error(runtime ? `Agent "${runtime.id}" has no config folder for Claude Code.` : 'This space has no agent with its own runtime; bind one in Settings › Spaces.'))
       const read = reads.then(async () => {
+        const before = process.env.CLAUDE_CONFIG_DIR
         process.env.CLAUDE_CONFIG_DIR = configDir
-        return historyEvents(await getSessionMessages(conversationId, { dir: cwd }))
+        try {
+          return historyEvents(await getSessionMessages(providerSessionId ?? sessionId, projectPath ? { dir: projectPath } : {}))
+        } finally {
+          if (before === undefined) delete process.env.CLAUDE_CONFIG_DIR
+          else process.env.CLAUDE_CONFIG_DIR = before
+        }
       })
       reads = read.catch(() => { /* the caller gets it */ })
       return read

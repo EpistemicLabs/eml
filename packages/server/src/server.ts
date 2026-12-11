@@ -13,7 +13,7 @@
  *
  * Endpoints:
  *   POST /boot              { agent?: string, budget?: number }      → Boot identity load (budget = max chars)
- *   POST /project-block     { scope: project.<id>, budget?: number } → Project block for a session (404: no such project)
+ *   POST /mission-block     { scope: mission.<id>, budget?: number } → Mission block for a session (404: no such mission)
  *   POST /recall            { query: string, limit? }                → Recall
  *   POST /engram/:type      { content, scope, title?, <type fields> } → Create an engram (v0.19; core enforces the type's fields)
  *   POST /task/:id/track    { text?, status?, outcome?, keep?, base_rev?, … } → Everything about an existing task (v0.19)
@@ -25,15 +25,15 @@
  *   GET  /list              ?type=&scope=&limit=&search=&tag=&review_due=&subject=&binding=&task_id=&origin=&session_id= → List engrams
  *   GET  /engram/:id        ?with_relations=                         → Get single engram (v0.7; v0.19 with its entries)
  *   GET  /relations         ?engram=<id>                             → The relations with that id at either end (v0.21: also a cross-brain reference to an engram of another brain)
- *   GET  /object/:object    ?id=&status=&kind=                       → Objects of a kind (project · entity · tag · subject · user · agent), or one (v0.19; kind: entities)
+ *   GET  /object/:object    ?id=&status=&kind=&latest=               → Objects of a kind (mission · workspace · entity · tag · subject · user · agent · run), or one (v0.19; kind: entities; v0.23: run, latest=true the newest run of each task)
  *   GET  /object/:object/:id                                         → One object (the path form of ?id=)
  *   POST /object/:object    { name, … }                              → Create an object (v0.19)
  *   PUT  /object/:object/:id { … }                                   → Update an object (v0.19)
- *   GET  /projects          ?status=                                 → List projects (v0.4)
+ *   GET  /missions          ?status=                                 → List missions (v0.28; /projects before)
  *   GET  /tags                                                       → List registered tags (v0.12)
  *   GET  /subjects            ?status=                                 → List subjects with status + member count (v0.14)
- *   GET  /project/:id                                                → Curated brain state (v0.4)
- *   GET  /project/:id/engrams  ?type=&status=&limit=&offset=         → Paginated engram list (v0.4, v0.7 caller-aware)
+ *   GET  /mission/:id                                                → Curated brain state (v0.4)
+ *   GET  /mission/:id/engrams  ?type=&status=&limit=&offset=         → Paginated engram list (v0.4, v0.7 caller-aware)
  *   GET  /users                                                      → List users (v0.5)
  *   GET  /user/:id                                                   → Get user (v0.5)
  *   GET  /agents                                                     → List agents (v0.5)
@@ -49,6 +49,7 @@
  *   POST /team/invites      { role?, name? }                                → An invite link into this team brain, by an owner, for a member or an owner (v0.21; host-facing)
  *   POST /team/invites/:id/accept                                    → Confirm the join waiting on an invite: add the member with the invite's role, wrap the key, answer (v0.21; host-facing)
  *   POST /team/invites/:id/cancel                                    → Cancel an open invite; a waiting invitee is told (v0.21; host-facing)
+ *   POST /team/cross        { schema }                               → Before an update to that brain schema: move the shared brain to it, older devices stop (host-facing)
  *   POST /move/plan         { target, project }                      → What moving a project into another brain of this server would do (v0.21; host-facing)
  *   POST /move              { target, project, plan_hash, target_name? } → Move the project as planned: one import op in the target, one move_out here (v0.21; host-facing)
  *
@@ -69,8 +70,9 @@
  * together with the token's handle. Other callers write as 'direct'. The
  * headers are taken as sent: they are attribution, not access control — the
  * token decides what a caller may do.
+ *   GET  /head              ?after=&wait=                            → The op log's newest seq; with after and wait, held until it differs (long poll; head.ts)
  *   GET  /stats                                                      → DB statistics
- *   GET  /hygiene                                                    → Brain-hygiene checks with their findings
+ *   GET  /hygiene           ?fresh=                                  → Brain-hygiene checks with their findings, from the kept report (hygiene-reports.ts); fresh=true waits for a sweep when the brain changed since
  *   GET  /health                                                     → Health check
  */
 
@@ -85,16 +87,13 @@ import {
   runForwardMigrations,
   checkBrainIds,
   boot,
-  projectBlock,
-  inheritedRules,
-  hygieneCheck,
-  renderRecallMarkdown,
-  renderBrainStateMarkdown,
+  aliasObject,
+  aliasScope,
+  missionBlock,
   ALL_RULES,
   BOOT_PARTS,
   type BootPart,
   ENGRAM_TYPES,
-  UPGRADE_HINT,
   splitFields,
   unknownFieldsError,
   readObject,
@@ -103,21 +102,28 @@ import {
   recordedDismissal,
   SEED_ORIGIN,
   type EngramType,
-  type EngramStatus,
-  type Significance,
   type EntityKind,
-  type ProjectStatus,
+  type MissionStatus,
   type SubjectStatus,
   type EngramInput,
 } from '@engramprotocol/core'
 import { ConnectionPool, openBrain } from './pool'
+import { parseQuery, type Query } from './query'
 import { authenticate as authMiddleware, type AuthContext } from './middleware/auth'
 import { route as routeMiddleware } from './middleware/routing'
-import { applyWrite, SharedWriteError, readOnly, spaceMembers } from './write'
+import { resolveCommandIds, resolveId, NOT_FOUND_TEXT } from './id-prefix'
+import { applyWrite, defaultAgentTaskOwner, SharedWriteError, commandStatus, readOnly, spaceMembers } from './write'
+import { HeadReadError, headFailure, headQuery, logHead, waitForHead } from './head'
+import { HygieneReports } from './hygiene-reports'
+import { requestLabel, watchLoop } from './loop-watch'
+import { ReadPool, READ_WORKERS, readFailure } from './read-pool'
+import { readJob } from './read-worker'
+import type { HygieneSweepAnswer, ReadArgs, ReadKind } from './reads'
 import { InviteError, Sync } from './sync/sync'
 import { TeamFileError, isRelayOrigin, readTeamFile, removeTeamFile, writeTeamFile } from './sync/team-file'
 import { createTeamBrain } from './sync/create'
 import { MoveRouteError, moveRoute, moving, planMoveRoute } from './move'
+import { BUILD_CHECK, buildCheckLine } from './self-test'
 import { joinTeamBrain } from './sync/join'
 import { ProtocolError, UnsupportedVersionError, checkHandle, fingerprint, parseInviteLink, ready } from '@engramprotocol/protocol'
 
@@ -125,14 +131,11 @@ import { ProtocolError, UnsupportedVersionError, checkHandle, fingerprint, parse
 // Token = identity (1 user = 1 brain), no separate caller layer anymore.
 // `AuthContext { tokenId, brainId }` suffices as the auth frame.
 
-type OrderBy = 'created_at' | 'updated_at' | 'significance' | 'score'
-
 // The body shape is heterogeneous per endpoint (untrusted JSON input). We type
 // minimally at the endpoint level; `Record<string, any>` allows the existing
 // property-access style. Cluster A will split up the routes and introduce
 // narrower per-route types.
 type RequestBody = Record<string, any>
-type Query = Record<string, string | undefined>
 type EngramRow = Record<string, any>
 
 // --- .env Loader ---
@@ -168,6 +171,13 @@ const POOL_CAP = parseInt(process.env.EML_POOL_CAP || '50', 10)
 // v0.21: how long a project move waits for its import to be confirmed through the relay (one op of a few MB, applied on every replica)
 const MOVE_DEADLINE_MS = parseInt(process.env.EML_MOVE_DEADLINE_MS || String(5 * 60_000), 10)
 const POOL_IDLE_MIN = parseInt(process.env.EML_POOL_IDLE_TIMEOUT_MIN || '15', 10)
+// How many threads run the reads whose cost grows with the brain (read-pool.ts); 0 runs them on the request thread.
+const READ_WORKER_COUNT = (() => {
+  const n = parseInt(process.env.EML_READ_WORKERS ?? '', 10)
+  return Number.isInteger(n) && n >= 0 ? n : READ_WORKERS
+})()
+// A hygiene sweep reads the whole brain: it may take longer than any other read.
+const HYGIENE_SWEEP_TIMEOUT_MS = 10 * 60_000
 
 // v0.9: version from our own package.json. Loaded synchronously at module import
 // so /health calls don't hit the file system.
@@ -194,6 +204,16 @@ const pool = new ConnectionPool({
   idleTimeoutMs: POOL_IDLE_MIN * 60_000,
 })
 pool.startIdleSweep()
+// The reads whose cost grows with the brain run beside the request thread (read-pool.ts, reads.ts).
+const readPool = new ReadPool({ inline: readJob, size: READ_WORKER_COUNT, log: (line) => console.error(line) })
+// A build shipped without its worker still serves, with every read on the request thread: said once, so it is seen.
+if (READ_WORKER_COUNT > 0 && !readPool.threaded) console.error('[read-pool] no read worker next to the server (read-worker.js or read-worker.cjs); reads run on the request thread')
+// One hygiene report per brain, swept in the read pool and kept across restarts (hygiene-reports.ts).
+const hygieneReports = new HygieneReports({ dir: path.join(DATA_DIR, 'cache', 'hygiene'), version: SERVER_VERSION, log: (line) => console.error(line) })
+// Says when a handler held the request thread for a second or more, and which (loop-watch.ts).
+const loop = watchLoop({ log: (line) => console.error(line) })
+/** What each request is called in the loop watch's line. */
+const requestLabels = new WeakMap<IncomingMessage, string>()
 
 // Forward-Migration-Runner — blocking-at-startup, with backup + preflight +
 // auto-restore (see forward-migrations.ts). The "[migrations] migrating" line
@@ -281,6 +301,7 @@ function discardBrain(brainId: string, brainFile: string): void {
   syncs.delete(brainId)
   removeTeamFile(DATA_DIR, brainId)
   pool.evict(brainId)
+  hygieneReports.forget(brainId)
   const file = path.resolve(DATA_DIR, brainFile)
   for (const suffix of ['', '-wal', '-shm']) fs.rmSync(`${file}${suffix}`, { force: true })
   controlDb.prepare('DELETE FROM brains WHERE id = ?').run(brainId)
@@ -293,7 +314,11 @@ function reviewDueParam(q: Record<string, string | undefined>): boolean | undefi
   return new Error('review_due is true or false')
 }
 function json(res: ServerResponse, status: number, data: unknown): void {
-  const body = JSON.stringify(data)
+  jsonText(res, status, JSON.stringify(data))
+}
+
+/** A body that is JSON text already (a read's answer, serialized where it ran: reads.ts). */
+function jsonText(res: ServerResponse, status: number, body: string): void {
   res.writeHead(status, {
     'Content-Type': 'application/json',
     'Content-Length': Buffer.byteLength(body),
@@ -306,6 +331,9 @@ function readBody(req: IncomingMessage): Promise<RequestBody> {
     const chunks: Buffer[] = []
     req.on('data', (c: Buffer) => chunks.push(c))
     req.on('end', () => {
+      // the handler goes on from here: what it computes now is this request's (loop-watch.ts)
+      const label = requestLabels.get(req)
+      if (label) loop.enter(label)
       const raw = Buffer.concat(chunks).toString()
       if (!raw) return resolve({})
       try { resolve(JSON.parse(raw) as RequestBody) }
@@ -315,37 +343,10 @@ function readBody(req: IncomingMessage): Promise<RequestBody> {
   })
 }
 
-function parseQuery(url: string | undefined): Query {
-  if (!url) return {}
-  const idx = url.indexOf('?')
-  if (idx === -1) return {}
-  const params: Query = {}
-  for (const pair of url.slice(idx + 1).split('&')) {
-    const [k, v] = pair.split('=').map(decodeURIComponent)
-    params[k] = v
-  }
-  return params
-}
 
 // v0.9: auth is a bearer-token lookup against control.db (see middleware/auth.ts).
 // Routing is a control-row lookup → ConnectionPool (see middleware/routing.ts).
 // The whole authenticated request flow runs through handleAuthenticated().
-
-// v0.7: response helper that supports custom headers (for deprecation headers).
-function respond(
-  res: ServerResponse,
-  status: number,
-  data: unknown,
-  extraHeaders: Record<string, string> = {},
-): void {
-  const body = JSON.stringify(data)
-  res.writeHead(status, {
-    'Content-Type': 'application/json',
-    'Content-Length': Buffer.byteLength(body),
-    ...extraHeaders,
-  })
-  res.end(body)
-}
 
 // v0.7: strict query-param whitelists. Unknown keys → 400 (fail loud).
 // Separate constants because the endpoints allow different param sets.
@@ -359,7 +360,7 @@ const BINDINGS = ['task', 'standing']
 
 const ALLOWED_LIST_PARAMS = new Set([
   'type', 'scope', 'title',
-  'status', 'significance',
+  'status',
   'search', 'order_by', 'limit', 'offset', 'has_relations',
   'assignee', // v0.11 team-brains: filter tasks by assignee handle (agent or user)
   'tag',      // v0.12: filter engrams by registered tag id
@@ -368,10 +369,16 @@ const ALLOWED_LIST_PARAMS = new Set([
   'stage',    // v0.15: filter tasks by stage
   'binding', 'task_id', 'origin', 'session_id', // v0.19
   'state',    // v0.19: learnings by state (ripe · unclear · collecting · paused)
+  'waiting_on', // v0.22: tasks whose turn it is for this handle (task system)
+  'agent',    // v0.27: tasks an agent works on (the task field agent)
+  'with_parent', // v0.22: each task with its parent's id (part_of), for the cockpit's Tasks view
+  'with_origin', // each task with the task it was spun off from (derived_from), for the cockpit's task trees
+  'with_latest_note', // v0.22: each task with its newest journal note (text, at), for the cockpit's status line
+  'with_latest_result', // each task with its newest handoff that has a Result (text, at): what its last turn left, whatever was noted since
 ])
 
 const ALLOWED_PROJECT_ENGRAMS_PARAMS = new Set([
-  'type', 'status', 'significance',
+  'type', 'status',
   'title', 'order_by', 'limit', 'offset', 'has_relations',
   'assignee', // v0.11 team-brains
   'tag',      // v0.12: filter engrams by registered tag id
@@ -408,25 +415,9 @@ function rejectUnknownParams(
   return false
 }
 
-/** v0.19: routes an older client still calls — answered with the upgrade hint. */
-function removedRoute(url: string, method: string | undefined): boolean {
-  if (method === 'POST' && (url === '/store' || url === '/context' || /^\/task\/[^/]+\/entry$/.test(url))) return true
-  if (method === 'POST' && (url === '/project' || url === '/tag' || url === '/subject' || url === '/entity')) return true
-  if (method === 'PUT' && /^\/(project|subject|entity)\/[^/]+$/.test(url)) return true
-  return false
-}
-
-/** v0.20: users and agents are objects — their own write routes are gone (decision write-command-set). */
-function removedInV020(url: string, method: string | undefined): 'user' | 'agent' | null {
-  const m = /^\/(user|agent)(?:\/[^/]+)?$/.exec(url)
-  if (!m) return null
-  const own = method === 'POST' ? url === `/${m[1]}` : method === 'PUT' ? url !== `/${m[1]}` : false
-  return own ? m[1] as 'user' | 'agent' : null
-}
-
 /**
- * v0.19: the body is flat — a nested `properties` object comes from an older
- * client and would otherwise be dropped (create) or passed through (update).
+ * The body is flat: a nested `properties` object would otherwise be dropped
+ * (create) or passed through (update).
  */
 function rejectNestedProperties(type: EngramType, body: RequestBody): void {
   if (body && typeof body === 'object' && 'properties' in body) {
@@ -443,37 +434,12 @@ const header = (req: IncomingMessage, name: string): string | null => {
   return typeof s === 'string' && s.trim() !== '' ? s.trim().slice(0, 200) : null
 }
 
-// --- Recall logic (v0.9.1: 1 user = 1 brain, no namespace filter) ---
-interface RecallResult {
-  query: string
-  engrams: number
-  markdown: string
-}
-
-function recall(eml: EML, query: string, opts: RequestBody = {}): RecallResult {
-  const results = eml.engrams.query({
-    search: query,
-    search_mode: 'or',
-    significance: opts.min_significance || undefined,
-    limit: opts.limit || 10,
-    order_by: 'score',
-    statuses: ['active', 'planned'], // v0.10.5: live knowledge + open work (decision recall-surfaces-active-and-planned)
-  })
-
-  // v0.10.5 DISPLAY: return ONLY the compact markdown (rendered in core). The full
-  // engram array is intentionally NOT returned — callTool JSON-stringifies the whole
-  // response, so returning full engrams would defeat the preview. Full body via eml_get.
-  return {
-    query,
-    engrams: results.length,
-    markdown: renderRecallMarkdown(query, results),
-  }
-}
-
 // --- Routes ---
 async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
   const url = (req.url ?? '').split('?')[0]
   const method = req.method
+  requestLabels.set(req, requestLabel(method, url))
+  loop.enter(requestLabel(method, url))
 
   // Health check — no auth needed (v0.9-PROPOSAL §5.10).
   // Public, no brain/DB check (health = "the process responds").
@@ -484,6 +450,10 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       status: 'ok',
       version: SERVER_VERSION,
       uptime_sec: Math.floor((Date.now() - STARTED_AT_MS) / 1000),
+      // what this build is (self-test.ts): its brain schema, its contract id, and whether it replays the schema's frozen log
+      schema: BUILD_CHECK.self_test.schema,
+      contract: BUILD_CHECK.contract,
+      self_test: BUILD_CHECK.self_test.ok ? 'passed' : 'failed',
     })
   }
 
@@ -501,12 +471,46 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       : { error: routingResult.error })
   }
   const eml = EML.fromConnection(routingResult.ctx.brainDb, routingResult.ctx.brainName)
+  requestLabels.set(req, requestLabel(method, url, routingResult.ctx.brainId))
+  loop.enter(requestLabel(method, url, routingResult.ctx.brainId))
+  // One of the reads whose cost grows with the brain (reads.ts), run in the read pool on this brain's file.
+  const brainPath = path.resolve(DATA_DIR, routingResult.ctx.brainFile)
+  const pooled = <K extends ReadKind>(kind: K, args: ReadArgs<K>, opts: { slow?: boolean, timeoutMs?: number } = {}) =>
+    readPool.run({ file: brainPath, name: routingResult.ctx.brainName, kind, args }, opts)
+  const read = async <K extends ReadKind>(kind: K, args: ReadArgs<K>): Promise<void> => {
+    const answer = await pooled(kind, args)
+    jsonText(res, answer.status, answer.body)
+  }
   const defaultAgent = routingResult.ctx.brainName
   const sync = syncs.get(routingResult.ctx.brainId)
   // v0.21: a project move holds this brain (move.ts); its writes are refused at once
   const held = moving.has(routingResult.ctx.brainId)
 
   try {
+    // GET /head ?after=&wait= — the log's newest seq, held until it differs from `after` (head.ts)
+    if (url === '/head' && method === 'GET') {
+      const q = headQuery(parseQuery(req.url))
+      if ('error' in q) return json(res, 400, { error: q.error })
+      const brainId = routingResult.ctx.brainId
+      // the pool may close an idle connection while a request waits: each read routes again
+      const read = () => {
+        const routed = routeMiddleware(controlDb, pool, brainId)
+        if (!routed.ok) throw new HeadReadError(routed.status, routed.code ?? 'ROUTING_FAILED', routed.error)
+        return logHead(routed.ctx.brainDb)
+      }
+      let first: number
+      try { first = read() } catch (err) {
+        const failed = headFailure(err)
+        return json(res, failed.status, failed.body)
+      }
+      if (q.after === null || q.wait === 0 || first !== q.after) return json(res, 200, { seq: first })
+      let closed = false
+      res.on('close', () => { closed = true })
+      const seq = await waitForHead(read, q.after, q.wait, { closed: () => closed }).catch(() => first)
+      if (closed) return
+      return json(res, 200, { seq })
+    }
+
     // POST /boot
     if (url === '/boot' && method === 'POST') {
       const body = await readBody(req)
@@ -536,8 +540,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     if (url === '/recall' && method === 'POST') {
       const body = await readBody(req)
       if (!body.query) return json(res, 400, { error: 'query required' })
-      const result = recall(eml, body.query, body)
-      return json(res, 200, result)
+      return await read('recall', { query: body.query, limit: body.limit })
     }
 
     // v0.19: who writes. The token gives the handle; the MCP server adds the
@@ -566,15 +569,6 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       const statuses = eml.subjects.statusByIds(engram.subjects)
       const closed = engram.subjects.filter(t => statuses.get(t) === 'closed')
       return closed.length > 0 ? { ...engram, closed_subjects: closed } : engram
-    }
-
-    // v0.19: removed write routes — an older client gets the upgrade hint, not a half-state.
-    if (removedRoute(url, method)) {
-      return json(res, 410, { error: `${method} ${url} was removed in EML v0.19. ${UPGRADE_HINT}` })
-    }
-    const removedKind = removedInV020(url, method)
-    if (removedKind) {
-      return json(res, 410, { error: `${method} ${url} was removed in EML v0.20 — a ${removedKind} is an object: POST /object/${removedKind} to create, PUT /object/${removedKind}/<id> to update.` })
     }
 
     // POST /team/create {relay, grant, handle} — founds a team brain in this
@@ -708,7 +702,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       const body = await readBody(req)
       const moveCtx = { controlDb, pool, syncs, dataDir: DATA_DIR, backupDir: BACKUP_DIR, deadlineMs: MOVE_DEADLINE_MS }
       if (url === '/move/plan') return json(res, 200, planMoveRoute(moveCtx, { brainId: routingResult.ctx.brainId, db: routingResult.ctx.brainDb }, body))
-      if (sync !== undefined) return json(res, 409, { error: 'move refused: a project moves out of a private brain only. Nothing was moved.', code: 'MOVE_REFUSED' })
+      if (sync !== undefined) return json(res, 409, { error: 'move refused: a mission moves out of a private brain only. Nothing was moved.', code: 'MOVE_REFUSED' })
       return json(res, 200, await moveRoute(moveCtx, { brainId: routingResult.ctx.brainId, brainFile: routingResult.ctx.brainFile }, body, env))
     }
 
@@ -733,6 +727,17 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       res.writeHead(204)
       res.end()
       return
+    }
+
+    // POST /team/cross {schema} — the host is about to install an update to
+    // that brain schema (decision shared-brain-crossing-before-update): the
+    // crossing goes into the log, and this brain stops at it until the new
+    // version runs, as every other device of an older schema does.
+    if (url === '/team/cross' && method === 'POST') {
+      if (!(sync instanceof Sync)) return json(res, 409, { error: 'This brain is not a shared brain.', code: 'NOT_SHARED' })
+      const body = await readBody(req)
+      if (typeof body.schema !== 'number') return json(res, 400, { error: 'schema is a brain schema number', code: 'INVALID_SCHEMA' })
+      return json(res, 200, await sync.cross(body.schema))
     }
 
     // POST /team/invites {role?} — an owner invites into this team brain (v0.21,
@@ -772,14 +777,29 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     if (createMatch && method === 'POST' && (ENGRAM_TYPES as readonly string[]).includes(createMatch[1])) {
       const type = createMatch[1] as EngramType
       const body = await readBody(req)
+      // The old cockpit triage flag: older eml_create_task clients still send it; never stored.
+      delete body.approved_by_user
       rejectNestedProperties(type, body)
       // The default-brain seeds are written in-process only; over HTTP that origin
       // would skip a rule's agreement (decision v0.19-seed-rules-agreement).
       if (body.origin === SEED_ORIGIN) return json(res, 400, { error: `Invalid engram: origin ${SEED_ORIGIN} is set by the brain's own seed only.` })
       const { fields, rest } = splitFields(type, body)
       const input = { ...rest, type, properties: fields } as unknown as EngramInput
-      const engram = await applyWrite(eml, { name: 'engram.create', input }, env, sync, held)
-      return json(res, 201, withClosedSubjectNotice(engram, body.subjects))
+      // short ids resolved first: the owner default reads the parent (id-prefix.ts)
+      const command = resolveCommandIds(eml, { name: 'engram.create' as const, input })
+      // A task an agent creates without an owner gets one: the parent's, else the person it works for.
+      const ownerSet = defaultAgentTaskOwner(eml, command, env, sync)
+      let engram = await applyWrite(eml, command, env, sync, held)
+      if (ownerSet) {
+        const whose = ownerSet.from === 'parent' ? 'the parent task\'s owner' : 'the person the agent works for'
+        const text = `Owner set to ${ownerSet.assignee_ids.join(', ')} (${whose}): the task was created without assignee_ids.`
+        // The journal note accompanies the create: the task stands with its owner whether or not the note lands,
+        // so a failed note is logged, not answered. A landed one moved the task's rev: the answer carries it.
+        const noted = await applyWrite(eml, { name: 'task.track', input: { id: engram.id, text } }, env, sync, held)
+          .catch((err: unknown) => { console.error(`[engram.create] owner note on ${engram.id} failed: ${err instanceof Error ? err.message : String(err)}`); return null })
+        if (noted) engram = { ...engram, rev: noted.rev, updated_at: noted.updated_at }
+      }
+      return json(res, 201, { ...withClosedSubjectNotice(engram, body.subjects), ...(ownerSet && { owner_set: ownerSet }) })
     }
 
     // POST /task/:id/track — everything that happens to an existing task.
@@ -826,30 +846,9 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       }
       const reviewDue = reviewDueParam(q)
       if (reviewDue instanceof Error) return json(res, 400, { error: reviewDue.message })
+      if (q.task_id !== undefined) q.task_id = resolveId(eml, q.task_id)
 
-      const results = eml.engrams.query({
-        type: q.type as EngramType | undefined,
-        scope: q.scope,
-        tag: q.tag,
-        search: q.search,
-        title: q.title,
-        significance: q.significance as Significance | undefined,
-        has_relations: q.has_relations === 'true' ? true : (q.has_relations === 'false' ? false : undefined),
-        limit: q.limit ? parseInt(q.limit) : 50,
-        offset: q.offset ? parseInt(q.offset) : 0,
-        order_by: (q.order_by as OrderBy) || 'updated_at',
-        status: q.status as EngramStatus | undefined,
-        assignee: q.assignee,
-        review_due: reviewDue,
-        subject: q.subject,
-        stage: q.stage,
-        binding: q.binding as 'task' | 'standing' | undefined,
-        task_id: q.task_id,
-        origin: q.origin,
-        session_id: q.session_id,
-        learning_state: q.state as 'collecting' | 'ripe' | 'unclear' | 'paused' | undefined,
-      })
-      return json(res, 200, { count: results.length, engrams: results })
+      return await read('list', { q, reviewDue })
     }
 
     // === v0.4: engram API completion ===
@@ -863,7 +862,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       const q = parseQuery(req.url)
       if (rejectUnknownParams(res, q, ALLOWED_RELATIONS_PARAMS)) return
       if (!q.engram) return json(res, 400, { error: 'engram required' })
-      const relations = eml.engrams.relationsOf(q.engram)
+      const relations = eml.engrams.relationsOf(resolveId(eml, q.engram))
       return json(res, 200, { count: relations.length, relations })
     }
 
@@ -875,8 +874,8 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       const id = url.slice('/engram/'.length).split('/')[0]
       if (!id) return json(res, 400, { error: 'engram id required' })
 
-      const engram = eml.engrams.get(id)
-      if (!engram) return json(res, 404, { error: 'engram not found' })
+      const engram = eml.engrams.get(resolveId(eml, id))
+      if (!engram) return json(res, 404, { error: NOT_FOUND_TEXT })
 
       // ?with_relations=true → with the relations array; otherwise engram fields only
       if (q.with_relations === 'true') {
@@ -893,8 +892,9 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       const body = await readBody(req)
       if (!body.id) return json(res, 400, { error: 'id required' })
       if (!body.patch || typeof body.patch !== 'object') return json(res, 400, { error: 'patch object required' })
+      body.id = resolveId(eml, String(body.id))
       const current = eml.engrams.get(body.id)
-      if (!current) return json(res, 404, { error: 'engram not found' })
+      if (!current) return json(res, 404, { error: NOT_FOUND_TEXT })
       rejectNestedProperties(current.type, body.patch)
       const { fields, rest } = splitFields(current.type, body.patch)
       const patch = Object.keys(fields).length > 0 ? { ...rest, properties: fields } : rest
@@ -911,18 +911,20 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       return json(res, 200, { engram })
     }
 
-    // === v0.19: objects (project · entity · tag · subject) ===
+    // === v0.19: objects (mission · workspace · entity · tag · subject · user · agent · run) ===
     const objectMatch = /^\/object\/([a-z]+)(?:\/([^/]+))?$/.exec(url)
     if (objectMatch) {
-      const object = objectMatch[1]
+      // v0.28: object project is object mission (aliases.ts)
+      const object = aliasObject(objectMatch[1])
       const id = objectMatch[2] !== undefined ? decodeURIComponent(objectMatch[2]) : undefined
       if (method === 'GET') {
         const q = parseQuery(req.url)
-        if (rejectUnknownParams(res, q, new Set(['id', 'status', 'kind']))) return
+        if (rejectUnknownParams(res, q, new Set(['id', 'status', 'kind', 'latest']))) return
         // The path form (/object/:object/:id, as PUT takes it) serves like ?id=.
         const wanted = id ?? q.id
         // v0.21: a shared brain's users are its members (core spacePeople)
-        const result = readObject(eml, object, { id: wanted, status: q.status, kind: q.kind, members: spaceMembers(sync) })
+        const latest = q.latest === undefined ? undefined : q.latest === 'true' ? true : Number(q.latest)
+        const result = readObject(eml, object, { id: wanted, status: q.status, kind: q.kind, members: spaceMembers(sync), latest })
         if (wanted !== undefined && result === null) return json(res, 404, { error: `${object} "${wanted}" not found` })
         return json(res, 200, wanted !== undefined ? { object: result } : { count: (result as unknown[]).length, objects: result })
       }
@@ -986,62 +988,38 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       return json(res, 200, { count: subjects.length, subjects })
     }
 
-    // === v0.4: Projects (First-Class Entity) ===
+    // === v0.28: Missions (the projects of v0.4) ===
 
-    // GET /projects — list projects
-    if (url === '/projects' && method === 'GET') {
+    // GET /missions — list missions
+    if (url === '/missions' && method === 'GET') {
       const q = parseQuery(req.url)
-      const projects = eml.projects.list({ status: q.status as ProjectStatus | undefined })
-      return json(res, 200, { count: projects.length, projects })
+      const missions = eml.missions.list({ status: q.status as MissionStatus | undefined })
+      return json(res, 200, { count: missions.length, missions })
     }
 
-    // GET /project/:id  (+ optional suffix /engrams)
-    if (url.startsWith('/project/') && method === 'GET') {
-      const rest = url.slice('/project/'.length)
+    // GET /mission/:id  (+ optional suffix /engrams, /relations)
+    if (url.startsWith('/mission/') && method === 'GET') {
+      const rest = url.slice('/mission/'.length)
       const [id, suffix] = rest.split('/')
-      if (!id) return json(res, 400, { error: 'project id required' })
+      if (!id) return json(res, 400, { error: 'mission id required' })
       const q = parseQuery(req.url)
 
       if (suffix === 'engrams') {
         if (rejectUnknownParams(res, q, ALLOWED_PROJECT_ENGRAMS_PARAMS)) return
-        const project = eml.projects.get(id)
-        if (!project) return json(res, 404, { error: `project "${id}" not found` })
-
         const reviewDue = reviewDueParam(q)
         if (reviewDue instanceof Error) return json(res, 400, { error: reviewDue.message })
-        const engrams = eml.engrams.query({
-          scope: `project.${id}`,
-          type: q.type as EngramType | undefined,
-          status: q.status as EngramStatus | undefined,
-          significance: q.significance as Significance | undefined,
-          title: q.title,
-          tag: q.tag,
-          has_relations: q.has_relations === 'true' ? true : (q.has_relations === 'false' ? false : undefined),
-          limit: q.limit ? parseInt(q.limit) : 50,
-          offset: q.offset ? parseInt(q.offset) : 0,
-          order_by: (q.order_by as OrderBy) || 'updated_at',
-          assignee: q.assignee,
-          review_due: reviewDue,
-          subject: q.subject,
-          stage: q.stage,
-        })
-        return json(res, 200, { count: engrams.length, engrams })
+        return await read('mission-engrams', { id, q, reviewDue })
       }
 
-      if (suffix === 'relations') {
-        const project = eml.projects.get(id)
-        if (!project) return json(res, 404, { error: `project "${id}" not found` })
-        const relations = eml.engrams.relationsInScope(`project.${id}`)
-        return json(res, 200, { count: relations.length, relations })
-      }
+      if (suffix === 'relations') return await read('mission-relations', { id })
 
       if (suffix && suffix !== '') {
         return json(res, 404, { error: 'Not found' })
       }
 
       // Brain state — v0.9.1 Cluster 1: no namespace param anymore.
-      const state = eml.projects.getBrainState(id)
-      if (!state) return json(res, 404, { error: `project "${id}" not found` })
+      const state = eml.missions.getBrainState(id)
+      if (!state) return json(res, 404, { error: `mission "${id}" not found` })
       return json(res, 200, state)
     }
 
@@ -1099,62 +1077,50 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     }
 
     // GET /brain-state?scope=<scope> — generic BrainState (v0.9 Cluster 4).
-    // Works for any scope pattern: global / project.X / entity.X /
+    // Works for any scope pattern: global / mission.X / entity.X /
     // agent.X / user.X. Returns a curated snapshot (status/tasks/decisions/logs/relations).
     // Used by the `eml_show(scope)` tool.
     if (url.startsWith('/brain-state') && method === 'GET') {
       const q = parseQuery(req.url)
       if (rejectUnknownParams(res, q, new Set(['scope']))) return
       if (!q.scope) return json(res, 400, { error: 'scope required' })
-      // v0.10.5: return the compact dashboard markdown, not the full structured state
-      // (callTool stringifies the whole response → full engrams would blow the budget).
-      const state = eml.engrams.buildBrainState(q.scope)
-      // A project's dashboard shows its parents' rules too, marked inherited.
-      state.rules = [...(state.rules ?? []), ...inheritedRules(eml, q.scope)]
-      return json(res, 200, { scope: q.scope, markdown: renderBrainStateMarkdown(state) })
+      return await read('brain-state', { scope: q.scope })
     }
 
-    // POST /project-block — the project context a host injects into a session
-    // that works in one project (core/project-block.ts). budget: the caller's
-    // hard cap for the markdown, in characters, as for /boot.
-    if (url === '/project-block' && method === 'POST') {
+    // POST /mission-block — the mission context a host injects into a session
+    // that works on one mission (core/mission-block.ts). budget: the caller's
+    // hard cap for the markdown, in characters, as for /boot. A session started
+    // before schema 28 may still name project.<id> (aliases.ts).
+    if (url === '/mission-block' && method === 'POST') {
       const body = await readBody(req)
-      const scope = typeof body.scope === 'string' ? body.scope : ''
-      if (!scope.startsWith('project.')) return json(res, 400, { error: 'scope project.<id> required' })
+      const scope = aliasScope(typeof body.scope === 'string' ? body.scope : '')
+      if (!scope.startsWith('mission.')) return json(res, 400, { error: 'scope mission.<id> required' })
       const budget = typeof body.budget === 'number' && Number.isFinite(body.budget) && body.budget > 0
         ? Math.floor(body.budget) : undefined
-      const result = projectBlock(eml, scope.slice('project.'.length), budget !== undefined ? { budget } : {})
-      if (!result) return json(res, 404, { error: `project "${scope}" not found` })
+      const result = missionBlock(eml, scope.slice('mission.'.length), budget !== undefined ? { budget } : {})
+      if (!result) return json(res, 404, { error: `mission "${scope}" not found` })
       return json(res, 200, result)
     }
 
     // GET /hygiene — every hygiene check with what it requires, how to fix an
     // entry, and its findings (core hygiene.ts). Read by the cockpit, which
-    // offers a brain-hygiene session when a check has findings.
+    // offers a brain-hygiene session when a check has findings. Answered from
+    // the brain's kept report (hygiene-reports.ts): computed_at and seq say
+    // which state of the brain it is about; fresh=true waits for a sweep when
+    // the brain changed since.
     if (url === '/hygiene' && method === 'GET') {
-      return json(res, 200, hygieneCheck(eml))
+      const brainDb = routingResult.ctx.brainDb
+      const kept = await hygieneReports.get(
+        { id: routingResult.ctx.brainId, head: () => logHead(brainDb) },
+        async (previous) => JSON.parse((await pooled('hygiene', previous ? { previous } : {}, { slow: true, timeoutMs: HYGIENE_SWEEP_TIMEOUT_MS })).body) as HygieneSweepAnswer,
+        { fresh: parseQuery(req.url).fresh === 'true' },
+      )
+      return json(res, 200, { ...kept.report, computed_at: kept.computed_at, seq: kept.seq })
     }
 
     // GET /stats
     if (url === '/stats' && method === 'GET') {
-      const all = eml.engrams.query({ limit: 10000 })
-      const types: Record<string, number> = {}
-      const scopes: Record<string, number> = {}
-      for (const c of all) {
-        types[c.type] = (types[c.type] || 0) + 1
-        scopes[c.scope] = (scopes[c.scope] || 0) + 1
-      }
-      const agents = eml.agents.list()
-      const projects = eml.projects.list()
-      const users = eml.users.list()
-      return json(res, 200, {
-        total_engrams: all.length,
-        by_type: types,
-        by_scope: scopes,
-        agents: agents.length,
-        projects: projects.length,
-        users: users.length,
-      })
+      return await read('stats', undefined)
     }
 
     // 404
@@ -1168,11 +1134,14 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     if (err instanceof InviteError) return json(res, err.status, { error: err.message, code: err.code })
     // v0.21: a project move the server or core refused (move.ts)
     if (err instanceof MoveRouteError) return json(res, err.status, { error: err.message, code: err.code, ...err.data })
+    // a read the pool stopped for running too long, or one core rejected where it ran (read-pool.ts readFailure)
+    const failedRead = readFailure(err)
+    if (failedRead) return json(res, failedRead.status, failedRead.body)
     // v0.20: a rejected command — nothing was written
     if (err instanceof CommandError) {
       // CONFLICT: base_rev no longer matches (v0.20) — the caller re-reads at current_rev
       if (err.code === 'CONFLICT') return json(res, 409, { error: err.message, current_rev: err.data?.current_rev })
-      return json(res, err.code === 'NOT_FOUND' ? 404 : err.code === 'TOPIC_EXISTS' ? 409 : 400, { error: err.message })
+      return json(res, commandStatus(err.code), { error: err.message })
     }
     // v0.8: validation errors from validate.ts/engrams.ts are user-input
     // errors — return them as 400 instead of 500. The patterns match the
@@ -1198,12 +1167,19 @@ ready().then(() => {
   server.listen(PORT, HOST, () => {
     console.log(`EML API v${SERVER_VERSION} running on http://${HOST}:${PORT}`)
     console.log(`Data dir: ${DATA_DIR}  |  Pool cap=${POOL_CAP}, idle=${POOL_IDLE_MIN}min`)
+    if (BUILD_CHECK.self_test.ok) console.log(buildCheckLine())
+    else console.error(buildCheckLine())
   })
+}, (err: unknown) => {
+  console.error(`Error: libsodium did not load, and the API does not start without it: ${err instanceof Error ? err.message : String(err)}`)
+  process.exit(1)
 })
 
 // Graceful shutdown — close pool + control DB; per-request EML.fromConnection
 // has ownsConnection=false, so nothing is closed twice.
 function shutdown(): void {
+  loop.stop()
+  void readPool.close()
   for (const sync of syncs.values()) if (sync instanceof Sync) sync.close()
   try { pool.close() } catch { /* best-effort */ }
   try { controlDb.close() } catch { /* best-effort */ }

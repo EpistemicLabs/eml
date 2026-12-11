@@ -59,7 +59,7 @@ export function legacyRule(eml: EML, input: Omit<EngramInput, 'type' | 'scope'>,
   return rescopeRaw(eml, writes(eml).store({ ...input, type: 'rule', scope: owner } as EngramInput), scope)
 }
 
-/** A learning outside an agent scope (user, project or global), as a brain written before v0.21 holds it. */
+/** A learning outside an agent scope (user, mission or global), as a brain written before v0.21 holds it. */
 export function legacyLearning(eml: EML, input: { title: string; content: string }, scope: string, owner = 'agent.assistant'): StoredEngram {
   const r = writes(eml).learn({ ...input, scope: owner, source: 'self', happened: 'once', new_topic: true })
   if (!r.written) throw new Error('learning not written')
@@ -146,7 +146,12 @@ export function writes(eml: EML) {
         throw e
       }
     },
-    projects: object('project'),
+    // v0.28: a new mission needs a goal, a KPI and a mode — tests that are not about them get these
+    missions: {
+      create: (fields: AnyFields, env?: Env): any => object('mission').create({ ...MISSION_DEFAULTS, ...fields }, env),
+      update: object('mission').update,
+    },
+    workspaces: object('workspace'),
     entities: object('entity'),
     users: object('user'),
     tags: object('tag'),
@@ -155,9 +160,13 @@ export function writes(eml: EML) {
   }
 }
 
+/** What a test mission gets unless it names its own (v0.28: a new mission needs them). */
+export const MISSION_DEFAULTS = { goal: 'the test goal is reached', kpi: { due: '2027-06-30' }, mode: 'grows' } as const
+
 /** object.create / object.update in the shape of the v0.19 functions. */
 export function createObject(eml: EML, object: string, fields: AnyFields, env?: Env): { object: any, created: boolean } {
-  return eml.apply({ name: 'object.create', input: { object, fields } }, env) as never
+  const withDefaults = object === 'mission' || object === 'project' ? { ...MISSION_DEFAULTS, ...fields } : fields
+  return eml.apply({ name: 'object.create', input: { object, fields: withDefaults } }, env) as never
 }
 export function updateObject(eml: EML, object: string, id: string, patch: AnyFields, env?: Env): { object: any, diff: Record<string, [unknown, unknown]> } | null {
   return orNull(() => eml.apply({ name: 'object.update', input: { object, id, patch } }, env)) as never
@@ -175,8 +184,12 @@ export function writeEverything(eml: EML): void {
   writes(eml).agents.update('juno', { description: 'the agent' })
   writes(eml).users.create({ id: 'ada', name: 'Ada' }, juno)
   writes(eml).users.update('ada', { email: 'ada@example.com' }, juno)
-  createObject(eml, 'project', { id: 'p', name: 'P' }, juno)
-  createObject(eml, 'project', { id: 'q', name: 'Q' }, juno)
+  createObject(eml, 'mission', { id: 'p', name: 'P' }, juno)
+  // v0.28: the old names still work on the way in (aliases.ts) — object project, parent_project
+  createObject(eml, 'project', { id: 'q', name: 'Q', parent_project: 'p', goal: 'q is done', kpi: { label: 'steps', value: 1, target: 3 }, mode: 'ends', milestones: [{ title: 'first', state: 'open' }] }, juno)
+  createObject(eml, 'workspace', { id: 'p-repo', name: 'P repo', kind: 'repo', repo_url: 'https://example.com/p.git', missions: ['p'] }, juno)
+  updateObject(eml, 'workspace', 'p-repo', { missions: ['p', 'q'], description: 'the code of p and q' }, juno)
+  updateObject(eml, 'mission', 'q', { status: 'done' }, juno)
   createObject(eml, 'entity', { id: 'acme', name: 'Acme', kind: 'org' }, juno)
   createObject(eml, 'tag', { name: 'ops' }, juno)
   createObject(eml, 'tag', { name: 'old', status: 'archived' }, juno)
@@ -186,9 +199,9 @@ export function writeEverything(eml: EML): void {
   updateObject(eml, 'tag', 'ops', { description: 'operations' }, juno)
   updateObject(eml, 'subject', 'launch', { description: 'the launch' }, juno)
 
-  const scope = 'project.p'
+  const scope = 'mission.p'
   const parent = writes(eml).store(validTask({ scope, title: 'parent', status: 'active' }), juno)
-  const child = writes(eml).store(validTask({ scope, title: 'child', parent_id: parent.id }), juno)
+  const child = writes(eml).store(validTask({ scope, title: 'child', parent_id: parent.id, properties: { display_title: 'Build the child step of the parent', goal: 'the child step is built', agent: 'assistant', mode: 'autonomous', checkpoint: 'after', depends_on: [parent.id] } }), juno)
   const bound = writes(eml).store(validDecision({ scope, title: 'bound', task_id: parent.id, properties: { binding: 'task' } }), juno)
   const kept = writes(eml).store(validNote({ scope, title: 'kept', task_id: parent.id, properties: { binding: 'task' } }), juno)
   const note = writes(eml).store(validNote({ scope, title: 'note', content: 'see [[bound]] and [[nowhere]]', tags: ['ops'], subjects: ['launch'] }), ada)
@@ -202,11 +215,48 @@ export function writeEverything(eml: EML): void {
   writes(eml).store(validReference({ scope, title: 'ref' }), juno)
 
   writes(eml).trackTask(child.id, { text: 'started', status: 'active', stage: 'implementation', tags: ['ops'] }, juno)
+  // v0.28: closing clears the waits
+  writes(eml).trackTask(child.id, { waits: [{ id: 'w1', who: 'ada', why: 'which way?' }] }, juno)
   writes(eml).trackTask(child.id, { status: 'resolved', outcome: 'done', text: 'finished' }, juno)
   writes(eml).trackTask(parent.id, { status: 'resolved', outcome: 'done', text: 'closed', keep: [kept.id] }, ada)
   writes(eml).trackTask(parent.id, { status: 'active', text: 'reopened' }, ada)
   const successor = writes(eml).store(validTask({ scope, title: 'successor', supersedes: [parent.id] }), juno)
   writes(eml).trackTask(successor.id, { subjects: ['launch'], priority: 'high' }, juno)
+  writes(eml).trackTask(successor.id, { display_title: 'Launch the successor', text: 'named for the list' }, juno)
+  // v0.27: the agent and the mode; autonomous brings its checkpoint and start request; the waits and waiting_on, a run on the task
+  writes(eml).trackTask(successor.id, { agent: 'juno', mode: 'autonomous', goal: 'the successor is launched', requested_at: '2026-11-19T09:00:00Z', text: 'autonomous' }, ada)
+  writes(eml).trackTask(successor.id, { checkpoint: 'before' }, ada)
+  writes(eml).trackTask(successor.id, { start: true, text: 'start it again' }, ada)
+  // v0.24: the schedule holds the repeating times and the one wake-up; why and by_session go with the wake-up
+  // v0.25: the schedule is the task's own field, and the wake-up names who it is for (by)
+  writes(eml).trackTask(successor.id, { schedule: { crons: ['0 8 * * 1-5', ' 0 18,22 * * 1-5 '], time_zone: 'Europe/Berlin' } }, ada)
+  writes(eml).trackTask(successor.id, { schedule: { ends_at: '2026-12-31', paused: true, by_session: 's1', by: 'juno', why: 'check whether the vendor answered', at: '2026-11-20', crons: ['0 8 * * 1-5'], time_zone: 'Europe/Berlin' }, text: 'checks again on Friday' }, juno)
+  writes(eml).trackTask(successor.id, { schedule: { crons: ['0 8 * * 1-5'], time_zone: 'Europe/Berlin', why: 'no wake-up to go with', by: 'juno', by_session: 's1' }, text: 'the wake-up fired' }, juno)
+  writes(eml).trackTask(successor.id, { schedule: { at: '2026-11-21T08:00:00Z', why: 'look again', by: 'juno', by_session: 's1', crons: ['0 8 * * 1-5'], time_zone: 'Europe/Berlin' } }, juno)
+  writes(eml).trackTask(successor.id, { schedule: { at: '2026-11-21T08:00:00Z', why: 'call the vendor', by: 'ada', crons: ['0 8 * * 1-5'], time_zone: 'Europe/Berlin' } }, ada)
+  writes(eml).trackTask(successor.id, { waits: [
+    { id: 's1', who: 'ada', kind: 'question', why: 'which one?', since: '2026-11-19T09:05:00.000Z', session_id: 's1' },
+    { id: 's2', who: 'ada', kind: 'review', why: 'please look', since: '2026-11-19T09:06:00Z', session_id: 's2', snoozed_until: '2026-11-22' },
+    { id: 's4', who: 'ada', kind: 'outside', why: 'waiting for the vendor', since: '2026-11-19T09:06:30.000Z', snoozed_until: 'open' },
+    // v0.25: a do is the person's own step; due is a date, or a date and time
+    { id: 's5', who: 'ada', kind: 'do', why: 'call the vendor', since: '2026-11-19T09:06:40.000Z', due: '2026-11-21' },
+    { id: 's6', who: 'outside:vendor', kind: 'outside', why: 'send the quote', due: '2026-11-21T10:00:00+01:00' },
+  ] }, juno)
+  writes(eml).trackTask(successor.id, { waiting_on: { who: 'ada', kind: 'go', why: 'go ahead?', since: '2026-11-19T09:07:00.000Z', session_id: 's3' } }, juno)
+  writes(eml).trackTask(successor.id, { waits: [] }, juno)
+  writes(eml).trackTask(successor.id, { agent: 'assistant' }, ada)
+  writes(eml).trackTask(successor.id, { mode: 'with_you', text: 'with its owner; the schedule and the agent stay' }, ada)
+  // v0.26: the agent CLI the task's runs use; a change of mode leaves it, null clears it
+  writes(eml).trackTask(successor.id, { provider: 'codex', text: 'runs on Codex' }, ada)
+  writes(eml).trackTask(child.id, { provider: 'qwen' }, juno)
+  writes(eml).trackTask(child.id, { provider: null }, juno)
+  writes(eml).trackTask(child.id, { mode: 'with_you', text: 'with its owner' }, ada)
+  createObject(eml, 'run', { id: 'session-1', task_id: successor.id, member: 'juno', agent: 'juno', origin: 'runner', driver: 'agent' }, juno)
+  updateObject(eml, 'run', 'session-1', { state: 'idle', result: 'Draft ready for review.' }, juno)
+  updateObject(eml, 'run', 'session-1', { state: 'ended', end_reason: 'finished' }, juno)
+  updateObject(eml, 'run', 'session-1', { state: 'running', last_activity_at: '2026-11-19T09:40:00Z' }, juno)
+  updateObject(eml, 'run', 'session-1', { state: 'ended', end_reason: 'crashed', ended_at: '2026-11-19T09:50:00Z' }, juno)
+  createObject(eml, 'run', { id: 'session-2', task_id: successor.id, member: 'ada', origin: 'user', driver: 'human', state: 'idle', started_at: '2026-11-19T09:30:00.000Z' }, ada)
 
   writes(eml).update(note.id, { content: 'see [[kept]] again', tags: [], subjects: ['launch'] }, ada)
   writes(eml).update(log.id, { properties: { next: 'go on' } }, ada)
@@ -223,6 +273,7 @@ export function writeEverything(eml: EML): void {
   writes(eml).learn({ id: learned.engram.id, source: 'observed', happened: 'twice', content: 'Ask before acting, always.' }, ada)
   writes(eml).relate({ source_id: note.id, target_id: decision.id, relation: 'supports', detection_method: 'manual' }, juno)
 
+  // v0.28: a scope by its old name lands in the mission
   eml.apply({ name: 'engram.rescope', input: { ids: [log.id, kept.id], scope: 'project.q' } }, juno)
   eml.apply({ name: 'engram.retag', input: { ids: [kept.id, note.id], add: ['ops'], remove: ['old'] } }, ada)
 
@@ -231,7 +282,7 @@ export function writeEverything(eml: EML): void {
   writes(eml).trackTask(leaving.id, { text: 'handed over' }, ada)
   moveOut(eml, [leaving.id], juno)
 
-  updateObject(eml, 'project', 'p', { status: 'archived' }, juno)
+  updateObject(eml, 'mission', 'p', { status: 'archived' }, juno)
 
   // v0.21: a cockpit that stamped the agent's name as the handle sets the record straight
   eml.apply({ name: 'provenance.restamp', input: { from_handle: 'juno', to_handle: 'ada', agent: 'juno' } }, ada)
@@ -284,12 +335,12 @@ export function moveOut(eml: EML, ids: string[], env?: Env): unknown {
 export function otherBrain(): EML {
   const other = fixedBrain('other', '2026-10-20T08:00:00.000Z', '10000000')
   const kai = other.env({ handle: 'kai', session_id: 's9', ingestion_method: 'mcp' })
-  createObject(other, 'project', { id: 'moved', name: 'Moved' }, kai)
+  createObject(other, 'mission', { id: 'moved', name: 'Moved' }, kai)
   createObject(other, 'tag', { name: 'ops' }, kai)
   createObject(other, 'tag', { name: 'carried' }, kai)
-  const task = writes(other).store(validTask({ scope: 'project.moved', title: 'moved-task', status: 'active', tags: ['carried', 'ops'] }), kai)
+  const task = writes(other).store(validTask({ scope: 'mission.moved', title: 'moved-task', status: 'active', tags: ['carried', 'ops'] }), kai)
   writes(other).trackTask(task.id, { text: 'progress' }, kai)
-  writes(other).store(validDecision({ scope: 'project.moved', title: 'moved-decision', task_id: task.id, properties: { binding: 'task' } }), kai)
+  writes(other).store(validDecision({ scope: 'mission.moved', title: 'moved-decision', task_id: task.id, properties: { binding: 'task' } }), kai)
   return other
 }
 
@@ -316,4 +367,37 @@ export function createV20Brain(file: string): void {
   db.prepare(`INSERT INTO engram_subjects (engram_id, subject_id, created_at) VALUES ('t-1', 'launch', ?)`).run(at)
   db.prepare(`INSERT INTO entries (id, engram_id, kind, at, text) VALUES ('e-1', 't-1', 'change', ?, 'created (planned)')`).run(at)
   db.close()
+}
+
+/**
+ * A state dump as it was before schema 27, for a brain whose tasks had no delegate: schema 27 gives every task its
+ * mode (with_you), appended to its properties. Older migration tests compare checkpoints from before 27 with it.
+ */
+export function before27<T extends Record<string, Array<Record<string, unknown>>>>(dump: T): T {
+  const engrams = (before28(dump).engrams ?? []).map(row => {
+    if (row.type !== 'task' || typeof row.properties !== 'string') return row
+    const { mode: _mode, ...rest } = JSON.parse(row.properties) as Record<string, unknown>
+    return { ...row, properties: JSON.stringify(rest) }
+  })
+  return { ...before28(dump), engrams }
+}
+
+/**
+ * A state dump as it was before schema 28, for a brain whose projects had no KPI in their metadata and whose
+ * closed tasks waited on nobody: schema 28 turns the projects into missions (mode grows, description → intent),
+ * renames project.<id> to mission.<id> and adds the workspace tables. Older migration tests compare checkpoints
+ * from before 28 with it.
+ */
+export function before28<T extends Record<string, Array<Record<string, unknown>>>>(dump: T): T {
+  if (!('missions' in dump)) return dump
+  const { missions, workspaces: _w, mission_workspaces: _mw, ...rest } = dump as Record<string, Array<Record<string, unknown>>>
+  const oldScope = (scope: unknown) => typeof scope === 'string' && scope.startsWith('mission.') ? `project.${scope.slice('mission.'.length)}` : scope
+  const projects = missions.map(m => ({
+    id: m.id, name: m.name, status: m.status, goal: m.goal, description: m.intent, owner: m.owner,
+    parent_project: m.parent_mission, started_at: m.started_at, ended_at: m.ended_at, metadata: m.metadata,
+    status_tracks: m.status_tracks, created_at: m.created_at, updated_at: m.updated_at,
+  }))
+  const engrams = (rest.engrams ?? []).map(row => ({ ...row, scope: oldScope(row.scope) }))
+  const fts = rest.engrams_fts ? { engrams_fts: rest.engrams_fts.map(row => ({ ...row, scope: oldScope(row.scope) })) } : {}
+  return { ...rest, projects, engrams, ...fts } as unknown as T
 }

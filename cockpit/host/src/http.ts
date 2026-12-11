@@ -1,24 +1,48 @@
+import { accountName, usualChoices } from './domain/subscription.js'
+import { parseSpaceUse } from './domain/space-use.js'
+import { DEFAULT_RUN } from './domain/space-run.js'
+import { subscriptionStore } from './infrastructure/subscription-store.js'
+import { registerWhenLive } from './workspace-registration.js'
 import * as http from 'node:http'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+import * as os from 'node:os'
 import { randomUUID } from 'node:crypto'
 import { WebSocketServer } from 'ws'
-import { attachSpawnEvents, handleSpawnApi, type SpawnDeps } from './spawn-api.js'
+import { attachSpawnEvents, handleSpawnApi, routeDepsOf, type SpawnDeps } from './spawn-api.js'
+import { routeToTaskHolder, takenSince } from './application/task-lease.js'
+import { operationId, type RecentOperations } from './application/recent-operations.js'
+import { handleJobsApi, type JobsApiDeps } from './jobs-api.js'
+import { handleTasksApi, type TasksApiDeps } from './tasks-api.js'
+import { handlePushApi, type PushApiDeps } from './push-api.js'
+import { handleBridgeApi, type BridgeApiDeps } from './channel-bridge-api.js'
+import { handleContactsApi, type ContactsApiDeps } from './contacts-api.js'
+import { handleChatsApi, type ChatsApiDeps } from './chats-api.js'
+import type { DeviceLinks } from './application/device-links.js'
+import { handleJobContract, type JobContractDeps } from './job-contract-api.js'
 import type { StartWorker } from './application/start-worker.js'
+import { renameRefusal, type SessionTask } from './application/session-task.js'
 import { planArchive } from './application/archive-session.js'
-import { needsAnswer } from './domain/session-attention.js'
-import { listAgentsContext, searchResult, searchSessions, SEARCH_LIMIT, type DirectoryEntry, type DirectoryQuery } from './domain/session-directory.js'
+import { attentionShown, needsAnswer, wasSpawned, worksAlone } from './domain/session-attention.js'
+import { listAgentsContext, searchResult, searchSessions, type DirectoryEntry } from './domain/session-directory.js'
+import { sessionName } from './domain/session-name.js'
 import { sessionAddress } from './session-address.js'
-import type { SpawnQueue } from './spawn-queue.js'
-import { CONFIG_DIR, FRONTEND_DIST, HOST_ROOT, COCKPIT_FOLDERS_DIR } from './paths.js'
+import type { SpawnQueue, SpawnRequest } from './spawn-queue.js'
+import type { Place } from './application/start-line.js'
+import type { LineRoom, LineRow } from './domain/waiting-line.js'
+import { CONFIG_DIR, FRONTEND_DIST, HOST_ROOT, COCKPIT_FOLDERS_DIR, COCKPIT_HOME } from './paths.js'
+import { subscriptionFolders } from './infrastructure/subscription-folders.js'
 import type { PtyBridge } from './pty-bridge.js'
-import type { ChatBridge } from './chat-bridge.js'
-import { spaceView, openBrainSpace, type BrainSpace, type BrainSpaces, sessionSpaceOf } from './brain-space.js'
+import { SAFE_MODEL, type ChatBridge } from './chat-bridge.js'
+import { spaceView, openBrainSpace, ownRuntimeOf, signInProblem, signedInFor, type BrainSpace, type BrainSpaces, sessionSpaceOf } from './brain-space.js'
+import { subscriptionSignInTarget } from './agent-runtime.js'
+import { SpaceUseError, type SpaceUseCase, type SpaceUseErrorCode } from './application/space-use.js'
 import { isSpaceColor } from './domain/space-color.js'
 import { homeHuman, provisionSpace, type AgentNames, type Human } from './provision.js'
-import { cancelInvite, confirmInvite, createInvite, createTeamSpace, joinTeamSpace, brainOfInviteLink, nameOfInviteLink, removeLocalSpace, removeTeamSpace, spacesBehindRelay, teamSnapshot } from './team-space.js'
+import { cancelInvite, confirmInvite, createInvite, createTeamSpace, joinTeamSpace, brainOfInviteLink, nameOfInviteLink, removeLocalSpace, removeTeamSpace, crossSharedSpaces, spacesBehindRelay, teamSnapshot } from './team-space.js'
 import {
   ProjectPathError,
+  isCockpitOwnFolder,
   browseFolders,
   createFolder,
   brainIdFromProjectId,
@@ -28,33 +52,51 @@ import {
 } from './project-registry.js'
 import { brainProjectOf, moveProject, planProjectMove } from './project-move.js'
 import { BrainRenameError, type BrainProject } from './brain-projects.js'
-import { HOOK_SESSION_HEADER, HOOK_TOKEN_HEADER } from './domain/agent-provider.js'
+import { HOOK_SESSION_HEADER, HOOK_TOKEN_HEADER, PROVIDER_IDS, sessionMessaging, type AgentProvider, type ProviderId, type SignInTarget } from './domain/agent-provider.js'
+import { folderFor } from './domain/folder-set.js'
 import type { ProviderRegistry } from './infrastructure/providers/registry.js'
+import type { ReportedModels } from './reported-models.js'
+import { chatModels } from './application/chat-models.js'
 import { applySessionHook } from './application/apply-session-hook.js'
+import { directoryQueryOf } from './application/session-tools.js'
 import { isProviderId, writeDefaultProvider } from './provider-settings.js'
 import { readLimits, writeLimits } from './session-limits.js'
-// Settings › Models › Claude sign-in and About still speak Claude Code's own
+import { readTerminalFallback, writeTerminalFallback } from './terminal-fallback.js'
+// Settings › Agents and About still speak Claude Code's own
 // shapes (login modes, its version); everything else about an agent CLI goes
 // through /api/providers.
 import { claudeVersion } from './infrastructure/providers/claude/isolation.js'
 import type { TurnEvent, TurnTracker } from './turn-state.js'
 import { isLocalRequest, requestGate } from './remote-access.js'
-import { claudeLoginStatus, clearClaudeLogin, invalidateAccountCache, writeAgentPatch, writeClaudeLogin } from './infrastructure/providers/claude/login.js'
 import { createBackup, listBackups, readBrainInfo, revealBrainFile } from './brain-info.js'
 import { PasteImageError, pastedImageFile, savePastedImage } from './paste-images.js'
+import { ChatFileError, type ChatFileStore } from './chat-files.js'
+import { createRecentFiles, handleFilesApi, type FilesDeps } from './files-api.js'
 import { acknowledgeUpdateStatus, readUpdateStatus } from './update-status.js'
-import { applyUpdate, changesBrainSchema, checkForUpdate, readAppUpdateStatus, releaseNotesBetween, rollbackUpdate, setUpdateChannel, writeGithubToken } from './app-update.js'
+import { applyUpdate, brainSchemaOf, changesBrainSchema, checkForUpdate, readAppUpdateStatus, releaseNotesBetween, rollbackUpdate, setUpdateChannel } from './app-update.js'
 import { handleAccountApi } from './account.js'
+import type { AccountGate } from './account-gate.js'
+import { accountRequired } from './domain/account-gate.js'
 import { handleNotesApi, type NotesChange } from './notes-api.js'
 import { projectKey, type TimeTracker } from './time-tracking.js'
-import { handlePluginsApi, type PluginsApiDeps, type TimeNames, type PortSession } from './plugins-api.js'
-import { queueSignInSession } from './onboarding.js'
-import { readCockpitConfig } from './config.js'
+import { handlePluginsApi, mcpRelay, spacePlugins, type PluginsApiDeps, type TimeNames, type PortSession } from './plugins-api.js'
+import type { SpaceSkillService } from './application/space-skills.js'
+import { handleSkillsApi } from './skills-api.js'
+import { catalogueSpaceOf, outsideOfFolder } from './outside-host.js'
+import { readCockpitConfig, updateCockpitConfig } from './config.js'
 import type { BrainHygiene } from './brain-hygiene.js'
 import { HOOKS_PATH, MCP_PATH, sessionModel } from './brain-mcp.js'
+import { COCKPIT_MCP_PATH } from './cockpit-mcp.js'
+import { RELAY_PATH } from './infrastructure/plugins/mcp-relay.js'
 import type { AgentBrains } from './agents.js'
-import { handleAgentsApi } from './agents-api.js'
+import { agentFailure, handleAgentsApi } from './agents-api.js'
+import { FirstRunError, type FirstRunSignIn } from './application/first-run-sign-in.js'
+import { handleSubscriptionsApi, SIGN_IN_GONE, type SubscriptionsApiDeps } from './subscriptions-api.js'
+import { handleRuntimeMigrationApi, type RuntimeMigrationApiDeps } from './runtime-migration-api.js'
+import { AgentError, type Agents } from './application/agents.js'
+import { handleAgentTempApi, type AgentTempApiDeps } from './agent-temp-api.js'
 import { isPageRoute, NOT_PASSED, SPACE_BRAIN_ROUTES } from './page-brain-routes.js'
+import { sendJson } from './json-response.js'
 
 /**
  * The host's public surface (loopback only): static Vite assets, the /api/brain
@@ -86,6 +128,8 @@ const MIME: Record<string, string> = {
 }
 
 export interface HostDeps {
+  /** Whether the cockpit is locked until an EML account signs in (account-gate.ts). */
+  accountGate: AccountGate
   /**
    * The brain spaces (brain-space.ts). A request names its space in the
    * `x-cockpit-space` header; without one it means the main space.
@@ -95,32 +139,88 @@ export interface HostDeps {
   turns: TurnTracker
   /** The Time plugin's clocks (time-tracking.ts). */
   time?: TimeTracker
+  /** The skills per space (application/space-skills.ts): a space made here opens with its off list; their API (skills-api.ts). */
+  spaceSkills?: SpaceSkillService
   /** Why sessions run without a memory ceiling here; null when they get one (session-memory.ts). */
   memoryUnavailable?: string | null
+  /** The sessions' own temp folders: their settings and where they live (agent-temp-api.ts). */
+  agentTemp: AgentTempApiDeps
   /** The agent CLIs sessions run with. */
   providers: ProviderRegistry
+  /** The models each agent's last chat offered (reported-models.ts); absent: none known. */
+  reportedModels?: Pick<ReportedModels, 'read'>
   /** Per-boot secret the session hooks send (HOOK_TOKEN_HEADER) — POST /api/hook requires it. */
   hookToken: string
   /** The turn-state hook's config of this boot — a new space's session files name it. */
   turnHookConfig: string
-  /** Worker-session requests from sessions (spawn-api.ts). */
+  /** What the cockpit starts on its own: runner, split, its own sessions (spawn-queue.ts). */
   spawns: SpawnQueue
   workers: StartWorker
-  /** Per-boot secret sessions send with POST /api/spawn. */
+  /** A place in the waiting line for a queued start (application/start-line.ts). */
+  place(request: SpawnRequest): Place | null
+  /** The waiting line as Settings shows it. */
+  waitingLine(): LineRoom & { waiting: LineRow[] }
+  /** Per-boot secret a session's CLIs send the host (session title, messages, schedules). */
   spawnToken: string
   /** What an outside service sends with a message for a session (message-token.ts). */
   outsideToken: string
   deliver: SpawnDeps['deliver']
   /** The brain-hygiene offer of the open space (brain-hygiene.ts). */
   hygiene: BrainHygiene
-  /** The home's agent brains (agents.ts); a new space binds the main space's. */
+  /** The home's agent brains (agents.ts); a new space binds the one it picks, else the main space's. */
   agents: AgentBrains
+  /** The agents' use cases (application/agents.ts): a new agent, its login and switches, a space moved to another agent. */
+  /** Settings › Subscriptions & APIs (subscriptions-api.ts). */
+  subscriptions: SubscriptionsApiDeps['subscriptions']
+  setupToken: SubscriptionsApiDeps['setupToken']
+  agentAdmin: Pick<Agents, 'details' | 'createAgent' | 'moveSpaceToAgent'>
+  /** The agent runtime migration (runtime-migration-api.ts). */
+  runtimeMigration?: RuntimeMigrationApiDeps['migration']
+  /** A sign-in from the page took the user's code and ended signed in (index.ts: the connector carry waiting for a signed-in folder tries again). */
+  signedIn?: (provider: ProviderId) => void
+  /** The first run's sign-in (application/first-run-sign-in.ts): what the card signs the agent in for. Absent: no first run. */
+  firstRun?: Pick<FirstRunSignIn, 'target'>
+  /** A space switches the subscriptions it runs on (application/space-use.ts). */
+  spaceUse: Pick<SpaceUseCase, 'choose'>
   /** The brain MCP endpoint and the hook routes (brain-mcp.ts), and their URLs, which a new space's session files name. */
   brainMcp: { handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void>; handleHooks(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> }
   mcpUrl: string
   hooksUrl: string
+  /** The cockpit's own session tools for terminal sessions (cockpit-mcp.ts), at COCKPIT_MCP_PATH; absent: not served. */
+  cockpitMcp?: { handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> }
+  /** A session's process was stopped here, or the session archived or deleted: what the host kept for its running process goes (index.ts). */
+  sessionGone?: (sessionId: string) => void
   /** The chat view's sessions (chat-bridge.ts), next to the terminal's `bridge`. */
   chat: ChatBridge
+  /** The files attached to chat messages (chat-files.ts). */
+  chatFiles: Pick<ChatFileStore, 'save'>
+  /** Task system: a session's task at start, and its name (application/session-task.ts). */
+  sessionTask?: SessionTask
+  sessionNamed?: SpawnDeps['sessionNamed']
+  /** One live session per task (domain/task-lease.ts): what a spawn on a held task and the claim's fencing read. */
+  taskLease?: Pick<SpawnDeps, 'contextTokensOf' | 'putAway' | 'stale'>
+  /** The outcomes of recent task runs from the page by their opId (POST /api/tasks/run); without it each one runs. */
+  runOperations?: RecentOperations<{ status: number; payload: unknown }>
+  /** Task system: the user answered a session, or it was archived — its wait on the task is over. */
+  answered?: (sessionId: string) => void
+  /** Jobs and their runs (jobs-api.ts); absent: no scheduler. */
+  jobs?: JobsApiDeps
+  /** The task board and its commands (tasks-api.ts); absent: no task system. */
+  tasks?: TasksApiDeps
+  /** Web push devices, the test and what the user is looking at (push-api.ts). */
+  push?: PushApiDeps
+  /** The channel bridge's /v1 routes (job-contract-api.ts). */
+  jobContract?: JobContractDeps
+  /** The channel bridge's draft routes for the page; absent, /api/bridge is not served. */
+  channelBridge?: BridgeApiDeps
+  /** The Inbox's new contacts for the page (contacts-api.ts); absent, /api/v1/contacts is not served. */
+  contacts?: ContactsApiDeps
+  /** A session's WhatsApp tools (chats-api.ts); absent, /api/v1/chats is not served. */
+  chats?: ChatsApiDeps
+  /** Linking a device-link sign-in (WhatsApp) through the bridge (application/device-links.ts). */
+  deviceLinks?: Pick<DeviceLinks, 'status' | 'start' | 'unlink' | 'known'>
+  /** The agent's reply texts in a session's transcript, for the files ⌘K finds (files-api.ts); absent, none are found. */
+  replyTexts?: (sessionId: string) => Promise<string[] | null>
 }
 
 function readBody(req: http.IncomingMessage): Promise<Buffer> {
@@ -143,23 +243,40 @@ async function readJson(req: http.IncomingMessage): Promise<Record<string, unkno
   }
 }
 
+/** The HTTP status of each refusal of a space switch. */
+const SPACE_USE_STATUS: Record<SpaceUseErrorCode, number> = { NO_SUCH_SPACE: 404, NO_SUCH_SUBSCRIPTION: 400, SESSIONS_RUNNING: 409, RUNTIME_PROBLEM: 409, SWITCHING: 409 }
+
+/** JSON answers of the host's own routes, gzipped for a client that takes it (json-response.ts). */
 function json(res: http.ServerResponse, status: number, payload: unknown): void {
-  res.writeHead(status, { 'Content-Type': 'application/json' })
-  res.end(JSON.stringify(payload))
+  sendJson(res, status, payload)
 }
 
 function fail(res: http.ServerResponse, err: unknown): void {
+  const message = err instanceof Error ? err.message : String(err)
+  // The answer is out: nothing to change about it.
+  if (res.writableEnded) {
+    process.stderr.write(`[api] a request failed after its answer was sent: ${message}\n`)
+    return
+  }
+  // The route had begun its answer: it can only be cut off.
+  if (res.headersSent) {
+    process.stderr.write(`[api] a request failed after its answer began, so it was cut off: ${message}\n`)
+    res.destroy()
+    return
+  }
   if (err instanceof ProjectPathError) {
-    const status = err.code === 'NOT_FOUND' ? 404 : 400
+    const status = err.code === 'NOT_FOUND' ? 404 : err.code === 'FOLDER_TAKEN' ? 409 : 400
     json(res, status, { error: { code: err.code, message: err.message } })
     return
   }
   json(res, 500, { error: { code: 'INTERNAL', message: (err as Error).message } })
 }
 
-/** Settings › Models: every provider with its runtime, sign-in and settings. */
-async function providerViews(deps: HostDeps) {
-  const preferred = deps.providers.default().id
+/** Settings › Agents: every provider with its runtime, its sign-in in the space and its settings. */
+async function providerViews(deps: HostDeps, space: BrainSpace) {
+  const spaceId = space.id
+  // The space's agent's "Starts with".
+  const preferred = deps.providers.default(spaceId).id
   return Promise.all(deps.providers.all().map(async (provider) => ({
     id: provider.id,
     label: provider.label,
@@ -167,34 +284,84 @@ async function providerViews(deps: HostDeps) {
     problem: provider.runtime.problem(),
     problemHint: provider.runtime.problemHint,
     runtime: provider.runtime.state(),
-    signedIn: await provider.auth.signedIn().catch(() => false),
+    // On what the space runs on (a subscription, an API, its agent's sign-in); never in an unbound space.
+    signedIn: await signedInFor(space, provider),
     isDefault: provider.id === preferred,
     settings: provider.settings?.read() ?? null,
+    capabilities: provider.capabilities,
   })))
 }
 
+/**
+ * Why an agent CLI is not offered, and may not start, in a space; null when it is: the space's agent has a runtime of
+ * its own with a folder for that CLI (else its runtime's problem says why), and what the space runs on is signed in.
+ */
+async function notOfferedIn(space: BrainSpace, provider: AgentProvider): Promise<{ code: string; message: string } | null> {
+  const own = ownRuntimeOf(space)
+  if (own && !own.configDirs[provider.id]) {
+    return { code: 'NOT_OFFERED', message: own.problem(provider.id) ?? `This agent has no ${provider.label} folder of its own.` }
+  }
+  if (!own) return { code: 'NOT_OFFERED', message: space.upgrade?.reason ?? 'Bind an agent with its own runtime in Settings › Spaces.' }
+  const problem = await signInProblem(space, provider, subscriptionStore)
+  return problem ? { code: 'NOT_SIGNED_IN', message: problem } : null
+}
+
+
+/**
+ * Settings › Agents, without a terminal (AgentSignIn): POST starts an
+ * attempt into the target's folder (loginTarget), GET <attempt> reads it, POST <attempt>/code
+ * hands the pasted code to the CLI, DELETE <attempt> ends it. The code only
+ * passes through; no answer carries it back.
+ */
+async function handleSignIn(req: http.IncomingMessage, res: http.ServerResponse, provider: AgentProvider, target: SignInTarget, attemptId: string | null, step: string | null, method: string, signedIn?: () => void): Promise<void> {
+  const signIn = provider.signIn
+  if (!signIn) { json(res, 404, { error: { code: 'NO_SIGN_IN', message: `${provider.label} does not sign in here` } }); return }
+  // What a sign-in came to goes into the host log (never a code or a token): a first run that does not go on is read from it.
+  const refuse = (err: unknown) => {
+    console.log(`[sign-in] ${provider.id}: refused: ${(err as Error).message}`)
+    json(res, 400, { error: { code: 'SIGN_IN_FAILED', message: (err as Error).message } })
+  }
+  if (!attemptId && method === 'POST') {
+    if (provider.runtime.problem()) { json(res, 409, { error: { code: 'NOT_SET_UP', message: `${provider.label} is not set up yet.` } }); return }
+    try {
+      const attempt = await signIn.start(target)
+      console.log(`[sign-in] ${provider.id}: started`)
+      json(res, 200, attempt)
+    } catch (err) { refuse(err) }
+    return
+  }
+  const gone = () => json(res, 404, SIGN_IN_GONE)
+  if (attemptId && step === 'code' && method === 'POST') {
+    const body = await readJson(req)
+    if (!signIn.read(attemptId, target)) { gone(); return }
+    try {
+      const attempt = await signIn.submitCode(attemptId, typeof body.code === 'string' ? body.code : '', target)
+      console.log(`[sign-in] ${provider.id}: code handed over, ${attempt.state}${attempt.error ? `: ${attempt.error}` : ''}`)
+      if (attempt.state === 'done') signedIn?.()
+      json(res, 200, attempt)
+    } catch (err) { refuse(err) }
+    return
+  }
+  if (attemptId && !step && (method === 'GET' || method === 'DELETE')) {
+    const attempt = method === 'GET' ? signIn.read(attemptId, target) : await signIn.cancel(attemptId, target)
+    if (attempt) json(res, 200, attempt)
+    else gone()
+    return
+  }
+  json(res, 405, { error: { code: 'METHOD_NOT_ALLOWED', message: 'Not a sign-in route' } })
+}
+
 /** A project folder is opened by sessions of any provider — none of them should ask about trust. */
-function trustProject(deps: HostDeps, space: BrainSpace, projectPath: string): void {
+function trustProject(deps: Pick<HostDeps, 'providers'>, space: BrainSpace, projectPath: string): void {
   const sessionSpace = sessionSpaceOf(space)
   for (const provider of deps.providers.all()) {
     // A runtime's project stays out of the configs of the CLIs it does not run with.
-    if (space.runtime && !space.runtime.configDirs[provider.id]) continue
+    if (!folderFor(space, provider.id)) continue
     provider.trustProject(projectPath, sessionSpace)
   }
 }
 
 // ── Project + session views ───────────────────────
-/** What a notification about this change says: a batch of workers speaks up once, when its last one finishes. */
-function turnNotice(deps: HostDeps, event: TurnEvent): { title: string | null; silent?: true; batch?: number } {
-  const ledger = deps.bridge.ledger
-  const entry = ledger.get(event.sessionId)
-  const title = entry?.title ?? entry?.agentTitle ?? null
-  if (event.state !== 'done' || !entry?.parentSessionId) return { title }
-  const batch = ledger.list().filter((other) => other.parentSessionId === entry.parentSessionId && !other.archivedAt)
-  if (batch.some((other) => other.sessionId !== event.sessionId && deps.turns.get(other.sessionId)?.state === 'working')) return { title, silent: true }
-  return { title, batch: batch.length }
-}
-
 /** What the sidebar and the review pane do to a session. All are the page's own: the same-origin guard holds them. */
 async function handleSessionActions(req: http.IncomingMessage, res: http.ServerResponse, deps: HostDeps, resource: string | undefined, id: string | undefined, action: string | undefined, method: string): Promise<boolean> {
   if (resource !== 'sessions' || method !== 'POST' || !id) return false
@@ -205,6 +372,7 @@ async function handleSessionActions(req: http.IncomingMessage, res: http.ServerR
     // A terminal process takes no hook with it: its turn would count as cut off on the next start.
     ledger.setTurnInFlight(sessionId, false)
     deps.turns.forget(sessionId)
+    deps.sessionGone?.(sessionId)
   }
 
   // Start a session by hand from the sidebar: on the host, so it needs no pane.
@@ -213,9 +381,25 @@ async function handleSessionActions(req: http.IncomingMessage, res: http.ServerR
     const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : ''
     const projectId = typeof body.projectId === 'string' ? body.projectId : ''
     if (!prompt || !projectId) { json(res, 400, { error: { code: 'INVALID', message: 'A project and a prompt are required' } }); return true }
+    // The agent picker's choice; without one the user's default.
+    const provider = body.provider === undefined || body.provider === null ? null : deps.providers.get(typeof body.provider === 'string' ? body.provider : '')
+    if (provider === undefined) { json(res, 400, { error: { code: 'INVALID', message: 'This cockpit has no such agent' } }); return true }
+    if (provider && !provider.capabilities.chat.supported) { json(res, 409, { error: { code: 'NOT_STARTED', message: provider.capabilities.chat.reason } }); return true }
+    const space = deps.spaces.resolve(typeof body.spaceId === 'string' ? body.spaceId : null)
+    const agent = provider ?? deps.providers.default(space.id)
+    // A space without an agent of its own runtime starts nothing, nor one with a CLI its agent has no folder for, nor
+    // one not signed in (notOfferedIn).
+    const notOffered = await notOfferedIn(space, agent)
+    if (notOffered) {
+      json(res, 409, { error: notOffered })
+      return true
+    }
+    const model = typeof body.model === 'string' && SAFE_MODEL.test(body.model) ? body.model : null
     const sessionId = randomUUID()
     const problem = deps.chat.startWorker({
-      id: sessionId, projectId, prompt, fromSessionId: null, createdAt: new Date().toISOString(),
+      id: sessionId, projectId, prompt, promptBy: 'user', fromSessionId: null, createdAt: new Date().toISOString(),
+      ...(provider ? { provider: provider.id } : {}),
+      ...(model ? { model } : {}),
       // It names itself; until then the list shows its first prompt.
       title: null,
       ...(typeof body.spaceId === 'string' && body.spaceId ? { spaceId: body.spaceId } : {}),
@@ -226,11 +410,23 @@ async function handleSessionActions(req: http.IncomingMessage, res: http.ServerR
   }
 
   const entry = ledger.get(id)
-  if (!action || !['read', 'clear', 'archive', 'stop', 'answer', 'desk-main'].includes(action)) return false
+  if (!action || !['read', 'unread', 'clear', 'archive', 'stop', 'answer', 'desk-main'].includes(action)) return false
   if (!entry) { json(res, 404, { error: { code: 'NOT_FOUND', message: 'Session not found' } }); return true }
 
   if (action === 'read') {
     ledger.markRead(id)
+  } else if (action === 'unread') {
+    // Undo of Mark all read: the read state the page saw before it marked the session read.
+    const body = await readJson(req)
+    const stamp = (value: unknown) => value === null || (typeof value === 'string' && !Number.isNaN(Date.parse(value)))
+    if (!('readAt' in body) || !('resultAt' in body) || !stamp(body.readAt) || !stamp(body.resultAt)) {
+      json(res, 400, { error: { code: 'INVALID', message: 'readAt and resultAt must each be an ISO timestamp or null' } })
+      return true
+    }
+    if (!ledger.restoreRead(id, { readAt: body.readAt as string | null, resultAt: body.resultAt as string | null })) {
+      json(res, 409, { error: { code: 'CHANGED', message: 'That session answered again since. It stays unread.' } })
+      return true
+    }
   } else if (action === 'desk-main') {
     const body = await readJson(req)
     ledger.setDeskMain(id, body.main === true)
@@ -241,12 +437,16 @@ async function handleSessionActions(req: http.IncomingMessage, res: http.ServerR
   } else if (action === 'stop') {
     await stop(id, 'stopped')
   } else if (action === 'archive') {
-    const plan = planArchive(id, ledger.list().map((session) => ({
-      sessionId: session.sessionId, parentSessionId: session.parentSessionId,
-      working: deps.turns.get(session.sessionId)?.state === 'working',
-      background: deps.chat.backgroundTasks(session.sessionId) > 0,
-      needsAnswer: session.attention ? needsAnswer(session.attention.kind) : deps.turns.get(session.sessionId)?.state === 'waiting',
-    })))
+    const plan = planArchive(id, ledger.list().map((session) => {
+      const shown = shownAttention(deps, session)
+      return {
+        sessionId: session.sessionId, parentSessionId: session.parentSessionId,
+        working: deps.turns.get(session.sessionId)?.state === 'working',
+        background: deps.chat.backgroundTasks(session.sessionId) > 0,
+        // A mark its task no longer holds asks nothing; a session without one may still wait in its turn.
+        needsAnswer: session.attention ? Boolean(shown && needsAnswer(shown.kind)) : deps.turns.get(session.sessionId)?.state === 'waiting',
+      }
+    }))
     if ('blockedBy' in plan) {
       const message = plan.reason === 'working' ? 'Still working. Stop it or wait until it finishes.'
         : plan.reason === 'background' ? 'A background task is still running. Stop it or wait until it finishes.'
@@ -257,6 +457,7 @@ async function handleSessionActions(req: http.IncomingMessage, res: http.ServerR
     for (const sessionId of plan.archive) {
       await stop(sessionId, 'archived')
       ledger.archive(sessionId)
+      deps.answered?.(sessionId)
     }
     json(res, 200, { success: true, archived: plan.archive })
     return true
@@ -264,12 +465,20 @@ async function handleSessionActions(req: http.IncomingMessage, res: http.ServerR
     const body = await readJson(req)
     const text = typeof body.text === 'string' ? body.text.trim() : ''
     if (!text) { json(res, 400, { error: { code: 'INVALID_TEXT', message: 'text is required' } }); return true }
-    const outcome = await deps.deliver({ target: id, text, from: null, caller: 'session' })
+    const outcome = await deps.deliver({ target: id, text, origin: 'user', from: null, caller: 'session' })
     json(res, outcome === 'delivered' || outcome === 'resumed' ? 200 : 409, { outcome })
     return true
   }
   json(res, 200, { success: true })
   return true
+}
+
+type LedgerEntry = ReturnType<PtyBridge['ledger']['list']>[number]
+
+/** Why the session waits, as every list shows it: its task decides once the board read it (domain/session-attention.ts attentionShown). */
+function shownAttention(deps: HostDeps, entry: LedgerEntry): LedgerEntry['attention'] {
+  const task = entry.taskId ? deps.tasks?.board.waitsSeen(entry.spaceId, entry.taskId) ?? null : null
+  return attentionShown(entry.attention, { unrouted: Boolean(entry.unrouted), task, sessionId: entry.sessionId })
 }
 
 function sessionView(deps: HostDeps, project: ProjectEntry | undefined, entry: ReturnType<PtyBridge['ledger']['list']>[number]) {
@@ -280,24 +489,27 @@ function sessionView(deps: HostDeps, project: ProjectEntry | undefined, entry: R
   return {
     id: entry.sessionId,
     projectId: entry.projectId,
-    // `summary` is the display name. A user-chosen title wins, then the
-    // title the agent gave the session, then Claude Code's own session
-    // title, then the first user prompt.
-    summary: entry.title ?? entry.agentTitle ?? summary.aiTitle ?? summary.summary ?? '',
+    // `summary` is the display name (domain/session-name.ts): the task's name when the session has a named task,
+    // else the title the user chose, the one the agent gave, Claude Code's own session title, the first prompt.
+    summary: sessionName(entry, entry.taskId ? deps.tasks?.board.nameOf(entry.taskId) ?? null : null, summary.aiTitle ?? summary.summary ?? ''),
     title: entry.title,
     createdAt: entry.createdAt,
     lastActivity,
     messageCount: summary.messageCount,
     lastMessageAt: summary.lastMessageAt,
+    lastReply: summary.lastReply,
     model: summary.model,
     contextTokens: summary.contextTokens,
     isPinned: entry.pinned,
     paneId: entry.paneId,
     taskId: entry.taskId,
+    jobId: entry.jobId ?? null,
     state: deps.chat.isRunning(entry.sessionId) ? deps.chat.sessionState(entry.sessionId) : deps.bridge.sessionState(entry.sessionId),
     runtime: entry.runtime,
-    attention: entry.attention,
+    attention: shownAttention(deps, entry),
     worker: entry.worker,
+    // It works on its own (domain/session-attention.ts worksAlone). The Unread fold leaves out a worker that does: its answer goes to its task or its starter.
+    alone: worksAlone({ autonomous: entry.taskId ? deps.tasks?.board.autonomous(entry.taskId) ?? null : null, worker: entry.worker, spawned: wasSpawned(entry) }),
     deskMain: entry.deskMain,
     parentSessionId: entry.parentSessionId,
     readAt: entry.readAt,
@@ -314,9 +526,10 @@ function sessionView(deps: HostDeps, project: ProjectEntry | undefined, entry: R
 
 /**
  * The sessions a session can message (domain/session-directory.ts): the ones
- * SendMessage reaches, so those of its own agent, without itself.
+ * SendMessage reaches, so those of its own agent, without itself. Also what
+ * the send_message and list_sessions tools go by (cockpit-mcp.ts).
  */
-function directoryEntries(deps: HostDeps, callerId: string): DirectoryEntry[] {
+export function directoryEntries(deps: HostDeps, callerId: string): DirectoryEntry[] {
   const ledger = deps.bridge.ledger
   const agentOf = (spaceId: string | null) => deps.spaces.resolve(spaceId).agent
   const caller = ledger.get(callerId)
@@ -327,8 +540,9 @@ function directoryEntries(deps: HostDeps, callerId: string): DirectoryEntry[] {
   }
   return ledger.list()
     .filter((entry) => entry.sessionId !== callerId && agentOf(entry.spaceId) === agentOf(caller.spaceId))
-    // A Codex session has no address to send to.
-    .filter((entry) => deps.providers.forSession(entry.sessionId).messaging)
+    // A session that cannot be handed a message has no address to send to: one of a provider without messaging, or
+    // one its provider takes messages for in the chat only that ran in a terminal (Codex).
+    .filter((entry) => sessionMessaging(deps.providers.forSession(entry.sessionId), entry).supported)
     .map((entry) => {
       const project = entry.projectId ? deps.spaces.resolve(entry.spaceId).registry.get(entry.projectId) : undefined
       const view = sessionView(deps, project, entry)
@@ -351,15 +565,14 @@ function directoryEntries(deps: HostDeps, callerId: string): DirectoryEntry[] {
 function directoryAnswer(deps: HostDeps, callerId: string, url: URL): string {
   const entries = directoryEntries(deps, callerId)
   if (url.searchParams.get('list') === 'recent') return listAgentsContext(entries)
-  const state = url.searchParams.get('state')
-  const limit = Number(url.searchParams.get('limit'))
-  const query: DirectoryQuery = {
-    words: (url.searchParams.get('q') ?? '').split(/\s+/).filter(Boolean),
-    ...(state === 'running' || state === 'stopped' ? { state } : {}),
-    ...(url.searchParams.get('project') ? { project: url.searchParams.get('project')! } : {}),
+  // Read as the list_sessions tool's input is: one place for the bounds (application/session-tools.ts).
+  const query = directoryQueryOf({
+    words: url.searchParams.get('q') ?? '',
+    state: url.searchParams.get('state'),
+    project: url.searchParams.get('project'),
     archived: url.searchParams.get('archived') === '1',
-    limit: Number.isInteger(limit) && limit > 0 ? Math.min(limit, 200) : SEARCH_LIMIT,
-  }
+    limit: url.searchParams.get('limit') ?? undefined,
+  })
   return searchResult(searchSessions(entries, query), query)
 }
 
@@ -384,6 +597,13 @@ function pluginsDeps(deps: HostDeps, space: BrainSpace): PluginsApiDeps {
     })),
     endShell: (id) => deps.bridge.endShell(id),
     endShells: () => deps.bridge.endShells(),
+    spaceIds: () => deps.spaces.list().map((s) => s.id),
+    catalogue: { spaces: () => Promise.all(deps.spaces.list().map((open) => catalogueSpaceOf(open, deps.spaces.list(), new URL(deps.mcpUrl).origin))) },
+    get outside() { return outsideOfFolder(sessionSpaceOf(space)) ?? undefined },
+    outsideIn: (spaceId) => {
+      const target = deps.spaces.get(spaceId)
+      return target ? outsideOfFolder(sessionSpaceOf(target)) : null
+    },
     time: deps.time,
     sessionName: (sessionId) => {
       const entry = deps.bridge.ledger.get(sessionId)
@@ -392,6 +612,8 @@ function pluginsDeps(deps: HostDeps, space: BrainSpace): PluginsApiDeps {
       return sessionView(deps, project, { ...entry, sessionId }).summary || null
     },
     timeNames: (refs) => timeNames(deps, refs),
+    ...(deps.deviceLinks ? { deviceLinks: deps.deviceLinks } : {}),
+    ...(deps.spaceSkills ? { claudePlugins: deps.spaceSkills.claudePluginsIn.bind(deps.spaceSkills), checkClaudePlugins: deps.spaceSkills.checkAgain.bind(deps.spaceSkills) } : {}),
   }
 }
 
@@ -420,6 +642,8 @@ function projectView(deps: HostDeps, space: BrainSpace, project: ProjectEntry, b
     fullPath: project.path,
     path: project.path,
     folderKind: folderKind(project),
+    // A folder-only project of the user's: it is linked to a brain project or removed (decision cockpit-brain-project-model).
+    linkable: project.kind === 'folder' && !isCockpitOwnFolder(project),
     isStarred: project.starred,
     hidden: project.hidden,
     createdAt: project.createdAt,
@@ -518,6 +742,31 @@ async function resolveEntry(space: BrainSpace, projectId: string): Promise<{ ent
   return { entry: space.registry.ensureBrain(brain.id, brain.name), brain }
 }
 
+/**
+ * A session's link_folder tool (index.ts linkFolderFor): the mission's working folder, as the Folder… dialog sets it
+ * (PATCH /api/projects/:id): the registry takes the folder and the agent CLIs trust it. Refused for a mission the
+ * brain does not know, a folder that does not exist, and the computer's root or the home folder itself, which hold
+ * far more than one mission's work. null when linked, else why not, in words for the agent.
+ */
+export async function linkMissionFolder(deps: Pick<HostDeps, 'providers'>, space: BrainSpace, mission: string, folder: string): Promise<string | null> {
+  if (!path.isAbsolute(folder)) return 'path is an absolute path, e.g. /Users/name/Documents/acme'
+  const resolved = path.resolve(folder)
+  if (resolved === path.parse(resolved).root || resolved === os.homedir()) return 'that is the whole computer or the home folder, not a mission\'s folder: ask the user for the folder that holds this mission\'s work'
+  const { entry, brain } = await resolveEntry(space, projectIdForBrain(mission))
+  if (!entry || !brain) return `there is no mission "${mission}" in this space: use its id, as in scope mission.<id>`
+  let linked: string | null
+  try {
+    linked = space.registry.update(entry.projectId, { path: resolved }).path
+  } catch (err) {
+    return err instanceof ProjectPathError ? err.message : `the cockpit could not link it (${(err as Error).message})`
+  }
+  // Linked either way: a CLI that does not take the trust asks for it at its first session there.
+  try { if (linked) trustProject(deps, space, linked) } catch (err) { console.log(`[link-folder] trusting the folder failed: ${(err as Error).message}`) }
+  // Brain schema 28: the folder is the mission's workspace in the brain (tried again at the next start when it fails)
+  if (linked) registerWhenLive(space, (line) => console.log(`[link-folder] ${line}`))
+  return null
+}
+
 const SPACE_NAME_MAX = 40
 
 type SpaceError = { error: { code: string; message: string } }
@@ -544,13 +793,14 @@ function freeSpaceName(deps: HostDeps, name: string): string {
 }
 
 /**
- * The binding every new space gets: the main space's agent and the home's
- * handle (the agent picker per space comes with Settings › Agents), with
- * the display names as the agent brain knows them.
+ * The binding a new space gets: the agent it picks (`agentId`), else the main
+ * space's, and the home's handle, with the display names as the agent brain
+ * knows them.
  */
-async function newSpaceBinding(deps: HostDeps): Promise<{ agent: AgentNames; human: Human } | SpaceError> {
-  const agent = deps.agents.get(deps.spaces.main.agent)
+async function newSpaceBinding(deps: HostDeps, agentId?: string): Promise<{ agent: AgentNames; human: Human } | SpaceError> {
+  const agent = deps.agents.get(agentId ?? deps.spaces.main.agent)
   const human = homeHuman(await readCockpitConfig())
+  if (agentId !== undefined && !agent) return { error: { code: 'NO_SUCH_AGENT', message: 'No such agent' } }
   if (!agent || !human) return { error: { code: 'NO_AGENT', message: 'The main space has no agent bound; a new space needs one.' } }
   const info = readBrainInfo(agent.token)
   return {
@@ -560,28 +810,59 @@ async function newSpaceBinding(deps: HostDeps): Promise<{ agent: AgentNames; hum
 }
 
 /** A space made just now joins the registry with its session files. */
-function openNewSpace(deps: HostDeps, opts: { id: string; name: string; agent: string; token: string; shared: boolean }): BrainSpace {
+async function openNewSpace(deps: HostDeps, opts: { id: string; name: string; agent: string; token: string; shared: boolean }): Promise<BrainSpace> {
+  const usual = usualChoices(subscriptionStore.list(), deps.spaces.list().map((space) => ({ use: space.use ?? null })), false)
+  // Every CLI with a sign-in of its own runs on a subscription: a browser sign-in to sign in to where the home has none.
+  const use = { ...usual.use }
+  for (const cli of ['claude', 'codex'] as const) {
+    if (use[cli]) continue
+    const name = accountName(cli, null).name
+    const unsigned = subscriptionStore.list().find((sub) => sub.cli === cli && sub.kind === 'signin' && sub.who === null && sub.name === name)
+    use[cli] = (unsigned ?? subscriptionStore.add({ cli, kind: 'signin', name, label: null, who: null }, {})).id
+  }
+  const subscriptions = subscriptionStore.list()
+  // The folder of every subscription it runs on, of any kind: its files are written there once it opens (onAdd).
+  for (const sub of subscriptions) {
+    if (use[sub.cli] === sub.id) subscriptionFolders(COCKPIT_HOME).ensureSubscriptionFolder(sub.id, sub.cli)
+  }
+  // What its sessions start with and may do: as in its agent's other space, else the defaults.
+  const run = structuredClone(deps.spaces.list().find((other) => other.agent === opts.agent && other.run)?.run ?? DEFAULT_RUN)
+  await updateCockpitConfig((config) => config && ({
+    ...config, spaces: config.spaces?.map((item) => item.token === opts.token ? { ...item, use, run } : item),
+  }))
+  // The skills on in new spaces are on in it, as after a restart; a skills.json that cannot be read leaves every skill on.
+  const skills = await deps.spaceSkills?.onSpaceCreated(opts.id).catch((err: Error) => {
+    process.stderr.write(`[skills] space ${opts.name}: ${err.message}; its sessions start with every skill on\n`)
+    return undefined
+  })
   const space = openBrainSpace({
+    use,
+    run,
     id: opts.id, name: opts.name, agent: opts.agent, main: false, shared: opts.shared, url: deps.spaces.main.url, token: opts.token, ownRuntime: deps.agents.expectsRuntime(opts.agent),
-    turnHookConfig: deps.turnHookConfig, mcpUrl: deps.mcpUrl, hooksUrl: deps.hooksUrl,
+    turnHookConfig: deps.turnHookConfig, mcpUrl: deps.mcpUrl, hooksUrl: deps.hooksUrl, ...(skills ? { skills } : {}),
   })
   deps.spaces.add(space)
+  // It starts with the main space's panes; servers only once switched on for it.
+  void spacePlugins.adoptSpace(space.id, deps.spaces.main.id).catch(() => undefined)
   return space
 }
 
 /**
- * Settings › Spaces › New space: a further local brain, bound to the main
+ * Settings › Spaces › New space: a further local brain, bound to the agent it
+ * picks (an agent the home has, or one made with it: newAgent), else the main
  * space's agent. The space gets no identity of its own — that is the agent
  * brain's — only the agent and user objects, so engrams in their scopes can
- * be written there.
+ * be written there. The name is checked before an agent is made for it.
  */
-async function createSpace(deps: HostDeps, name: string): Promise<{ space: BrainSpace } | SpaceError> {
+async function createSpace(deps: HostDeps, name: string, pick: { agent?: string; newAgent?: { name: unknown; login?: unknown } } = {}): Promise<{ space: BrainSpace } | SpaceError> {
   const valid = validSpaceName(deps, name)
   if ('error' in valid) return valid
-  const binding = await newSpaceBinding(deps)
+  if (pick.agent !== undefined && !deps.agents.get(pick.agent)) return { error: { code: 'NO_SUCH_AGENT', message: 'No such agent' } }
+  const agentId = pick.newAgent ? (await deps.agentAdmin.createAgent(pick.newAgent)).id : pick.agent
+  const binding = await newSpaceBinding(deps, agentId)
   if ('error' in binding) return binding
   const { brainId, token } = await provisionSpace(valid.name, binding.agent, binding.human)
-  return { space: openNewSpace(deps, { id: brainId, name: valid.name, agent: binding.agent.id, token, shared: false }) }
+  return { space: await openNewSpace(deps, { id: brainId, name: valid.name, agent: binding.agent.id, token, shared: false }) }
 }
 
 /** What POST /api/spaces answers for a shared space: the space it made (201), the space it re-joined (200), or what refused it, passed through. */
@@ -611,8 +892,57 @@ async function createSharedSpace(deps: HostDeps, body: Record<string, unknown>):
   const ctx = { url: deps.spaces.main.url, agent: binding.agent, handle }
   const result = body.join ? await joinTeamSpace(ctx, valid.name, link, existing) : await createTeamSpace(ctx, valid.name)
   if ('refused' in result) return result.refused
-  const space = existing ?? openNewSpace(deps, { id: result.brainId, name: valid.name, agent: binding.agent.id, token: result.token, shared: true })
+  const space = existing ?? await openNewSpace(deps, { id: result.brainId, name: valid.name, agent: binding.agent.id, token: result.token, shared: true })
   return { status: existing ? 200 : 201, body: { space: spaceView(space), team: result.answer.body } }
+}
+
+// The media viewer's files (files-api.ts): one per host, so the recent-files cache lives as long as it.
+const filesApis = new WeakMap<HostDeps, { deps: FilesDeps; recent: ReturnType<typeof createRecentFiles> }>()
+function filesApiOf(deps: HostDeps): { deps: FilesDeps; recent: ReturnType<typeof createRecentFiles> } {
+  const known = filesApis.get(deps)
+  if (known) return known
+  const files: FilesDeps = {
+    cwdOf: (sessionId) => {
+      const entry = deps.bridge.ledger.get(sessionId)
+      if (!entry) return null
+      const project = entry.projectId ? deps.spaces.resolve(entry.spaceId).registry.get(entry.projectId) : undefined
+      return entry.workdir ?? project?.path ?? null
+    },
+    recentSessions: () => deps.bridge.ledger.list()
+      .map((entry) => {
+        const owner = deps.spaces.resolve(entry.spaceId)
+        const view = sessionView(deps, entry.projectId ? owner.registry.get(entry.projectId) : undefined, entry)
+        return { sessionId: entry.sessionId, title: view.summary || 'Session', projectId: entry.projectId, spaceId: owner.id, lastActivity: view.lastActivity }
+      })
+      .sort((a, b) => b.lastActivity.localeCompare(a.lastActivity)),
+    replyTexts: (sessionId) => deps.replyTexts?.(sessionId) ?? Promise.resolve(null),
+  }
+  const api = { deps: files, recent: createRecentFiles(files) }
+  filesApis.set(deps, api)
+  return api
+}
+
+/** A task run without a desk (POST /api/tasks/run): its answer, from the request body. */
+async function runTask(deps: HostDeps, space: BrainSpace | null, body: Record<string, unknown>): Promise<{ status: number; payload: unknown }> {
+  const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null)
+  const projectId = str(body.projectId), prompt = str(body.prompt), taskId = str(body.taskId)
+  if (!space || !projectId || !prompt || !taskId) return { status: 400, payload: { error: { code: 'INVALID_RUN', message: 'projectId, prompt and taskId are required' } } }
+  if (!space.registry.get(projectId)) return { status: 404, payload: { error: { code: 'NO_SUCH_PROJECT', message: `No project ${projectId} in this space` } } }
+  // One live session per task (application/task-lease.ts): a task that has its session gets the run's prompt there,
+  // as a worker of a session would; a session still starting on it, or a holder that cannot take it, refuses.
+  // The user wrote a line of it.
+  const promptBy = body.promptByUser === true ? 'user' as const : 'brief' as const
+  const lease = routeDepsOf({ spawns: deps.spawns, ledger: deps.bridge.ledger, deliver: deps.deliver, ...deps.taskLease })
+  const route = await routeToTaskHolder(lease, { taskId, prompt, promptBy, fromSessionId: null, from: null })
+  if (route.kind === 'refused') return { status: 409, payload: { error: route.refusal } }
+  if (route.kind === 'routed') return { status: 200, payload: { id: route.session.sessionId, routed: true } }
+  const taken = takenSince(lease, taskId, route.replaced)
+  if (taken) return { status: 409, payload: { error: taken } }
+  const request = deps.spawns.add({
+    projectId, prompt, promptBy, title: str(body.title), fromSessionId: null, origin: 'runner', taskId,
+    ...(space.main ? {} : { spaceId: space.id }),
+  })
+  return { status: 202, payload: { id: request.id } }
 }
 
 async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, deps: HostDeps): Promise<boolean> {
@@ -621,9 +951,23 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
   const parts = url.pathname.split('/').filter(Boolean) // ['api', ...]
   if (parts[0] !== 'api') return false
   const [, resource, id] = parts
-  if (await handleSpawnApi(req, res, { workers: deps.workers, outsideToken: deps.outsideToken, deliver: deps.deliver, spawns: deps.spawns, spawnToken: deps.spawnToken, spaces: deps.spaces, ledger: deps.bridge.ledger, providers: deps.providers }, url.pathname, method, json, readJson)) return true
+  if (await handleSpawnApi(req, res, { workers: deps.workers, place: deps.place, outsideToken: deps.outsideToken, deliver: deps.deliver, spawns: deps.spawns, spawnToken: deps.spawnToken, spaces: deps.spaces, ledger: deps.bridge.ledger, sessionNamed: deps.sessionNamed, ...deps.taskLease }, url.pathname, method, json, readJson)) return true
+  // The subscriptions and APIs agents run on (subscriptions-api.ts).
+  if (await handleSubscriptionsApi(req, res, { subscriptions: deps.subscriptions, setupToken: deps.setupToken }, url.pathname, method, json, readJson)) return true
   // The home's agents and the agent upgrade's leftovers (agents-api.ts).
-  if (await handleAgentsApi(req, res, { agents: deps.agents, spaces: deps.spaces }, url.pathname, method, json, readJson)) return true
+  if (await handleAgentsApi(req, res, { agents: deps.agents, spaces: deps.spaces, admin: deps.agentAdmin }, url.pathname, method, json, readJson)) return true
+  if (deps.runtimeMigration && handleRuntimeMigrationApi(res, { migration: deps.runtimeMigration }, url.pathname, method, json)) return true
+  // Whether new sessions keep their temp files in a folder of their own, and where (agent-temp-api.ts).
+  if (await handleAgentTempApi(req, res, deps.agentTemp, url.pathname, method, json, readJson)) return true
+  if (deps.contacts && await handleContactsApi(req, res, deps.contacts, url, method, json, readJson)) return true
+  if (deps.chats && await handleChatsApi(req, res, deps.chats, url.pathname, method, json, readJson)) return true
+  if (deps.jobs && await handleJobsApi(req, res, deps.jobs, url.pathname, method, json, readJson)) return true
+  if (deps.tasks && await handleTasksApi(req, res, deps.tasks, url.pathname, method, json, readJson)) return true
+  if (deps.push && await handlePushApi(req, res, deps.push, url, method, json, readJson)) return true
+  if (url.pathname === '/api/file' || url.pathname.startsWith('/api/files/')) {
+    const files = filesApiOf(deps)
+    if (await handleFilesApi(req, res, files.deps, files.recent, url, method, json, readJson)) return true
+  }
 
   // v0.19: the model a cockpit session runs on, for the EML MCP server's
   // provenance stamp (it calls this per write, /model can switch mid-session).
@@ -642,7 +986,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
 
   // The EML account (Settings › Account): sign-in by email code, the account
   // and its team brains, sign-out. The session stays in the host (account.ts).
-  if (resource === 'account' && await handleAccountApi(req, res, url, method, json, readJson)) return true
+  if (resource === 'account' && await handleAccountApi(req, res, url, method, json, readJson, deps.accountGate)) return true
 
   // Spaces: the list in the user's order, the order itself (dragged in the
   // header), and a new local one (Settings › Spaces).
@@ -672,9 +1016,28 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
         json(res, answer.status, answer.body)
         return true
       }
-      const result = await createSpace(deps, typeof body.name === 'string' ? body.name : '')
-      if ('error' in result) json(res, 400, { error: result.error })
-      else json(res, 201, { space: spaceView(result.space) })
+      // The agent it binds: one the home has (agent), one made with it (newAgent: { name }), else the main space's.
+      if (body.agent !== undefined && body.newAgent !== undefined) {
+        json(res, 400, { error: { code: 'INVALID_INPUT', message: 'Give an agent or a new agent, not both.' } })
+        return true
+      }
+      if ((body.agent !== undefined && typeof body.agent !== 'string') || (body.newAgent !== undefined && (!body.newAgent || typeof body.newAgent !== 'object' || Array.isArray(body.newAgent)))) {
+        json(res, 400, { error: { code: 'INVALID_INPUT', message: 'agent is an agent\'s id; newAgent is { name }.' } })
+        return true
+      }
+      const newAgent = body.newAgent as Record<string, unknown> | undefined
+      let result: { space: BrainSpace } | SpaceError
+      try {
+        result = await createSpace(deps, typeof body.name === 'string' ? body.name : '', {
+          ...(typeof body.agent === 'string' ? { agent: body.agent } : {}),
+          ...(newAgent ? { newAgent: { name: newAgent.name } } : {}),
+        })
+      } catch (err) {
+        if (err instanceof AgentError) { agentFailure(res, json, err, {}, 'SPACE_CREATE_FAILED'); return true }
+        throw err
+      }
+      if ('error' in result) { json(res, 400, { error: result.error }); return true }
+      json(res, 201, { space: spaceView(result.space) })
     } catch (err) {
       json(res, 500, { error: { code: 'SPACE_CREATE_FAILED', message: (err as Error).message } })
     }
@@ -727,6 +1090,51 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
     const target = deps.spaces.get(id)
     if (!target) { json(res, 404, { error: { code: 'NO_SUCH_SPACE', message: 'No such brain space' } }); return true }
     const body = await readJson(req)
+    // One change per request: a body naming more would see only the first applied.
+    if (['agent', 'use', 'run', 'color', 'name'].filter((key) => body[key] !== undefined).length > 1) {
+      json(res, 400, { error: { code: 'INVALID_INPUT', message: 'Change one of agent, use, run, color or name at a time.' } })
+      return true
+    }
+    // The agent it binds: its chats move along (application/agents.ts moveSpaceToAgent), refused while sessions run.
+    if (body.agent !== undefined) {
+      if (typeof body.agent !== 'string') { json(res, 400, { error: { code: 'INVALID_INPUT', message: 'agent must be an agent\'s id.' } }); return true }
+      try {
+        await deps.agentAdmin.moveSpaceToAgent(target.id, body.agent)
+        json(res, 200, { space: spaceView(target) })
+      } catch (err) {
+        agentFailure(res, json, err, { space: true }, 'SPACE_AGENT_FAILED')
+      }
+      return true
+    }
+    if (body.use !== undefined) {
+      const raw = body.use as Partial<Record<ProviderId, unknown>> | undefined
+      const use = parseSpaceUse(raw)
+      if (!use || PROVIDER_IDS.some((provider) => use[provider] !== raw?.[provider])) {
+        json(res, 400, { error: { code: 'INVALID_INPUT', message: 'Choose a subscription or None for each CLI.' } })
+        return true
+      }
+      try {
+        await deps.spaceUse.choose(target.id, use)
+        // A switch moves no chat any more: none is ever kept behind (the field stays for the page's reader).
+        json(res, 200, { space: spaceView(target), kept: 0 })
+      } catch (err) {
+        const code = err instanceof SpaceUseError ? err.code : 'RUNTIME_PROBLEM'
+        json(res, SPACE_USE_STATUS[code], { error: { code, message: (err as Error).message } })
+      }
+      return true
+    }
+    // What its sessions start with and may do (domain/space-run.ts): a part of it at a time.
+    if (body.run !== undefined) {
+      try {
+        // Its session files are written again with its plugins: when they can't be read, nothing changes.
+        const changed = await deps.spaces.changeRun(target, body.run, async () => (await spacePlugins.snapshot()).filesFor(target.id))
+        if ('problem' in changed) { json(res, 400, { error: { code: 'INVALID_INPUT', message: changed.problem } }); return true }
+        json(res, 200, { space: spaceView(target) })
+      } catch (err) {
+        json(res, 500, { error: { code: 'SPACE_RUN_FAILED', message: (err as Error).message } })
+      }
+      return true
+    }
     if (body.color !== undefined) {
       if (!isSpaceColor(body.color)) { json(res, 400, { error: { code: 'NO_SUCH_COLOR', message: 'No such space colour' } }); return true }
       try {
@@ -756,7 +1164,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
         return { ...sessionView(deps, entry.projectId ? owner.registry.get(entry.projectId) : undefined, entry), spaceId: owner.id }
       })
       .sort((a, b) => b.lastActivity.localeCompare(a.lastActivity))
-    // Workers waiting for free memory have no entry yet: their parents count them.
+    // Workers waiting for a place have no entry yet: their parents count them.
     const queued = deps.spawns.list().flatMap((request) => (request.fromSessionId && !request.open ? [{ id: request.id, parentSessionId: request.fromSessionId }] : []))
     json(res, 200, { sessions, queued })
     return true
@@ -773,6 +1181,34 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
     return true
   }
 
+  // A task run without a desk (task-run.tsx, "No desk"): the page asks, the host starts it unattended
+  // like a runner step; it shows next to its task and in Your turn when it asks. Page Origin only.
+  // One Start names one operation (`opId`): the same id again answers what the first did (application/recent-operations.ts).
+  if (resource === 'tasks' && id === 'run' && method === 'POST') {
+    const space = deps.spaces.fromHeader(req.headers['x-cockpit-space'])
+    const body = await readJson(req)
+    const run = () => runTask(deps, space, body)
+    const opId = operationId(body)
+    const answer = await (deps.runOperations && opId ? deps.runOperations.once(`${space?.id ?? ''}:${opId}`, run) : run())
+    json(res, answer.status, answer.payload)
+    return true
+  }
+
+  // A session's task at start, from its task hook (task-hook.ts).
+  if (resource === 'session-task' && !id && method === 'POST') {
+    const caller = req.headers['x-cockpit-session']
+    if (req.headers['x-cockpit-token'] !== deps.spawnToken || typeof caller !== 'string') {
+      json(res, 403, { error: { code: 'FORBIDDEN', message: 'Only a cockpit session can ask for its task' } })
+      return true
+    }
+    try {
+      json(res, 200, { text: deps.sessionTask ? await deps.sessionTask.context(caller) : '' })
+    } catch (err) {
+      json(res, 502, { error: { code: 'TASK_FAILED', message: (err as Error).message } })
+    }
+    return true
+  }
+
   if (await handleSessionActions(req, res, deps, resource, id, parts[3], method)) return true
 
   // Every other route works in one space.
@@ -782,6 +1218,8 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
   try {
     // The cockpit's own plugins: their switches, Worktrees' reads, and Notes refused while off (plugins-api.ts).
     if (await handlePluginsApi(req, res, pluginsDeps(deps, space), url, method, json, readJson)) return true
+    // The skills per space: their catalogue and switches (skills-api.ts).
+    if (deps.spaceSkills && await handleSkillsApi(req, res, { skills: deps.spaceSkills }, url, method, json, readJson)) return true
     if (await handleNotesApi(req, res, { loopbackUrl: space.url, brainToken: space.token }, url, method, json, readJson, space.notes)) return true
 
     // The first-run setup server answers { needed: true } (setup.ts). Here:
@@ -789,7 +1227,23 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
     // then shows its sign-in card (onboarding.ts).
     if (resource === 'setup' && !id && method === 'GET') {
       const pending = (await readCockpitConfig())?.onboarding === 'pending'
-      json(res, 200, { needed: false, signIn: pending && !(await deps.providers.get('claude')?.auth.signedIn().catch(() => false)) })
+      const claude = deps.providers.get('claude')
+      json(res, 200, { needed: false, signIn: pending && !(claude && await signedInFor(space, claude)) })
+      return true
+    }
+    // The card's sign-in: the agent and the browser subscription of its own it signs in for ({ agent, subscription }),
+    // or { signedIn: true } once the main space runs on one. Only while the first run is on.
+    if (resource === 'setup' && id === 'sign-in' && !parts[3] && method === 'POST') {
+      if (!deps.firstRun || (await readCockpitConfig())?.onboarding !== 'pending') {
+        json(res, 409, { error: { code: 'NOT_FIRST_RUN', message: 'The first run is over; sign in under Settings › Subscriptions & APIs.' } })
+        return true
+      }
+      try {
+        json(res, 200, await deps.firstRun.target())
+      } catch (err) {
+        if (err instanceof FirstRunError) json(res, 409, { error: { code: err.code, message: err.message } })
+        else json(res, 500, { error: { code: 'SIGN_IN_FAILED', message: (err as Error).message } })
+      }
       return true
     }
 
@@ -845,6 +1299,24 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
       return true
     }
 
+    // A file of any type attached to a chat message: stored in the session's folder, named by its upload id.
+    if (resource === 'sessions' && id && parts[3] === 'files' && parts.length === 4 && method === 'POST') {
+      const name = url.searchParams.get('name') ?? ''
+      const refuse = (status: number, code: string, message: string) => { req.resume(); json(res, status, { error: { code, message } }) }
+      // A new chat is not in the ledger until its first message: a view that has it open knows it.
+      if (!deps.bridge.ledger.has(id) && !deps.chat.has(id)) { refuse(404, 'NOT_FOUND', 'Session not found'); return true }
+      if (!name.trim()) { refuse(400, 'INVALID_INPUT', 'The file needs a name.'); return true }
+      try {
+        json(res, 200, await deps.chatFiles.save(id, name, req))
+      } catch (error) {
+        // A write that failed mid-file (a full disk) left the rest of the body unread.
+        req.resume()
+        if (!(error instanceof ChatFileError)) throw error
+        json(res, error.status, { error: { code: error.code, message: error.message } })
+      }
+      return true
+    }
+
     // A pasted image as the chat view shows it.
     if (resource === 'paste-image' && id && method === 'GET') {
       const image = pastedImageFile(id)
@@ -856,14 +1328,26 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
 
     // Settings › Preferences › Sessions: memory ceiling, idle stop, running cap (session-limits.ts).
     if (resource === 'limits' && !id && method === 'GET') {
-      json(res, 200, { limits: readLimits(), ceilingUnavailable: deps.memoryUnavailable ?? null })
+      json(res, 200, { limits: readLimits(), ceilingUnavailable: deps.memoryUnavailable ?? null, line: deps.waitingLine() })
       return true
     }
     if (resource === 'limits' && !id && method === 'PATCH') {
       const body = (await readJson(req)) as unknown
       const result = body && typeof body === 'object' && !Array.isArray(body) ? writeLimits(body as Record<string, unknown>) : 'expected an object'
       if (typeof result === 'string') json(res, 400, { error: { code: 'INVALID_INPUT', message: result } })
-      else json(res, 200, { limits: result, ceilingUnavailable: deps.memoryUnavailable ?? null })
+      else json(res, 200, { limits: result, ceilingUnavailable: deps.memoryUnavailable ?? null, line: deps.waitingLine() })
+      return true
+    }
+
+    // Settings › Advanced › Terminal fallback (terminal-fallback.ts): whether an agent session may open in a terminal.
+    if (resource === 'terminal-fallback' && !id && method === 'GET') {
+      json(res, 200, readTerminalFallback())
+      return true
+    }
+    if (resource === 'terminal-fallback' && !id && method === 'PATCH') {
+      const result = writeTerminalFallback(await readJson(req))
+      if (typeof result === 'string') json(res, 400, { error: { code: 'INVALID_INPUT', message: result } })
+      else json(res, 200, result)
       return true
     }
 
@@ -890,10 +1374,9 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
     }
 
     // App updates (Settings › About › Updates, the update banner): status, a
-    // check against GitHub Releases, install + restart, go back, the update
-    // channel (stable | alpha, checked again right away), and the GitHub
-    // token — write-only from the browser (GET reports only its source). The
-    // banner after an update reads the "What's new" of the releases it brought.
+    // check against the account service's releases, install + restart, go
+    // back, and the update channel (stable | alpha, checked again right away).
+    // The banner after an update reads the "What's new" of the releases it brought.
     if (resource === 'app-update') {
       if (!id && method === 'GET') { json(res, 200, readAppUpdateStatus()); return true }
       if (id === 'notes' && method === 'GET') {
@@ -913,7 +1396,13 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
             const behind = await spacesBehindRelay(deps.spaces.list())
             if (behind.length > 0) throw new Error(`This update changes the brain format, and ${behind.length === 1 ? `the shared space "${behind[0]}" is` : `the shared spaces ${behind.map(n => `"${n}"`).join(', ')} are`} not in sync with the relay yet. Update once ${behind.length === 1 ? 'it is' : 'they are'} connected and caught up.`)
           }
-          json(res, 200, id === 'apply' ? await applyUpdate(body?.version) : await rollbackUpdate())
+          // once the release is ready to switch to, every shared brain moves to its schema: the other members' older cockpits stop writing into it
+          const schema = id === 'apply' && changesBrainSchema(body?.version) ? brainSchemaOf(body?.version) : null
+          const cross = schema === null ? undefined : async () => {
+            const failed = await crossSharedSpaces(deps.spaces.list(), schema)
+            if (failed.length > 0) throw new Error(`This update changes the brain format, and the shared ${failed.length === 1 ? 'space' : 'spaces'} ${failed.join(', ')} could not be moved to it. The update was not switched to; try again once ${failed.length === 1 ? 'it is' : 'they are'} live.`)
+          }
+          json(res, 200, id === 'apply' ? await applyUpdate(body?.version, cross) : await rollbackUpdate())
         } catch (err) {
           json(res, 409, { error: { code: 'UPDATE_FAILED', message: (err as Error).message } })
         }
@@ -926,38 +1415,70 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
         json(res, 200, await checkForUpdate())
         return true
       }
-      if (id === 'token' && (method === 'PUT' || method === 'DELETE')) {
-        const body = method === 'PUT' ? ((await readJson(req)) as { token?: unknown }) : { token: null }
-        const error = writeGithubToken(body?.token ?? null)
-        if (error) { json(res, 400, { error: { code: 'INVALID_INPUT', message: error } }); return true }
-        json(res, 200, method === 'PUT' ? await checkForUpdate() : readAppUpdateStatus())
-        return true
-      }
     }
 
-    // Claude sign-in (Settings › Models): mode (Claude Code login | setup-token),
-    // the account Claude Code reports, the optional token. The token is
-    // write-only from the browser: GET returns set/prefix, never the value.
-    // Settings › Models › Sign in: a session that starts with /login, in the
-    // active pane's project or the Getting started project (onboarding.ts).
-    if (resource === 'agents' && id === 'login' && parts[3] === 'session' && method === 'POST') {
-      const body = await readJson(req)
-      const requested = typeof body.projectId === 'string' ? body.projectId : null
-      const known = requested && (space.registry.get(requested) || brainIdFromProjectId(requested)) ? requested : null
-      json(res, 202, { id: queueSignInSession(space.registry, deps.spawns, known) })
+    // Settings › Agents: the agent CLIs sessions can run with — which one new
+    // sessions start with, each one's cockpit-owned runtime (version, background
+    // updates, check now, roll back) and its own settings.
+    // The launchers' agent picker: the models each chat-capable agent offers a new chat (application/chat-models.ts).
+    // Only the agents offered in the space (notOfferedIn).
+    if (resource === 'providers' && id === 'models' && !parts[3] && method === 'GET') {
+      const refusals = await Promise.all(deps.providers.all().map((p) => notOfferedIn(space, p)))
+      const offered = deps.providers.all().filter((_, i) => refusals[i] === null)
+      json(res, 200, { providers: await chatModels({ providers: offered, reported: (provider) => deps.reportedModels?.read(provider) ?? [], space: sessionSpaceOf(space) }) })
       return true
     }
 
-    // Settings › Models: the agent CLIs sessions can run with — which one new
-    // sessions start with, each one's cockpit-owned runtime (version, background
-    // updates, check now, roll back) and its own settings.
     if (resource === 'providers') {
       const provider = id ? deps.providers.get(id) : undefined
       if (id && !provider) { json(res, 404, { error: { code: 'NOT_FOUND', message: 'Unknown provider' } }); return true }
       const [, , , section, action] = parts
+      // `?subscription=` names the browser subscription a sign-in is for: its one folder on this computer, which every
+      // agent and space on it uses, so one sign-in serves them all (an `agent` beside it is not read). Absent: the
+      // request's space. A step of a sign-in already started names its target too, and finds only that target's
+      // attempt: one for a folder that is gone is no longer open. `?login=` and `?agent=` alone are retired.
+      const attempt = provider && section === 'sign-in' && action
+      const subscriptionId = url.searchParams.get('subscription')
+      if (subscriptionId !== null) {
+        try {
+          const subscription = subscriptionStore.get(subscriptionId)
+          if (!provider || section !== 'sign-in' || subscription?.kind !== 'signin' || subscription.cli !== provider.id) {
+            json(res, 404, attempt ? SIGN_IN_GONE : { error: { code: 'NOT_FOUND', message: 'No matching browser subscription.' } })
+            return true
+          }
+          const target = subscriptionSignInTarget({ provider: provider.id, id: subscriptionId, create: !action && method === 'POST' })
+          if (!action && method === 'GET') {
+            const folders = target.runtime
+            const signedIn = Boolean(folders?.configDirs[provider.id]) && !!folders && await provider.auth.signedIn(folders)
+            // Who is signed in there, and who the subscription names: a sign-in to another account is shown, never blocked.
+            const account = signedIn && folders ? (await provider.auth.account(folders).catch(() => null))?.email ?? null : null
+            json(res, 200, { signedIn, account, expected: subscription.who })
+            return true
+          }
+          if (!target.runtime?.configDirs[provider.id]) {
+            json(res, 404, attempt ? SIGN_IN_GONE : { error: { code: 'NOT_FOUND', message: 'This subscription has no folder on this computer yet.' } })
+            return true
+          }
+          await handleSignIn(req, res, provider, target, action ?? null, parts[5] ?? null, method, () => deps.signedIn?.(provider.id))
+        } catch (err) {
+          json(res, 400, { error: { code: 'SIGN_IN_FAILED', message: (err as Error).message } })
+        }
+        return true
+      }
+      if (url.searchParams.has('login') || url.searchParams.has('agent')) {
+        json(res, attempt ? 404 : 400, attempt ? SIGN_IN_GONE : {
+          error: { code: 'INVALID_INPUT', message: 'Choose a browser subscription and sign in in Settings › Subscriptions & APIs.' },
+        })
+        return true
+      }
+      const target = sessionSpaceOf(space)
+      if (provider && section === 'sign-in') {
+        await handleSignIn(req, res, provider, target, action ?? null, parts[5] ?? null, method, () => deps.signedIn?.(provider.id))
+        return true
+      }
       let handled = false
       if (!id && method === 'GET') {
-        // Settings › Models asks for a fresh look at the sign-ins (?refresh=1); the menus take the cached answer.
+        // Settings › Agents asks for a fresh look at the sign-ins (?refresh=1); the menus take the cached answer.
         if (url.searchParams.get('refresh') === '1') for (const p of deps.providers.all()) p.auth.invalidate()
         handled = true
       }
@@ -1000,32 +1521,12 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
         handled = true
       }
       if (handled) {
-        json(res, 200, { providers: await providerViews(deps) })
+        // The space's own view reads the sign-ins where its sessions keep them: its agent's folders, when it has its own.
+        json(res, 200, { providers: await providerViews(deps, space) })
         return true
       }
     }
 
-    if (resource === 'agents' && id === 'login' && !parts[3]) {
-      if (method === 'GET') {
-        if (url.searchParams.has('refresh')) invalidateAccountCache()
-        json(res, 200, await claudeLoginStatus())
-        return true
-      }
-      if (method === 'PUT' || method === 'PATCH') {
-        const body = (await readJson(req)) as { token?: unknown; mode?: unknown; permissionMode?: unknown; renderer?: unknown; remoteControl?: unknown; chatView?: unknown }
-        const error = method === 'PUT' ? writeClaudeLogin(body?.token) : writeAgentPatch(body)
-        if (error) { json(res, 400, { error: { code: 'INVALID_INPUT', message: error } }); return true }
-        invalidateAccountCache()
-        json(res, 200, await claudeLoginStatus())
-        return true
-      }
-      if (method === 'DELETE') {
-        clearClaudeLogin()
-        invalidateAccountCache()
-        json(res, 200, await claudeLoginStatus())
-        return true
-      }
-    }
 
     // Session hook → turn state (see turn-state.ts). turn-hook.ts from the agent CLI,
     // no Origin; the per-boot token in the hook header is the guard.
@@ -1038,7 +1539,11 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
       // provider's own id, which the ledger keeps for resume and transcripts.
       const named = req.headers[HOOK_SESSION_HEADER]
       applySessionHook(
-        { providers: deps.providers, ledger: deps.bridge.ledger, turns: deps.turns },
+        {
+          providers: deps.providers, ledger: deps.bridge.ledger, turns: deps.turns,
+          waitsOnHelpers: (sessionId: string) => deps.chat.holdTurnOpen(sessionId),
+          reportsTurns: (sessionId: string) => deps.chat.reportsTurns(sessionId),
+        },
         typeof named === 'string' && named ? named : null,
         await readJson(req),
       )
@@ -1057,7 +1562,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
       const send = (event: string, data: unknown) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
       res.write('retry: 2000\n\n')
       send('snapshot', deps.turns.snapshot())
-      const onTurn = (event: TurnEvent) => send('turn', { ...event, ...turnNotice(deps, event) })
+      const onTurn = (event: TurnEvent) => send('turn', event)
       deps.turns.on('turn', onTurn)
       const detachSpawns = attachSpawnEvents(deps.spawns, send)
       // Note changes of every space, each tagged with its space (null = main,
@@ -1068,6 +1573,8 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
       }
       for (const s of deps.spaces.list()) followNotes(s)
       detachNotes.push(deps.spaces.onAdd(followNotes))
+      // The task board moved: which tasks changed whose turn (application/task-board.ts).
+      if (deps.tasks) detachNotes.push(deps.tasks.board.onChange((changes) => send('tasks', { changes })))
       const keepAlive = setInterval(() => res.write(': keep-alive\n\n'), 25_000)
       req.on('close', () => {
         clearInterval(keepAlive)
@@ -1083,14 +1590,30 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
       json(res, 200, { projects: await listProjects(deps, space) })
       return true
     }
+    // Every project is a brain project (decision cockpit-brain-project-model): a folder is added as a brain
+    // project's folder (PATCH path), no longer on its own.
     if (resource === 'projects' && !id && method === 'POST') {
+      json(res, 410, { error: { code: 'FOLDER_PROJECTS_GONE', message: 'A folder is added as the folder of a brain project: create the brain project, then set its folder.' } })
+      return true
+    }
+    // A folder-only project joins a brain project of this space: the brain project takes the folder and its sessions.
+    if (resource === 'projects' && id && parts[3] === 'link' && method === 'POST') {
       const body = await readJson(req)
-      const { project, created } = space.registry.create(
-        typeof body.path === 'string' ? body.path : '',
-        typeof body.customName === 'string' ? body.customName : null,
-      )
-      if (project.path) trustProject(deps, space, project.path)
-      json(res, created ? 201 : 200, { success: true, created, project: projectView(deps, space, project) })
+      const brainId = typeof body.project === 'string' ? body.project.trim() : ''
+      let brain: BrainProject | undefined
+      try { brain = (await space.projects.list()).find((p) => p.id === brainId && p.status !== 'archived') } catch {
+        json(res, 502, { error: { code: 'BRAIN_UNAVAILABLE', message: 'The brain did not answer. Nothing was changed; try again.' } })
+        return true
+      }
+      if (!brain) { json(res, 404, { error: { code: 'NO_SUCH_PROJECT', message: `No open brain project "${brainId}" in this space.` } }); return true }
+      const project = space.registry.link(id, brain.id, brain.name)
+      deps.bridge.ledger.reassignProject(id, project.projectId, space.ledgerKey)
+      if (project.path) {
+        trustProject(deps, space, project.path)
+        // Brain schema 28: the folder is the mission's workspace in the brain (tried again at the next start when it fails)
+        registerWhenLive(space, (line) => console.log(`[projects] ${line}`))
+      }
+      json(res, 200, { success: true, project: projectView(deps, space, project, brain) })
       return true
     }
     // Moving a project into a shared space (project-move.ts): the plan, then
@@ -1108,6 +1631,10 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
       const target = deps.spaces.get(typeof body.target === 'string' ? body.target : '')
       if (!target) { json(res, 404, { error: { code: 'NO_SUCH_SPACE', message: 'No such brain space' } }); return true }
       const answer = await moveProject(space, target, brainProjectOf(id), typeof body.plan_hash === 'string' ? body.plan_hash : '')
+      // Brain schema 28: the moved missions' folders become workspaces in the target's brain (tried again at the next start when it fails)
+      if (answer.status === 200) {
+        registerWhenLive(target, (line) => console.log(`[move] ${line}`))
+      }
       json(res, answer.status, answer.body)
       return true
     }
@@ -1153,7 +1680,11 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
       })
       // The registry keeps a copy of the brain name for when the brain is unreachable.
       if (brainName !== null && entry.brainProjectId) project = space.registry.ensureBrain(entry.brainProjectId, brainName)
-      if (typeof requestedPath === 'string' && project.path) trustProject(deps, space, project.path)
+      if (typeof requestedPath === 'string' && project.path) {
+        trustProject(deps, space, project.path)
+        // Brain schema 28: the folder is the mission's workspace in the brain (tried again at the next start when it fails)
+        registerWhenLive(space, (line) => console.log(`[projects] ${line}`))
+      }
       json(res, 200, { success: true, project: projectView(deps, space, project, renamedBrain) })
       return true
     }
@@ -1184,8 +1715,23 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
     }
     if (resource === 'sessions' && id && method === 'PATCH') {
       const body = await readJson(req)
+      // A session with a task is called by its task: renaming the session renames the task.
+      // A brain that refuses the name leaves both as they were.
+      // The task is then the only one holding the name: the session's own title is cleared, not kept as a second copy.
+      const title = typeof body.title === 'string' ? body.title.replace(/\s+/g, ' ').trim() : ''
+      let taskNamed = false
+      if (title && deps.bridge.ledger.get(id)?.taskId && deps.sessionTask) {
+        try {
+          taskNamed = await deps.sessionTask.renamed(id, title)
+        } catch (err) {
+          const refusal = renameRefusal(err)
+          json(res, refusal.status, { error: { code: refusal.code, message: refusal.message } })
+          return true
+        }
+        if (taskNamed) await deps.tasks?.board.refresh().catch(() => {})
+      }
       const entry = deps.bridge.ledger.update(id, {
-        title: typeof body.title === 'string' ? body.title : undefined,
+        title: taskNamed ? null : typeof body.title === 'string' ? body.title : undefined,
         pinned: typeof body.isPinned === 'boolean' ? body.isPinned : undefined,
       })
       if (!entry) { json(res, 404, { error: { code: 'NOT_FOUND', message: 'Session not found' } }); return true }
@@ -1194,21 +1740,13 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
       json(res, 200, { success: true, session: sessionView(deps, project, { sessionId: id, ...entry }) })
       return true
     }
-    // The user closed a pane (×): a session kept running for Remote Control is
-    // no longer kept; like any detached session it ends after the timeout.
-    if (resource === 'sessions' && id && parts[3] === 'release' && method === 'POST') {
-      if (!deps.bridge.ledger.get(id)) { json(res, 404, { error: { code: 'NOT_FOUND', message: 'Session not found' } }); return true }
-      const body = await readJson(req)
-      const paneId = typeof body.paneId === 'string' && body.paneId ? body.paneId : null
-      json(res, 200, { success: true, released: deps.bridge.releasePane(id, paneId) })
-      return true
-    }
     if (resource === 'sessions' && id && method === 'DELETE') {
       const entry = deps.bridge.ledger.get(id)
       if (!entry) { json(res, 404, { error: { code: 'NOT_FOUND', message: 'Session not found' } }); return true }
       deps.bridge.killSession(id)
       await deps.chat.kill(id)
       deps.turns.forget(id)
+      deps.sessionGone?.(id)
       const project = entry.projectId ? deps.spaces.resolve(entry.spaceId).registry.get(entry.projectId) : undefined
       deps.providers.forSession(id).deleteTranscript(deps.bridge.sessionRef(id, project?.path ?? null))
       deps.bridge.ledger.remove(id)
@@ -1323,12 +1861,34 @@ export function serveStatic(req: http.IncomingMessage, res: http.ServerResponse)
 
 /**
  * The write routes a session reaches with its own per-boot token instead of
- * the page's Origin: /api/hook, /api/spawn, /api/session-title/<id>. Every
+ * the page's Origin: /api/hook, /api/jobs (a session scheduling), /api/v1/chats/* (a session's WhatsApp tools),
+ * /api/session-task, /api/session-title/<id>, /api/sessions/<target>/message. Every
  * other write — a project's move into a shared space among them — needs the
  * cockpit page's Origin.
  */
 export function isTokenEndpoint(url: string): boolean {
-  return /^\/api\/(hook|spawn|session-title\/[0-9a-f-]{36}|sessions\/[a-zA-Z0-9_.:-]+\/message)(\?|$)/.test(url)
+  return /^\/api\/(hook|jobs|session-task|session-title\/[0-9a-f-]{36}|sessions\/[a-zA-Z0-9_.:-]+\/message|v1\/chats\/(send|read|contacts|link))(\?|$)/.test(url)
+}
+
+/**
+ * The reads that need the cockpit page like a write does: GET /api/account/referral lists the emails of the people
+ * who joined through the user's link, and /api/v1/contacts shows a stranger's messages and number; no session and no
+ * other page may read them. Every other read is open (createHostServer).
+ */
+export function isOriginRead(url: string): boolean {
+  return /^\/api\/account\/referral(\?|$)/.test(url) || /^\/api\/v1\/contacts\//.test(url)
+}
+
+/**
+ * Whether a request comes from the cockpit page: an allowlisted Origin, or, on a GET, Sec-Fetch-Site same-origin.
+ * Browsers send no Origin on a same-origin GET (Fetch spec), so the page's own read carries only the second; a
+ * page of another origin can set neither, and a client outside a browser that forges one is a session working
+ * around the guard on purpose, as it could forge the Origin.
+ */
+export function fromPage(req: http.IncomingMessage, origins: string[]): boolean {
+  const origin = req.headers.origin
+  if (origin !== undefined) return origins.includes(origin)
+  return (req.method === 'GET' || req.method === 'HEAD') && req.headers['sec-fetch-site'] === 'same-origin'
 }
 
 export function createHostServer(deps: HostDeps, allowedOrigins: string[]): http.Server {
@@ -1348,31 +1908,55 @@ export function createHostServer(deps: HostDeps, allowedOrigins: string[]): http
     // The brain MCP endpoint (brain-mcp.ts): local agent sessions only, no
     // Origin; the space's MCP token and a known session are its guard.
     if (url === MCP_PATH || url.startsWith(`${MCP_PATH}?`)) { void deps.brainMcp.handle(req, res); return }
+    // The cockpit MCP endpoint (cockpit-mcp.ts): the cockpit's own tools for terminal sessions, behind the same guard.
+    if (deps.cockpitMcp && (url === COCKPIT_MCP_PATH || url.startsWith(`${COCKPIT_MCP_PATH}?`))) { void deps.cockpitMcp.handle(req, res); return }
     // The hook routes (brain-mcp.ts HOOKS_PATH): the session hooks' reads, the space's MCP token as the bearer.
     if (url.startsWith(`${HOOKS_PATH}/`)) { void deps.brainMcp.handleHooks(req, res); return }
+    // The relay to remote MCP servers the user signed in to here (mcp-relay.ts): sessions on this
+    // machine, no Origin; the sign-in's own key in its header is the guard.
+    if (url.startsWith(`${RELAY_PATH}/`)) { void mcpRelay.handle(req, res).catch((err) => fail(res, err)); return }
     // CSRF guard for the whole API surface, including the brain proxy (the host
     // injects the brain token, so a cross-origin write would otherwise reach the
     // real brain): every state-changing /api/* call must carry an allowlisted
     // Origin — the cockpit's own page. The token-authenticated machine endpoints
     // carry no Origin and are exempt: /api/hook (session hooks, per-boot token in
-    // the x-cockpit-hook header), /api/spawn (worker spawn),
-    // /api/session-title/<id> (a session naming itself) and
-    // /api/sessions/<target>/message, all X-Cockpit-Token. Reads
+    // the x-cockpit-hook header), /api/session-title/<id> (a session naming itself) and
+    // /api/sessions/<target>/message and /api/jobs (a session scheduling), all X-Cockpit-Token. Reads
     // (GET/HEAD) are open; a cross-origin page still can't read the response.
+    // One read is not (isOriginRead): the referral, which lists the emails of
+    // the people who joined, would otherwise be one curl away for any session
+    // on this machine. It needs the page as a write does (fromPage).
     if (url.startsWith('/api/')) {
       const method = req.method ?? 'GET'
       const write = method !== 'GET' && method !== 'HEAD'
-      if (write && !isTokenEndpoint(url) && !gate.origins.includes(req.headers.origin ?? '')) {
+      const refused = write ? !isTokenEndpoint(url) && !gate.origins.includes(req.headers.origin ?? '') : isOriginRead(url) && !fromPage(req, gate.origins)
+      if (refused) {
         json(res, 403, { error: { code: 'FORBIDDEN', message: 'Cross-origin request refused' } })
         return
       }
+    }
+    // Locked without an EML account login: only the account routes and the page answer,
+    // so the page shows the sign-in.
+    if (deps.accountGate.locked() && (accountRequired(url) || url.startsWith('/v1/'))) {
+      json(res, 401, { error: { code: 'ACCOUNT_REQUIRED', message: 'Sign in to your EML account to use this cockpit.' } })
+      return
+    }
+    // The channel bridge, with a space's token (job-contract-api.ts); no page calls these.
+    if (url.startsWith('/v1/') && deps.jobContract) {
+      void handleJobContract(req, res, deps.jobContract, json, readJson).catch((err) => fail(res, err))
+      return
+    }
+    // A job's drafts in the channel bridge, for the review card (channel-bridge-api.ts).
+    if (/^\/api\/bridge(\/|\?|$)/.test(url) && deps.channelBridge) {
+      void handleBridgeApi(req, res, deps.channelBridge).catch((err) => fail(res, err))
+      return
     }
     // Only /api/brain and /api/brain/… — not host routes like /api/brain-info.
     if (/^\/api\/brain(\/|\?|$)/.test(url)) { void proxyBrain(req, res, deps); return }
     if (url.startsWith('/api/')) {
       void handleApi(req, res, deps).then((handled) => {
         if (!handled) json(res, 404, { error: { code: 'NOT_FOUND', message: 'No such endpoint' } })
-      })
+      }).catch((err) => fail(res, err))
       return
     }
     serveStatic(req, res)
@@ -1385,6 +1969,7 @@ export function createHostServer(deps: HostDeps, allowedOrigins: string[]): http
   server.on('upgrade', (req, socket, head) => {
     const { pathname, searchParams } = new URL(req.url ?? '', 'http://127.0.0.1')
     if (pathname !== '/ws/shell' && pathname !== '/ws/chat') { socket.destroy(); return }
+    if (deps.accountGate.locked()) { socket.destroy(); return }
     const gate = requestGate(req, allowedOrigins)
     const origin = req.headers.origin
     if (!gate.allowed || !origin || !gate.origins.includes(origin)) { socket.destroy(); return }

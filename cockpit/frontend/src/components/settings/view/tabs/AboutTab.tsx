@@ -1,14 +1,16 @@
-// Settings › About: logo and name, then every version in one
-// read-only list with a Copy button for bug reports — cockpit, Claude Code and
-// Node from the host (GET /api/about), Codex and Qwen Code from the providers. Managing the
-// agent CLIs stays in Settings › Models. The License section carries the AGPL
-// §5(d) legal notice.
+// Settings › About: logo and name, the cockpit's updates, then the agent CLIs it runs (each the cockpit's own copy:
+// version, check now, background updates, going back; Codex's network and reasoning effort are each agent's, in
+// Settings › Agents), every
+// version in one read-only list with a Copy button for bug reports — cockpit, Claude Code and Node from the host
+// (GET /api/about), Codex and Qwen Code from the providers. The License section carries the AGPL §5(d) legal notice.
 import { Brain } from 'lucide-react';
 
 import { useState } from 'react';
 
 import { useAboutInfo } from '@/hooks/useAboutInfo';
-import { useProviders } from '@/lib/providers';
+import { useProviders, type AgentProviderInfo } from '@/lib/providers';
+import { durationMs } from '@/lib/time';
+import { cn } from '@/lib/utils';
 import { Button } from '@/shared/view/ui';
 import { copyTextToClipboard } from '@/utils/clipboard';
 import { useAppUpdate, type UpdateChannel } from '@/hooks/useAppUpdate';
@@ -16,13 +18,14 @@ import SettingsCard from '../SettingsCard';
 import SettingsRow from '../SettingsRow';
 import SettingsSection from '../SettingsSection';
 import SettingsSegmented from '../SettingsSegmented';
+import { SETTINGS_BUTTON_CLASS } from '../../constants/constants';
+import RuntimeRows from './RuntimeRows';
+import { when } from '@/lib/task-board';
 
-export default function AboutTab() {
+/** The versions this cockpit runs, as "name: value" pairs (empty until the host answered): About lists them, Help sends them. */
+export function useVersions() {
   const { info, failed } = useAboutInfo();
-
   const { data: providers } = useProviders();
-  const [copied, setCopied] = useState(false);
-
   const codexVersion = providers?.find((provider) => provider.id === 'codex')?.version ?? null;
   const qwenVersion = providers?.find((provider) => provider.id === 'qwen')?.version ?? null;
   const versions: Array<[string, string]> = info
@@ -35,39 +38,57 @@ export default function AboutTab() {
         ['OS', navigator.platform || '—'],
       ]
     : [];
+  return { info, versions, failed };
+}
+
+export const versionLines = (versions: Array<[string, string]>): string => versions.map(([name, value]) => `${name}: ${value}`).join('\n');
+
+export default function AboutTab() {
+  const { info, versions, failed } = useVersions();
+  const { data: providers } = useProviders();
+  const [copied, setCopied] = useState(false);
 
   const copyVersions = async () => {
-    if (await copyTextToClipboard(versions.map(([name, value]) => `${name}: ${value}`).join('\n'))) {
+    if (await copyTextToClipboard(versionLines(versions))) {
       setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
+      window.setTimeout(() => setCopied(false), durationMs('--duration-feedback'));
     }
   };
 
   return (
-    <div className="space-y-6">
-      {/* Logo + name */}
+    <div className="flex flex-col gap-7">
+      {/* Logo, name and the version running */}
       <div className="flex items-center gap-3">
-        <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-primary/90 shadow-sm">
-          <Brain className="h-5 w-5 text-primary-foreground" />
+        <div className="flex size-10 flex-shrink-0 items-center justify-center rounded-xl bg-foreground">
+          <Brain aria-hidden className="size-5 text-background" />
         </div>
-        <span className="text-base font-semibold text-foreground">EML Cockpit</span>
+        <div className="min-w-0">
+          <div className="text-title font-semibold text-foreground">EML Cockpit</div>
+          <div className="text-ui text-(--color-v2-faint)">{info ? `v${info.version}${info.runMode === 'dev' ? ' (dev)' : ''}` : failed ? 'Version unknown' : '…'}</div>
+        </div>
       </div>
+
+      <SettingsSection title="Updates">
+        <UpdatesCard />
+      </SettingsSection>
+
+      {providers?.map((provider) => <AgentCli key={provider.id} provider={provider} />)}
 
       <SettingsSection
         title="Versions"
         description="Paste these into a bug report."
       >
         <SettingsCard divided>
-          {versions.length === 0 && <div className="px-4 py-4 text-sm text-muted-foreground">{failed ? 'unknown' : '…'}</div>}
+          {versions.length === 0 && <div className="py-2.5 text-ui leading-4.5 text-(--color-v2-faint)">{failed ? 'unknown' : '…'}</div>}
           {versions.map(([name, value]) => (
-            <SettingsRow key={name} label={name}>
+            <SettingsRow key={name} label={name} inline>
               <Mono>{value}</Mono>
             </SettingsRow>
           ))}
           {versions.length > 0 && (
-            <div className="flex justify-end px-4 py-3">
-              <Button variant="outline" size="sm" className="h-8 text-xs" onClick={() => void copyVersions()}>
-                {copied ? 'Copied' : 'Copy'}
+            <div className="flex justify-end py-2.5">
+              <Button variant="outline" size="sm" onClick={() => void copyVersions()}>
+                {copied ? 'Copied' : 'Copy versions'}
               </Button>
             </div>
           )}
@@ -76,38 +97,55 @@ export default function AboutTab() {
 
       <SettingsSection title="License">
         <SettingsCard>
-          <div className="space-y-2 px-4 py-4 text-sm text-muted-foreground">
-            <p>EML Cockpit is licensed under the GNU Affero General Public License v3.0 (AGPL-3.0-only).</p>
-            <p>Copyright © 2026 Dominik Tilman and Lasse Lung.</p>
-            <p>
-              <a href="https://github.com/EpistemicLabs/eml/blob/main/LICENSE" target="_blank" rel="noreferrer" className="text-foreground underline underline-offset-2 hover:text-primary">
-                Read the license
-              </a>
-            </p>
-          </div>
+          <p className="py-2.5 text-ui leading-4.5 text-muted-foreground">
+            EML Cockpit is licensed under the GNU Affero General Public License v3.0 (AGPL-3.0-only).
+            {' '}Copyright © 2026 Dominik Tilman and Lasse Lung.
+            {' '}<a href="https://github.com/EpistemicLabs/eml/blob/main/LICENSE" target="_blank" rel="noreferrer" className="text-foreground underline underline-offset-2 hover:no-underline focus-visible:outline-2 focus-visible:outline-offset-(--focus-offset) focus-visible:outline-ring">
+              Read the license
+            </a>
+          </p>
         </SettingsCard>
-      </SettingsSection>
-
-      <SettingsSection title="Updates">
-        <UpdatesCard />
       </SettingsSection>
     </div>
   );
 }
 
+/** What "Set up now" does for each CLI the cockpit installs on request. */
+const NOT_SET_UP_HINT: Record<string, string> = {
+  codex: 'Downloads the Codex CLI from the npm registry into the cockpit home (a few hundred MB) and verifies it.',
+  qwen: 'Downloads the Qwen Code CLI from the npm registry into the cockpit home and verifies it.',
+};
+
+
+/**
+ * One agent CLI: the cockpit's own copy, separate from any installed on this computer (RuntimeRows); for Codex also
+ * what its first session asks. Its network and reasoning effort are each agent's (Settings › Agents › How it works).
+ */
+function AgentCli({ provider }: { provider: AgentProviderInfo }) {
+  const title = provider.id === 'claude' ? provider.label : `${provider.label} (beta)`;
+  const codex = provider.id === 'codex' && provider.version !== null;
+  return (
+    <SettingsSection title={title}>
+      <SettingsCard divided>
+        <RuntimeRows provider={provider} notSetUpHint={NOT_SET_UP_HINT[provider.id]} />
+        {codex && (
+          <div className="py-2.5 text-ui leading-4.5 text-(--color-v2-faint)">
+            The first Codex session asks once whether to trust the cockpit’s hooks — choose “Trust all”; they report the
+            session’s state to the cockpit and load your brain.
+          </div>
+        )}
+      </SettingsCard>
+    </SettingsSection>
+  );
+}
+
 function Mono({ children, className }: { children: React.ReactNode; className?: string }) {
   return (
-    <span className={`block font-mono text-xs text-foreground ${className ?? ''}`}>
+    <span className={`block font-code text-ui text-foreground ${className ?? ''}`}>
       {children}
     </span>
   );
 }
-
-const TOKEN_SOURCE: Record<'file' | 'gh' | 'none', string> = {
-  file: 'Connected with a token',
-  gh: 'Connected through the GitHub CLI (gh)',
-  none: 'No token',
-};
 
 const CHANNELS: ReadonlyArray<{ value: UpdateChannel; label: string }> = [
   { value: 'stable', label: 'Stable' },
@@ -116,34 +154,33 @@ const CHANNELS: ReadonlyArray<{ value: UpdateChannel; label: string }> = [
 
 const CHANNEL_DESCRIPTION: Record<UpdateChannel, string> = {
   stable: 'Releases only.',
-  alpha: "Experimental pre-releases. Things may break. Your brain moves to the next schema and can't go back to stable; in a shared space, all members need the same channel.",
+  alpha: 'Early builds for testing. Things may break; your brain stays compatible only while everyone in a shared space runs the same alpha.',
 };
 
 function formatTime(iso: string | null): string {
-  return iso ? new Date(iso).toLocaleString() : 'never';
+  return iso ? when(iso, Date.now()) : 'never';
 }
 
 /**
  * Settings › About › Updates: the channel (stable, or alpha with the
- * experimental pre-releases), the release the host last saw on GitHub, check
- * now, install, go back, and the GitHub token (write-only: the browser can set
- * or remove it, never read it). A dev cockpit runs from source and has no updater.
+ * experimental pre-releases), the release the host last saw through the EML
+ * account, check now, install and go back. A dev cockpit runs from source and
+ * has no updater.
  */
 function UpdatesCard() {
-  const { status, phase, error, check, apply, rollback, setToken, setChannel } = useAppUpdate();
-  const [token, setTokenInput] = useState('');
+  const { status, phase, error, check, apply, rollback, setChannel } = useAppUpdate();
 
   if (!status) {
     return (
       <SettingsCard>
-        <div className="px-4 py-4 text-sm text-muted-foreground">…</div>
+        <div className="py-2.5 text-ui leading-4.5 text-(--color-v2-faint)">…</div>
       </SettingsCard>
     );
   }
   if (!status.managed) {
     return (
       <SettingsCard>
-        <div className="px-4 py-4 text-sm text-muted-foreground">
+        <div className="py-2.5 text-ui leading-4.5 text-(--color-v2-faint)">
           This cockpit runs from source (development) — update it with git. Installed cockpits update here.
         </div>
       </SettingsCard>
@@ -151,7 +188,7 @@ function UpdatesCard() {
   }
 
   const busy = phase !== 'idle' || status.busy;
-  const button = 'rounded-md border border-border px-2.5 py-1 text-xs font-medium text-foreground hover:bg-foreground/5 disabled:opacity-50';
+  const button = SETTINGS_BUTTON_CLASS;
 
   return (
     <SettingsCard divided>
@@ -193,43 +230,13 @@ function UpdatesCard() {
           </button>
         </SettingsRow>
       )}
-      <SettingsRow
-        label="GitHub"
-        description={`${TOKEN_SOURCE[status.token.source]}. Updates need no token; an optional read-only token raises GitHub's rate limit.`}
-      >
-        {status.token.source === 'file' ? (
-          <button type="button" className={button} disabled={busy} onClick={() => void setToken(null)}>
-            Remove token
-          </button>
-        ) : (
-          <form
-            className="flex items-center gap-2"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void setToken(token).then((ok) => { if (ok) setTokenInput(''); });
-            }}
-          >
-            <input
-              type="password"
-              autoComplete="off"
-              placeholder="github_pat_…"
-              value={token}
-              onChange={(e) => setTokenInput(e.target.value)}
-              className="w-44 rounded-md border border-border bg-background px-2 py-1 font-mono text-xs text-foreground outline-none focus:border-foreground/40"
-            />
-            <button type="submit" className={button} disabled={busy || !token.trim()}>
-              Save
-            </button>
-          </form>
-        )}
-      </SettingsRow>
       {(error || status.error || status.lastResult?.outcome === 'failed') && (
-        <div className="px-4 py-3 text-xs text-destructive">
+        <div role="alert" className="py-2.5 text-ui leading-4.5 text-stopped-ink">
           {error ?? status.error ?? `Last update failed: ${status.lastResult?.error ?? 'unknown error'}`}
         </div>
       )}
       {(phase === 'installing' || phase === 'restarting') && (
-        <div className="px-4 py-3 text-xs text-muted-foreground">
+        <div role="status" className="py-2.5 text-ui leading-4.5 text-(--color-v2-faint)">
           {phase === 'installing' ? 'Installing…' : 'Restarting — the page reloads when the cockpit is back.'}
         </div>
       )}

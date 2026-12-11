@@ -1,7 +1,7 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { CONFIG_DIR } from '../../../paths.js'
 import { firstPromptIsGreeting } from '../../../session-greeting.js'
+import { replyLine } from '../../../domain/reply-line.js'
 import type { SessionSummary } from '../../../domain/agent-provider.js'
 
 /**
@@ -21,7 +21,7 @@ import type { SessionSummary } from '../../../domain/agent-provider.js'
 
 const SUMMARY_MAX = 120
 const EMPTY: SessionSummary = {
-  summary: null, aiTitle: null, lastActivity: null, messageCount: 0, lastMessageAt: null, model: null, contextTokens: null,
+  summary: null, aiTitle: null, lastActivity: null, messageCount: 0, lastMessageAt: null, lastReply: null, model: null, contextTokens: null,
 }
 
 const cache = new Map<string, { mtimeMs: number; greeted: boolean | null; value: SessionSummary }>()
@@ -34,7 +34,7 @@ function encodeProjectDir(projectPath: string): string {
   return projectPath.replace(/[^a-zA-Z0-9]/g, '-')
 }
 
-export function transcriptPathFor(projectPath: string, sessionId: string, configDir: string = CONFIG_DIR): string {
+export function transcriptPathFor(projectPath: string, sessionId: string, configDir: string): string {
   return path.join(configDir, 'projects', encodeProjectDir(projectPath), `${sessionId}.jsonl`)
 }
 
@@ -51,7 +51,7 @@ function extractText(content: unknown): string | null {
   return null
 }
 
-export function readSessionSummary(projectPath: string | null, sessionId: string, greeted: boolean | null, configDir: string = CONFIG_DIR): SessionSummary {
+export function readSessionSummary(projectPath: string | null, sessionId: string, greeted: boolean | null, configDir: string): SessionSummary {
   if (!projectPath) return EMPTY
   const file = transcriptPathFor(projectPath, sessionId, configDir)
   let stats: fs.Stats
@@ -69,6 +69,7 @@ export function readSessionSummary(projectPath: string | null, sessionId: string
   let openedWithGreeting: boolean | null = null
   let messageCount = 0
   let lastMessageAt: string | null = null
+  let lastReply: string | null = null
   let model: string | null = null
   let contextTokens: number | null = null
   try {
@@ -96,6 +97,8 @@ export function readSessionSummary(projectPath: string | null, sessionId: string
       messageCount += 1
       if (typeof record.timestamp === 'string') lastMessageAt = record.timestamp
       if (record.type === 'assistant') {
+        const text = extractText(record.message?.content)
+        if (text) lastReply = replyLine(text) ?? lastReply
         if (typeof record.message?.model === 'string') model = record.message.model
         const usage = record.message?.usage
         if (usage) {
@@ -122,14 +125,14 @@ export function readSessionSummary(projectPath: string | null, sessionId: string
   }
   if (openedWithGreeting) aiTitle = null
   const value: SessionSummary = {
-    summary, aiTitle, lastActivity: stats.mtime.toISOString(), messageCount, lastMessageAt, model, contextTokens,
+    summary, aiTitle, lastActivity: stats.mtime.toISOString(), messageCount, lastMessageAt, lastReply, model, contextTokens,
   }
   cache.set(file, { mtimeMs: stats.mtimeMs, greeted, value })
   return value
 }
 
 /** Delete the transcript (best-effort; the user's isolated config dir). */
-export function deleteTranscript(projectPath: string | null, sessionId: string, configDir: string = CONFIG_DIR): void {
+export function deleteTranscript(projectPath: string | null, sessionId: string, configDir: string): void {
   if (!projectPath) return
   try { fs.unlinkSync(transcriptPathFor(projectPath, sessionId, configDir)) } catch { /* absent */ }
 }

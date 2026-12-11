@@ -158,7 +158,7 @@ export function openSubtasksBanner(result: unknown): string | null {
 }
 
 // v0.19 set_status: what the scope's status tracks, or a nudge to set it (only
-// project and entity scopes have an object to hold it).
+// mission and entity scopes have an object to hold it).
 export function statusTracksBanner(result: unknown): string | null {
   const r = result as { type?: string, scope?: string, previous_state?: string | null, properties?: { state?: string }, status_tracks?: string | null, status_tracks_missing?: boolean } | null
   if (!r || r.type !== 'status') return null
@@ -194,4 +194,28 @@ export function writeBanner(result: unknown): string | null {
   const parts = [statusTracksBanner(result), conflictBanner(result), closedSubjectBanner(result), unresolvedLinksBanner(result), openSubtasksBanner(result), boundItemsBanner(result)]
     .filter((p): p is string => p !== null)
   return parts.length > 0 ? parts.join('\n\n') : null
+}
+
+/** The owner the server set on a task created without one (POST /engram/task owner_set): say so, so the agent can pass it on. */
+export function ownerSetBanner(result: unknown): string | null {
+  const set = (result as { owner_set?: { assignee_ids?: string[], from?: string } } | null)?.owner_set
+  if (!set?.assignee_ids?.length) return null
+  const whose = set.from === 'parent' ? 'the parent task\'s owner' : 'the person you work for'
+  return `Owner set to ${set.assignee_ids.join(', ')} (${whose}): the task had no assignee_ids. Another owner → eml_track_task assignee_ids.`
+}
+
+/** A goal whose last words are a PR opened or merged, e.g. "tests green; PR open against alpha" or "merged to alpha". */
+const ENDS_AT_PR = /(?:\b(?:PR|pull request)s?\s+(?:is\s+|are\s+)?(?:open|opened|up)|\bmerged)(?:\s+(?:against|into|in|to|on)\s+[\w./-]+)?$/i
+
+/**
+ * Decision task-closing-and-continuation-rules: a task with a checkpoint is done once its owner has
+ * reviewed the result where it runs, not when its PR is open or merged. A goal that stops at the PR
+ * lets an agent meet it and close early, so say how to extend it.
+ */
+export function goalBanner(args: { goal?: string | null; checkpoint?: string | null }): string | null {
+  if (!args.goal || (args.checkpoint !== 'before' && args.checkpoint !== 'after')) return null
+  const goal = args.goal.trim().replace(/[.!;,\s]+$/, '')
+  const end = goal.match(ENDS_AT_PR)
+  if (!end) return null
+  return `⚠ goal ends at "${end[0]}", but checkpoint ${args.checkpoint} means the owner reviews the result before the task is done: an open or merged PR does not run anywhere yet. Extend the goal (eml_track_task goal): "${goal}, it runs in the owner's cockpit and they have reviewed it there."`
 }

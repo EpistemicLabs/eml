@@ -1,13 +1,14 @@
 import {
-  Project, ProjectInput, ProjectUpdate, Entity, EntityInput, EntityUpdate, User, UserInput, UserUpdate,
+  Mission, MissionInput, MissionUpdate, Workspace, WorkspaceInput, WorkspaceUpdate, Entity, EntityInput, EntityUpdate, User, UserInput, UserUpdate,
   Agent, AgentInput, AgentUpdate, Tag, TagInput, TagUpdate, Subject, SubjectInput, SubjectUpdate,
 } from '../types'
 import { slugifyTag } from '../tags'
 import { slugifySubject } from '../subjects'
 import type Database from 'better-sqlite3'
 import type { WriteContext } from './context'
+import type { Run, RunRow } from '../runs'
 
-// The rows of the object stores (project, entity, user, agent, tag, subject):
+// The rows of the object stores (mission, workspace, entity, user, agent, tag, subject):
 // the object commands write them, with the write's one timestamp. The stores
 // on EML keep the reads.
 //
@@ -15,11 +16,17 @@ import type { WriteContext } from './context'
 // INSERT of that table. create* fill in the write's time and the defaults; the
 // cross-brain import passes rows as they are.
 
-export interface ProjectRow {
-  id: string, name: string, status: string, goal: string | null, description: string | null, owner: string | null,
-  parent_project: string | null, started_at: string | null, ended_at: string | null, metadata: string | null,
-  status_tracks: string | null, created_at: string, updated_at: string,
+export interface MissionRow {
+  id: string, name: string, status: string, mode: string, goal: string | null, intent: string | null,
+  kpi: string | null, milestones: string | null, owner: string | null, agent: string | null, autonomy: string | null,
+  parent_mission: string | null, follows: string | null, started_at: string | null, ended_at: string | null,
+  metadata: string | null, status_tracks: string | null, created_at: string, updated_at: string,
 }
+export interface WorkspaceRow {
+  id: string, name: string, kind: string, repo_url: string | null, description: string | null, status: string,
+  created_at: string, updated_at: string,
+}
+export interface MissionWorkspaceRow { mission_id: string, workspace_id: string, created_at: string }
 export interface EntityRow {
   id: string, name: string, kind: string, status: string, description: string | null, metadata: string | null,
   status_tracks: string | null, created_at: string, updated_at: string,
@@ -35,14 +42,26 @@ export interface AgentRow {
 export interface TagRow { id: string, name: string, description: string | null, status: string, created_at: string }
 export interface SubjectRow { id: string, name: string, description: string | null, status: string, created_at: string, updated_at: string }
 
-export function insertProjectRow(db: Database.Database, row: ProjectRow): void {
+export function insertMissionRow(db: Database.Database, row: MissionRow): void {
   db.prepare(`
-    INSERT INTO projects (
-      id, name, status, goal, description, owner,
-      parent_project, started_at, ended_at, metadata, status_tracks,
+    INSERT INTO missions (
+      id, name, status, mode, goal, intent, kpi, milestones, owner, agent, autonomy,
+      parent_mission, follows, started_at, ended_at, metadata, status_tracks,
       created_at, updated_at
-    ) VALUES (@id, @name, @status, @goal, @description, @owner, @parent_project, @started_at, @ended_at, @metadata, @status_tracks, @created_at, @updated_at)
+    ) VALUES (@id, @name, @status, @mode, @goal, @intent, @kpi, @milestones, @owner, @agent, @autonomy,
+      @parent_mission, @follows, @started_at, @ended_at, @metadata, @status_tracks, @created_at, @updated_at)
   `).run(row)
+}
+
+export function insertWorkspaceRow(db: Database.Database, row: WorkspaceRow): void {
+  db.prepare(`
+    INSERT INTO workspaces (id, name, kind, repo_url, description, status, created_at, updated_at)
+    VALUES (@id, @name, @kind, @repo_url, @description, @status, @created_at, @updated_at)
+  `).run(row)
+}
+
+export function insertMissionWorkspaceRow(db: Database.Database, row: MissionWorkspaceRow): void {
+  db.prepare('INSERT INTO mission_workspaces (mission_id, workspace_id, created_at) VALUES (@mission_id, @workspace_id, @created_at)').run(row)
 }
 
 export function insertEntityRow(db: Database.Database, row: EntityRow): void {
@@ -74,57 +93,109 @@ export function insertSubjectRow(db: Database.Database, row: SubjectRow): void {
   db.prepare(`INSERT INTO subjects (id, name, description, status, created_at, updated_at) VALUES (@id, @name, @description, @status, @created_at, @updated_at)`).run(row)
 }
 
-export function createProject(ctx: WriteContext, input: ProjectInput): Project {
+const json = (v: unknown): string | null => (v === undefined || v === null ? null : JSON.stringify(v))
+
+export function createMission(ctx: WriteContext, input: MissionInput): Mission {
   const at = ctx.stamp.at
-  if (input.parent_project) {
-    ctx.projects.assertNoCycle(input.id, input.parent_project)
+  if (input.parent_mission) {
+    ctx.missions.assertNoCycle(input.id, input.parent_mission)
   }
-  insertProjectRow(ctx.db, {
+  insertMissionRow(ctx.db, {
     id: input.id,
     name: input.name,
     status: input.status ?? 'active',
+    mode: input.mode,
     goal: input.goal ?? null,
-    description: input.description ?? null,
+    intent: input.intent ?? null,
+    kpi: json(input.kpi),
+    milestones: json(input.milestones),
     owner: input.owner ?? null,
-    parent_project: input.parent_project ?? null,
+    agent: input.agent ?? null,
+    autonomy: input.autonomy ?? null,
+    parent_mission: input.parent_mission ?? null,
+    follows: input.follows ?? null,
     started_at: input.started_at ?? null,
     ended_at: input.ended_at ?? null,
-    metadata: input.metadata ? JSON.stringify(input.metadata) : null,
+    metadata: json(input.metadata),
     status_tracks: input.status_tracks ?? null,
     created_at: at, updated_at: at,
   })
-  return ctx.projects.get(input.id)!
+  return ctx.missions.get(input.id)!
 }
 
-export function updateProject(ctx: WriteContext, id: string, patch: ProjectUpdate): Project | null {
+const MISSION_COLUMNS = ['name', 'status', 'mode', 'goal', 'intent', 'owner', 'agent', 'autonomy', 'parent_mission', 'follows', 'started_at', 'ended_at', 'status_tracks'] as const
+const MISSION_JSON_COLUMNS = ['kpi', 'milestones', 'metadata'] as const
+
+export function updateMission(ctx: WriteContext, id: string, patch: MissionUpdate): Mission | null {
   const at = ctx.stamp.at
-  const existing = ctx.db.prepare('SELECT * FROM projects WHERE id = ?').get(id) as any
+  const existing = ctx.db.prepare('SELECT * FROM missions WHERE id = ?').get(id) as any
   if (!existing) return null
 
-  if (patch.parent_project !== undefined && patch.parent_project !== null) {
-    ctx.projects.assertNoCycle(id, patch.parent_project)
+  if (patch.parent_mission !== undefined && patch.parent_mission !== null) {
+    ctx.missions.assertNoCycle(id, patch.parent_mission)
   }
 
   const fields: string[] = []
   const params: any[] = []
+  for (const c of MISSION_COLUMNS) {
+    if (patch[c] !== undefined) { fields.push(`${c} = ?`); params.push(patch[c]) }
+  }
+  for (const c of MISSION_JSON_COLUMNS) {
+    if (patch[c] !== undefined) { fields.push(`${c} = ?`); params.push(json(patch[c])) }
+  }
 
-  if (patch.name !== undefined)           { fields.push('name = ?');           params.push(patch.name) }
-  if (patch.status !== undefined)         { fields.push('status = ?');         params.push(patch.status) }
-  if (patch.goal !== undefined)           { fields.push('goal = ?');           params.push(patch.goal) }
-  if (patch.description !== undefined)    { fields.push('description = ?');    params.push(patch.description) }
-  if (patch.owner !== undefined)          { fields.push('owner = ?');          params.push(patch.owner) }
-  if (patch.parent_project !== undefined) { fields.push('parent_project = ?'); params.push(patch.parent_project) }
-  if (patch.started_at !== undefined)     { fields.push('started_at = ?');     params.push(patch.started_at) }
-  if (patch.ended_at !== undefined)       { fields.push('ended_at = ?');       params.push(patch.ended_at) }
-  if (patch.metadata !== undefined)       { fields.push('metadata = ?');       params.push(patch.metadata === null ? null : JSON.stringify(patch.metadata)) }
-  if (patch.status_tracks !== undefined)  { fields.push('status_tracks = ?');  params.push(patch.status_tracks) }
-
-  if (fields.length === 0) return ctx.projects.rowToProject(existing)
+  if (fields.length === 0) return ctx.missions.rowToMission(existing)
 
   fields.push('updated_at = ?')
   params.push(at, id)
-  ctx.db.prepare(`UPDATE projects SET ${fields.join(', ')} WHERE id = ?`).run(...params)
-  return ctx.projects.get(id)
+  ctx.db.prepare(`UPDATE missions SET ${fields.join(', ')} WHERE id = ?`).run(...params)
+  return ctx.missions.get(id)
+}
+
+export function createWorkspace(ctx: WriteContext, input: WorkspaceInput): Workspace {
+  const at = ctx.stamp.at
+  insertWorkspaceRow(ctx.db, {
+    id: input.id,
+    name: input.name,
+    kind: input.kind,
+    repo_url: input.repo_url ?? null,
+    description: input.description ?? null,
+    status: input.status ?? 'active',
+    created_at: at, updated_at: at,
+  })
+  if (input.missions) setWorkspaceMissions(ctx, input.id, input.missions)
+  return ctx.workspaces.get(input.id)!
+}
+
+export function updateWorkspace(ctx: WriteContext, id: string, patch: WorkspaceUpdate): Workspace | null {
+  const existing = ctx.db.prepare('SELECT * FROM workspaces WHERE id = ?').get(id) as any
+  if (!existing) return null
+  const fields: string[] = []
+  const params: any[] = []
+  for (const c of ['name', 'kind', 'repo_url', 'description', 'status'] as const) {
+    if (patch[c] !== undefined) { fields.push(`${c} = ?`); params.push(patch[c]) }
+  }
+  const linksChange = patch.missions !== undefined
+    && JSON.stringify([...new Set(patch.missions ?? [])].sort()) !== JSON.stringify(ctx.workspaces.missionsOf(id))
+  if (linksChange) setWorkspaceMissions(ctx, id, patch.missions ?? [])
+  if (fields.length > 0 || linksChange) {
+    fields.push('updated_at = ?')
+    params.push(ctx.stamp.at, id)
+    ctx.db.prepare(`UPDATE workspaces SET ${fields.join(', ')} WHERE id = ?`).run(...params)
+  }
+  return ctx.workspaces.get(id)
+}
+
+/** The missions a workspace serves, replaced as a whole: links that stay keep their created_at. */
+function setWorkspaceMissions(ctx: WriteContext, workspaceId: string, missions: readonly string[]): void {
+  const want = new Set(missions)
+  const have = new Set(ctx.workspaces.missionsOf(workspaceId))
+  for (const m of have) {
+    if (!want.has(m)) ctx.db.prepare('DELETE FROM mission_workspaces WHERE mission_id = ? AND workspace_id = ?').run(m, workspaceId)
+  }
+  for (const m of [...want].sort()) {
+    if (!have.has(m)) insertMissionWorkspaceRow(ctx.db, { mission_id: m, workspace_id: workspaceId, created_at: ctx.stamp.at })
+  }
 }
 
 export function createEntity(ctx: WriteContext, input: EntityInput): Entity {
@@ -320,4 +391,25 @@ export function updateSubject(ctx: WriteContext, id: string, patch: SubjectUpdat
     ctx.db.prepare(`UPDATE subjects SET ${fields.join(', ')} WHERE id = ?`).run(...params, at, slug)
   }
   return ctx.subjects.get(slug)!
+}
+
+/** v0.23: the one INSERT of the runs table. */
+export function insertRunRow(db: Database.Database, row: RunRow): void {
+  db.prepare(`
+    INSERT INTO runs (id, task_id, member, agent, origin, driver, state, started_at, last_activity_at, ended_at, end_reason, result, created_at, updated_at)
+    VALUES (@id, @task_id, @member, @agent, @origin, @driver, @state, @started_at, @last_activity_at, @ended_at, @end_reason, @result, @created_at, @updated_at)
+  `).run(row)
+}
+
+/** v0.23: a run's changeable columns; null clears one. */
+export type RunPatch = Partial<Pick<Run, 'agent' | 'driver' | 'state' | 'last_activity_at' | 'ended_at' | 'end_reason' | 'result'>>
+export function updateRunRow(ctx: WriteContext, id: string, patch: RunPatch): void {
+  const fields: string[] = []
+  const params: unknown[] = []
+  for (const k of ['agent', 'driver', 'state', 'last_activity_at', 'ended_at', 'end_reason', 'result'] as const) {
+    if (patch[k] !== undefined) { fields.push(`${k} = ?`); params.push(patch[k]) }
+  }
+  if (fields.length === 0) return
+  fields.push('updated_at = ?')
+  ctx.db.prepare(`UPDATE runs SET ${fields.join(', ')} WHERE id = ?`).run(...params, ctx.stamp.at, id)
 }

@@ -4,6 +4,8 @@ import { CORE_INDEX } from './paths.js'
 import { provisionBrain, type BrainIdentity, type ProvisionedBrain } from './provision.js'
 import { serveStatic } from './http.js'
 import { requestGate } from './remote-access.js'
+import { handleAccountApi } from './account.js'
+import type { AccountGate } from './account-gate.js'
 
 /**
  * First-run setup: a home without a brain gets a minimal server on the host's
@@ -12,11 +14,17 @@ import { requestGate } from './remote-access.js'
  * the two names become the ids (the agent's brain name and scope, the human's
  * handle), which are fixed from then on.
  *
- *   GET  /api/setup  → { needed: true }    (the real host answers { needed: false })
+ * An installed cockpit runs only with an EML account login (account-gate.ts),
+ * and the first run asks for it before anything else: nobody without an invite
+ * makes a brain first. So the setup server also answers the account routes
+ * (account.ts), and refuses the setup while the cockpit is locked.
+ *
+ *   GET  /api/setup  → { needed: true }    (the real host answers { needed: false, … })
  *   POST /api/setup  { userName, agentName } → provision, then hand the port over
+ *   GET  /api/account, POST /api/account/signin · code · signout → as on the host
  *
  * Every other /api/* call is refused with SETUP_REQUIRED; everything else is
- * the frontend, which shows its first-run screen while setup is needed.
+ * the frontend, which shows its first-run screens while setup is needed.
  */
 
 const require = createRequire(import.meta.url)
@@ -73,7 +81,12 @@ export interface SetupServerOptions {
   provision?: (identity: BrainIdentity) => Promise<ProvisionedBrain>
   slugify?: Slugify
   onListening?: (url: string) => void
+  /** The host's account gate: while it is locked, the setup waits for the sign-in. Without one (tests) nothing is locked. */
+  accountGate?: AccountGate
 }
+
+/** The account routes the first run needs: the status, and signing in or out. */
+const SETUP_ACCOUNT_ROUTES = /^\/api\/account(\/(signin|code|signout))?$/
 
 /**
  * Serve the setup until a POST succeeds, then close (connections included, so
@@ -92,11 +105,22 @@ export function runFirstRunSetup(opts: SetupServerOptions): Promise<ProvisionedB
       // Same reach as the host (remote-access.ts).
       const gate = requestGate(req, opts.allowedOrigins)
       if (!gate.allowed) { json(res, 403, { error: { code: 'FORBIDDEN', message: 'Not allowed from here' } }); return }
+      const accountGate = opts.accountGate
       if (url === '/api/setup' && method === 'GET') { json(res, 200, { needed: true }); return }
+      // Same CSRF rule as the host: only the cockpit's own page may write.
+      if (method !== 'GET' && !gate.origins.includes(req.headers.origin ?? '')) {
+        json(res, 403, { error: { code: 'FORBIDDEN', message: 'Cross-origin request refused' } })
+        return
+      }
+      if (accountGate && SETUP_ACCOUNT_ROUTES.test(url)) {
+        void handleAccountApi(req, res, new URL(url, 'http://setup'), method, json, readJson, accountGate).then((handled) => {
+          if (!handled) json(res, 404, { error: { code: 'NOT_FOUND', message: 'Not found' } })
+        })
+        return
+      }
       if (url === '/api/setup' && method === 'POST') {
-        // Same CSRF rule as the host: only the cockpit's own page may write.
-        if (!gate.origins.includes(req.headers.origin ?? '')) {
-          json(res, 403, { error: { code: 'FORBIDDEN', message: 'Cross-origin request refused' } })
+        if (accountGate?.locked()) {
+          json(res, 401, { error: { code: 'ACCOUNT_REQUIRED', message: 'Sign in to your EML account first.' } })
           return
         }
         if (busy) { json(res, 409, { error: { code: 'SETUP_IN_PROGRESS', message: 'Setup is already running.' } }); return }

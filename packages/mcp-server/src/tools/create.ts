@@ -1,9 +1,9 @@
 import { z } from 'zod'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import type { EmlApi } from '../http-client'
-import { callTool, writeBanner } from './_helpers'
+import { callTool, goalBanner, ownerSetBanner, writeBanner } from './_helpers'
 import {
-  BINDINGS, CHANGE_TYPES, PRIORITIES, RULE_TYPES, STAGES, SCOPE_ANY,
+  BINDINGS, CHANGE_TYPES, CHECKPOINTS, MODES, PRIORITIES, PROVIDERS, RULE_TYPES, STAGES, SCOPE_ANY,
   content, detail, isoDate, optIsoDate, scope, subjects, supersedes, tags, taskId, title,
 } from './_shared'
 
@@ -82,28 +82,39 @@ export function registerCreateTaskTool(server: McpServer, http: EmlApi): void {
       'durable inbox.\n\n' +
       'NOT a task: finished work → eml_event / eml_log · a way of working → eml_rule · a state snapshot → ' +
       'eml_set_status · speculation without commitment → wait.\n\n' +
+      'Every task has an owner (assignee_ids, a person) and an agent (one of the owner\'s agents) that works on it, ' +
+      'autonomous or with them (mode). An agent will do the work on its own (task system): set mode autonomous, a goal ' +
+      'and a checkpoint in this same call; the runner starts it once its depends_on are done. Only the owner, or their ' +
+      'agent, sets autonomous: a task for another member is created with_you, and they switch it.\n\n' +
       'After this call, everything about the task goes through eml_track_task: progress, stage, status, closing, ' +
       'edits.\n\n' +
-      'Larger work: settle the intent with the user first (intent), then make the task the hub. Decisions → eml_decide(task_id, binding) · the plan → ' +
+      'Larger work: settle the goal with the user first (goal: what will be true, for whom, and how we\'ll notice), then make the task the hub. Decisions → eml_decide(task_id, binding) · the plan → ' +
       'eml_note(task_id, binding) · sub-tasks → eml_create_task(parent_id).',
     inputSchema: z.object({
       content: content('What needs doing, 1-3 sentences, action verb first, specific enough that "done" is clear.'),
-      scope: scope('Narrowest true scope: project.<id> for project work, entity.<id> for person/customer follow-ups. global is rare.'),
-      title: title('Kebab-case anchor, unique enough to find the task again.'),
-      intent: z.string().optional().describe('What will be different, for whom, once it\'s done, and how we\'ll notice. Settle it with the user; leave out for small tasks.'),
+      scope: scope('mission.<id>: the mission the work is for (the parent\'s mission for a sub-task); global: a task of the space that serves no mission. Any other scope is refused.'),
+      title: title('Kebab-case anchor, unique enough to find the task again; not shown to people (display_title is).'),
+      display_title: z.string().max(80).optional().describe('The task\'s name as a person reads it in a list: verb + object + scope, about 60 characters (at most 80), the customer or product named, the distinguishing words first; sentence case, no ending period, no ids or dates unless they are the point. Good: \"Fix missing stock answers in Acme\'s chat assistant\". Bad: \"acme-stock\", \"Stock issue\", \"Session 23 Nov\". The kebab title stays the recall anchor and is not shown.'),
       context: z.string().optional().describe('Why it exists and how to pick it up cold.'),
-      status: z.enum(['planned', 'active']).optional().describe('planned (default) = not started or parked · active = started. Done things are not tasks.'),
+      status: z.enum(['planned', 'active']).optional().describe('planned (default) = not started yet · active = started. Done things are not tasks.'),
       stage: z.enum(STAGES).optional().describe('ideation · planning · ready · implementation. Leave out for small tasks.'),
       priority: z.enum(PRIORITIES).optional().describe('urgent · high · normal (default) · low. Execution urgency.'),
-      assignee_ids: z.array(z.string()).optional().describe('Handles of who should act — users or agents eml_read_object lists (object=user · agent). An unknown handle is refused.'),
+      assignee_ids: z.array(z.string()).optional().describe('The task\'s owner: at least one person (eml_read_object object=user). Left out when an agent creates the task, it is set for you: the parent task\'s owner for a sub-task, else the person you work for (the reply says so). An agent is never the owner; it works on the task as the task\'s agent.'),
       due_date: optIsoDate('ISO date, only for a real external deadline.'),
-      blockers: z.array(z.string()).optional().describe('One phrase each. Blocked is not a status: keep planned and list blockers.'),
-      parent_id: z.string().optional().describe('Parent task id → sub-task (part_of).'),
+      parent_id: z.string().optional().describe('Parent task id → sub-task (part_of). Only for truly separate work; a sub-task needs a goal of its own and content a fresh session can work from alone.'),
+        mode: z.enum(MODES).optional().describe('Task system: autonomous = the task\'s agent works on it on its own (the runner starts it, and it stops at the checkpoint) · with_you (default) = it works with its owner in the chat. Set autonomous whenever an agent can do the task, with a goal and a checkpoint; leave it out when the person does it themselves or the user says so. Say in your reply which mode and checkpoint you set.'),
+        checkpoint: z.enum(CHECKPOINTS).optional().describe('Task system: the task\'s Approval, where an autonomous agent stops for its owner — before = plan first, ask before acting (it starts at once, prepares, asks for the go as a question and stops until it has it) · after = act, then ask for review · none = run on its own. Default after; before when the owner should see the plan before anything is done.'),
+        depends_on: z.array(z.string()).optional().describe('Task system: ids of the tasks that must be done before this one starts. Tasks without dependencies on each other can run at the same time.'),
+        agent: z.string().optional().describe('Task system: the agent that works on the task, one of its owner\'s agents (eml_read_object object=agent lists whom each works for). Left out, it is filled in: your own agent on your person\'s task, else the owner\'s one agent.'),
+        provider: z.enum(PROVIDERS).optional().describe('Task system: the agent CLI the runner starts this task\'s sessions with (claude · codex · qwen). Leave it out for the cockpit\'s default; set it only when the user asks for one.'),
+        goal: z.string().optional().describe('Task system: what has to be true for the task to be done, one checkable sentence (e.g. "the customer confirmed the cancellation is withdrawn"). Propose it for any task an agent works on; its sessions check it at every wake-up.'),
       supersedes: supersedes('Ids of tasks this one replaces. An open one is closed as superseded, and the decisions and notes bound to it (binding task) move to this task. A closed one keeps its status and is only linked.'),
       tags: tags(),
       subjects: subjects(),
     }).strict(),
-  }, async (args) => callTool(() => http.post('/engram/task', body(args)), { prefix: writeBanner }))
+  }, async (args) => callTool(() => http.post('/engram/task', body(args)), {
+    prefix: (result) => [ownerSetBanner(result), goalBanner(args), writeBanner(result)].filter(Boolean).join('\n\n') || null,
+  }))
 }
 
 export function registerNoteTool(server: McpServer, http: EmlApi): void {
@@ -149,12 +160,12 @@ export function registerRuleTool(server: McpServer, http: EmlApi): void {
       'Keep it short: content says only what to do (≤ 200 chars); the reason goes in why, a playbook or examples ' +
       'in detail.\n\n' +
       'applies = always → binding within its scope; your rules (agent.<id>) come from your agent brain at session ' +
-      'start (boot), project rules with eml_show of the project. situational → binding when its trigger occurs; ' +
+      'start (boot), mission rules with eml_show of the mission. situational → binding when its trigger occurs; ' +
       'listed as title + trigger, body via eml_get.\n\n' +
       'Refining a rule → eml_update; replacing it → eml_rule(supersedes).',
     inputSchema: z.object({
       content: content('Only what to do, at most 200 characters.'),
-      scope: scope('agent.<id> (how you work — your agent brain, also for rules the user gives you about working with them) · project.<id> (work in this space). A rule always has an owner; user.<handle> holds a profile only, global is refused.'),
+      scope: scope('agent.<id> (how you work — your agent brain, also for rules the user gives you about working with them) · mission.<id> (work in this space). A rule always has an owner; user.<handle> holds a profile only, global is refused.'),
       title: title('Short name of the trigger or topic.'),
       applies: z.enum(['always', 'situational']).describe('always · situational.'),
       trigger: z.string().max(80).optional().describe('Required when situational: the situation, at most 80 characters; not repeated in content.'),

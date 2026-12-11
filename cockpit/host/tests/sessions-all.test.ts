@@ -4,6 +4,8 @@ import type { AddressInfo } from 'node:net'
 import type { Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { openAccountGate } from './helpers/account-gate.js'
+import { withRuntime } from './helpers/space-runtime.js'
 
 // paths.ts reads the home at import time — set it before loading the modules.
 const home = mkdtempSync(join(tmpdir(), 'cockpit-sessions-all-test-'))
@@ -14,12 +16,11 @@ const OTHER = 'other-brain-id'
 const PLAIN = 'plain-brain-id'
 const SECRET = 'eml_testprefix_testsecret'
 
-const fakeSpace = (id: string, name: string, fields: { main?: boolean; agentId?: string; projectPath: string }) => ({
+const fakeSpace = (id: string, name: string, fields: { main?: boolean; agentId?: string; projectPath: string }) => withRuntime({
   id,
   name,
   main: fields.main ?? false,
   agent: fields.agentId ?? null,
-  runtime: null,
   ledgerKey: fields.main ? null : id,
   url: 'http://127.0.0.1:1',
   token: SECRET,
@@ -31,13 +32,14 @@ describe('sessions across spaces', () => {
   let server: Server
   let base: string
   const deleteTranscript = vi.fn()
+  let ledger: import('../src/session-ledger.js').SessionLedger
 
   beforeAll(async () => {
     const { SessionLedger } = await import('../src/session-ledger.js')
     const { BrainSpaces } = await import('../src/brain-space.js')
     const { TurnTracker } = await import('../src/turn-state.js')
     const { createHostServer } = await import('../src/http.js')
-    const ledger = new SessionLedger()
+    ledger = new SessionLedger()
     ledger.recordSpawn('in-main', null, 'p1', 'claude')
     ledger.recordSpawn('in-other', null, 'p2', 'claude', false, null, OTHER)
     const turns = new TurnTracker()
@@ -47,7 +49,7 @@ describe('sessions across spaces', () => {
     spaces.add(fakeSpace(PLAIN, 'Plain', { projectPath: '/plain' }) as never)
     const provider = {
       id: 'claude',
-      summary: () => ({ messageCount: 1, lastMessageAt: null, lastActivity: null, summary: 'A session', aiTitle: null, model: null, contextTokens: null }),
+      summary: () => ({ messageCount: 1, lastMessageAt: null, lastActivity: null, summary: 'A session', aiTitle: null, lastReply: null, model: null, contextTokens: null }),
       deleteTranscript,
     }
     const deps = {
@@ -66,7 +68,7 @@ describe('sessions across spaces', () => {
       hookToken: 'hook-token',
       turnHookConfig: '',
     }
-    server = createHostServer(deps as never, ['http://cockpit.test'])
+    server = createHostServer(Object.assign(deps, { accountGate: openAccountGate }) as never, ['http://cockpit.test'])
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   })
@@ -79,7 +81,7 @@ describe('sessions across spaces', () => {
     const post = (path: string) => fetch(`${base}${path}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-cockpit-token': 'wrong' }, body: '{}' })
     const message = await (await post('/api/sessions/in-main/message')).json() as { error: { message: string } }
     expect(message.error.message).not.toContain('Cross-origin')
-    const other = await (await post('/api/sessions/in-main/release')).json() as { error: { message: string } }
+    const other = await (await post('/api/sessions/in-main/read')).json() as { error: { message: string } }
     expect(other.error.message).toContain('Cross-origin')
   })
 
@@ -126,5 +128,31 @@ describe('sessions across spaces', () => {
     const res = await write('DELETE', '/api/sessions/in-other')
     expect(res.status).toBe(200)
     expect(deleteTranscript).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'in-other', projectPath: '/other/p2' }))
+  })
+
+  it('undoes a mark read with the state the page saw, and refuses a body it cannot store', async () => {
+    ledger.recordSpawn('answered', null, 'p1', 'claude')
+    ledger.setResult('answered', true)
+    const resultAt = ledger.get('answered')!.resultAt
+    expect((await write('POST', '/api/sessions/answered/read')).status).toBe(200)
+    expect(ledger.get('answered')!.resultAt).toBeNull()
+
+    for (const bad of [undefined, {}, { readAt: null }, { readAt: 'soon', resultAt: null }, { readAt: 5, resultAt: null }]) {
+      expect((await write('POST', '/api/sessions/answered/unread', bad)).status).toBe(400)
+    }
+    expect(ledger.get('answered')!.readAt).not.toBeNull()
+
+    expect((await write('POST', '/api/sessions/answered/unread', { readAt: null, resultAt })).status).toBe(200)
+    expect(ledger.get('answered')).toMatchObject({ readAt: null, resultAt })
+    expect((await write('POST', '/api/sessions/nobody/unread', { readAt: null, resultAt: null })).status).toBe(404)
+  })
+
+  it('leaves a session that answered again after the read', async () => {
+    ledger.recordSpawn('again', null, 'p1', 'claude')
+    await write('POST', '/api/sessions/again/read')
+    ledger.setResult('again', true)
+    const res = await write('POST', '/api/sessions/again/unread', { readAt: null, resultAt: null })
+    expect(res.status).toBe(409)
+    expect(ledger.get('again')!.resultAt).not.toBeNull()
   })
 })

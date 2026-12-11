@@ -1,4 +1,6 @@
-import type { EngramType } from './types'
+import { TASK_STAGES, type EngramType } from './types'
+import { RULE_TRIGGER_MAX_CHARS } from './validate'
+import { unknownKeys } from './contract/calls'
 
 // --- The engram field model (v0.19) ----------------------------------------------
 //
@@ -13,7 +15,7 @@ import type { EngramType } from './types'
 // (supersedes, task_id, parent_id, from_learning, keep, review_note, …), which
 // the write paths take as their own parameters.
 
-export type FieldKind = 'text' | 'text[]' | 'enum' | 'bool' | 'date' | 'map'
+export type FieldKind = 'text' | 'text[]' | 'enum' | 'bool' | 'date' | 'number' | 'map' | 'map[]'
 
 export interface FieldSpec {
   kind: FieldKind
@@ -25,6 +27,19 @@ export interface FieldSpec {
   required?: boolean
   /** text: optional, but a value must not be blank — null clears it (decision task-intent-blank-rejected). */
   notBlank?: boolean
+  /**
+   * v0.23 map · map[]: the keys an entry has, each with its own spec (text, enum or
+   * date). Without it a map is a flat map of free text keys (waiting_on, metadata).
+   */
+  keys?: Record<string, FieldSpec>
+  /** v0.23 map[]: the key whose value is unique across the list's entries. */
+  uniqueBy?: string
+  /**
+   * v0.24 text[]: the list has between min and max entries, none of them blank
+   * and none twice (both read without the white space around an entry).
+   * v0.28 map[]: the list has between min and max entries.
+   */
+  entries?: { min: number, max: number }
 }
 
 export const BINDINGS = ['task', 'standing'] as const
@@ -33,7 +48,32 @@ export type Binding = typeof BINDINGS[number]
 export const RULE_TYPES = ['constraint', 'process', 'convention', 'behavior', 'security'] as const
 export const APPLIES = ['always', 'situational'] as const
 export const TASK_PRIORITIES = ['urgent', 'high', 'normal', 'low'] as const
-export const STAGES = ['ideation', 'planning', 'ready', 'implementation'] as const
+export const STAGES = TASK_STAGES
+/** v0.22 task system: where a step stops for its person (before it acts, after it acted, not at all). */
+export const CHECKPOINTS = ['before', 'after', 'none'] as const
+/** v0.26: the agent CLI a task's runs use (claude · codex · qwen); absent: the cockpit's default. */
+export const TASK_PROVIDERS = ['claude', 'codex', 'qwen'] as const
+/**
+ * v0.27: how a task's agent works on it — on its own (the runner starts it and it stops at the task's checkpoint)
+ * or with its owner in the chat (decision task-agent-and-mode-fields).
+ */
+export const TASK_MODES = ['autonomous', 'with_you'] as const
+export type TaskMode = typeof TASK_MODES[number]
+/**
+ * v0.23: what a wait is for, most urgent first — the order core picks waiting_on
+ * from a task's waits by (task-state.ts). A question, a go or a failed run block
+ * the agent and sort above the rest. v0.25: do (a step the person does themself,
+ * "your move") sorts above a review, which does not block anything; outside
+ * (someone outside has the next move) comes last.
+ */
+export const WAIT_KINDS = ['question', 'go', 'stopped', 'do', 'review', 'outside'] as const
+/** v0.24: the most repeating times (crons) one task's schedule holds. */
+export const SCHEDULE_CRONS_MAX = 10
+/** v0.24: the most characters the reason of a schedule's wake-up (why) has. */
+export const SCHEDULE_WHY_MAX = 2000
+/** v0.23: a wait parked without an end date (snoozed_until). */
+export const SNOOZED_OPEN = 'open'
+const bool = (o: Omit<FieldSpec, 'kind'> = {}): FieldSpec => ({ kind: 'bool', ...o })
 /** v0.19: the checked list (launched → released; incident and other for what the list does not cover). */
 export const CHANGE_TYPES = [
   'created', 'started', 'completed', 'released', 'deployed', 'failed', 'incident', 'paused', 'resumed', 'deleted', 'other',
@@ -59,7 +99,7 @@ export const TYPE_FIELDS: Record<EngramType, Record<string, FieldSpec>> = {
   },
   rule: {
     applies: oneOf(APPLIES, { required: true }),
-    trigger: text({ max: 80 }),
+    trigger: text({ max: RULE_TRIGGER_MAX_CHARS }),
     why: text({ required: true }),
     agreed: text({ required: true }),
     rule_type: oneOf(RULE_TYPES),
@@ -86,6 +126,74 @@ export const TYPE_FIELDS: Record<EngramType, Record<string, FieldSpec>> = {
     blockers: list(),
     stage: oneOf(STAGES),
     outcome: text(),
+    // v0.22 task system (cockpit spaces that switch it on): the steps that must
+    // be done before this one starts, where it stops for its person, and who
+    // has to act next ({ who, why, since, session_id }, written by the cockpit's router).
+    depends_on: list(),
+    checkpoint: oneOf(CHECKPOINTS),
+    // Who acts next, written by the cockpit: who, kind (question · go · stopped · do ·
+    // review · outside), why, since, session_id, due.
+    waiting_on: { kind: 'map' },
+    // What has to be true for the task to be done; the agent proposes it and
+    // checks it at every wake-up (decision agent-schedules-own-follow-ups).
+    goal: text(),
+    // v0.27: the agent that works on the task, one of its owner's agents (the
+    // server checks it where the write is authored); the owner stays in
+    // assignee_ids. It stays when the mode changes (decision task-agent-and-mode-fields).
+    agent: text({ notBlank: true }),
+    // v0.27: autonomous (the agent works on its own) · with_you (it works with
+    // its owner). Setting autonomous makes the task ready for it in the same
+    // write (task-state.ts settleTaskMode).
+    mode: oneOf(TASK_MODES),
+    // v0.27: the runner's trigger — a request is open while no run on the task
+    // started at or after it. Only an autonomous task has one.
+    requested_at: date(),
+    // v0.22: the task's name as a person reads it in a list (verb + object + scope,
+    // about 60 characters). The kebab title stays the recall anchor and is not shown.
+    display_title: text({ max: 80, notBlank: true }),
+    // v0.26: the agent CLI the runner starts the task's sessions with (claude ·
+    // codex · qwen); absent, the cockpit's default. Its own field: a change of
+    // agent or mode leaves it.
+    provider: oneOf(TASK_PROVIDERS),
+    // The task's schedule — its repeating times (crons, five-field, read in
+    // time_zone) and at most one wake-up (at, with why it was set); paused and
+    // ends_at hold for the whole schedule. The next run time is computed, not
+    // stored. It is a field of the task, apart from its agent and mode (who works
+    // on a task and when someone looks again are separate), and the wake-up names who
+    // it is for: by, a handle (an agent: a run on the task; a person: a
+    // reminder), and by_session, the session that set it.
+    // task-state.ts checks that it has a time and brings it to its stored form.
+    schedule: {
+      kind: 'map',
+      keys: {
+        crons: list({ entries: { min: 1, max: SCHEDULE_CRONS_MAX } }),
+        at: date(),
+        why: text({ max: SCHEDULE_WHY_MAX }),
+        by: text({ notBlank: true }),
+        by_session: text(),
+        time_zone: text({ notBlank: true }),
+        paused: bool(),
+        ends_at: date(),
+      },
+    },
+    // v0.23: everyone the task waits on, one entry per wait; core keeps waiting_on
+    // as the most urgent one (task-state.ts).
+    waits: {
+      kind: 'map[]',
+      uniqueBy: 'id',
+      keys: {
+        id: text({ required: true, notBlank: true }),
+        who: text({ required: true, notBlank: true }),
+        kind: oneOf(WAIT_KINDS),
+        why: text(),
+        since: date(),
+        session_id: text(),
+        // parked: an ISO date it comes back at, or "open" (task-state.ts checks it)
+        snoozed_until: text({ notBlank: true }),
+        // v0.25: when the step this wait asks for is due (an ISO date, or a date and time)
+        due: date(),
+      },
+    },
   },
   event: {
     occurred_at: date({ required: true }),
@@ -113,31 +221,21 @@ export const TYPE_FIELDS: Record<EngramType, Record<string, FieldSpec>> = {
   learning: {},
 }
 
-/**
- * Keys an older client still sends (removed in v0.19). An unknown key from this
- * list means the client predates the tool surface: the error says to upgrade.
- */
-export const REMOVED_KEYS: ReadonlySet<string> = new Set([
-  'significance', 'properties', 'kind', 'source_id', 'source_type', 'boot', 'applies_to',
-  'decision_type', 'profile_type', 'reference_type', 'researched_at', 'accessed_at', 'url',
-  'ingestion_method', 'session_id', 'type',
-])
-
-export const UPGRADE_HINT = 'This client predates EML v0.19 — upgrade @engramprotocol/mcp-server to ≥ 0.19.'
-
 const article = (type: string) => (/^[aeio]/.test(type) ? 'an' : 'a')
 
-/** "Invalid engram: unknown field(s) … for a <type>. Allowed: …" (+ the upgrade hint for removed keys). */
+/** "Invalid engram: unknown field(s) … for a <type>. Allowed: …". */
 export function unknownFieldsError(type: string, unknown: string[], allowed: readonly string[]): Error {
-  const removed = unknown.some(k => REMOVED_KEYS.has(k))
   return new Error(
     `Invalid engram: unknown field${unknown.length > 1 ? 's' : ''} ${unknown.join(', ')} for ${article(type)} ${type}. ` +
-    `Allowed: ${allowed.join(', ')}.${removed ? ` ${UPGRADE_HINT}` : ''}`,
+    `Allowed: ${allowed.join(', ')}.`,
   )
 }
 
+/** A date field's text: a date, or a timestamp with an optional zone (it must also parse). */
+export const ISO_DATE_FIELD = /^\d{4}-\d{2}-\d{2}([T ][0-9:.]+(Z|[+-]\d{2}:?\d{2})?)?$/
+
 function isIsoDate(v: string): boolean {
-  return /^\d{4}-\d{2}-\d{2}([T ][0-9:.]+(Z|[+-]\d{2}:?\d{2})?)?$/.test(v) && !Number.isNaN(Date.parse(v.replace(' ', 'T')))
+  return ISO_DATE_FIELD.test(v) && !Number.isNaN(Date.parse(v.replace(' ', 'T')))
 }
 
 /**
@@ -175,6 +273,17 @@ export function fieldProblem(name: string, spec: FieldSpec, value: unknown): str
       return null
     case 'text[]':
       if (!Array.isArray(value) || value.some(v => typeof v !== 'string')) return `${name} must be a list of text.`
+      if (spec.entries) {
+        const { min, max } = spec.entries
+        if (value.length < min || value.length > max) return `${name} takes ${min} to ${max} entries (got ${value.length}).`
+        const seen = new Set<string>()
+        for (const [i, entry] of (value as string[]).entries()) {
+          const v = entry.trim()
+          if (v === '') return `${name}[${i}] must not be blank.`
+          if (seen.has(v)) return `${name}: ${v} occurs twice.`
+          seen.add(v)
+        }
+      }
       return null
     case 'enum':
       if (typeof value !== 'string' || !spec.values!.includes(value)) return `${name} must be one of ${spec.values!.join(', ')}.`
@@ -185,13 +294,59 @@ export function fieldProblem(name: string, spec: FieldSpec, value: unknown): str
     case 'date':
       if (typeof value !== 'string' || !isIsoDate(value)) return `${name} must be an ISO date (YYYY-MM-DD or a full timestamp).`
       return null
+    case 'number':
+      if (typeof value !== 'number' || !Number.isFinite(value)) return `${name} must be a number.`
+      return null
     case 'map':
+      if (spec.keys) return entryProblem(name, spec.keys, value)
       if (!value || typeof value !== 'object' || Array.isArray(value)
         || Object.values(value as Record<string, unknown>).some(v => typeof v !== 'string')) {
         return `${name} must be a flat map of text values.`
       }
       return null
+    case 'map[]': {
+      if (!Array.isArray(value)) return `${name} must be a list of entries.`
+      if (spec.entries && (value.length < spec.entries.min || value.length > spec.entries.max)) {
+        return `${name} takes ${spec.entries.min} to ${spec.entries.max} entries (got ${value.length}).`
+      }
+      for (let i = 0; i < value.length; i++) {
+        const p = entryProblem(`${name}[${i}]`, spec.keys ?? {}, value[i])
+        if (p) return p
+      }
+      if (spec.uniqueBy) {
+        const seen = new Set<unknown>()
+        for (const entry of value as Array<Record<string, unknown>>) {
+          if (seen.has(entry[spec.uniqueBy])) return `${name}: ${spec.uniqueBy} ${String(entry[spec.uniqueBy])} occurs twice.`
+          seen.add(entry[spec.uniqueBy])
+        }
+      }
+      return null
+    }
   }
+}
+
+/**
+ * v0.23: one entry of a shaped map (or of a map[] list) against its keys: an
+ * object with only those keys, every required one there, each value as its
+ * spec says. A key is left out, not null.
+ */
+function entryProblem(name: string, keys: Record<string, FieldSpec>, value: unknown): string | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return `${name} must be an object with ${Object.keys(keys).join(', ')}.`
+  const entry = value as Record<string, unknown>
+  const unknown = unknownKeys(entry, keys)
+  if (unknown.length > 0) return `${name} has unknown key${unknown.length > 1 ? 's' : ''} ${unknown.join(', ')} (it takes ${Object.keys(keys).join(', ')}).`
+  for (const [k, spec] of Object.entries(keys)) {
+    const v = entry[k]
+    if (v === undefined || v === null) {
+      if (v === null) return `${name}.${k} is left out, not null.`
+      if (spec.required) return `${name} needs ${k}.`
+      continue
+    }
+    const p = fieldProblem(`${name}.${k}`, spec, v)
+    if (p) return p
+    if ((spec.required || spec.notBlank) && isBlank(v)) return `${name}.${k} must not be blank.`
+  }
+  return null
 }
 
 /** True when a required text / list field has no content. */
@@ -210,7 +365,7 @@ export function isBlank(value: unknown): boolean {
  */
 export function validateFields(type: EngramType, fields: Record<string, unknown>, mode: 'create' | 'update', notRequired: readonly string[] = []): void {
   const specs = TYPE_FIELDS[type]
-  const unknown = Object.keys(fields).filter(k => !(k in specs))
+  const unknown = unknownKeys(fields, specs)
   if (unknown.length > 0) throw unknownFieldsError(type, unknown, Object.keys(specs))
   const problems: string[] = []
   for (const [name, spec] of Object.entries(specs)) {
@@ -238,7 +393,7 @@ export function splitFields(type: EngramType, body: Record<string, unknown>): { 
   const rest: Record<string, unknown> = {}
   for (const [k, v] of Object.entries(body)) {
     if (v === undefined) continue
-    if (k in specs) fields[k] = v
+    if (Object.hasOwn(specs, k)) fields[k] = v
     else rest[k] = v
   }
   return { fields, rest }

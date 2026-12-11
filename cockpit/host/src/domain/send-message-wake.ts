@@ -30,6 +30,7 @@ export function wakeRequest(hook: unknown): WakeRequest | null {
  * Null for every other outcome: then SendMessage goes ahead as if no hook ran.
  */
 export function wakeResult(outcome: unknown, request: WakeRequest, from: string | undefined): string | null {
+  if (outcome === 'waits') return `Kept, not an error, do not send it again: ${request.target} had stopped and the cockpit has no free place for it now. It gets your message when its turn in the waiting line comes.${request.notifyWhenIdle ? ' No idle notice was set up.' : ''}`
   if (outcome !== 'resumed') return null
   return [
     `Delivered, not an error, do not send it again: ${request.target} had stopped, so the cockpit woke it and it has your message.`,

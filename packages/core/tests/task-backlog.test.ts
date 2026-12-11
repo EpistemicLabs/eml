@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { EML, projectBlock, renderBrainStateMarkdown, TASK_INACTIVITY_DAYS } from '../src'
+import { EML, missionBlock, renderBrainStateMarkdown, TASK_INACTIVITY_DAYS } from '../src'
 import {
   validTask, writes,
 } from './fixtures'
@@ -11,12 +11,12 @@ import {
 
 describe('task backlog', () => {
   let eml: EML
-  const scope = 'project.p'
+  const scope = 'mission.p'
 
   beforeEach(() => {
     eml = new EML({ dbPath: ':memory:', namespace: 'juno' })
     writes(eml).agents.store({ id: 'juno', name: 'Juno' })
-    writes(eml).projects.create({ id: 'p', name: 'P' })
+    writes(eml).missions.create({ id: 'p', name: 'P' })
   })
   afterEach(() => { eml.close() })
 
@@ -56,7 +56,7 @@ describe('task backlog', () => {
     const show = renderBrainStateMarkdown(eml.engrams.buildBrainState(scope))
     expect(show).toContain('## Open tasks (1)')
     expect(show).toContain(line)
-    const block = projectBlock(eml, 'p')!
+    const block = missionBlock(eml, 'p')!
     expect(block.markdown).toContain('## Open tasks (1)')
     expect(block.markdown).toContain(line)
     expect(block.markdown).not.toContain('idle')
@@ -64,6 +64,6 @@ describe('task backlog', () => {
 
   it('a scope with only backlog still shows the section', () => {
     const idle = task('idle'); age(idle.id, 40)
-    expect(projectBlock(eml, 'p')!.markdown).toContain('## Open tasks (0)\n- 1 in backlog')
+    expect(missionBlock(eml, 'p')!.markdown).toContain('## Open tasks (0)\n- 1 in backlog')
   })
 })

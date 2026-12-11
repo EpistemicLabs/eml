@@ -7,7 +7,9 @@
 // 0.15.1: one name per view. A pane that holds a session and a note keeps
 // them apart — the terminal view shows (and renames) the session, the note
 // view shows (and renames) the note itself, never the other way round.
-import { useEffect, useRef, useState } from 'react';
+// Task owns the name: a session with a task is called by its task (the host's
+// summary), the pane keeps no override for it, and renaming it renames the task.
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useWritable } from '@/stores/useTeamStore';
 
 import { usePaletteOps } from '@/contexts/PaletteOpsContext';
@@ -19,6 +21,8 @@ import { isPaneProtected, usePane, renamePane } from '@/stores/usePaneStore';
 import { endPaneDrag, startPaneDrag } from '@/components/app/paneDrag';
 import type { Project, ProjectSession } from '@/types/app';
 import { api } from '@/utils/api';
+import { cn } from '@/lib/utils';
+import { FOCUS } from '@/shared/view/ui';
 
 type MainContentTitleProps = {
   /** Owning pane id — enables inline rename. */
@@ -28,10 +32,14 @@ type MainContentTitleProps = {
   /** The pane's session record from the host (null until it is listed). */
   selectedSession: ProjectSession | null;
   /**
-   * Pane-local fallback label (e.g. "Terminal 2") shown when the user hasn't
+   * Pane-local fallback label (e.g. "Chat 2") shown when the user hasn't
    * chosen a title. Distinguishes parallel panes.
    */
   paneLabel?: string | null;
+  /** Shown right after the title, e.g. a chat session's limits. */
+  badge?: ReactNode;
+  /** Counts up when the pane's ··· menu asks for a rename: each new count opens the field. */
+  renameRequest?: number;
 };
 
 // The stored session name — the ledger title. Used as the edit seed and the
@@ -45,7 +53,7 @@ function getSessionTitle(session: ProjectSession, paneLabel?: string | null): st
   return (session.summary as string) || paneLabel || 'New Session';
 }
 
-export default function MainContentTitle({ paneId, selectedProject, selectedSession, paneLabel }: MainContentTitleProps) {
+export default function MainContentTitle({ paneId, selectedProject, selectedSession, paneLabel, badge, renameRequest = 0 }: MainContentTitleProps) {
   const { refreshProjects } = usePaletteOps();
 
   // Live pane from the store: holds the user-chosen `title` override and the
@@ -66,6 +74,14 @@ export default function MainContentTitle({ paneId, selectedProject, selectedSess
   const brain = useWritable();
   const canRename = isNoteView ? Boolean(note) && brain.writable : !(projectView && pane?.sessionId);
   const sessionId = selectedSession?.id ?? pane?.sessionId ?? null;
+  // A session with a task goes by its task's name; a rename shows at once and holds until the host has it.
+  const tasked = Boolean(selectedSession?.taskId);
+  const [pendingName, setPendingName] = useState<string | null>(null);
+  const sessionSummary = (selectedSession?.summary as string | undefined) ?? '';
+  useEffect(() => {
+    if (pendingName !== null && sessionSummary === pendingName) setPendingName(null);
+  }, [pendingName, sessionSummary]);
+  useEffect(() => setPendingName(null), [sessionId]);
   // Promote a pending local override to the host at most once per
   // (sessionId, name) pair, so the effect can't loop on refreshProjects.
   const promotedRef = useRef<string | null>(null);
@@ -79,6 +95,8 @@ export default function MainContentTitle({ paneId, selectedProject, selectedSess
   // The current effective editable name (override wins over the stored name).
   const currentName = isNoteView
     ? (note?.title ?? '')
+    : tasked
+    ? (pendingName ?? sessionSummary)
     : (overrideTitle ?? (selectedSession ? getStoredSessionName(selectedSession) : ''));
 
   // Leaving edit mode when the pane switches session/identity avoids carrying
@@ -99,7 +117,7 @@ export default function MainContentTitle({ paneId, selectedProject, selectedSess
   // a listed session (the terminal ran and the host indexed it), push the
   // name to the session record so it also shows in the sidebar.
   useEffect(() => {
-    if (pane?.paneView !== 'terminal' || !selectedSession || !overrideTitle) return;
+    if (pane?.paneView !== 'chat' || !selectedSession || !overrideTitle || selectedSession.taskId) return;
     if (getStoredSessionName(selectedSession) === overrideTitle) return;
     const key = `${selectedSession.id}:${overrideTitle}`;
     if (promotedRef.current === key) return;
@@ -119,6 +137,8 @@ export default function MainContentTitle({ paneId, selectedProject, selectedSess
     ? (pane?.sessionId ? projectView : (overrideTitle ?? projectView))
     : isNoteView
     ? (note?.title ?? 'Notes')
+    : tasked
+    ? (pendingName ?? getSessionTitle(selectedSession!, paneLabel))
     : (overrideTitle ?? (selectedSession ? getSessionTitle(selectedSession, paneLabel) : (paneLabel || 'New Session')));
   // Brain panes show the project they are scoped to, like terminal panes do;
   // a brain-wide pane (no project) names the instance — for now there is only
@@ -130,9 +150,10 @@ export default function MainContentTitle({ paneId, selectedProject, selectedSess
     : selectedProject?.displayName ?? '';
 
   // Which agent CLI the pane's session runs with: what the host recorded, else
-  // what the pane will start with. Shown once there is more than one to tell apart.
+  // what the pane will start with. Shown in the terminal fallback (the chat names its
+  // model below), once there is more than one to tell apart.
   const providers = useProviders().data ?? [];
-  const provider = pane?.paneView === 'terminal'
+  const provider = pane?.paneView === 'chat' && pane.terminalFallback
     ? selectedSession?.__provider ?? pane.provider ?? providers.find((p) => p.isDefault)?.id
     : undefined;
   const showProvider = Boolean(provider) && providers.filter((p) => p.version !== null).length > 1;
@@ -143,6 +164,11 @@ export default function MainContentTitle({ paneId, selectedProject, selectedSess
     setIsEditing(true);
   };
 
+  // The ··· menu's Rename, as a click on the title would.
+  const startRef = useRef(startEditing);
+  startRef.current = startEditing;
+  useEffect(() => { if (renameRequest > 0) startRef.current(); }, [renameRequest]);
+
   const commitRename = async () => {
     setIsEditing(false);
     const trimmed = draft.trim();
@@ -151,12 +177,26 @@ export default function MainContentTitle({ paneId, selectedProject, selectedSess
       if (pane?.noteId) renameNote.mutate({ id: pane.noteId, title: trimmed });
       return;
     }
+    // A session with a task: the host renames the task, every view follows; the pane keeps no name of its own.
+    if (tasked && sessionId) {
+      setPendingName(trimmed);
+      if (overrideTitle) renamePane(paneId, '');
+      try {
+        const response = await api.renameSession(sessionId, trimmed);
+        if (!response.ok) throw new Error(String(response.status));
+        window.dispatchEvent(new Event('cockpit:tasks'));
+        await refreshProjects();
+      } catch {
+        setPendingName(null);
+      }
+      return;
+    }
     // 1. Instant, persisted, always-available: store the override on the pane.
     renamePane(paneId, trimmed);
     // 2. Best-effort host rename when a session record may exist. A 404
     //    (session not spawned yet) is expected and swallowed — the promotion
     //    effect retries once the record appears.
-    if (pane?.paneView === 'terminal' && sessionId) {
+    if (pane?.paneView === 'chat' && sessionId) {
       try {
         const response = await api.renameSession(sessionId, trimmed);
         if (response.ok) await refreshProjects();
@@ -167,7 +207,7 @@ export default function MainContentTitle({ paneId, selectedProject, selectedSess
   };
 
   return (
-    <div className="scrollbar-hide flex min-w-0 flex-1 items-center gap-2 overflow-x-auto">
+    <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
       <div className="min-w-0 flex-1">
         <div className="min-w-0">
           {isEditing ? (
@@ -196,7 +236,7 @@ export default function MainContentTitle({ paneId, selectedProject, selectedSess
               }}
               placeholder="Pane name"
               aria-label="Pane name"
-              className="w-full min-w-0 rounded border border-border bg-transparent px-1 py-0.5 text-body leading-tight font-semibold text-foreground outline-none focus:border-foreground/40"
+              className={cn('w-full min-w-0 rounded border border-input bg-transparent px-1 py-0.5 text-body leading-tight font-semibold text-foreground', FOCUS)}
             />
           ) : (
             // Drag the title onto another pane to swap the two (PaneGrid), or onto a
@@ -209,7 +249,7 @@ export default function MainContentTitle({ paneId, selectedProject, selectedSess
             >
             {showProvider && (
               <span className="ml-1 flex-shrink-0 text-muted-foreground" title={providers.find((p) => p.id === provider)?.label}>
-                <SessionProviderLogo provider={provider} className="h-3 w-3" />
+                <SessionProviderLogo provider={provider} className="size-3" />
               </span>
             )}
             <h2
@@ -226,13 +266,15 @@ export default function MainContentTitle({ paneId, selectedProject, selectedSess
                 canRename && (isNoteView ? 'Click to rename the note' : 'Click to rename'),
                 !pane?.pinned && (isPaneProtected(paneId) ? 'drag onto a pane to swap' : 'drag onto a pane to swap, onto a desk tab to move'),
               ].filter(Boolean).join(' · ') || undefined}
-              className={`${canRename ? 'cursor-text hover:bg-foreground/5' : ''} truncate rounded px-1 text-body leading-tight font-semibold text-foreground transition-colors`}
+              className={cn(canRename && 'cursor-text hover:bg-(--color-v2-hover)', 'truncate rounded px-1 text-body leading-tight font-semibold text-foreground transition-colors', FOCUS)}
             >
               {title}
             </h2>
+            {/* A chat's pane leaves its space to the sidebar; a plugin view names what it shows (mockup ChatHeaderDesk). */}
+            {pane?.paneView !== 'chat' && subtitle && <span className="min-w-0 shrink truncate px-1 text-ui text-muted-foreground">{subtitle}</span>}
+            {badge && <span className="ml-1 flex-shrink-0">{badge}</span>}
             </div>
           )}
-          <div className="truncate px-1 text-caption leading-tight text-muted-foreground">{subtitle}</div>
         </div>
       </div>
     </div>

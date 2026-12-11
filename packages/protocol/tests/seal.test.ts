@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll } from 'vitest'
+import { describe, it, expect } from 'vitest'
 import { createHash, verify } from 'crypto'
 import { readFileSync } from 'fs'
 import { join } from 'path'
@@ -39,7 +39,8 @@ function forge(header: Record<string, unknown>, plaintext: Uint8Array, key: Uint
 const signedPlaintext = (device: KeyPair, payload: string): Uint8Array =>
   new Uint8Array([...b64(signText(device, 'eml-op-v1\n', sha256Hex(payload))), ...Buffer.from(payload, 'utf-8')])
 
-beforeAll(() => ready())
+// libsodium is loaded before collection: describe bodies build keys.
+await ready()
 
 describe('HChaCha20 (test helper)', () => {
   it('matches draft-irtf-cfrg-xchacha §2.2.1', () => {

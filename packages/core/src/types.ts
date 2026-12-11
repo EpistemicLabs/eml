@@ -102,14 +102,6 @@ export interface RuleProperties {
 // Profile (v0.5)
 // Note: ProfileType removed entirely in v0.5 — core identity data now lives
 // in the users/agents tables (first-class entities). profile engrams remain for
-// facets about users/agents (workstyle, travel, family etc.) — scope=user.<id>
-// or scope=agent.<id>, title carries the facet info.
-// v0.8 C7: + review_due_at (default 180d). Remaining fields ad hoc/free text —
-// a structured schema pass comes before v1.0.
-export interface ProfileProperties {
-  review_due_at?: string          // C9 (default 180d)
-}
-
 // Status (v0.8 C7: status_type/subject_state/phase gone; state required, blockers new)
 export interface StatusProperties {
   state: string                   // required — short snapshot ("v0.7 deployed")
@@ -131,8 +123,6 @@ export type TaskStage = typeof TASK_STAGES[number]
 
 /** v0.15: task statuses that are open (boot's open_tasks, the inactivity review). */
 export const TASK_OPEN_STATUSES: readonly EngramStatus[] = ['planned', 'active']
-/** v0.15: task statuses that close a task with a result — the transition needs an outcome. */
-export const TASK_OUTCOME_STATUSES: readonly EngramStatus[] = ['resolved', 'invalidated']
 /** v0.15: an active task without movement (patch or entry) for this long is review due; v0.19.1: a planned one is backlog. */
 export const TASK_INACTIVITY_DAYS = 30
 
@@ -208,16 +198,6 @@ export interface ReferenceProperties {
   checked_at?: string
   detail?: string
 }
-
-// Union type for all properties
-export type EngramProperties =
-  | DecisionProperties
-  | RuleProperties
-  | StatusProperties
-  | TaskProperties
-  | EventProperties
-  | LogProperties
-  | ReferenceProperties           // v0.7
 
 // === Input types ===
 
@@ -417,51 +397,126 @@ export interface User {
   updated_at: string
 }
 
-// === Projects (v0.4) — First-Class Entity ===
+// === Missions (v0.28; the project of v0.4–v0.27) ===
 
-export type ProjectStatus = 'active' | 'paused' | 'archived'
+export type MissionStatus = 'active' | 'paused' | 'done' | 'archived'
+/** ends: done when its goal is reached · grows: ongoing, moves on milestone by milestone. */
+export type MissionMode = 'ends' | 'grows'
+export type MissionAutonomy = 'before' | 'after' | 'none'
 
-export interface ProjectInput {
+/** How a mission measures progress: a number with a target, a target date, or both. */
+export interface MissionKpi {
+  label?: string
+  unit?: string
+  start?: number
+  value?: number
+  target?: number
+  due?: string
+}
+
+export interface MissionMilestone {
+  title: string
+  goal?: string
+  state: 'open' | 'reached' | 'dropped'
+  due?: string
+}
+
+export interface MissionInput {
   id: string                      // user-chosen, e.g. "eml", "acme-app"
   name: string
-  status?: ProjectStatus          // default 'active'
+  status?: MissionStatus          // default 'active'
+  mode: MissionMode
   goal?: string
-  description?: string
-  owner?: string                  // agent/user id, e.g. "alice"
-  parent_project?: string         // FK projects.id
+  intent?: string
+  kpi?: MissionKpi
+  milestones?: MissionMilestone[]
+  owner?: string                  // a member's handle
+  agent?: string                  // one of the owner's agents
+  autonomy?: MissionAutonomy
+  parent_mission?: string         // FK missions.id
+  follows?: string                // FK missions.id — the mission this one follows up
   started_at?: string
   ended_at?: string
   metadata?: Record<string, unknown>
   status_tracks?: string          // v0.19: what the scope's status is about
 }
 
-export interface ProjectUpdate {
+export interface MissionUpdate {
   name?: string
-  status?: ProjectStatus
-  parent_project?: string | null  // null allowed to detach from the hierarchy
+  status?: MissionStatus
+  mode?: MissionMode
+  parent_mission?: string | null  // null allowed to detach from the hierarchy
+  follows?: string | null
   goal?: string | null
-  description?: string | null
+  intent?: string | null
+  kpi?: MissionKpi | null
+  milestones?: MissionMilestone[] | null
   owner?: string | null
+  agent?: string | null
+  autonomy?: MissionAutonomy | null
   started_at?: string | null
-  ended_at?: string | null        // v0.19: set by the server when the project is archived
+  ended_at?: string | null        // v0.19: set by the server when the mission is archived or done
   metadata?: Record<string, unknown> | null
   status_tracks?: string | null   // v0.19
 }
 
-export interface Project {
+export interface Mission {
   id: string
   name: string
-  status: ProjectStatus
+  status: MissionStatus
+  mode: MissionMode
   goal: string | null
-  description: string | null
+  intent: string | null
+  kpi: MissionKpi | null
+  milestones: MissionMilestone[] | null
   owner: string | null
-  parent_project: string | null
+  agent: string | null
+  autonomy: MissionAutonomy | null
+  parent_mission: string | null
+  follows: string | null
   started_at: string | null
   ended_at: string | null
   metadata: Record<string, unknown> | null
   status_tracks: string | null    // v0.19: what the scope's status is about
+  /** The workspaces the mission works in (mission_workspaces), by id. */
+  workspaces: string[]
   created_at: string
   updated_at: string
+}
+
+// === Workspaces (v0.28) ===
+
+/** A repo or folder missions work in, as every device knows it; its path stays with each device's cockpit. */
+export interface Workspace {
+  id: string
+  name: string
+  kind: 'repo' | 'folder'
+  repo_url: string | null
+  description: string | null
+  status: 'active' | 'archived'
+  /** The missions that work in it (mission_workspaces), by id. */
+  missions: string[]
+  created_at: string
+  updated_at: string
+}
+
+export interface WorkspaceInput {
+  id: string
+  name: string
+  kind: 'repo' | 'folder'
+  repo_url?: string
+  description?: string
+  status?: 'active' | 'archived'
+  missions?: string[]
+}
+
+export interface WorkspaceUpdate {
+  name?: string
+  kind?: 'repo' | 'folder'
+  repo_url?: string | null
+  description?: string | null
+  status?: 'active' | 'archived'
+  missions?: string[] | null
 }
 
 /**
@@ -490,13 +545,18 @@ export interface ScopedBrainState {
   // moved_to / moved_at / moved_to_name in its metadata): where it went, under which
   // name the space was known at the move (null when none was recorded), and when.
   moved?: { to: string, name: string | null, at: string } | null
+  // v0.28: a mission's goal, KPI, mode and the workspaces it works in (eml_show of mission.<id>)
+  mission_facts?: {
+    goal: string | null, kpi: MissionKpi | null, mode: MissionMode, status: MissionStatus, intent: string | null,
+    workspaces: Array<{ id: string, name: string, repo_url: string | null }>,
+  } | null
 }
 
 /**
- * Project-specific BrainState — wraps ScopedBrainState with a project container.
+ * Mission-specific BrainState — wraps ScopedBrainState with a mission container.
  */
-export interface ProjectBrainState extends ScopedBrainState {
-  project: Project
+export interface MissionBrainState extends ScopedBrainState {
+  mission: Mission
 }
 
 export interface Relation {
@@ -561,7 +621,6 @@ export interface EngramQuery {
   title?: string
   status?: EngramStatus
   statuses?: EngramStatus[]       // v0.10.5: status-set (recall uses {active, planned}); takes precedence over `status`
-  significance?: Significance
   search?: string                 // FTS5 fulltext
   search_mode?: 'and' | 'or'      // v0.10.5: 'or' = fuzzy (recall), 'and' = precise filter (list, default)
   before?: string                 // created_at < before
@@ -589,6 +648,8 @@ export interface EngramQuery {
   priority?: string
   change_type?: string
   stage?: string                  // v0.15: $.stage (=)
+  waiting_on?: string             // v0.22: $.waiting_on.who (=) — whose turn it is
+  task_agent?: string             // v0.27: $.agent (=) — the agent that works on the task
   binding?: 'task' | 'standing'   // v0.19: decisions / notes (missing = standing)
   task_id?: string                // v0.19: engrams a task_id write tied to this task
   origin?: string                 // v0.19: the software that wrote it
@@ -596,7 +657,7 @@ export interface EngramQuery {
   learning_state?: 'collecting' | 'ripe' | 'unclear' | 'paused' // v0.19: learnings by ripeness (computed from their evidence)
   limit?: number
   offset?: number
-  order_by?: 'created_at' | 'updated_at' | 'significance' | 'score'
+  order_by?: 'created_at' | 'updated_at' | 'score'
   // v0.9.1 Cluster 1: `namespaces` filter removed — 1 user = 1 brain, no more multi-tenancy.
 }
 

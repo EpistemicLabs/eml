@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll } from 'vitest'
+import { describe, it, expect } from 'vitest'
 import {
   CLOSE, ERROR_CODES, MAX_FRAME, MAX_PAYLOAD, PRE_LOGIN_MAX, ProtocolError, UnsupportedVersionError, clearOp, encodeFrame, frameLimit,
   inviteNotice, loginChallenge, loginResponse, newInvite, parseClientFrame, parseRelayFrame, parseSyncPath, ready, sealOp, syncPath,
@@ -16,7 +16,8 @@ const T0 = '2026-10-27T08:00:00.000Z'
 const HOST = 'relay.example.org'
 const json = (v: unknown): Record<string, unknown> => JSON.parse(JSON.stringify(v))
 
-beforeAll(() => ready())
+// libsodium is loaded before collection, so a describe body may build keys too.
+await ready()
 
 describe('the frames', () => {
   it('every client and relay frame round-trips through encodeFrame and its reader', () => {

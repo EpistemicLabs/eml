@@ -16,7 +16,7 @@ describe('task-linked writes', () => {
 
   beforeEach(() => {
     eml = new EML({ dbPath: ':memory:', namespace: 'test' })
-    writes(eml).projects.create({ id: 'eml', name: 'EML' })
+    writes(eml).missions.create({ id: 'eml', name: 'EML' })
   })
 
   afterEach(() => eml.close())
@@ -25,12 +25,12 @@ describe('task-linked writes', () => {
   const count = (table: string): number => (rawDb().prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n
   const edge = (from: string, to: string, relation: string) =>
     rawDb().prepare(`SELECT * FROM relations WHERE source_id = ? AND target_id = ? AND relation = ?`).get(from, to, relation)
-  const hub = () => writes(eml).store(validTask({ scope: 'project.eml', title: 'hub', content: 'the hub task', properties: { stage: 'planning' } }))
+  const hub = () => writes(eml).store(validTask({ scope: 'mission.eml', title: 'hub', content: 'the hub task', properties: { stage: 'planning' } }))
   const changes = (taskId: string) => eml.engrams.entries(taskId, ['change'])
 
   it('a decision with task_id: derived_from edge + change entry by the caller; stage unchanged', () => {
     const task = hub()
-    const d = writes(eml).store(validDecision({ scope: 'project.eml', title: 'pick-db', content: 'use sqlite', task_id: task.id, properties: { binding: 'standing' } }), eml.env({ handle: 'assistant' }))
+    const d = writes(eml).store(validDecision({ scope: 'mission.eml', title: 'pick-db', content: 'use sqlite', task_id: task.id, properties: { binding: 'standing' } }), eml.env({ handle: 'assistant' }))
 
     expect(edge(d.id, task.id, 'derived_from')).toBeTruthy()
     const entries = changes(task.id)
@@ -42,7 +42,7 @@ describe('task-linked writes', () => {
   it('a note with task_id: refines edge + entry; without a title (an app note) the entry quotes the content', () => {
     const task = hub()
     const plan = writes(eml).store({
-      type: 'note', scope: 'project.eml', content: 'Plan: migrate, then rebuild the index.', task_id: task.id,
+      type: 'note', scope: 'mission.eml', content: 'Plan: migrate, then rebuild the index.', task_id: task.id,
       origin: 'cockpit-notes', properties: { binding: 'task' },
     })
     expect(edge(plan.id, task.id, 'refines')).toBeTruthy()
@@ -51,9 +51,9 @@ describe('task-linked writes', () => {
 
   it('an event, a log and a reference refine the task and are noted in its journal', () => {
     const task = hub()
-    const ev = writes(eml).store(validEvent({ scope: 'project.eml', title: 'deploy', task_id: task.id }))
-    const log = writes(eml).store(validLog({ scope: 'project.eml', title: 'session-1', task_id: task.id }))
-    const ref = writes(eml).store(validReference({ scope: 'project.eml', title: 'doc', task_id: task.id }))
+    const ev = writes(eml).store(validEvent({ scope: 'mission.eml', title: 'deploy', task_id: task.id }))
+    const log = writes(eml).store(validLog({ scope: 'mission.eml', title: 'session-1', task_id: task.id }))
+    const ref = writes(eml).store(validReference({ scope: 'mission.eml', title: 'doc', task_id: task.id }))
     for (const e of [ev, log, ref]) expect(edge(e.id, task.id, 'refines')).toBeTruthy()
     expect(changes(task.id).slice(1).map(e => e.text)).toEqual([
       `event recorded: deploy (${ev.id})`, `log written: session-1 (${log.id})`, `reference written: doc (${ref.id})`,
@@ -80,7 +80,7 @@ describe('task-linked writes', () => {
       .toThrow('Invalid engram: task_id is not available for type task.')
     expect(() => writes(eml).store(validStatus({ task_id: task.id })))
       .toThrow(/not available for type status/)
-    expect(() => writes(eml).store(validRule({ scope: 'project.eml', task_id: task.id })))
+    expect(() => writes(eml).store(validRule({ scope: 'mission.eml', task_id: task.id })))
       .toThrow(/not available for type rule/)
 
     expect({ engrams: count('engrams'), relations: count('relations'), entries: count('entries') }).toEqual(before)
@@ -91,7 +91,7 @@ describe('task-linked writes', () => {
     rawDb().exec(`CREATE TRIGGER fail_entry BEFORE INSERT ON entries BEGIN SELECT RAISE(ABORT, 'entry write failed'); END`)
     const before = { engrams: count('engrams'), relations: count('relations') }
 
-    expect(() => writes(eml).store(validDecision({ scope: 'project.eml', content: 'doomed', task_id: task.id, properties: { binding: 'task' } })))
+    expect(() => writes(eml).store(validDecision({ scope: 'mission.eml', content: 'doomed', task_id: task.id, properties: { binding: 'task' } })))
       .toThrow('entry write failed')
     expect({ engrams: count('engrams'), relations: count('relations') }).toEqual(before)
     expect(rawDb().prepare(`SELECT 1 FROM engrams_fts WHERE content = 'doomed'`).get()).toBeUndefined()
@@ -100,7 +100,7 @@ describe('task-linked writes', () => {
   it('the decision rules still apply first (no entry for a rejected decision)', () => {
     const task = hub()
     const before = count('entries')
-    expect(() => writes(eml).store({ type: 'decision', scope: 'project.eml', title: 'x', content: 'no alternatives', task_id: task.id, properties: { binding: 'task' } }))
+    expect(() => writes(eml).store({ type: 'decision', scope: 'mission.eml', title: 'x', content: 'no alternatives', task_id: task.id, properties: { binding: 'task' } }))
       .toThrow(/^Invalid engram: a decision needs/)
     expect(count('entries')).toBe(before)
   })

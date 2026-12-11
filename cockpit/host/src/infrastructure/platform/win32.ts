@@ -3,7 +3,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import type { Platform } from '../../domain/platform.js'
 import { noSessionMemory } from '../../domain/session-memory.js'
-import { archKey, detached, runFile } from './common.js'
+import { archKey, detached, runFile, sessionTempRootIn } from './common.js'
 
 export const win32: Platform = {
   // No lsof; netstat/Get-NetTCPConnection would be the way once Windows hosts need it.
@@ -24,6 +24,10 @@ export const win32: Platform = {
     // Claude Code on Windows runs its shell through Git Bash.
     'CLAUDE_CODE_GIT_BASH_PATH',
   ],
+  // %TEMP%, which Storage Sense and Disk Cleanup clean.
+  sessionTempRoot: (home) => sessionTempRootIn(os.tmpdir(), home),
+  // The OS cleans its temp space; the cockpit only reports what the folders take.
+  tempCleanup: null,
   // Windows programs don't read LANG.
   fallbackLang: null,
   // Windows Terminal's default; PowerShell 5 ships with every Windows 10 and later.

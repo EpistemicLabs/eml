@@ -3,19 +3,25 @@
 EML (Epistemic Memory Layer, brand: Engram Protocol) is a typed memory store for AI agents: typed
 engrams, graph relations, provenance, lifecycle. This repo is the local product — the **EML Cockpit**
 (`cockpit/host` = the `eml-cockpit` package, `cockpit/frontend`) and its building blocks
-(`packages/core`, `packages/server`, `packages/mcp-server`).
+(`packages/core`, `packages/server`, `packages/mcp-server`, `packages/channel-bridge`,
+`packages/channel-bridge-sdk`) and the official plugins (`plugins/<id>`).
 
 ## Where to find what
 
 - `README.md` — overview and quick start; `cockpit/README.md` — cockpit architecture, dev setup, what it touches.
 - `packages/core/migrations/brain/` — `v0.<N>.sql` (fresh-brain schema) + `v0.<N>_migrate.sql` (one step each, from v0.13).
 - `packages/mcp-server/README.md` — MCP tool inventory and hooks.
+- `packages/channel-bridge/README.md` — the channel bridge: routing messages to tasks, drafts, wakes.
+- `packages/channel-bridge-sdk/README.md` — the contract a plugin's channel part implements.
 - `packages/bench/README.md` — the release benchmark (stage 1 is a CI gate against the last release's result).
 - `scripts/bump-version.sh` — the one version bump; `scripts/pack-release.sh` — release assets (tarballs + SHA256SUMS) for the GitHub release the updater reads; `scripts/install-app.sh` — install a release as the app.
 
 ## Conventions
 
-- `main` is development; a tag `vX.Y.Z` is a release. One product version for the whole repo.
+- `alpha` is development: once a day, when anything landed, and on demand (`gh workflow run alpha-release.yml --ref alpha`) it
+  is published as a pre-release `vX.Y.Z-alpha.N` for cockpits on the Alpha update channel
+  (`.github/workflows/alpha-release.yml`, Linux-gated). `main` holds the stable releases; a tag `vX.Y.Z` on it is
+  a release, and its pull request runs CI on Linux, macOS and Windows. One product version for the whole repo.
 - Brain schema N ↔ release v0.N: a schema change is a new minor with a migrate file and an updated
   fresh schema (the `schema-baseline` test keeps both paths identical).
 - A brain schema change is one that needs a SQL migration, a new MIGRATION hygiene check
@@ -25,7 +31,7 @@ engrams, graph relations, provenance, lifecycle. This repo is the local product 
   wikilinks; a new field or value counts too. Every replica and every rebuild must derive the same
   state from the same log, so within one schema that behaviour is fixed;
   `packages/core/tests/frozen-log.test.ts` replays the schema's frozen log
-  (`tests/fixtures/log-v<N>.json`) and fails when it moves. A schema bump freezes a new log
+  (`contracts/log-v<N>.json`) and fails when it moves. A schema bump freezes a new log
   (`EML_FREEZE_LOG=1`, see the test's header). A rebuild starts from the checkpoint of the
   migration: a private brain's migrate step writes it, a shared brain's first live device does.
   What changes only how a brain is read or shown ships in a patch.
@@ -40,21 +46,23 @@ engrams, graph relations, provenance, lifecycle. This repo is the local product 
   For shared-space checks between two members, `cockpit/scripts/dev-home.sh` adds a second fixed dev
   cockpit (4319) and serves either from any worktree, with snapshot / reset (see its header).
 - Agent-facing texts (MCP tool descriptions, system rules, hook output) are product surface — review changes deliberately.
-- Changes reach `main` through a pull request: one branch per topic, as many commits as it takes. Its author
+- Changes reach `alpha` through a pull request: one branch per topic, as many commits as it takes. Its author
   merges it with a merge commit once CI is green; an outside PR may be squashed. Read an outside PR's diff
   before approving its CI run: CI runs that code.
 - Branch work happens in its own git worktree, never by switching the main checkout: other sessions
   work there too. In a shared checkout, stage and commit in one command with explicit paths (never
   `git add -A` / `commit -a`); check `git branch --show-current`, `git status --short` and `git log -1`
-  first, and `git fetch` before, others push to main too. After the merge, GitHub
+  first, and `git fetch` before, others push to alpha too. After the merge, GitHub
   deletes the remote branch; remove the worktree (`git worktree remove <path>`) and the local branch
   (`git branch -d <branch>`) once `git status` is clean and everything is pushed. No `--force` deletes.
+- UI changes and mockups are checked against `docs/uiux/principles/` (`ux.md`, `ui.md`; loaded with
+  `cockpit/frontend/CLAUDE.md` when you work there).
 - Check UI and host changes in the running dev cockpit in a browser before committing; `tsc` and the
   build alone miss them. One browser tab per cockpit: a second tab takes over every pane's PTY.
 
 ## Releases (maintainers)
 
-1. Branch `vX.Y.Z` from `main`; `bash scripts/bump-version.sh X.Y.Z`.
+1. Branch `vX.Y.Z` from `alpha`; `bash scripts/bump-version.sh X.Y.Z`.
 2. Test the release on the dev cockpit; `cockpit/scripts/dev-refresh-brain.sh` loads a copy of the
    production brain into it first. A release whose migration updates data is audited before that:
    `node scripts/audit-brain-migration.mjs <copy of the production brain>` migrates its own copy

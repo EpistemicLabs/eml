@@ -74,9 +74,10 @@ export function useProjectsState() {
   }, []);
   const [isLoadingProjects, setIsLoadingProjects] = useState(true);
   const [showSettings, setShowSettings] = useState(false);
-  const [settingsInitialTab, setSettingsInitialTab] = useState('account');
+  // No tab: Settings opens on its first tab (on a phone, on the list of sections).
+  const [settingsInitialTab, setSettingsInitialTab] = useState<string | undefined>(undefined);
 
-  const openSettings = useCallback((tab: string = 'account') => {
+  const openSettings = useCallback((tab?: string) => {
     setSettingsInitialTab(tab);
     setShowSettings(true);
   }, []);
@@ -130,6 +131,8 @@ export function useProjectsState() {
   // not answer keeps what was last seen of it.
   const allView = useAllView();
   const spaces = useSpaces();
+  // The id of the space `projects` belong to (the same key picked them); null while the space list has not loaded.
+  const projectsSpaceId = spaces.find((space) => paneSpaceKey(space) === activeSpaceId)?.id ?? null;
   useEffect(() => {
     if (!allView) return;
     const fetchOtherSpaces = () => {
@@ -152,13 +155,8 @@ export function useProjectsState() {
     };
   }, [allView, spaces, keepProjects]);
 
-  useEffect(() => {
-    if (isLoadingProjects || projects.length !== 1) return;
-    const pane = paneStore.getActivePane();
-    if (pane && !pane.projectId && pane.paneView === 'terminal') {
-      paneStore.updatePane(pane.id, { projectId: projects[0].projectId });
-    }
-  }, [projects, isLoadingProjects]);
+  // An empty pane stays empty with a single project too: its launcher (components/session-launcher)
+  // already picks that project, and a session starts only once the user asks for one.
 
   const handleSessionDelete = useCallback((sessionId: string) => {
     for (const pane of paneStore.getPanes()) {
@@ -190,6 +188,7 @@ export function useProjectsState() {
 
   return {
     projects,
+    projectsSpaceId,
     projectsBySpace,
     isLoadingProjects,
     showSettings,

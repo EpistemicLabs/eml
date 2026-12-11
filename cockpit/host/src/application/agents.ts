@@ -1,0 +1,203 @@
+import { AGENT_ID, newAgentRecord, type AgentRecord, type AgentRecordV2 } from '../domain/agent-runtime.js'
+import type { ProviderId } from '../domain/agent-provider.js'
+
+/**
+ * The agents of a home (Settings › Agents, the new-space dialog, `eml-cockpit agent create`): a new agent with its
+ * own runtime, its switches and choices, and a space moved from one agent to another with its chats.
+ *
+ * A new agent gets, in this order: its folders (one config folder per agent CLI and a temp folder, owner-only) with
+ * its v2 record (domain/agent-runtime.ts newAgentRecord), its brain with its entry in the cockpit config marked
+ * `runtime`, and its runtime opened in the running cockpit, so a space bound to it works without a restart. What a
+ * later part refuses takes the earlier ones back (the brain itself stays in control.db, unbound).
+ *
+ * Its sign-ins are kept in its own folders, one account folder per browser subscription; what each space runs on is
+ * picked per space (application/space-use.ts). The rules are the domain's; this keeps the records, the brains, the
+ * spaces and the chats in step with them.
+ */
+
+export type AgentErrorCode =
+  | 'INVALID_NAME' | 'INVALID_INPUT' | 'AGENT_EXISTS' | 'NO_SUCH_AGENT' | 'NO_SUCH_SPACE'
+  | 'NO_OWN_RUNTIME' | 'RECORD_V1' | 'RUNTIME_PROBLEM' | 'SESSIONS_RUNNING'
+
+export class AgentError extends Error {
+  constructor(readonly code: AgentErrorCode, message: string) {
+    super(message)
+  }
+}
+
+/** The agents' records and folders on disk (infrastructure/agent-records.ts, agent-folders.ts). */
+export interface AgentRecords {
+  /** The agent's own folder: its record, its config folders, its temp folder. */
+  folderOf(agentId: string): string
+  /** Whether the agent's folder is taken: there with more in it than the temp folder a session may have made. */
+  exists(agentId: string): boolean
+  /** Throws with what is wrong (missing, unreadable, invalid). */
+  read(agentId: string): AgentRecord
+  /** Makes the folders the record names, owner-only, then writes the record. */
+  create(record: AgentRecordV2): void
+  write(record: AgentRecord): void
+  /** The agent's folder with all it holds. */
+  remove(agentId: string): void
+}
+
+/** The agents' brains and their entries in the cockpit config (provision.ts, agents.ts). */
+export interface AgentBrainStore {
+  /** Ids a new agent may not take: the home's agents and the human's handle. */
+  taken(): Promise<string[]>
+  /** The agent's brain and its config entry, marked as running in a runtime of its own. */
+  provision(agent: { id: string; name: string }): Promise<{ brainId: string; token: string }>
+  /** Its config entry out again. */
+  forget(agentId: string): Promise<void>
+  /** The home's agents now, with their names and whether each runs in a runtime of its own. */
+  list(): Array<{ id: string; name: string; ownRuntime: boolean }>
+}
+
+/** The running cockpit. */
+export interface LiveAgents {
+  /** The agent's brain joins the cockpit's agents, and each agent CLI writes its files into the agent's folders. */
+  open(agentId: string, brain: { brainId: string; token: string }, record: AgentRecordV2): void
+}
+
+/** A space as the agents see it. */
+export interface AgentSpace {
+  id: string
+  name: string
+  agent: string | null
+  /** How the session ledger keys the space. */
+  ledgerKey: string | null
+}
+
+export interface AgentSpaces {
+  get(spaceId: string): AgentSpace | undefined
+  /** Whether a session of the space runs now. */
+  running(spaceId: string): boolean
+  /** Binds the space to the agent in the config and opens it on the agent's runtime: its session files follow. */
+  bind(spaceId: string, agentId: string): Promise<void>
+}
+
+/** A session of a space as the ledger keeps it (session → space). */
+export interface SpaceSession {
+  sessionId: string
+  provider: ProviderId
+  providerSessionId: string | null
+}
+
+/** A session's transcript files of its agent CLI (infrastructure/session-transcripts.ts). */
+export interface SessionTranscripts {
+  /** The files and folders of the session's conversation in this config folder. */
+  find(session: SpaceSession, configDir: string): string[]
+  /** Renames one into the same place under `toDir` (the same disk, never a copy); false when one is there already. */
+  move(file: string, fromDir: string, toDir: string): boolean
+}
+
+/** One chat file moved: where it was, and the folders it went from and to (so it can be moved back). */
+export interface MovedChat { file: string; from: string; to: string }
+
+/**
+ * One session's chat files renamed from `fromDir` into the same place under `toDir`: a file the target has already is
+ * never overwritten and stays where it was (`kept`), as does every file when there is no target folder. Nothing
+ * without a source, or into the folder it is in. Credentials are never touched: only the transcripts move.
+ */
+export function moveSessionChats(transcripts: SessionTranscripts, session: SpaceSession, fromDir: string | undefined, toDir: string | undefined): { moved: MovedChat[]; kept: string[] } {
+  const moved: MovedChat[] = []
+  const kept: string[] = []
+  if (!fromDir || fromDir === toDir) return { moved, kept }
+  for (const file of transcripts.find(session, fromDir)) {
+    if (toDir && transcripts.move(file, fromDir, toDir)) moved.push({ file, from: fromDir, to: toDir })
+    else kept.push(file)
+  }
+  return { moved, kept }
+}
+
+export interface AgentsDeps {
+  records: AgentRecords
+  brains: AgentBrainStore
+  live: LiveAgents
+  spaces: AgentSpaces
+  /** The agent's id from its name (core slugifyIdentityName, as the first-run setup makes it). */
+  slugify: (name: string) => string
+}
+
+/** What Settings › Agents shows of an agent's runtime. */
+export interface AgentDetails {
+  ownRuntime: boolean
+  /** Its record's 'all' or list of skills, kept as it is: read once, by the restore of the skills into the library. */
+  skills: 'all' | string[] | null
+  /** Why its sessions can't start now; null when they can. */
+  problem: string | null
+}
+
+export interface Agents {
+  details(agentId: string): Promise<AgentDetails>
+  createAgent(input: { name: unknown }): Promise<{ id: string; name: string }>
+  moveSpaceToAgent(spaceId: string, agentId: string): Promise<void>
+}
+
+const AGENT_NAME_MAX = 60
+
+/** What a change of a setting that is the space's now is told. */
+export const SET_PER_SPACE = 'Set what sessions start with and may do per space, in Settings › Spaces.'
+
+/** What a change of an agent's skills is told: they are switched per space. */
+export const SKILLS_PER_SPACE = 'Switch skills per space, in Settings › Skills.'
+
+export function createAgents(deps: AgentsDeps): Agents {
+  const agentOf = (agentId: string) => deps.brains.list().find((a) => a.id === agentId)
+
+  return {
+    async details(agentId) {
+      const agent = agentOf(agentId)
+      if (!agent) throw new AgentError('NO_SUCH_AGENT', 'No such agent')
+      // What it runs on and what its sessions start with and may do are each space's; its record keeps them unread.
+      if (!agent.ownRuntime) return { ownRuntime: false, skills: null, problem: null }
+      let record: AgentRecord
+      try {
+        record = deps.records.read(agentId)
+      } catch (err) {
+        return { ownRuntime: true, skills: null, problem: (err as Error).message }
+      }
+      return { ownRuntime: true, skills: record.skills, problem: null }
+    },
+
+    async createAgent(input) {
+      const name = typeof input.name === 'string' ? input.name.trim() : ''
+      if (!name || name.length > AGENT_NAME_MAX) throw new AgentError('INVALID_NAME', `An agent's name has 1–${AGENT_NAME_MAX} characters.`)
+      const id = deps.slugify(name)
+      if (!id || !AGENT_ID.test(id)) throw new AgentError('INVALID_NAME', 'An agent\'s name needs at least one Latin letter or digit.')
+      if ((await deps.brains.taken()).includes(id) || deps.records.exists(id)) throw new AgentError('AGENT_EXISTS', `There is already an agent or a person named "${id}".`)
+      // What its sessions run on, start with and may do is each space's: its record keeps the defaults, unread.
+      const record = newAgentRecord({ agentId: id, folder: deps.records.folderOf(id), skills: 'all' })
+      try {
+        deps.records.create(record)
+      } catch (err) {
+        deps.records.remove(id)
+        throw err
+      }
+      let brain: { brainId: string; token: string }
+      try {
+        brain = await deps.brains.provision({ id, name })
+      } catch (err) {
+        deps.records.remove(id)
+        throw err
+      }
+      try {
+        deps.live.open(id, brain, record)
+      } catch (err) {
+        await deps.brains.forget(id)
+        deps.records.remove(id)
+        throw err
+      }
+      return { id, name }
+    },
+
+    async moveSpaceToAgent(spaceId, agentId) {
+      const space = deps.spaces.get(spaceId)
+      if (!space) throw new AgentError('NO_SUCH_SPACE', 'No such brain space')
+      if (!agentOf(agentId)) throw new AgentError('NO_SUCH_AGENT', 'No such agent')
+      if (space.agent === agentId) return
+      if (deps.spaces.running(spaceId)) throw new AgentError('SESSIONS_RUNNING', 'Sessions are running in this space. Stop them first.')
+      // No file moves: the space runs on its subscriptions' folders before and after, its chats in their shared folders.
+      await deps.spaces.bind(spaceId, agentId)
+    },
+  }
+}

@@ -21,7 +21,7 @@ function createV13Brain(file: string): void {
   db.exec(readFileSync(V12_FIXTURE, 'utf-8'))
   db.exec(readFileSync(join(MIGRATIONS, 'v0.13_migrate.sql'), 'utf-8'))
   const engram = db.prepare(
-    `INSERT INTO engrams (id, mode, type, scope, subject, content, properties) VALUES (?, 'context', ?, 'project.x', ?, ?, '{}')`,
+    `INSERT INTO engrams (id, mode, type, scope, subject, content, properties) VALUES (?, 'context', ?, 'mission.x', ?, ?, '{}')`,
   )
   engram.run('e-decision', 'decision', 'pick-db', 'we chose sqlite')
   engram.run('e-reference', 'reference', 'spec-link', 'the spec lives at example.org')
@@ -32,7 +32,7 @@ function createV13Brain(file: string): void {
   db.prepare(
     `INSERT INTO relations (id, source_id, target_id, relation, detection_method) VALUES ('r1', 'e-rule', 'e-decision', 'derived_from', 'manual')`,
   ).run()
-  const fts = db.prepare(`INSERT INTO engrams_fts (id, content, scope, subject) VALUES (?, ?, 'project.x', ?)`)
+  const fts = db.prepare(`INSERT INTO engrams_fts (id, content, scope, subject) VALUES (?, ?, 'mission.x', ?)`)
   fts.run('e-decision', 'we chose sqlite', 'pick-db')
   fts.run('e-reference', 'the spec lives at example.org', 'spec-link')
   fts.run('e-rule', 'fix root causes', 'no-workarounds')

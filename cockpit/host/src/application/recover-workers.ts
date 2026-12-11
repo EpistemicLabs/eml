@@ -1,4 +1,6 @@
 import type { DeliveryOutcome } from '../domain/session-delivery.js'
+import type { Place } from './start-line.js'
+import type { SessionLedger } from '../session-ledger.js'
 import type { Attention } from '../domain/session-attention.js'
 
 export const RECOVERY_MESSAGE = 'The host restarted and cut off your turn. First check what was already done, since something may have gone through without you seeing it. Then continue.'
@@ -9,8 +11,8 @@ export interface RecoverWorkersDeps {
   markRetried(sessionId: string): void
   giveUp(sessionId: string, attention: Attention, reason: string): void
   deliver(sessionId: string, text: string): Promise<DeliveryOutcome>
-  /** Resolves once the machine has room for one more running session; a restart must not start them all at once. */
-  waitForRoom?: () => Promise<void>
+  /** Resolves with a place once the machine has room for one more running session; a restart must not start them all at once. Null: it waited long enough and goes without. */
+  waitForRoom?: () => Promise<Place | null>
   log: (line: string) => void
 }
 
@@ -32,13 +34,25 @@ export async function recoverWorkers(deps: RecoverWorkersDeps): Promise<number> 
       deps.giveUp(sessionId, 'failed', 'Cut off by host restarts twice in one turn.')
       continue
     }
-    await deps.waitForRoom?.()
+    const place = await deps.waitForRoom?.() ?? null
     deps.markRetried(sessionId)
     const outcome = await deps.deliver(sessionId, RECOVERY_MESSAGE).catch(() => 'refused' as const)
+    place?.done(outcome === 'resumed')
     if (outcome === 'delivered' || outcome === 'resumed') {
       recovered += 1
       deps.log(`[worker] ${sessionId} continues after the restart`)
     } else deps.giveUp(sessionId, 'failed', 'Cut off by a host restart, and it could not be resumed.')
   }
   return recovered
+}
+
+/**
+ * The session's turn was cut off and it does not go on. Nothing else of the turn reaches its task: the left-over routing
+ * (application/unrouted-turns.ts) puts it on the owner as stopped, again until it lands.
+ */
+export function giveUpTurn(ledger: Pick<SessionLedger, 'get' | 'setTurnInFlight' | 'setAttention' | 'setUnrouted'>, sessionId: string, kind: Attention, reason: string): void {
+  ledger.setTurnInFlight(sessionId, false)
+  ledger.setAttention(sessionId, { kind, reason })
+  // What it said before it was cut off comes first: a question it asked is not replaced by the cut.
+  if (!ledger.get(sessionId)?.unrouted?.call) ledger.setUnrouted(sessionId, { call: { result: reason, failed: reason }, ctx: null })
 }

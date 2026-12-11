@@ -4,10 +4,11 @@
 // The host's CSP blocks remote images too (http.ts); this holds without it.
 import { defaultRehypePlugins, type StreamdownProps } from 'streamdown';
 
+import type { HastNode } from '@/lib/rehype';
+
 type PluggableList = NonNullable<StreamdownProps['rehypePlugins']>;
 type Pluggable = PluggableList[number];
 
-type HastNode = { type: string; tagName?: string; properties?: Record<string, unknown>; children?: HastNode[]; value?: string };
 
 /** Shown as it is: an image the page already holds. */
 export function isLocalImage(src: string): boolean {

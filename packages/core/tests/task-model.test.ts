@@ -15,7 +15,7 @@ describe('task model', () => {
 
   beforeEach(() => {
     eml = new EML({ dbPath: ':memory:', namespace: 'test' })
-    writes(eml).projects.create({ id: 'eml', name: 'EML' })
+    writes(eml).missions.create({ id: 'eml', name: 'EML' })
   })
 
   afterEach(() => eml.close())
@@ -24,7 +24,7 @@ describe('task model', () => {
   const statusOf = (id: string): string => eml.engrams.get(id)!.status
   const propsOf = (id: string): Record<string, unknown> => (eml.engrams.get(id)!.properties ?? {}) as Record<string, unknown>
   const task = (title: string, extra: Parameters<typeof validTask>[0] = {}) =>
-    writes(eml).store(validTask({ scope: 'project.eml', title, content: `task ${title}`, ...extra }))
+    writes(eml).store(validTask({ scope: 'mission.eml', title, content: `task ${title}`, ...extra }))
   const close = (id: string, status: 'resolved' | 'invalidated' = 'resolved', outcome = 'ok') =>
     writes(eml).trackTask(id, { status, outcome, text: 'closing', keep: [] })!
   const reviewDue = (id: string): boolean => eml.engrams.get(id)!.review_due
@@ -49,7 +49,7 @@ describe('task model', () => {
 
     it('is optional — a task without stage works as before', () => {
       const t = task('plain')
-      expect(t.properties).toEqual({})
+      expect(t.properties).toEqual({ mode: 'with_you' })
       expect(writes(eml).trackTask(t.id, { status: 'active' })!.status).toBe('active')
     })
 
@@ -75,7 +75,7 @@ describe('task model', () => {
     it('is an optional free text, on create and on track', () => {
       const t = task('why', { properties: { intent: 'Users see X; we notice by Y' } })
       expect(propsOf(t.id).intent).toBe('Users see X; we notice by Y')
-      expect(task('plain-intent').properties).toEqual({})
+      expect(task('plain-intent').properties).toEqual({ mode: 'with_you' })
       expect(() => task('bad-intent', { properties: { intent: 42 as never } })).toThrow(/intent/)
     })
 
@@ -119,9 +119,9 @@ describe('task model', () => {
     it('a legacy closed task without outcome stays editable', () => {
       rawDb().prepare(
         `INSERT INTO engrams (id, type, scope, title, content, status, properties, created_at, updated_at, rev, ord)
-         VALUES ('legacy-task', 'task', 'project.eml', 'old', 'old task', 'resolved', '{}', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', 1, (SELECT COALESCE(MAX(ord), 0) + 1 FROM engrams))`,
+         VALUES ('legacy-task', 'task', 'mission.eml', 'old', 'old task', 'resolved', '{}', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', 1, (SELECT COALESCE(MAX(ord), 0) + 1 FROM engrams))`,
       ).run()
-      rawDb().prepare(`INSERT INTO engrams_fts (id, content, scope, title) VALUES ('legacy-task', 'old task', 'project.eml', 'old')`).run()
+      rawDb().prepare(`INSERT INTO engrams_fts (id, content, scope, title) VALUES ('legacy-task', 'old task', 'mission.eml', 'old')`).run()
       expect(writes(eml).trackTask('legacy-task', { content: 'old task, reworded', text: 'reworded' })!.content).toBe('old task, reworded')
       expect(writes(eml).trackTask('legacy-task', { context: 'x' })).toBeTruthy()
       expect(writes(eml).trackTask('legacy-task', { status: 'resolved', text: 'still' })!.status).toBe('resolved')  // no transition
@@ -311,13 +311,13 @@ describe('task model', () => {
 
     it('a review-due active task shows up in the scope\'s pending reviews', () => {
       const t = task('stuck', { status: 'active' }); age(t.id, 40)
-      expect(eml.engrams.buildBrainState('project.eml').pending_reviews!.map(e => e.id)).toContain(t.id)
+      expect(eml.engrams.buildBrainState('mission.eml').pending_reviews!.map(e => e.id)).toContain(t.id)
     })
 
     it('a planned task is not review due: idle, it is backlog', () => {
       const t = task('parked'); age(t.id, 40)
       expect(reviewDue(t.id)).toBe(false)
-      expect(eml.engrams.buildBrainState('project.eml').pending_reviews!.map(e => e.id)).not.toContain(t.id)
+      expect(eml.engrams.buildBrainState('mission.eml').pending_reviews!.map(e => e.id)).not.toContain(t.id)
     })
   })
 })

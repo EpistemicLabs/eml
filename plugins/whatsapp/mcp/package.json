@@ -1,0 +1,19 @@
+{
+  "name": "@engramprotocol/plugin-whatsapp-mcp",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The whatsapp plugin's MCP part: a session's WhatsApp tools, through the cockpit",
+  "license": "AGPL-3.0-only",
+  "main": "dist/main.js",
+  "types": "dist/main.d.ts",
+  "scripts": {
+    "build": "tsc -b",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "@engramprotocol/mcp-server": "workspace:*",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.6.7"
+  }
+}

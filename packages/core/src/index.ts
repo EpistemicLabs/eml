@@ -8,21 +8,25 @@ import { brainIdOf, hasGenesis, teamBrainOf, type RelayedEntry } from './log/log
 import { stateDump, stateHash } from './log/snapshot'
 import type { OpEnvelope } from '@engramprotocol/protocol/log'
 import { AgentStore } from './agents'
-import { ProjectStore } from './projects'
+import { MissionStore } from './missions'
+import { WorkspaceStore } from './workspaces'
 import { UserStore } from './users'
 import { EntityStore } from './entities'
 import { TagStore } from './tags'
 import { SubjectStore } from './subjects'
+import { RunStore } from './runs'
 import { type Actor, type Clock, type Env, type IdSource, systemClock, randomId, NO_ACTOR } from './env'
 
 export class EML {
   public engrams!: EngramStore
   public agents!: AgentStore
-  public projects!: ProjectStore
+  public missions!: MissionStore
+  public workspaces!: WorkspaceStore
   public users!: UserStore
   public entities!: EntityStore
   public tags!: TagStore
   public subjects!: SubjectStore
+  public runs!: RunStore
   private db!: Database.Database
   private ownsConnection: boolean = true
   private clock!: Clock
@@ -115,14 +119,16 @@ export class EML {
     this.clock = opts.clock ?? systemClock
     this.newId = opts.newId ?? randomId
     const env = this.env()
-    this.projects = new ProjectStore(this.db, env)
+    this.missions = new MissionStore(this.db, env)
+    this.workspaces = new WorkspaceStore(this.db)
     this.users = new UserStore(this.db)
     this.agents = new AgentStore(this.db)
     this.entities = new EntityStore(this.db)
     this.tags = new TagStore(this.db)
     this.subjects = new SubjectStore(this.db)
+    this.runs = new RunStore(this.db)
     this.engrams = new EngramStore(
-      this.db, namespace, this.projects, this.users, this.agents, this.entities,
+      this.db, namespace, this.missions, this.users, this.agents, this.entities,
       this.tags, this.subjects, env,
     )
   }
@@ -145,10 +151,14 @@ export {
   RECALL_PREVIEW_CHARS, SHOW_PREVIEW_CHARS,
 } from './render'
 export { validateEngramType, validateNoTemplateLeak, validateFormat, formatProblems, isLegacyFormat, RULE_CONTENT_MAX_CHARS, PROFILE_CONTENT_MAX_CHARS, RULE_TRIGGER_MAX_CHARS } from './validate'
-export { ProjectStore } from './projects'
+export { MissionStore } from './missions'
+export { WorkspaceStore, repoKey, repoUrlProblem } from './workspaces'
+export { aliasScope, aliasObject, aliasCommandInput, legacyNamesIn } from './aliases'
 export { TagStore, slugifyTag } from './tags'
 export { REVIEWABLE_TYPES, reviewDueSql, reviewDueParams, hydrateReviewDue } from './review-due'
 export { SubjectStore, slugifySubject, hydrateEngramSubjects } from './subjects'
+export { RunStore, RUN_ORIGINS, RUN_DRIVERS, RUN_STATES, type Run, type RunState } from './runs'
+export { mostUrgentWait } from './task-state'
 export { UserStore } from './users'
 export { AgentStore } from './agents'
 export { EntityStore } from './entities'
@@ -177,6 +187,7 @@ export {
   type DefaultBrainNames,
 } from './default-brain'
 export { initDatabase } from './database'
+export { contractDocument, contractJson, contractId } from './contract/document'
 export {
   provisionUser,
   provisionBrain,
@@ -196,7 +207,7 @@ export {
 } from './forward-migrations'
 export { boot, BOOT_PARTS, type BootResult, type BootOptions, type BootPart } from './boot'
 export {
-  TYPE_FIELDS, ORIGINS, SEED_ORIGIN, BINDINGS, CHANGE_TYPES, RULE_TYPES, APPLIES, TASK_PRIORITIES, STAGES, REMOVED_KEYS, UPGRADE_HINT,
+  TYPE_FIELDS, ORIGINS, SEED_ORIGIN, BINDINGS, CHANGE_TYPES, RULE_TYPES, APPLIES, TASK_PRIORITIES, TASK_PROVIDERS, STAGES,
   validateFields, splitFields, unknownFieldsError, type FieldSpec, type FieldKind, type Binding,
 } from './fields'
 export { listEntries, ENTRY_KINDS, EVIDENCE_SOURCES, EVIDENCE_STANCES, type EntryInput, type EvidenceSource, type EvidenceStance } from './entries'
@@ -211,8 +222,9 @@ export {
   type EngramCreateInput, type EngramCreateResult, type LearningCreateInput, type EngramUpdateInput, type TaskTrackInput,
   type LearningAddEvidenceInput, type EngramConfirmReviewInput, type ObjectCreateInput, type ObjectUpdateInput,
 } from './commands'
+export { kpiLine } from './render'
 export { renderLogContent, LEARNING_CONTENT_MAX_CHARS, type EngramPatch, type LearnInput, type LearnResult } from './engrams'
-export { projectBlock, projectScopeChain, inheritedRules, type ProjectBlockResult, type ProjectBlockOptions, type ProjectBlockBudgetReport } from './project-block'
+export { missionBlock, missionScopeChain, inheritedRules, type MissionBlockResult, type MissionBlockOptions, type MissionBlockBudgetReport } from './mission-block'
 export { recordedDismissal, DISMISSAL_VERB, DISMISSAL_EXPLANATION_PREFIX } from './write/conflicts'
-export { hygieneCheck, HYGIENE_CHECKS, type HygieneCheck, type HygieneCheckKind, type HygieneDecider, type HygieneCheckResult, type HygieneFinding, type HygieneReport } from './hygiene'
+export { hygieneCheck, hygieneSweep, HYGIENE_CHECKS, type ConflictSweepState, type HygieneCheck, type HygieneCheckKind, type HygieneDecider, type HygieneCheckResult, type HygieneFinding, type HygieneReport } from './hygiene'
 export { ALL_RULES, BEHAVIOR_DEFAULTS, SYSTEM_RULES, type SystemRule } from './system-rules'

@@ -8,6 +8,8 @@ import type { BrainSpace } from '../src/brain-space.js'
 // paths.ts reads the home at import time — set it before loading the modules.
 const home = mkdtempSync(join(tmpdir(), 'cockpit-session-title-test-'))
 process.env.EML_COCKPIT_HOME = home
+/** The Claude Code folder the transcripts are read from (an agent's, in the cockpit). */
+const claudeDir = join(home, 'agents', 'juno', 'claude-config')
 const TOKEN = 'spawn-token-of-this-boot'
 
 describe('session title', () => {
@@ -22,12 +24,11 @@ describe('session title', () => {
     const { SessionLedger } = await import('../src/session-ledger.js')
     const { SpawnQueue } = await import('../src/spawn-queue.js')
     const { ProjectRegistry } = await import('../src/project-registry.js')
-    const { ProviderRegistry } = await import('../src/infrastructure/providers/registry.js')
     const { BrainSpaces } = await import('../src/brain-space.js')
     const { watchSpawnInbox } = await import('../src/spawn-inbox.js')
     ledger = new SessionLedger()
     const main = { id: 'main', main: true, ledgerKey: null, registry: new ProjectRegistry(), projects: { list: async () => [] } } as unknown as BrainSpace
-    watchSpawnInbox({ spawns: new SpawnQueue(), spawnToken: TOKEN, spaces: new BrainSpaces(main), ledger, providers: new ProviderRegistry({ providers: [] }) })
+    watchSpawnInbox({ spawns: new SpawnQueue(), spawnToken: TOKEN, spaces: new BrainSpaces(main), ledger, deliver: async () => { throw new Error('no message in these tests') } })
   })
   afterAll(() => rmSync(home, { recursive: true, force: true }))
 
@@ -43,7 +44,7 @@ describe('session title', () => {
   describe('Claude Code transcript', () => {
     const project = '/Users/x/work/eml-app'
     const write = (sessionId: string, firstPrompt: string) => {
-      const file = transcriptPathFor(project, sessionId)
+      const file = transcriptPathFor(project, sessionId, claudeDir)
       mkdirSync(dirname(file), { recursive: true })
       const user = (text: string) => JSON.stringify({ type: 'user', timestamp: '2026-10-22T10:00:00.000Z', message: { role: 'user', content: text } })
       writeFileSync(file, [
@@ -57,15 +58,15 @@ describe('session title', () => {
 
     it('drops the title Claude Code made from the greeting and summarises the user\'s first prompt', () => {
       write('greeted', greeting.GREETING_PROMPT)
-      expect(readSessionSummary(project, 'greeted', true)).toMatchObject({
-        aiTitle: null, summary: 'seit der Umstellung sind die Session-Titel falsch', messageCount: 3,
+      expect(readSessionSummary(project, 'greeted', true, claudeDir)).toMatchObject({
+        aiTitle: null, summary: 'seit der Umstellung sind die Session-Titel falsch', messageCount: 3, lastReply: 'Hi',
       })
-      expect(readSessionSummary(project, 'greeted', null).aiTitle).toBeNull()
+      expect(readSessionSummary(project, 'greeted', null, claudeDir).aiTitle).toBeNull()
     })
 
     it('keeps Claude Code\'s title when the user wrote the first prompt', () => {
       write('plain', 'Release v0.19.2 review')
-      expect(readSessionSummary(project, 'plain', false)).toMatchObject({
+      expect(readSessionSummary(project, 'plain', false, claudeDir)).toMatchObject({
         aiTitle: 'Session start and project status', summary: 'Release v0.19.2 review',
       })
     })
@@ -87,6 +88,14 @@ describe('session title', () => {
       const outcome = await request({ kind: 'session-title', session: 's-named', title: '  Session   titles ', token: TOKEN })
       expect(outcome).toEqual({ status: 200, payload: { title: 'Session titles' } })
       expect(ledger.get('s-named')?.agentTitle).toBe('Session titles')
+    })
+
+    it('keeps no title of its own for a session with a task: the task carries the name', async () => {
+      ledger.recordSpawn('s-tasked', null, 'p1', 'codex', false, 'task-1', null, true)
+      const outcome = await request({ kind: 'session-title', session: 's-tasked', title: 'Another name', token: TOKEN })
+      expect(outcome.status).toBe(200)
+      expect(outcome.payload).toEqual({ title: 'Another name', note: expect.stringContaining('eml_track_task display_title') })
+      expect(ledger.get('s-tasked')?.agentTitle).toBeNull()
     })
 
     it('drops control characters and bidi overrides from the title', async () => {

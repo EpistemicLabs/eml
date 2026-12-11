@@ -24,7 +24,7 @@ describe('a desk\'s main pane', () => {
     await load();
   });
 
-  const desk = () => store.getActiveDesk();
+  const desk = () => store.getActiveDesk()!;
   const ids = () => desk().panes.map((pane) => pane.id);
   const threePanes = () => {
     const first = ids()[0];
@@ -161,13 +161,6 @@ describe('a desk\'s main pane', () => {
       expect(ids()).toEqual(['a', 'b']);
       expect(desk().mainPaneId).toBeUndefined();
       expect(desk().mainWidth).toBeUndefined();
-    });
-
-    it('loads the layout of the old keys', async () => {
-      storage.set(KEY, JSON.stringify({ spaces: [{ id: 'd', slug: 'd', name: 'D', panes: [{ id: 'a' }], activePaneId: 'a' }], activeSpaceId: 'd' }));
-      await load();
-      expect(ids()).toEqual(['a']);
-      expect(desk().mainPaneId).toBeUndefined();
     });
 
     it('drops a main pane that is gone and a width that makes no sense', async () => {

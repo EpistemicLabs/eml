@@ -43,6 +43,8 @@ export interface ProjectEntry {
   starred: boolean
   hidden: boolean
   createdAt: string
+  /** Brain schema 28: the brain workspace this folder is on this device (workspace-registration.ts); absent until registered. */
+  workspaceId?: string | null
 }
 
 interface RegistryFile {
@@ -51,9 +53,20 @@ interface RegistryFile {
 }
 
 export class ProjectPathError extends Error {
-  constructor(message: string, public code: 'PATH_REQUIRED' | 'BAD_PATH' | 'NOT_FOUND') {
+  constructor(message: string, public code: 'PATH_REQUIRED' | 'BAD_PATH' | 'NOT_FOUND' | 'FOLDER_TAKEN') {
     super(message)
   }
+}
+
+/**
+ * A folder the cockpit made for its own sessions (brain hygiene, cycle planning, the space's own folder), inside the
+ * cockpit home. It stays folder-only: those sessions maintain the brain or work on a task of the space, not on a
+ * project's work, so no folder of the user's is linked to it.
+ */
+export function isCockpitOwnFolder(project: Pick<ProjectEntry, 'kind' | 'path'>): boolean {
+  if (project.kind !== 'folder' || !project.path) return false
+  const rel = path.relative(COCKPIT_HOME, project.path)
+  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel)
 }
 
 /** `~`, `~/x` and `~\\x` expand to the home directory; the result is absolute + normalised. */
@@ -68,6 +81,24 @@ export function normalizeProjectPath(input: string): string {
 
 export function projectIdForPath(normalizedPath: string): string {
   return createHash('sha1').update(normalizedPath).digest('hex').slice(0, 12)
+}
+
+/**
+ * The registry id of the space's own folder (ProjectRegistry.ensureSpaceFolder): neither a path hash (12 hex) nor
+ * `bp-`, so no other entry takes it.
+ */
+export const SPACE_PROJECT_ID = 'space'
+
+/** The scope of a task that serves no mission: it belongs to the space (decision space-level-tasks-allowed). */
+export const SPACE_TASK_SCOPE = 'global'
+
+/**
+ * The registry project a session on a task of this scope runs in: its project's (project.<id>), the space's own folder
+ * for a task of the space (scope global); null for any other scope, where no session can start.
+ */
+export function taskProjectId(scope: string | null | undefined): string | null {
+  if (scope === SPACE_TASK_SCOPE) return SPACE_PROJECT_ID
+  return scope?.startsWith('mission.') ? projectIdForBrain(scope.slice('mission.'.length)) : null
 }
 
 export function projectIdForBrain(brainProjectId: string): string {
@@ -199,6 +230,32 @@ export class ProjectRegistry {
     return this.update(projectId, { path: dir })
   }
 
+  /**
+   * The space's own folder, where a task of the space runs: one in scope global, which serves no mission (decision
+   * space-level-tasks-allowed). Made on first use under the space's cockpit folders, as `.space`: a brain project id
+   * has no dot, so no project's folder takes it.
+   */
+  ensureSpaceFolder(name: string): ProjectEntry {
+    const existing = this.data.projects[SPACE_PROJECT_ID]
+    if (existing?.path) return existing
+    const dir = path.join(this.cockpitFoldersDir, '.space')
+    fs.mkdirSync(dir, { recursive: true })
+    const project: ProjectEntry = {
+      projectId: SPACE_PROJECT_ID,
+      kind: 'folder',
+      brainProjectId: null,
+      path: dir,
+      displayName: name,
+      customName: null,
+      starred: false,
+      hidden: false,
+      createdAt: new Date().toISOString(),
+    }
+    this.data.projects[SPACE_PROJECT_ID] = project
+    this.persist()
+    return project
+  }
+
   ensureBrain(brainProjectId: string, name: string): ProjectEntry {
     const projectId = projectIdForBrain(brainProjectId)
     const existing = this.data.projects[projectId]
@@ -240,10 +297,41 @@ export class ProjectRegistry {
     if (patch.hidden !== undefined) project.hidden = patch.hidden
     if (patch.path !== undefined) {
       if (project.kind === 'folder') throw new ProjectPathError('A folder project keeps its folder', 'BAD_PATH')
-      project.path = patch.path === null ? null : requireDirectory(patch.path)
+      const next = patch.path === null ? null : requireDirectory(patch.path)
+      // another folder is another workspace (registered again when it is linked)
+      if (next !== project.path) delete project.workspaceId
+      project.path = next
     }
     this.persist()
     return project
+  }
+
+  /**
+   * Link a folder-only project to a brain project (decision cockpit-brain-project-model): the brain project takes the
+   * folder, so the folder's sessions keep resuming there, and the folder-only entry goes. Refused when the brain project
+   * already runs in another folder, since that folder's sessions resume only there. The ledger moves the sessions.
+   */
+  link(folderProjectId: string, brainProjectId: string, name: string): ProjectEntry {
+    const folder = this.data.projects[folderProjectId]
+    if (!folder || folder.kind !== 'folder' || isCockpitOwnFolder(folder)) throw new ProjectPathError('No folder-only project to link', 'NOT_FOUND')
+    const brain = this.ensureBrain(brainProjectId, name)
+    if (brain.path && brain.path !== folder.path) {
+      throw new ProjectPathError(`${brain.displayName} already runs in ${brain.path}; its sessions resume only there`, 'FOLDER_TAKEN')
+    }
+    brain.path = folder.path
+    brain.starred = brain.starred || folder.starred
+    delete this.data.projects[folderProjectId]
+    this.persist()
+    return brain
+  }
+
+  /** The brain workspace the entry's folder is (workspace-registration.ts); null forgets it. */
+  setWorkspace(projectId: string, workspaceId: string | null): void {
+    const project = this.data.projects[projectId]
+    if (!project) return
+    if (workspaceId === null) delete project.workspaceId
+    else project.workspaceId = workspaceId
+    this.persist()
   }
 
   remove(projectId: string): boolean {

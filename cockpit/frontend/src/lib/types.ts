@@ -32,7 +32,7 @@ export type RelationType =
   | "blocks"
   | "part_of"; // v0.15: child task → parent task
 
-export type ProjectStatus = "active" | "paused" | "archived";
+export type ProjectStatus = "active" | "paused" | "done" | "archived";
 
 export interface Engram {
   id: string;
@@ -44,6 +44,8 @@ export interface Engram {
   significance: Significance;
   properties: Record<string, unknown> | null;
   ingested_by: string | null;
+  /** The agent that wrote it for ingested_by (null when the person wrote it themself). */
+  agent?: string | null;
   ingestion_method: string | null;
   session_id: string | null;
   /** v0.19: the software that wrote it (cockpit-notes, …), and the session's model and harness. */
@@ -114,7 +116,7 @@ export const TYPE_FIELD_ORDER: Record<EngramType, readonly string[]> = {
   rule: ["applies", "trigger", "why", "agreed", "rule_type", "detail", "review_due_at"],
   profile: ["core", "detail", "review_due_at"],
   status: ["state", "next_step", "blockers", "detail"],
-  task: ["intent", "context", "priority", "assignee_ids", "due_date", "blockers", "stage", "outcome"],
+  task: ["intent", "context", "priority", "assignee_ids", "due_date", "blockers", "stage", "outcome", "checkpoint", "depends_on", "goal", "waiting_on", "waits"],
   event: ["occurred_at", "change_type", "source_url", "detail"],
   log: ["what", "landed", "next", "open_threads", "detail"],
   reference: ["source", "source_name", "checked_at", "detail"],
@@ -174,25 +176,66 @@ export interface Relation {
   created_at: string;
 }
 
+/** A mission's KPI (brain schema 28): a number with its target, a target date, or both. */
+export interface MissionKpi {
+  label?: string;
+  unit?: string;
+  start?: number;
+  value?: number;
+  target?: number;
+  due?: string;
+}
+
+export interface MissionMilestone {
+  title: string;
+  goal?: string;
+  state: "open" | "reached" | "dropped";
+  due?: string;
+}
+
+/** A brain mission (the project before brain schema 28; the type keeps its name in the cockpit's code). */
 export interface Project {
   id: string;
   name: string;
   status: ProjectStatus;
+  /** ends: done when its goal is reached · grows: ongoing, milestone by milestone. */
+  mode: "ends" | "grows";
   goal: string | null;
-  description: string | null;
+  /** Why the mission matters (the project's description before schema 28). */
+  intent: string | null;
+  kpi: MissionKpi | null;
+  milestones: MissionMilestone[] | null;
   owner: string | null;
-  parent_project: string | null;
+  agent: string | null;
+  autonomy: "before" | "after" | "none" | null;
+  parent_mission: string | null;
+  follows: string | null;
   started_at: string | null;
   ended_at: string | null;
   metadata: Record<string, unknown> | null;
-  /** v0.19: what the project's status is about. */
+  /** v0.19: what the mission's status is about. */
   status_tracks?: string | null;
+  /** The workspaces it works in, by id. */
+  workspaces: string[];
+  created_at: string;
+  updated_at: string;
+}
+
+/** A repo or folder missions work in (brain schema 28); its path stays with each device's cockpit. */
+export interface Workspace {
+  id: string;
+  name: string;
+  kind: "repo" | "folder";
+  repo_url: string | null;
+  description: string | null;
+  status: "active" | "archived";
+  missions: string[];
   created_at: string;
   updated_at: string;
 }
 
 export interface ProjectBrainState {
-  project: Project;
+  mission: Project;
   scope: string;
   current_status: Engram[];
   open_tasks: Engram[];
@@ -207,14 +250,15 @@ export interface ListResponse {
   engrams: Engram[];
 }
 
-export interface RelationsResponse {
-  count: number;
-  relations: Relation[];
-}
-
 export interface ProjectsResponse {
   count: number;
   projects: Project[];
+}
+
+/** GET /missions of the brain. */
+export interface MissionsResponse {
+  count: number;
+  missions: Project[];
 }
 
 export interface StatsResponse {
@@ -222,6 +266,6 @@ export interface StatsResponse {
   by_type: Record<string, number>;
   by_scope: Record<string, number>;
   agents: number;
-  projects: number;
+  missions: number;
   users: number;
 }

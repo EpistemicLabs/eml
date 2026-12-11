@@ -2,6 +2,8 @@ import { promises as fs } from 'node:fs'
 import * as path from 'node:path'
 import { COCKPIT_HOME, CONFIG_FILE } from './paths.js'
 import { isSpaceColor, type SpaceColor } from './domain/space-color.js'
+import { parseSpaceUse, type SpaceUse } from './domain/space-use.js'
+import { parseSpaceRun, type SpaceRun } from './domain/space-run.js'
 
 /**
  * Cockpit-local config: the loopback brain tokens (on-disk, chmod 600, never
@@ -29,6 +31,12 @@ export interface CockpitConfig {
   mainName?: string
   /** Colour of the main space (Settings › Spaces); absent = grey. */
   mainColor?: SpaceColor
+  /** The subscriptions selected for the main space. */
+  mainUse?: SpaceUse
+  /** What the main space's sessions start with and may do (domain/space-run.ts). */
+  mainRun?: SpaceRun
+  /** Every space took its agent's session settings once (0.28.0-alpha.4, space-run-host.ts). */
+  spaceRunsCarried?: true
   /**
    * The home's human: the handle every brain token is issued under, so
    * ingested_by names them in every brain. Set by the first-run setup or the
@@ -50,7 +58,7 @@ export interface CockpitConfig {
    * each; which brain a token belongs to comes from control.db at boot.
    * Absent = main only.
    */
-  spaces?: Array<{ token: string; name?: string; agent?: string; color?: SpaceColor }>
+  spaces?: Array<{ token: string; name?: string; agent?: string; color?: SpaceColor; use?: SpaceUse; run?: SpaceRun }>
   /**
    * The order the user gave the spaces in the header (brain-space.ts
    * ordered): space ids, main included. A space it does not name follows in
@@ -60,7 +68,7 @@ export interface CockpitConfig {
   /**
    * The home's agent brains (agents.ts): one brain per agent, named after the
    * agent id in control.db, with a token the host alone holds. `runtime`: the
-   * agent runs in a runtime of its own (agent-runtime.ts), set by `agent
+   * agent runs in a runtime of its own (domain/agent-runtime.ts), set by `agent
    * create`; a record gone missing then stops its sessions. Absent = the home's.
    */
   agents?: Array<{ id: string; token: string; runtime?: true }>
@@ -90,6 +98,16 @@ export const HANDLE = /^[a-z0-9_-]{1,63}$/
 const agentOf = (value: unknown): { agent: string } | Record<string, never> =>
   typeof value === 'string' && AGENT_ID.test(value) ? { agent: value } : {}
 
+function readSpaceUse<K extends string>(key: K, raw: unknown): Partial<Record<K, SpaceUse>> {
+  const use = parseSpaceUse(raw)
+  return use === undefined ? {} : { [key]: use } as Record<K, SpaceUse>
+}
+
+function readSpaceRun<K extends string>(key: K, raw: unknown): Partial<Record<K, SpaceRun>> {
+  const run = parseSpaceRun(raw)
+  return run === undefined ? {} : { [key]: run } as Record<K, SpaceRun>
+}
+
 export async function readCockpitConfig(): Promise<CockpitConfig | null> {
   try {
     const raw = await fs.readFile(CONFIG_FILE, 'utf8')
@@ -97,12 +115,14 @@ export async function readCockpitConfig(): Promise<CockpitConfig | null> {
     if (!parsed.token) return null
     const spaces = Array.isArray(parsed.spaces)
       ? parsed.spaces
-          .filter((s): s is { token: string; name?: string; agent?: string; color?: SpaceColor } => !!s && typeof s.token === 'string' && !!s.token)
+          .filter((s): s is { token: string; name?: string; agent?: string; color?: SpaceColor; use?: SpaceUse; run?: SpaceRun } => !!s && typeof s.token === 'string' && !!s.token)
           .map((s) => ({
             token: s.token,
             ...(typeof s.name === 'string' && s.name.trim() ? { name: s.name.trim() } : {}),
             ...agentOf(s.agent),
             ...(isSpaceColor(s.color) ? { color: s.color } : {}),
+            ...readSpaceUse('use', s.use),
+            ...readSpaceRun('run', s.run),
           }))
       : []
     const spaceOrder = Array.isArray(parsed.spaceOrder) ? parsed.spaceOrder.filter((id): id is string => typeof id === 'string' && !!id) : []
@@ -119,6 +139,9 @@ export async function readCockpitConfig(): Promise<CockpitConfig | null> {
       ...(typeof parsed.name === 'string' && parsed.name.trim() ? { name: parsed.name.trim() } : {}),
       ...agentOf(parsed.agent),
       ...(isSpaceColor(parsed.mainColor) ? { mainColor: parsed.mainColor } : {}),
+      ...readSpaceUse('mainUse', parsed.mainUse),
+      ...readSpaceRun('mainRun', parsed.mainRun),
+      ...(parsed.spaceRunsCarried === true ? { spaceRunsCarried: true as const } : {}),
       ...(spaces.length ? { spaces } : {}),
       ...(spaceOrder.length ? { spaceOrder } : {}),
       ...(agents.length ? { agents } : {}),
@@ -162,7 +185,7 @@ function serialised<T>(fn: () => Promise<T>): Promise<T> {
   return run
 }
 
-/** Replace the whole config (first-run provisioning). */
+/** Replace the whole config (first-run provisioning, the agent upgrade); keys the type does not know stay in the file. */
 export function writeCockpitConfig(config: CockpitConfig): Promise<void> {
   return serialised(() => writeConfigFile(config))
 }
@@ -172,15 +195,107 @@ export function writeCockpitConfig(config: CockpitConfig): Promise<void> {
  * and returns the new one, or null to leave the file as it is. Serialised with
  * every other write; resolves to what was written.
  */
-export function updateCockpitConfig(change: (config: CockpitConfig | null) => CockpitConfig | null): Promise<CockpitConfig | null> {
+export function updateCockpitConfig(
+  change: (config: CockpitConfig | null) => CockpitConfig | null,
+  beforeWrite?: () => () => void,
+): Promise<CockpitConfig | null> {
   return serialised(async () => {
     const next = change(await readCockpitConfig())
-    if (next) await writeConfigFile(next)
+    if (next) {
+      const undo = beforeWrite?.()
+      try {
+        await writeConfigFile(next)
+      } catch (err) {
+        undo?.()
+        throw err
+      }
+    }
     return next
   })
 }
 
+/**
+ * The config file as it is, keys the type does not know included: only for the migration's readers of the login
+ * model of 0.26/0.27 (infrastructure/runtime-migration-legacy.ts). Null when there is none or it can't be read.
+ */
+export async function readRawCockpitConfig(): Promise<Record<string, unknown> | null> {
+  try {
+    const raw = JSON.parse(await fs.readFile(CONFIG_FILE, 'utf8')) as unknown
+    return isObject(raw) ? raw : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Change the config file as it is, in the one write chain (updateCockpitConfig): only for the migration's take-back
+ * of a run of 0.26/0.27 that added a login (infrastructure/runtime-migration-legacy.ts). `change` returns null to
+ * leave the file as it is.
+ */
+export function updateRawCockpitConfig(change: (raw: Record<string, unknown> | null) => Record<string, unknown> | null): Promise<void> {
+  return serialised(async () => {
+    const next = change(await readRawCockpitConfig())
+    if (next) await writeRawConfigFile(next)
+  })
+}
+
+type SpaceEntry = NonNullable<CockpitConfig['spaces']>[number]
+
+/** Every key the config's type knows, top level and per space entry: a write that leaves one out removes it. */
+const CONFIG_KEYS: Record<keyof CockpitConfig, true> = {
+  token: true, onboarding: true, mainName: true, mainColor: true, mainUse: true, mainRun: true, spaceRunsCarried: true, handle: true, name: true, agent: true, spaces: true,
+  spaceOrder: true, agents: true, hygiene: true, plugins: true,
+}
+const SPACE_KEYS: Record<keyof SpaceEntry, true> = { token: true, name: true, agent: true, color: true, use: true, run: true }
+/** Keys of earlier versions that are gone for good: a write drops them (the task system switch). */
+const RETIRED_KEYS = new Set(['mainTaskSystem'])
+const RETIRED_SPACE_KEYS = new Set(['taskSystem'])
+
+const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
+
+/** What the file holds that the type does not know: kept as it is, top level and per space entry (by token). */
+function unknownKeys(raw: unknown): { top: Record<string, unknown>; spaces: Map<string, Record<string, unknown>> } {
+  const top: Record<string, unknown> = {}
+  const spaces = new Map<string, Record<string, unknown>>()
+  if (!isObject(raw)) return { top, spaces }
+  for (const [key, value] of Object.entries(raw)) if (!(key in CONFIG_KEYS) && !RETIRED_KEYS.has(key)) top[key] = value
+  for (const entry of Array.isArray(raw.spaces) ? raw.spaces : []) {
+    if (!isObject(entry) || typeof entry.token !== 'string') continue
+    const extra = Object.fromEntries(Object.entries(entry).filter(([key]) => !(key in SPACE_KEYS) && !RETIRED_SPACE_KEYS.has(key)))
+    if (Object.keys(extra).length > 0) spaces.set(entry.token, extra)
+  }
+  return { top, spaces }
+}
+
+/**
+ * The config as it is written: what the type knows from `config`, and every key it does not know from the file as it
+ * is: a newer version's, or the login keys of 0.26/0.27 (`logins`, `homeLoginLabel`, the default login, each space's
+ * login), which the migration reads (infrastructure/runtime-migration-legacy.ts).
+ */
+async function withUnknownKeys(config: CockpitConfig): Promise<Record<string, unknown>> {
+  let raw: unknown = null
+  try { raw = JSON.parse(await fs.readFile(CONFIG_FILE, 'utf8')) } catch { /* none yet, or unreadable: nothing to keep */ }
+  const { top, spaces } = unknownKeys(raw)
+  return {
+    ...top,
+    ...config,
+    ...(config.spaces ? { spaces: config.spaces.map((space) => ({ ...spaces.get(space.token), ...space })) } : {}),
+  }
+}
+
 async function writeConfigFile(config: CockpitConfig): Promise<void> {
+  await writeRawConfigFile(await withUnknownKeys(config))
+}
+
+/** Never write what is not a config: without its token the next start takes the home for a new one (first run). */
+function refuseNoConfig(config: Record<string, unknown> | null): void {
+  if (!config || typeof config !== 'object' || typeof config.token !== 'string' || !config.token) {
+    throw new Error(`The cockpit config was not written: it has no token (keys: ${Object.keys(config ?? {}).join(', ') || 'none'}).`)
+  }
+}
+
+async function writeRawConfigFile(config: Record<string, unknown>): Promise<void> {
+  refuseNoConfig(config)
   await fs.mkdir(COCKPIT_HOME, { recursive: true, mode: 0o700 })
   // Write a temp file and rename it over the config: writeFile truncates first,
   // so a reader outside the write chain could otherwise see an empty file.

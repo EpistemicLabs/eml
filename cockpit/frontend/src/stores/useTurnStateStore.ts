@@ -8,18 +8,21 @@ import { useSyncExternalStore } from 'react';
 import type { LLMProvider } from '@/types/app';
 
 export type TurnState = 'idle' | 'working' | 'done' | 'waiting';
-export type TurnInfo = { state: TurnState; since: string };
-export type TurnEvent = TurnInfo & {
-  sessionId: string;
-  /** What a notification calls the session (host turnNotice). */
-  title?: string | null;
-  /** A worker of a batch that is still running: the batch speaks up once, at its last. */
-  silent?: boolean;
-  /** This worker finished its batch of this many. */
-  batch?: number;
-  /** The session was in this state already: nothing new to tell. */
-  repeated?: boolean;
+/** A workflow run a session waits on, and how far its agents are (they start as it goes, so no total). */
+export type WorkflowWait = { name: string; running: number; done: number };
+/** A background shell command a session started that still runs: what it does and since when. */
+export type RunningCommand = { description: string; since: string };
+export type TurnInfo = {
+  state: TurnState;
+  since: string;
+  /** Working, but its own turn is over: it waits for this many subagents it started. */
+  helpers?: number;
+  /** And for these workflow runs it started; absent when none. */
+  workflows?: WorkflowWait[];
+  /** Background commands it started that still run, in any state: its turn may be over meanwhile. Absent when none. */
+  commands?: RunningCommand[];
 };
+export type TurnEvent = TurnInfo & { sessionId: string };
 
 type Snapshot = {
   turns: Record<string, TurnInfo>;
@@ -121,12 +124,15 @@ export type SpawnRequest = {
   provider?: LLMProvider;
   /** It asked for a pane. Without one a session's worker just runs and shows under its parent. */
   open?: boolean;
+  /** 'job': a scheduled job's run; 'runner': a task step or a task run started in the background. Both run on the host like a session's worker. */
+  origin?: 'job' | 'runner';
 };
 
-export function connectTurnEvents(
-  onTurn?: (event: TurnEvent) => void,
-  onSpawns?: (requests: SpawnRequest[]) => void,
-): () => void {
+const turnInfo = ({ state, since, helpers, workflows, commands }: TurnInfo): TurnInfo => ({
+  state, since, ...(helpers ? { helpers } : {}), ...(workflows?.length ? { workflows } : {}), ...(commands?.length ? { commands } : {}),
+});
+
+export function connectTurnEvents(onSpawns?: (requests: SpawnRequest[]) => void): () => void {
   const source = new EventSource('/api/events');
 
   // Worker requests ride the same stream: the pending ones on (re)connect,
@@ -143,21 +149,26 @@ export function connectTurnEvents(
     window.dispatchEvent(new CustomEvent('cockpit:notes', { detail: JSON.parse((message as MessageEvent<string>).data) }));
   });
 
+  // The task board moved (host application/task-board.ts): lib/task-board.ts reloads it.
+  source.addEventListener('tasks', (message) => {
+    window.dispatchEvent(new CustomEvent('cockpit:tasks', { detail: JSON.parse((message as MessageEvent<string>).data) }));
+  });
+
   source.addEventListener('snapshot', (message) => {
+    // A (re)connect: a change may have gone by while the stream was down, so the task board reloads too.
+    window.dispatchEvent(new CustomEvent('cockpit:tasks', { detail: { changes: [] } }));
     const events = JSON.parse((message as MessageEvent<string>).data) as TurnEvent[];
     const turns: Record<string, TurnInfo> = {};
-    for (const { sessionId, state, since } of events) turns[sessionId] = { state, since };
+    for (const { sessionId, ...info } of events) turns[sessionId] = turnInfo(info);
     setTurns(turns);
   });
 
   source.addEventListener('turn', (message) => {
     const event = JSON.parse((message as MessageEvent<string>).data) as TurnEvent;
-    const repeated = snapshot.turns[event.sessionId]?.state === event.state;
     const turns = { ...snapshot.turns };
     if (event.state === 'idle') delete turns[event.sessionId];
-    else turns[event.sessionId] = { state: event.state, since: event.since };
+    else turns[event.sessionId] = turnInfo(event);
     setTurns(turns);
-    onTurn?.({ ...event, repeated });
   });
 
   return () => source.close();

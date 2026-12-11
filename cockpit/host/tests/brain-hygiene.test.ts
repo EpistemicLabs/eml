@@ -99,6 +99,14 @@ describe('brain hygiene (cockpit offer)', () => {
       expect(await make(report(2, 1)).hygiene.view(space)).toBeNull()
     })
 
+    it('reads the kept report for the banner, and asks for a fresh one when a session starts from it', async () => {
+      const asked: Array<boolean | undefined> = []
+      const { hygiene } = make(report(2, 1), { fetchReport: async (_space, opts) => { asked.push(opts?.fresh); return report(2, 1) } })
+      await hygiene.view(space)
+      await hygiene.start(space)
+      expect(asked).toEqual([false, true])
+    })
+
     it('Start writes findings.json, queues one session in the Brain hygiene folder and records the offer', async () => {
       const { spawns, hygiene } = make(report(2, 1))
       expect(await hygiene.start(space)).toEqual({ ok: true, findings: 3 })
@@ -150,7 +158,8 @@ describe('brain hygiene (cockpit offer)', () => {
     it("a further space gets its own folder, beside the main space's, and its spaceId on the request", async () => {
       const other = { id: 'brain-2', name: 'Privat', main: false, url: 'http://y', token: 'u', registry }
       const { spawns, hygiene } = make(report(1, 0))
-      await hygiene.start(other)
+      // The fields hygiene reads of a space.
+      await hygiene.start(other as never)
       expect(JSON.parse(readFileSync(join(home, 'brain-hygiene', 'brain-2', 'findings.json'), 'utf8')).space).toBe('Privat')
       expect(spawns.list()[0].spaceId).toBe('brain-2')
       expect(config().hygiene).toEqual({ 'brain-2': { offeredSchema: 18 } })

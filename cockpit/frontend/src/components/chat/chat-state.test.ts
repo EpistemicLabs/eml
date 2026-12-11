@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { latestUserMessageId, wasAtBottom, EMPTY_CHAT, currentModelOption, editDiff, foldSummary, groupItems, outputPreview, keysToReveal, latestToolId, matchCommands, reduceChat, searchItems, sentMessages, statusLine, stepHistory, type ChatEvent, type ChatState } from './chat-state';
+import { backgroundLabel, effortChoice, hasFeature, nextCycleMode, latestUserMessageId, wasAtBottom, workflowDetail, EMPTY_CHAT, currentModelOption, editDiff, foldEvents, foldSummary, groupItems, outputPreview, keysToReveal, latestToolId, matchCommands, reduceChat, searchItems, sentMessages, statusLine, stepHistory, takeBackTarget, withPaneCommands, type ChatEvent, type ChatState, type LoggedEvent } from './chat-state';
 
 const fold = (events: ChatEvent[], from: ChatState = EMPTY_CHAT): ChatState =>
   events.reduce((state, event, index) => reduceChat(state, event, index + 1), from);
@@ -88,6 +88,40 @@ describe('background shells', () => {
 
   it('goes with the process', () => {
     expect(fold([started, { kind: 'runtime_exit', expected: true }]).shells[0].status).toBe('stopped');
+  });
+});
+
+describe('workflow runs', () => {
+  const started: ChatEvent = { kind: 'workflow_task', taskId: 'w', toolId: 't', name: 'review-changes', status: 'running' };
+
+  it('a run outlives its turn, an interruption too, and shows how far its agents are until it ends', () => {
+    const state = fold([started, { kind: 'turn_end', reason: 'interrupted' }, { kind: 'workflow_task', taskId: 'w', running: 3, done: 4, phase: 'Review' }]);
+    expect(state.workflows).toEqual([{ taskId: 'w', toolId: 't', name: 'review-changes', status: 'running', running: 3, done: 4, phase: 'Review' }]);
+    expect(fold([{ kind: 'workflow_task', taskId: 'w', status: 'completed' }], state).workflows[0]).toMatchObject({ name: 'review-changes', status: 'completed', done: 4 });
+  });
+
+  it('goes with the process, and with the conversation', () => {
+    expect(fold([started, { kind: 'runtime_exit', expected: true }]).workflows[0].status).toBe('stopped');
+    expect(fold([started, { kind: 'conversation_reset', conversationId: 'c2' }]).workflows).toEqual([]);
+  });
+
+  it('says what runs in the background, workflow runs first, their agents counted with the subagents', () => {
+    const subagent: ChatEvent = { kind: 'agent_task', taskId: 'a', toolId: 't2', description: 'Look', status: 'running', background: true };
+    const shell: ChatEvent = { kind: 'shell_task', taskId: 's', toolId: 't3', description: 'npm run dev', status: 'running' };
+    const progress: ChatEvent = { kind: 'workflow_task', taskId: 'w', running: 3, done: 4 };
+    expect(backgroundLabel(EMPTY_CHAT)).toBeNull();
+    expect(backgroundLabel(fold([started]))).toBe('1 workflow');
+    expect(backgroundLabel(fold([started, progress]))).toBe('1 workflow · 3 agents');
+    expect(backgroundLabel(fold([started, progress, subagent, shell]))).toBe('1 workflow · 4 agents · 1 shell');
+    expect(backgroundLabel(fold([subagent]))).toBe('1 agent');
+    expect(backgroundLabel(fold([started, progress, { kind: 'workflow_task', taskId: 'w', status: 'completed' }]))).toBeNull();
+  });
+
+  it('a run\'s line says its phase and how far its agents are, leaving out a count of 0', () => {
+    expect(workflowDetail({ phase: 'Review', running: 3, done: 4 })).toBe('Review · 3 running, 4 done');
+    expect(workflowDetail({ phase: 'Verify', running: 0, done: 2 })).toBe('Verify · 2 done');
+    expect(workflowDetail({ phase: null, running: 1, done: 0 })).toBe('1 running');
+    expect(workflowDetail({ phase: null, running: 0, done: 0 })).toBeNull();
   });
 });
 
@@ -182,6 +216,27 @@ describe('images in messages', () => {
     expect(items[0]).toMatchObject({ images: [{ url: '/x.png' }] });
     expect(items[1]).toMatchObject({ images: [] });
     expect(sentMessages(items)).toEqual(['hi']);
+  });
+});
+
+describe('files in messages', () => {
+  const report = { name: 'Q1.xlsx', size: 5120, path: '/home/u/.eml-cockpit/chat-files/s1/f1/Q1.xlsx' };
+
+  it('keeps the files that came with a message on it, and a message without them has none', () => {
+    const { items } = fold([
+      { kind: 'user_message', id: 'a', text: 'see', queued: false, files: [report, { name: 'gone.pdf', size: null, path: '/x/gone.pdf' }] },
+      { kind: 'user_message', id: 'b', text: 'hi', queued: false },
+    ]);
+    expect(items[0]).toMatchObject({ text: 'see', files: [report, { name: 'gone.pdf', size: null, path: '/x/gone.pdf' }] });
+    expect(items[1]).not.toHaveProperty('files');
+  });
+
+  it('keeps the files a message was shown with until the host\'s copy brings its own', () => {
+    const shown: ChatEvent = { kind: 'user_message', id: 'sent-1', text: '', queued: false, files: [{ name: 'Q1.xlsx', size: 5120, path: null }] };
+    expect(fold([shown, { kind: 'user_message', id: 'sent-1', text: '', queued: false }]).items[0]).toMatchObject({ files: [{ name: 'Q1.xlsx', size: 5120, path: null }] });
+    expect(fold([shown, { kind: 'user_message', id: 'h1', replaces: 'sent-1', text: '', queued: false, files: [report] }]).items).toEqual([
+      expect.objectContaining({ id: 'h1', files: [report] }),
+    ]);
   });
 });
 
@@ -289,6 +344,14 @@ describe('groupItems', () => {
     expect(groupItems(state.items).map((g) => g.kind)).toEqual(['tools', 'item', 'tools', 'item', 'tools']);
   });
 
+  it('a text before an end_turn call stays open next to the text after it, the call\'s line under both', () => {
+    const status: ChatEvent = { kind: 'tool_call', toolId: 's', name: 'mcp__cockpit__end_turn', toolKind: 'other', title: 'end_turn', input: { result: 'Asked', questions: ['Go?'] } };
+    const state = fold([{ kind: 'text', blockId: 'm1:0', text: 'Long answer' }, status, { kind: 'tool_result', toolId: 's', status: 'completed', output: 'ok' }, { kind: 'text', blockId: 'm2:0', text: 'Go?' }]);
+    const groups = groupItems(state.items);
+    expect(groups.map((g) => g.kind)).toEqual(['item', 'item', 'status']);
+    expect(groups.flatMap((g) => (g.kind === 'item' && g.item.type === 'assistant' ? [g.item.text] : []))).toEqual(['Long answer', 'Go?']);
+  });
+
   it('the tool row keeps the approval', () => {
     const state = fold([
       tool('a'),
@@ -342,15 +405,179 @@ describe('a message shown when sent', () => {
   });
 });
 
-describe('the status call', () => {
-  it('shows as a label of its own, not folded with the tools', () => {
-    const tool = (id: string, name: string, input: Record<string, unknown>) =>
-      ({ type: 'tool', id, name, toolKind: 'other', title: name, input, status: 'completed', output: '' }) as const;
+describe('the call that ends a turn', () => {
+  const tool = (id: string, name: string, input: Record<string, unknown>, status = 'completed') =>
+    ({ type: 'tool', id, name, toolKind: 'other', title: name, input, status, output: '' }) as const;
+  const reply = (id: string) => ({ type: 'assistant', id, text: id, streaming: false }) as const;
+  const user = (id: string) => ({ type: 'user', id, text: id, queued: false, images: [] }) as const;
+  const kinds = (items: unknown[]) => groupItems(items as never).map((g) => (g.kind === 'item' ? g.item.id : g.kind));
+
+  it('shows as a line of its own, not folded with the tools', () => {
     const groups = groupItems([
       tool('t1', 'Read', { path: 'a' }),
-      tool('t2', 'mcp__cockpit__session_status', { status: 'question', reason: 'confirm start date' }),
+      tool('t2', 'mcp__cockpit__end_turn', { result: 'Asked', questions: ['confirm start date'] }),
     ] as never);
     expect(groups.map((group) => group.kind)).toEqual(['tools', 'status']);
-    expect(groups[1]).toMatchObject({ kind: 'status', status: 'question', reason: 'confirm start date' });
+    expect(groups[1]).toMatchObject({ kind: 'status', id: 't2', call: { kind: 'end_turn', questions: [{ text: 'confirm start date', options: [] }] } });
+  });
+
+  it('an end_turn call sits under the reply written after it, at the end of its turn', () => {
+    const end = tool('e', 'mcp__cockpit__end_turn', { result: 'Draft is ready', ask: { who: 'lara', what: 'Read it' } });
+    expect(kinds([user('u1'), tool('t1', 'Read', {}), end, reply('a1'), user('u2'), reply('a2')])).toEqual(['u1', 'tools', 'a1', 'status', 'u2', 'a2']);
+    expect(groupItems([end, reply('a1')] as never)[1]).toMatchObject({ kind: 'status', call: { kind: 'end_turn', result: 'Draft is ready', ask: { who: 'lara' } } });
+  });
+
+  it('a second call in the same turn replaces the first; each turn keeps its own', () => {
+    const end = (id: string, result: string) => tool(id, 'mcp__cockpit__end_turn', { result });
+    const groups = groupItems([end('e1', 'First'), end('e2', 'Second'), reply('a1'), user('u2'), end('e3', 'Third')] as never);
+    expect(groups.flatMap((g) => (g.kind === 'status' && g.call.kind === 'end_turn' ? [g.call.result] : []))).toEqual(['Second', 'Third']);
+  });
+
+  it('a call the host refused stays a failed tool row', () => {
+    expect(kinds([tool('e', 'mcp__cockpit__end_turn', { result: 'x', check: { when: 'soon', why: 'check' } }, 'failed'), reply('a1')])).toEqual(['tools', 'a1']);
+  });
+});
+
+describe('what a runtime offers', () => {
+  it('reads a capabilities event without features as what the chat offered before they were named', () => {
+    const old = fold([{ kind: 'capabilities', models: [], modes: [] }]);
+    expect(hasFeature(old, 'stopAgent')).toBe(true);
+    expect(hasFeature(old, 'commands')).toBe(true);
+    expect(hasFeature(old, 'toolServerSignIn')).toBe(false);
+    const named = fold([{ kind: 'capabilities', models: [], modes: [], features: ['reasoningEffort'] }]);
+    expect(hasFeature(named, 'stopAgent')).toBe(false);
+    expect(hasFeature(named, 'reasoningEffort')).toBe(true);
+  });
+
+  it('cycles past a mode that is not in the cycle, and stays put when nothing else is', () => {
+    const modes = [{ id: 'auto', label: 'Auto', description: '' }, { id: 'ask', label: 'Ask', description: '' }, { id: 'off', label: 'Off', description: '', cycle: false }];
+    expect(nextCycleMode(modes, 'auto')).toBe('ask');
+    expect(nextCycleMode(modes, 'ask')).toBe('auto');
+    // Picked from the list, it cycles back into the others.
+    expect(nextCycleMode(modes, 'off')).toBe('auto');
+    expect(nextCycleMode(modes, null)).toBe('auto');
+    expect(nextCycleMode([modes[0], modes[2]], 'auto')).toBeNull();
+    expect(nextCycleMode([], null)).toBeNull();
+  });
+
+  it('offers the efforts of the model in use, with its default until one is chosen', () => {
+    const efforts = [{ id: 'low', label: 'Low', description: '' }, { id: 'high', label: 'High', description: '' }];
+    const models = [{ id: 'm1', label: 'M1', description: '', resolved: 'm1', efforts, defaultEffort: 'low' }, { id: 'm2', label: 'M2', description: '', resolved: 'm2' }];
+    const chat = fold([{ kind: 'capabilities', models, modes: [], features: ['reasoningEffort'] }, { kind: 'settings', model: 'm1', effort: null }]);
+    expect(effortChoice(chat)).toEqual({ options: efforts, current: 'low', isDefault: true });
+    expect(effortChoice(fold([{ kind: 'settings', effort: 'high' }], chat))).toEqual({ options: efforts, current: 'high', isDefault: false });
+    expect(effortChoice(fold([{ kind: 'settings', model: 'm2' }], chat))).toBeNull();
+    // A runtime that takes none offers none, whatever its models say.
+    expect(effortChoice(fold([{ kind: 'capabilities', models, modes: [] }, { kind: 'settings', model: 'm1' }]))).toBeNull();
+  });
+});
+
+describe('streamed tool output', () => {
+  it('grows a running call\'s output, and its result replaces it', () => {
+    const running = fold([
+      { kind: 'tool_call', toolId: 'c1', name: 'Shell', toolKind: 'execute', title: 'Run make', input: {} },
+      { kind: 'tool_output_delta', toolId: 'c1', delta: 'one\n' },
+      { kind: 'tool_output_delta', toolId: 'c1', delta: 'two\n' },
+      { kind: 'tool_output_delta', toolId: 'nobody', delta: 'lost' },
+    ]);
+    expect(running.items).toMatchObject([{ type: 'tool', status: 'running', output: 'one\ntwo\n' }]);
+    const done = fold([{ kind: 'tool_result', toolId: 'c1', status: 'completed', output: 'one\ntwo\nthree\n' }, { kind: 'tool_output_delta', toolId: 'c1', delta: 'late' }], running);
+    expect(done.items).toMatchObject([{ type: 'tool', status: 'completed', output: 'one\ntwo\nthree\n' }]);
+  });
+
+  it('keeps on a permission card that refusing ends the turn', () => {
+    const chat = fold([{ kind: 'permission_request', requestId: 'r1', toolId: null, toolName: 'Shell', title: 'Run x', input: {}, reason: null, alwaysScope: null, denyStopsTurn: true }]);
+    expect(chat.items[0]).toMatchObject({ type: 'permission', denyStopsTurn: true });
+  });
+});
+
+describe('rewinding', () => {
+  const mine = (id: string, queued = false): ChatEvent => ({ kind: 'user_message', id, text: id, queued });
+
+  it('a withdrawn message leaves the chat', () => {
+    const state = fold([mine('u1'), { kind: 'text', blockId: 'a1', text: 'Done.' }, mine('q1', true), { kind: 'message_withdrawn', id: 'q1' }]);
+    expect(state.items.map((item) => item.id)).toEqual(['u1', 'a1']);
+    expect(fold([mine('u1'), { kind: 'message_withdrawn', id: 'gone' }]).items.map((item) => item.id)).toEqual(['u1']);
+  });
+
+  it('takes back the message of a turn that has produced nothing yet, past what waits after it', () => {
+    expect(takeBackTarget(fold([mine('u1'), { kind: 'text', blockId: 'a1', text: 'Done.' }, mine('u2')]).items)).toBe('u2');
+    expect(takeBackTarget(fold([mine('u2'), { kind: 'steps_read', id: 'u2', at: 1, count: 1, same: false, lines: ['x'] }, mine('q1', true)]).items)).toBe('u2');
+  });
+
+  it('takes back nothing once the turn produced something, or while only queued messages are there', () => {
+    expect(takeBackTarget(fold([mine('u1'), { kind: 'thinking_delta', blockId: 't1', delta: 'hm' }]).items)).toBeNull();
+    expect(takeBackTarget(fold([mine('u1'), tool('t1')]).items)).toBeNull();
+    expect(takeBackTarget(fold([mine('q1', true)]).items)).toBeNull();
+    expect(takeBackTarget(fold([{ kind: 'user_message', id: 'c1', text: 'brief', queued: false, origin: { kind: 'brief', at: 1 } }]).items)).toBeNull();
+    expect(takeBackTarget([])).toBeNull();
+  });
+
+  it('lists /rewind among the pane\'s commands only for a runtime that rewinds', () => {
+    expect(withPaneCommands([], false).map((command) => command.name)).toEqual(['split']);
+    expect(withPaneCommands([], true).map((command) => command.name)).toEqual(['split', 'rewind']);
+  });
+});
+
+describe('foldEvents', () => {
+  const turns = (events: number): LoggedEvent[] => {
+    const turn = (n: number): ChatEvent[] => [
+      { kind: 'user_message', id: `u${n}`, text: `message ${n}`, queued: false },
+      { kind: 'tool_call', toolId: `t${n}`, name: 'Read', toolKind: 'read', title: `Read ${n}`, input: {} },
+      { kind: 'tool_result', toolId: `t${n}`, status: 'completed', output: 'x' },
+      { kind: 'text', blockId: `a${n}`, text: `answer ${n}` },
+    ];
+    return Array.from({ length: events / 4 }, (_, n) => turn(n)).flat().map((event, index) => ({ seq: index + 1, event }));
+  };
+
+  const oneByOne = (from: ChatState, log: LoggedEvent[]): ChatState =>
+    log.reduce((state, { seq, event }) => reduceChat(state, event, seq), from);
+  const logged = (events: ChatEvent[], first = 1): LoggedEvent[] => events.map((event, index) => ({ seq: first + index, event }));
+
+  // Every way an event changes the list: appended, replaced, inserted in the middle, settled and removed.
+  const everyChange: ChatEvent[] = [
+    { kind: 'user_message', id: 'shown', text: 'first', queued: false },
+    { kind: 'user_message', id: 'host', replaces: 'shown', text: 'first', queued: false },
+    { kind: 'user_message', id: 'waiting', text: 'second', queued: true },
+    { kind: 'thinking_delta', blockId: 'h', delta: 'hm' },
+    { kind: 'text_delta', blockId: 'a', delta: 'one ' },
+    { kind: 'text_delta', blockId: 'a', delta: 'two' },
+    { kind: 'text', blockId: 'b', text: 'final' },
+    { kind: 'tool_call', toolId: 't1', name: 'Bash', toolKind: 'execute', title: 'Run', input: {} },
+    { kind: 'tool_output_delta', toolId: 't1', delta: 'out' },
+    { kind: 'permission_request', requestId: 'p', toolId: 't1', toolName: 'Bash', title: 'Run', input: {}, reason: null, alwaysScope: null },
+    { kind: 'request_settled', requestId: 'p', outcome: 'allowed' },
+    { kind: 'question', requestId: 'q', questions: [] },
+    { kind: 'steps_read', id: 'host', at: 0, count: 1, same: false, lines: [] },
+    { kind: 'tool_call', toolId: 't2', name: 'Read', toolKind: 'read', title: 'Read', input: {} },
+    { kind: 'turn_end', reason: 'interrupted' },
+    { kind: 'compaction' },
+    { kind: 'notice', text: 'note' },
+    { kind: 'error', message: 'broke' },
+    { kind: 'message_withdrawn', id: 'host' },
+    { kind: 'text', blockId: 'c', text: 'after' },
+  ];
+
+  it('is the same state as one event at a time', () => {
+    const log = turns(40);
+    expect(foldEvents(EMPTY_CHAT, log)).toEqual(oneByOne(EMPTY_CHAT, log));
+    expect(foldEvents(EMPTY_CHAT, logged(everyChange))).toEqual(oneByOne(EMPTY_CHAT, logged(everyChange)));
+  });
+
+  it('leaves the state it starts from as it was, for every change to the list', () => {
+    everyChange.forEach((_, split) => {
+      const from = oneByOne(EMPTY_CHAT, logged(everyChange.slice(0, split)));
+      const before = structuredClone(from);
+      const rest = logged(everyChange.slice(split), split + 1);
+      const folded = foldEvents(from, rest);
+      expect(from).toEqual(before);
+      expect(folded).toEqual(oneByOne(from, rest));
+    });
+    expect(EMPTY_CHAT.items).toEqual([]);
+  });
+
+  it('keeps the list itself when no event changes it', () => {
+    const from = oneByOne(EMPTY_CHAT, turns(4));
+    expect(foldEvents(from, logged([{ kind: 'activity', state: 'working' }], 100)).items).toBe(from.items);
   });
 });

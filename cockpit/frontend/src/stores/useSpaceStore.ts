@@ -2,11 +2,43 @@
 // /api/spaces). The ACTIVE space lives in the pane store with the desks (a
 // desk belongs to a space); this store holds the list — names, which one is
 // main, which are shared — and the actions: switch, create (a local brain, a
-// shared brain, a join by invite link), rename, remove. Same module-store +
+// shared brain, a join by invite link), rename, move to another agent, remove. Same module-store +
 // useSyncExternalStore pattern as the other stores.
 import { useSyncExternalStore } from 'react';
 import * as paneStore from './usePaneStore';
+import type { SpaceUse } from '@/lib/subscriptions';
 import { errorText, removeSpace as removeOnHost } from '@/lib/team';
+
+/** What a space's sessions start with and may do (host domain/space-run.ts). */
+export interface SpaceRun {
+  start: 'claude' | 'codex' | 'qwen';
+  ask: boolean;
+  chrome: boolean;
+  codex: { sandboxNetwork: boolean; reasoningEffort: string };
+}
+
+/** A change of a part of it (PATCH /api/spaces/<id> { run }). */
+export type SpaceRunChange = Partial<Omit<SpaceRun, 'codex'>> & { codex?: Partial<SpaceRun['codex']> };
+
+/** What a space without its own has (the host's defaults). */
+export const DEFAULT_SPACE_RUN: SpaceRun = { start: 'claude', ask: true, chrome: true, codex: { sandboxNetwork: false, reasoningEffort: 'default' } };
+
+const CLIS = ['claude', 'codex', 'qwen'] as const;
+
+/** The host's run of a space as read, a part missing or wrong taking its default. */
+function spaceRunOf(value: unknown): SpaceRun {
+  const run = (value && typeof value === 'object' ? value : {}) as Partial<Record<keyof SpaceRun, unknown>>;
+  const codex = (run.codex && typeof run.codex === 'object' ? run.codex : {}) as Partial<Record<'sandboxNetwork' | 'reasoningEffort', unknown>>;
+  return {
+    start: CLIS.find((cli) => cli === run.start) ?? DEFAULT_SPACE_RUN.start,
+    ask: typeof run.ask === 'boolean' ? run.ask : DEFAULT_SPACE_RUN.ask,
+    chrome: typeof run.chrome === 'boolean' ? run.chrome : DEFAULT_SPACE_RUN.chrome,
+    codex: {
+      sandboxNetwork: typeof codex.sandboxNetwork === 'boolean' ? codex.sandboxNetwork : DEFAULT_SPACE_RUN.codex.sandboxNetwork,
+      reasoningEffort: typeof codex.reasoningEffort === 'string' ? codex.reasoningEffort : DEFAULT_SPACE_RUN.codex.reasoningEffort,
+    },
+  };
+}
 
 export interface SpaceInfo {
   id: string;
@@ -20,11 +52,29 @@ export interface SpaceInfo {
   shared: boolean | null;
   /** The name its sessions go by: its agent's, null while none is bound. Never the space's own name. */
   agentName?: string | null;
-  /** Its sessions use the bound agent's own login and tools, not the cockpit's. */
-  ownRuntime?: boolean;
+  use?: SpaceUse;
   /** What tells it apart: a name from the palette (lib/space-color.ts). */
   color?: string;
+  /** Why it starts no session at all (no agent with a runtime of its own); absent or null when it can. */
+  problem?: string | null;
+  /**
+   * Per agent CLI whether Claude in Chrome and the claude.ai connectors can work on what it runs on now (host:
+   * chromeWorksOn): not on a setup-token or an API. Missing from an older host.
+   */
+  chrome?: Record<'claude' | 'codex' | 'qwen', boolean>;
+  /** What its sessions start with and may do; the defaults where the host says none. */
+  run?: SpaceRun;
 }
+
+/** Whether a space's sessions can start at all: its agent has a runtime of its own (no problem). */
+export const spaceRuns = (space: Pick<SpaceInfo, 'problem'>): boolean => !space.problem;
+
+const spaceChrome = (value: unknown): SpaceInfo['chrome'] => {
+  const chrome = value as Partial<Record<'claude' | 'codex' | 'qwen', unknown>> | null | undefined;
+  return chrome && typeof chrome === 'object' && typeof chrome.claude === 'boolean'
+    ? { claude: chrome.claude, codex: chrome.codex === true, qwen: chrome.qwen === true }
+    : undefined;
+};
 
 let spaces: SpaceInfo[] = [];
 const listeners = new Set<() => void>();
@@ -56,8 +106,11 @@ export async function loadSpaces(): Promise<SpaceInfo[]> {
         upgrade: s.upgrade && typeof s.upgrade === 'object' ? s.upgrade : null,
         shared: typeof s.shared === 'boolean' ? s.shared : null,
         agentName: typeof s.agentName === 'string' ? s.agentName : null,
-        ownRuntime: s.ownRuntime === true,
+        ...(s.use ? { use: s.use } : {}),
         ...(typeof s.color === 'string' ? { color: s.color } : {}),
+        ...(typeof s.problem === 'string' ? { problem: s.problem } : {}),
+        ...(spaceChrome(s.chrome) ? { chrome: spaceChrome(s.chrome) } : {}),
+        run: spaceRunOf(s.run),
       }));
     // A persisted active space the host no longer knows → back to main.
     const active = paneStore.getActiveSpaceId();
@@ -87,8 +140,36 @@ async function postSpace(payload: Record<string, unknown>, fallback: (status: nu
   return { space: body.space };
 }
 
-export function createSpace(name: string): Promise<{ space: SpaceInfo } | { error: string }> {
-  return postSpace({ name }, (status) => `Could not create the space (${status}).`);
+/** Who works in a new space: an agent the home has, or a new one made with it (its name); else the main space's agent. */
+export type SpaceAgentPick = { agent?: string; newAgent?: { name: string } };
+
+/** Its sessions run on its agent's subscriptions. */
+export function createSpace(name: string, options: SpaceAgentPick = {}): Promise<{ space: SpaceInfo } | { error: string }> {
+  const { agent, newAgent } = options;
+  return postSpace(
+    { name, ...(agent ? { agent } : {}), ...(newAgent ? { newAgent } : {}) },
+    (status) => `Could not create the space (${status}).`,
+  );
+}
+
+/**
+ * Move a space to another agent (PATCH /api/spaces/:id { agent }); its chats move along. Refused while sessions run
+ * in it (code SESSIONS_RUNNING).
+ */
+export async function moveSpaceToAgent(space: SpaceInfo, agent: string): Promise<{ space: SpaceInfo } | { error: string; code: string | null }> {
+  try {
+    const res = await fetch(`/api/spaces/${encodeURIComponent(space.id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ agent }),
+    });
+    const body = (await res.json().catch(() => ({}))) as { space?: SpaceInfo; error?: { code?: string } };
+    if (!res.ok || !body.space) return { error: errorText(body, `Could not move the space (${res.status}).`), code: body.error?.code ?? null };
+    await loadSpaces();
+    return { space: body.space };
+  } catch {
+    return { error: 'The cockpit host is not reachable.', code: null };
+  }
 }
 
 /** v0.21: a new shared brain on the relay, through the EML account's grant (host team-space.ts). */
@@ -112,6 +193,24 @@ export async function removeSpace(space: SpaceInfo, confirm?: string): Promise<{
   if (paneStore.getActiveSpaceId() === space.id) paneStore.activateSpace(null);
   await loadSpaces();
   return { removed: true };
+}
+
+/** Change what a space's sessions start with and may do, a part at a time; a running session keeps its own. */
+export async function setSpaceRun(space: SpaceInfo, run: SpaceRunChange): Promise<{ ok: true } | { error: string }> {
+  let res: Response;
+  try {
+    res = await fetch(`/api/spaces/${encodeURIComponent(space.id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ run }),
+    });
+  } catch {
+    return { error: 'Could not change the space: the cockpit is not reachable.' };
+  }
+  const body = (await res.json().catch(() => ({}))) as { space?: SpaceInfo };
+  if (!res.ok || !body.space) return { error: errorText(body, `Could not change the space (${res.status}).`) };
+  await loadSpaces();
+  return { ok: true };
 }
 
 /** Rename a space (display name; the brain keeps its name). */

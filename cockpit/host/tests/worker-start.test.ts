@@ -17,9 +17,7 @@ class FakeBridge {
     return 0
   }
   room = true
-  hasRoom(): boolean {
-    return this.room
-  }
+  place(): { done(): void } | null { return this.room ? { done: () => {} } : null }
 }
 
 const request = (spawns: SpawnQueue, fromSessionId: string | null = 'requester', open = true) =>
@@ -86,10 +84,42 @@ describe('worker start without a tab', () => {
     expect(spawns.list()).toHaveLength(1)
   })
 
+  it('starts a job\'s run without a requesting session, under the id the job chose', () => {
+    spawns.watch()
+    const r = spawns.add({ id: 'chosen-by-the-job', projectId: 'bp-eml', prompt: 'run', title: 'Daily brief', fromSessionId: null, origin: 'job' })
+    starter.tick()
+    expect(bridge.started.map((s) => s.id)).toEqual([r.id])
+    expect(r.id).toBe('chosen-by-the-job')
+  })
+
   it('has no cap: every due request starts while there is room', () => {
     for (let i = 0; i < 5; i += 1) request(spawns)
     new WorkerStarter({ spawns, bridge, turnOf: () => ({ state: 'idle', since: null }), log: () => {} }).tick()
     expect(bridge.started).toHaveLength(5)
+  })
+
+  it('a request waits while the cockpit is locked without an EML account login', () => {
+    request(spawns)
+    let locked = true
+    const starter = new WorkerStarter({ spawns, bridge, turnOf: () => ({ state: 'idle', since: null }), log: () => {}, locked: () => locked })
+    starter.tick()
+    expect(bridge.started).toHaveLength(0)
+    expect(spawns.list()).toHaveLength(1)
+    locked = false
+    starter.tick()
+    expect(bridge.started).toHaveLength(1)
+  })
+
+  it('a request of a space that switches its subscriptions stays in line and starts after the switch', () => {
+    const r = request(spawns)
+    let switching = true
+    const starter = new WorkerStarter({ spawns, bridge, turnOf: () => ({ state: 'idle', since: null }), log: () => {}, switching: () => switching })
+    starter.tick()
+    expect(bridge.started).toHaveLength(0)
+    expect(spawns.list().map((s) => s.id)).toEqual([r.id])
+    switching = false
+    starter.tick()
+    expect(bridge.started.map((s) => s.id)).toEqual([r.id])
   })
 
   it('a request waits while the machine has little free memory', () => {
@@ -102,6 +132,17 @@ describe('worker start without a tab', () => {
     bridge.room = true
     starter.tick()
     expect(bridge.started).toHaveLength(1)
+  })
+
+  it('a start that failed gives its place back as one that does not run', () => {
+    const given: Array<boolean | undefined> = []
+    const places = { startWorker: (r: SpawnRequest) => (r.prompt === 'do it' ? 'not signed in' : null), sweepIdleWorkers: () => 0, place: () => ({ done: (ran?: boolean) => { given.push(ran) } }) }
+    const starter = new WorkerStarter({ spawns, bridge: places, turnOf: () => ({ state: 'idle', since: null }), log: () => {} })
+    request(spawns)
+    starter.tick()
+    spawns.add({ projectId: 'bp-eml', prompt: 'other', title: null, fromSessionId: 'requester' })
+    starter.tick()
+    expect(given).toEqual([false, true])
   })
 
   it('sweeps idle workers with the one-hour default on every check', () => {

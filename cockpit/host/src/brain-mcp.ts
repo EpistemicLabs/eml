@@ -1,7 +1,7 @@
 import type * as http from 'node:http'
 import { EmlApiError, HttpClient, McpHttpEndpoint, Provenance, RoutedClient, type EmlApi } from '@engramprotocol/mcp-server'
 import type { AgentBrain, AgentBrains } from './agents.js'
-import type { BrainSpace, BrainSpaces } from './brain-space.js'
+import { ownRuntimeOf, type BrainSpace, type BrainSpaces } from './brain-space.js'
 import type { SessionLedger } from './session-ledger.js'
 import type { ProviderRegistry } from './infrastructure/providers/registry.js'
 import { MCP_SESSION_HEADER, MCP_TOKEN_HEADER } from './infrastructure/providers/shared.js'
@@ -40,7 +40,7 @@ export const MCP_PATH = '/mcp'
 export const HOOKS_PATH = '/hooks'
 
 /** The read routes of the EML API the session hooks call (mcp-server hooks/). */
-const HOOK_ROUTES: ReadonlyArray<[method: string, path: string]> = [['POST', '/boot'], ['POST', '/project-block'], ['GET', '/list']]
+const HOOK_ROUTES: ReadonlyArray<[method: string, path: string]> = [['POST', '/boot'], ['POST', '/mission-block'], ['GET', '/list']]
 
 export interface BrainMcpDeps {
   spaces: BrainSpaces
@@ -56,10 +56,10 @@ export function sessionModel(deps: Pick<BrainMcpDeps, 'spaces' | 'ledger' | 'pro
   if (!entry) return null
   const space = deps.spaces.resolve(entry.spaceId)
   const project = entry.projectId ? space.registry.get(entry.projectId) : undefined
-  return deps.providers.forSession(sessionId).summary(deps.ledger.ref(sessionId, project?.path ?? null, space.runtime)).model ?? null
+  return deps.providers.forSession(sessionId).summary(deps.ledger.ref(sessionId, project?.path ?? null, ownRuntimeOf(space))).model ?? null
 }
 
-const header = (req: http.IncomingMessage, name: string): string | undefined => {
+export const header = (req: http.IncomingMessage, name: string): string | undefined => {
   const v = req.headers[name]
   return Array.isArray(v) ? v[0] : v
 }
@@ -98,26 +98,62 @@ export function sessionClient(space: BrainSpace, agent: AgentBrain, provenance?:
   })
 }
 
+/**
+ * The EML API as a session writes to it, for what the host writes on its behalf (the task router's handoff, waits and
+ * answers): stamped with the session and its model, as its own writes on the MCP endpoint are. Null while the space has
+ * no agent bound.
+ */
+export function sessionWriter(deps: Pick<BrainMcpDeps, 'agents' | 'spaces' | 'ledger' | 'providers'>, space: BrainSpace, sessionId: string): EmlApi | null {
+  const writer = writerFor(deps, space, sessionId)
+  return 'refused' in writer ? null : writer.client
+}
+
+/** The EML API as a session of `space` writes to it, with the provenance its writes carry; a refusal when the space has no agent. */
+function writerFor(deps: Pick<BrainMcpDeps, 'agents' | 'spaces' | 'ledger' | 'providers'>, space: BrainSpace, sessionId: string): { client: EmlApi; provenance: Provenance } | Refusal {
+  const agent = boundAgent(deps, space)
+  if ('refused' in agent) return agent
+  const provenance = Provenance.forSession(sessionId, async () => sessionModel(deps, sessionId))
+  return { client: sessionClient(space, agent, provenance), provenance }
+}
+
+/** Why sessionCaller refused, as a code a caller can branch on. */
+export type CallerRefusal = Refusal & { code: 'NOT_LOCAL' | 'BAD_TOKEN' | 'UNKNOWN_SESSION' | 'OTHER_SPACE' }
+
 type Caller = { space: BrainSpace; agent: AgentBrain; sessionId: string | null } | Refusal
 
 /**
  * Who calls on behalf of a session: from this machine, with a space's MCP
- * token, and — on the MCP endpoint — as a session the ledger knows in that
- * space. The hook routes carry the token as the bearer and name no session:
- * they read only, and the per-boot token is the space's own.
+ * token, and — when a session is named (`sessionId` not null) — as a session
+ * the ledger knows in that space. Without the space's agent: the host's other
+ * MCP endpoint (cockpit-mcp.ts) asks the same of its callers and needs no
+ * brain. `endpoint`: what a caller from elsewhere is told is local only.
  */
-function caller(deps: Pick<BrainMcpDeps, 'spaces' | 'agents' | 'ledger'>, req: http.IncomingMessage, mcpToken: string | undefined, sessionId: string | undefined | null): Caller {
-  if (!isLocalRequest(req)) return { refused: 'The brain MCP endpoint is local only', status: 403 }
+export function sessionCaller(
+  deps: { spaces: Pick<BrainSpaces, 'byMcpToken'>; ledger: Pick<SessionLedger, 'get'> }, req: http.IncomingMessage, mcpToken: string | undefined, sessionId: string | undefined | null,
+  endpoint = 'The brain MCP endpoint',
+): { space: BrainSpace; sessionId: string | null } | CallerRefusal {
+  if (!isLocalRequest(req)) return { refused: `${endpoint} is local only`, status: 403, code: 'NOT_LOCAL' }
   const space = deps.spaces.byMcpToken(mcpToken)
-  if (!space) return { refused: 'Bad MCP token', status: 403 }
+  if (!space) return { refused: 'Bad MCP token', status: 403, code: 'BAD_TOKEN' }
   if (sessionId !== null) {
     const entry = sessionId ? deps.ledger.get(sessionId) : undefined
-    if (!sessionId || !entry) return { refused: 'Unknown session', status: 403 }
-    if ((entry.spaceId ?? null) !== space.ledgerKey) return { refused: 'The session belongs to another space', status: 403 }
+    if (!sessionId || !entry) return { refused: 'Unknown session', status: 403, code: 'UNKNOWN_SESSION' }
+    if ((entry.spaceId ?? null) !== space.ledgerKey) return { refused: 'The session belongs to another space', status: 403, code: 'OTHER_SPACE' }
   }
-  const agent = boundAgent(deps, space)
+  return { space, sessionId: sessionId ?? null }
+}
+
+/**
+ * Who reaches a brain: a session's caller (sessionCaller) whose space has an
+ * agent bound. The hook routes carry the token as the bearer and name no
+ * session: they read only, and the per-boot token is the space's own.
+ */
+function caller(deps: Pick<BrainMcpDeps, 'spaces' | 'agents' | 'ledger'>, req: http.IncomingMessage, mcpToken: string | undefined, sessionId: string | undefined | null): Caller {
+  const who = sessionCaller(deps, req, mcpToken, sessionId)
+  if ('refused' in who) return who
+  const agent = boundAgent(deps, who.space)
   if ('refused' in agent) return agent
-  return { space, agent, sessionId: sessionId ?? null }
+  return { ...who, agent }
 }
 
 /**
@@ -130,10 +166,10 @@ function caller(deps: Pick<BrainMcpDeps, 'spaces' | 'agents' | 'ledger'>, req: h
  * 409, which fails only that connection; a request from another machine keeps
  * its 403 (no session of this cockpit makes it).
  */
-const mcpStatus = (req: http.IncomingMessage, refusal: Refusal): number =>
+export const mcpStatus = (req: http.IncomingMessage, refusal: Refusal): number =>
   refusal.status === 403 && isLocalRequest(req) ? 409 : refusal.status
 
-const refuse = (res: http.ServerResponse, status: number, message: string) => {
+export const refuse = (res: http.ServerResponse, status: number, message: string) => {
   res.writeHead(status, { 'Content-Type': 'application/json' })
   res.end(JSON.stringify({ jsonrpc: '2.0', error: { code: -32003, message }, id: null }))
 }
@@ -170,10 +206,9 @@ export function createBrainMcpHandler(deps: BrainMcpDeps) {
     open: ({ owner, sessionId }) => {
       const space = deps.spaces.get(owner)
       if (!space) throw new Error(`space ${owner} is gone`)
-      const agent = boundAgent(deps, space)
-      if ('refused' in agent) throw new Error(agent.refused)
-      const provenance = Provenance.forSession(sessionId, async () => sessionModel(deps, sessionId))
-      return { client: sessionClient(space, agent, provenance), provenance }
+      const writer = writerFor(deps, space, sessionId)
+      if ('refused' in writer) throw new Error(writer.refused)
+      return writer
     },
   })
 

@@ -32,6 +32,16 @@ export interface Platform {
 
   /** Variables a session inherits from the host on top of the common ones (pty-bridge.ts). */
   readonly sessionEnvKeys: readonly string[]
+  /**
+   * Where the sessions of the cockpit home `home` keep their own temp folders (domain/session-temp.ts), one folder per
+   * home: Linux under the user's cache folder, macOS and Windows inside the system's temp space, which the OS cleans.
+   */
+  sessionTempRoot(home: string): string
+  /**
+   * What the temp cleanup (domain/temp-cleanup.ts) needs of the OS to move and delete those folders; null where the
+   * folders sit in the system's temp space, which the OS cleans (macOS, Windows): there the cockpit only reports.
+   */
+  readonly tempCleanup: TempCleanupOs | null
   /** The LANG a session gets when the host has no locale at all; null: none needed. */
   readonly fallbackLang: string | null
   /** The user's own shell as their terminal app starts it (the Shell plugin). */
@@ -66,6 +76,16 @@ export interface Platform {
 
   /** The TCP ports the user's processes listen on (the Worktrees plugin); null where the host cannot tell. */
   listeningPorts(): Promise<ListeningPort[] | null>
+}
+
+export interface TempCleanupOs {
+  /**
+   * The folders right below `root` that a process of this user works in, holds a file open in, or has its temp
+   * variables (TMPDIR, CLAUDE_CODE_TMPDIR) point into; null when the OS could not be asked.
+   */
+  inUse(root: string): Promise<Set<string> | null>
+  /** Remove a folder and all in it for good, never following a link and never leaving its file system. */
+  remove(dir: string): Promise<void>
 }
 
 export interface ListeningPort {

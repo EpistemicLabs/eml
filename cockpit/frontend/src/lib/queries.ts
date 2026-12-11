@@ -5,14 +5,13 @@ import {
 } from "@tanstack/react-query";
 import { brainGet, brainPost } from "./api";
 import type {
+  MissionsResponse,
   Engram,
   EngramStatus,
   EngramType,
   ListResponse,
   ProjectBrainState,
   ProjectsResponse,
-  RelationsResponse,
-  StatsResponse,
   TaskStage,
   SubjectsResponse,
 } from "./types";
@@ -25,8 +24,6 @@ type QueryClient = ReturnType<typeof useQueryClient>;
 function invalidateReviewSurfaces(qc: QueryClient) {
   for (const key of [
     ["pending-reviews"],
-    ["activity-by-day"],
-    ["stats"],
     ["list"],
     ["project"],
     ["engram"],
@@ -45,17 +42,11 @@ export const keys = {
   recall: (query: string) => ["recall", query] as const,
 };
 
-export function useStats() {
-  return useQuery({
-    queryKey: ["stats"] as const,
-    queryFn: () => brainGet<StatsResponse>("/stats"),
-  });
-}
-
 export function useProjects(status?: string, enabled = true) {
   return useQuery({
     queryKey: keys.projects(status),
-    queryFn: () => brainGet<ProjectsResponse>("/projects", { status }),
+    // Brain schema 28: the brain's missions, in the shape the cockpit's views read
+    queryFn: () => brainGet<MissionsResponse>("/missions", { status }).then((r): ProjectsResponse => ({ count: r.count, projects: r.missions })),
     enabled,
   });
 }
@@ -67,7 +58,7 @@ export function useProject(
 ) {
   return useQuery({
     queryKey: keys.project(id),
-    queryFn: () => brainGet<ProjectBrainState>(`/project/${id}`),
+    queryFn: () => brainGet<ProjectBrainState>(`/mission/${id}`),
     enabled: enabled && !!id,
     ...options,
   });
@@ -82,7 +73,6 @@ export interface EngramFilters {
 }
 
 export interface ProjectEngramFilters extends EngramFilters {
-  significance?: string;
   title?: string;
   has_relations?: "true" | "false";
   assignee?: string;
@@ -91,20 +81,12 @@ export interface ProjectEngramFilters extends EngramFilters {
   review_due?: "true" | "false";
 }
 
-// GET /project/:id/engrams — scope-bound list with the project-engrams param
+// GET /mission/:id/engrams — scope-bound list with the mission-engrams params
 // set (packages/web/lib/queries.ts useProjectEngrams).
 export function useProjectEngrams(id: string, filters: ProjectEngramFilters = {}, enabled = true) {
   return useQuery({
     queryKey: keys.projectEngrams(id, filters),
-    queryFn: () => brainGet<ListResponse>(`/project/${id}/engrams`, { ...filters }),
-    enabled: enabled && !!id,
-  });
-}
-
-export function useProjectRelations(id: string, enabled = true) {
-  return useQuery({
-    queryKey: [...keys.project(id), "relations"] as const,
-    queryFn: () => brainGet<RelationsResponse>(`/project/${id}/relations`),
+    queryFn: () => brainGet<ListResponse>(`/mission/${id}/engrams`, { ...filters }),
     enabled: enabled && !!id,
   });
 }
@@ -124,7 +106,6 @@ export function useEngram(id: string, enabled = true) {
 export interface ListFilters extends EngramFilters {
   scope?: string;
   search?: string;
-  significance?: string;
   /** v0.20: the brain's review_due filter. */
   review_due?: "true" | "false";
   /** v0.14 server-side subject filter (membership, cross-scope). */
@@ -158,29 +139,6 @@ export function usePendingReviews() {
   });
 }
 
-// Engram creation bucketed per day (YYYY-MM-DD), for the activity heatmap +
-// click-to-open-a-day. Pages cross-scope /list (created_at desc) up to a cap.
-// (packages/web/lib/queries.ts useActivityByDay, verbatim.)
-export function useActivityByDay() {
-  return useQuery({
-    queryKey: ["activity-by-day"] as const,
-    queryFn: async () => {
-      const byDay: Record<string, Engram[]> = {};
-      for (let offset = 0; offset < 1200; offset += 200) {
-        const res = await brainGet<ListResponse>("/list", { order_by: "created_at", limit: 200, offset });
-        for (const e of res.engrams) {
-          const day = e.created_at.slice(0, 10);
-          (byDay[day] ??= []).push(e);
-        }
-        if (res.engrams.length < 200) break;
-      }
-      const counts: Record<string, number> = {};
-      for (const [day, list] of Object.entries(byDay)) counts[day] = list.length;
-      return { counts, byDay };
-    },
-  });
-}
-
 export function useList(filters: ListFilters, enabled = true) {
   return useQuery({
     queryKey: keys.list(filters),
@@ -193,14 +151,6 @@ export interface RecallResult {
   query: string;
   engrams: number;
   markdown: string;
-}
-
-export function useRecall(query: string, enabled = true) {
-  return useQuery({
-    queryKey: keys.recall(query),
-    queryFn: () => brainPost<RecallResult>("/recall", { query, limit: 20 }),
-    enabled: enabled && query.trim().length > 0,
-  });
 }
 
 // --- Review triage (v0.13 write path). ---
@@ -242,32 +192,6 @@ export function useAddTaskEntry() {
   return useMutation({
     mutationFn: (vars: { taskId: string; text: string; stage?: TaskStage }) =>
       brainPost<Engram>(`/task/${vars.taskId}/track`, vars.stage ? { text: vars.text, stage: vars.stage } : { text: vars.text }),
-    onSuccess: () => invalidateReviewSurfaces(qc),
-  });
-}
-
-// New task → follow-up task in the engram's scope, linked back derived_from.
-// (packages/web/lib/queries.ts useCreateReviewTask, verbatim.)
-export function useCreateReviewTask() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: async (vars: { engram: Engram; content: string }) => {
-      // v0.19: a task needs a title; origin marks the cockpit's triage.
-      const task = await brainPost<Engram>("/engram/task", {
-        content: vars.content,
-        scope: vars.engram.scope,
-        title: followUpTitle(vars.content),
-        origin: "cockpit-review-triage",
-      });
-      await brainPost("/relate", {
-        source_id: task.id,
-        target_id: vars.engram.id,
-        relation: "derived_from",
-        detection_method: "manual",
-        explanation: "Follow-up task from cockpit review triage",
-      });
-      return task;
-    },
     onSuccess: () => invalidateReviewSurfaces(qc),
   });
 }

@@ -1,7 +1,8 @@
 // Appearance preference (System / Light / Dark): stored under `themeMode`,
 // resolved against the OS colour scheme, and applied as the `dark` class on
 // <html>. index.html's pre-paint script resolves the same way, so the first
-// render matches what is already on screen.
+// render matches what is already on screen. `ui-v2` on <html> scopes the redesign's tokens, and
+// with `dark` beside it their dark values (html.ui-v2.dark in index.css).
 import {
   createContext,
   useCallback,
@@ -12,6 +13,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+
 
 export type ThemeMode = 'system' | 'light' | 'dark';
 
@@ -34,7 +36,8 @@ function readStoredMode(): ThemeMode {
   } catch {
     // Storage unavailable: fall through to the default.
   }
-  return 'system';
+  // A cockpit opens light until someone picks otherwise (index.html's pre-paint script has the same default).
+  return 'light';
 }
 
 function readSystemDark(): boolean {
@@ -45,11 +48,14 @@ function readSystemDark(): boolean {
 const resolveDark = (mode: ThemeMode, systemDark: boolean): boolean =>
   mode === 'system' ? systemDark : mode === 'dark';
 
+/** Light only: true turns dark mode and its switches off. */
+export const LIGHT_ONLY = false;
+
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [themeMode, setThemeModeState] = useState<ThemeMode>(readStoredMode);
   const [systemDark, setSystemDark] = useState<boolean>(readSystemDark);
 
-  const isDarkMode = resolveDark(themeMode, systemDark);
+  const isDarkMode = !LIGHT_ONLY && resolveDark(themeMode, systemDark);
 
   useEffect(() => {
     if (typeof window.matchMedia !== 'function') return;
@@ -71,6 +77,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   // and CSS variables and must already see the new palette.
   useLayoutEffect(() => {
     document.documentElement.classList.toggle('dark', isDarkMode);
+    document.documentElement.classList.add('ui-v2');
   }, [isDarkMode]);
 
   const setThemeMode = useCallback((mode: ThemeMode) => {

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import type Database from 'better-sqlite3'
 import { newBrainKey, newDeviceKeys, ready, wrapKey } from '@engramprotocol/protocol'
 import { EML, CURRENT_BRAIN_SCHEMA_VERSION } from '@engramprotocol/core'
@@ -30,7 +30,15 @@ const titles = (db: Database.Database): string[] =>
   (db.prepare(`SELECT title FROM engrams WHERE title LIKE 't-%' ORDER BY title`).all() as Array<{ title: string }>).map(r => r.title)
 const entries = (db: Database.Database) => db.prepare('SELECT seq, op_id, rejected FROM op_log ORDER BY seq').all() as Array<{ seq: number, op_id: string | null, rejected: string | null }>
 
-beforeAll(async () => { await ready() })
+// crossings exist from brain schema 29 on (crossing.ts); here they do from this schema, so a crossing to it can be played through
+vi.mock('../src/sync/crossing', async (original) => {
+  const mod = await original<typeof import('../src/sync/crossing')>()
+  const { CURRENT_BRAIN_SCHEMA_VERSION: current } = await import('@engramprotocol/core')
+  return { ...mod, checkCrossing: (opened: Parameters<typeof mod.checkCrossing>[0], stateSchema: number | null) => mod.checkCrossingSince(opened, stateSchema, current) }
+})
+
+// libsodium is loaded before collection, so a describe body may build keys too.
+await ready()
 
 describe('the replica', () => {
   it('replays a log from its genesis: the genesis, members, a rotation and their writes', () => {
@@ -154,6 +162,28 @@ describe('the replica', () => {
       expect(verify(team.db)).toMatchObject({ ok: true, entries: 4 })
     })
 
+    it('after a crossing to this schema: an op of an older schema is refused, while the log has no checkpoint of this one yet', () => {
+      // decision shared-brain-crossing-before-update: a member moved the brain before its update; another member's older cockpit wrote on
+      const team = migrated()
+      expect(team.deliver(team.write(team.owner, '', { call: 'brain.crossing', args: {} }))).toMatchObject({ kind: 'applied' })
+      expect(team.replica.behindSchema()).toBe(true)
+      expect(team.deliver(team.write(team.owner, 't-late', { schema: CURRENT_BRAIN_SCHEMA_VERSION - 1 }))).toMatchObject({
+        kind: 'rejected', why: `REFUSED: the op is brain schema ${CURRENT_BRAIN_SCHEMA_VERSION - 1}, and the brain moved to brain schema ${CURRENT_BRAIN_SCHEMA_VERSION} at entry 2`,
+      })
+      expect(team.replica.state).toEqual({ kind: 'live' })
+      expect(team.deliver(team.write(team.owner, '', { call: 'brain.checkpoint', args: { seq: 3, state_hash: team.stateHash() } }))).toMatchObject({ kind: 'applied', checkpoint: true })
+      expect(team.deliver(team.write(team.owner, 't-kept'))).toMatchObject({ kind: 'applied' })
+      expect(titles(team.db)).toEqual(['t-kept'])
+      expect(verify(team.db)).toMatchObject({ ok: true, entries: 5 })
+    })
+
+    it('a crossing that does not move the brain forward, or carries args', () => {
+      const team = founded()
+      expect(team.deliver(team.write(team.owner, '', { call: 'brain.crossing', args: {} }))).toMatchObject({ kind: 'rejected', why: expect.stringMatching(/^REFUSED: a crossing moves the brain to a newer schema/) })
+      const moved = migrated()
+      expect(moved.deliver(moved.write(moved.owner, '', { call: 'brain.crossing', args: { schema: 1 } }))).toMatchObject({ kind: 'rejected', why: 'REFUSED: a crossing takes no args' })
+    })
+
     it('an op written after its own seq', () => {
       const team = founded()
       expect(team.deliver(team.write(team.owner, 't-future', { team: { base_seq: 2 } }))).toMatchObject({ kind: 'rejected', why: expect.stringMatching(/^REFUSED: base_seq 2/) })
@@ -226,6 +256,17 @@ describe('the replica', () => {
       const team = migrated()
       expect(team.deliver(team.write(team.owner, 't-missed', { schema: CURRENT_BRAIN_SCHEMA_VERSION - 1 }))).toMatchObject({ kind: 'stopped' })
       stopped(team, /migrated before it had every entry of the older schemas/)
+      expect(team.head).toBe(1)
+    })
+
+    it('on a crossing to a newer brain schema: update needed, naming the member who moved the brain', () => {
+      const team = founded()
+      expect(team.deliver(team.write(team.owner, '', { call: 'brain.crossing', args: {}, schema: CURRENT_BRAIN_SCHEMA_VERSION + 1 }))).toEqual({
+        kind: 'update_needed', schema: CURRENT_BRAIN_SCHEMA_VERSION + 1,
+        why: `juno moved this shared brain to brain schema ${CURRENT_BRAIN_SCHEMA_VERSION + 1} at entry 2; this cockpit knows ${CURRENT_BRAIN_SCHEMA_VERSION}`,
+      })
+      expect(team.head).toBe(1)
+      expect(team.deliver(team.write(team.owner, 't-after'))).toMatchObject({ kind: 'update_needed' })
       expect(team.head).toBe(1)
     })
 

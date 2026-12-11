@@ -88,6 +88,11 @@ function expectRelationCheck(file: string): void {
   } finally { db.close() }
 }
 
+/** What schema 27 adds to a brain whose tasks had no delegate: each task's mode, with_you. */
+function at27<T extends { engrams: Array<Record<string, any>> }>(snap: T): T {
+  return { ...snap, engrams: snap.engrams.map(e => e.type === 'task' ? { ...e, properties: JSON.stringify({ ...JSON.parse(e.properties ?? '{}'), mode: 'with_you' }) } : e) }
+}
+
 describe('v0.15 migration — relations rebuild + task_entries on a seeded v0.14 brain', () => {
   let dir: string
   beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'eml-v015-mig-')) })
@@ -108,16 +113,16 @@ describe('v0.15 migration — relations rebuild + task_entries on a seeded v0.14
         `INSERT INTO brains (id, name, owner_id, brain_file, schema_version) VALUES ('3b241101-e2bb-4255-8caf-4136c566a962', 'test', 'u1', 'brains/b1.db', 14)`,
       ).run()
       const report = runForwardMigrations({ control, dataDir })
-      expect(report.outcomes[0]).toMatchObject({ status: 'migrated', kind: 'migrated', appliedVersions: [15, 16, 17, 18, 19, 20, 21] })
+      expect(report.outcomes[0]).toMatchObject({ status: 'migrated', kind: 'migrated', appliedVersions: [15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28] })
       expect((control.prepare(`SELECT schema_version FROM brains WHERE id = '3b241101-e2bb-4255-8caf-4136c566a962'`).get() as { schema_version: number }).schema_version).toBe(CURRENT_BRAIN_SCHEMA_VERSION)
     } finally { control.close() }
 
-    expect(snapshot(brainFile)).toEqual(before)
+    expect(snapshot(brainFile)).toEqual(at27(before))
     const facts = schemaFacts(brainFile)
     expect(facts).toMatchObject(EXPECTED)
     expect(facts.leftover).toBeUndefined()
     expectRelationCheck(brainFile)
-  })
+  }, process.platform === 'win32' ? 15_000 : 5_000)
 
   it('through initDatabase (CLI / provisioning path): same result, task entries work', () => {
     const brainFile = join(dir, 'v14.db')

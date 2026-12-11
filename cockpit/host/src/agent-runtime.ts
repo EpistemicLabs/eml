@@ -1,112 +1,102 @@
-import * as fs from 'node:fs'
-import * as path from 'node:path'
-import { AGENTS_DIR } from './paths.js'
-import type { ProviderId, SessionAgentRuntime } from './domain/agent-provider.js'
+import type { AgentRecord } from './domain/agent-runtime.js'
+import { PROVIDER_IDS } from './domain/agent-provider.js'
+import type { AgentCredential, ProviderId, SessionAgentRuntime, SignInTarget } from './domain/agent-provider.js'
+import type { FolderSet } from './domain/folder-set.js'
+import type { SpaceUse } from './domain/space-use.js'
+import { runOfRecord, type SpaceRun } from './domain/space-run.js'
+import { KINDS, OWN, SUBSCRIPTION_ID, useProblem, type AgentUse, type Subscription, type SubscriptionSecret } from './domain/subscription.js'
+import { isPresent } from './infrastructure/agent-folders.js'
+import { subscriptionFolders } from './infrastructure/subscription-folders.js'
+import { subscriptionFolderOf } from './domain/subscription-folders.js'
+import { COCKPIT_HOME } from './paths.js'
+import { subscriptionStore } from './infrastructure/subscription-store.js'
+import type { SubscriptionStore } from './application/subscriptions.js'
+import { agentMcpFile, readAgentRuntime } from './infrastructure/agent-records.js'
+
+const CLI_LABEL: Record<ProviderId, string> = { claude: 'Claude Code', codex: 'Codex', qwen: 'Qwen Code' }
 
 /**
- * An agent's own runtime: its config folder per agent CLI, its login (kept in
- * that folder by the CLI itself), its MCP allowlist and its skill list. `agent`
- * always means the agent (identity, agent brain, agents.ts); this is where its
- * sessions run. An agent without one runs on the home's runtime as always.
- *
- *   <home>/agents/<agent id>/agent.json        the record, free of any one agent CLI's format
- *   <home>/agents/<agent id>/mcp-servers.json  definitions of the allowed MCP servers (chmod 600)
- *   <folder the record names>                  generated files and the CLI's own login
- *
- * The config folder's path is stored in the record and never derived, so moving
- * it is a one-line change. That an agent has a runtime is the `runtime` of its
- * entry in the cockpit config (config.ts), not the presence of a folder: a
- * deleted runtime must stop its sessions, not send them into the shared folder.
- * The runtime follows the agent into every space that binds it.
- *
- * This is the runtime only: who the agent is lives in its brain (agents.ts).
- *
- * This separates context, not access: every agent runs as the same OS user, so
- * one agent's shell can read another agent's folder and login.
+ * What a session of an agent's CLI signs in with, read from the store at launch (domain/subscription.ts): its own
+ * folder's sign-in when nothing is named (a v1 record) or 'own', a subscription's token or API, null for none or one
+ * that is gone.
  */
-
-/** agent.json. */
-export interface AgentRuntime {
-  agentId: string
-  /** The MCP servers its sessions get next to the brain. */
-  mcpServers: string[]
-  /** The skills its sessions get next to the cockpit's managed ones. */
-  skills: string[]
-  /** Its own temp folder. */
-  tempDir: string
-  /** What each agent CLI this agent runs with keeps per agent. */
-  harnesses: Partial<Record<ProviderId, { configDir: string }>>
-  /** Browser control (Claude in Chrome): off unless set. It reaches every site the browser is signed in to. */
-  chrome?: boolean
-}
-
-/** Also the agent's name in the brain (scope agent.<id>). */
-export const AGENT_ID = /^[a-z0-9][a-z0-9-]{0,62}$/
-/** The MCP server name of the brain, which the host always adds itself. */
-export const BRAIN_MCP_SERVER = 'eml_brain'
-
-export const agentDir = (agentId: string) => path.join(AGENTS_DIR, agentId)
-export const agentRuntimeFile = (agentId: string) => path.join(agentDir(agentId), 'agent.json')
-export const agentMcpFile = (agentId: string) => path.join(agentDir(agentId), 'mcp-servers.json')
-
-const isStringList = (value: unknown): value is string[] => Array.isArray(value) && value.every((v) => typeof v === 'string' && v.length > 0)
-
-/** The record of an agent; throws with what is wrong (the pane shows it). */
-export function readAgentRuntime(agentId: string): AgentRuntime {
-  const file = agentRuntimeFile(agentId)
-  let parsed: Partial<AgentRuntime>
+export function credentialOf(use: AgentUse | null, provider: ProviderId, store: SubscriptionStore = subscriptionStore): AgentCredential | null {
+  if (!use) return { kind: 'own' }
+  const value = use[provider]
+  if (value === null) return null
+  if (value === OWN) return { kind: 'own' }
+  let subscription: Subscription | undefined
+  let secret: SubscriptionSecret | null
   try {
-    parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<AgentRuntime>
-  } catch (err) {
-    throw new Error((err as NodeJS.ErrnoException).code === 'ENOENT' ? `${file} is missing` : `${file} cannot be read as JSON`)
+    subscription = store.get(value)
+    if (subscription?.cli === provider && subscription.kind === 'signin') return { kind: 'own' }
+    secret = store.secretOf(value)
+  } catch {
+    // The store can't be read: the problem (choiceProblem) says so.
+    return null
   }
-  if (parsed.agentId !== agentId) throw new Error(`${file} names another agent`)
-  if (!isStringList(parsed.mcpServers)) throw new Error(`${file}: mcpServers must be a list of names`)
-  if (!isStringList(parsed.skills)) throw new Error(`${file}: skills must be a list of names`)
-  if (typeof parsed.tempDir !== 'string' || !path.isAbsolute(parsed.tempDir)) throw new Error(`${file}: tempDir must be an absolute path`)
-  const harnesses = parsed.harnesses
-  if (!harnesses || typeof harnesses !== 'object') throw new Error(`${file} names no config folder`)
-  if (parsed.chrome !== undefined && typeof parsed.chrome !== 'boolean') throw new Error(`${file}: chrome must be true or false`)
-  for (const harness of Object.values(harnesses)) {
-    if (typeof harness?.configDir !== 'string' || !path.isAbsolute(harness.configDir)) throw new Error(`${file}: configDir must be an absolute path`)
-  }
-  return parsed as AgentRuntime
+  if (!subscription || subscription.cli !== provider || !secret) return null
+  if (subscription.kind === 'token') return secret.token ? { kind: 'token', token: secret.token } : null
+  const endpoint = subscription.endpoint
+  return endpoint ? { kind: 'api', baseUrl: endpoint.baseUrl, model: endpoint.model, apiKey: secret.apiKey ?? null, ...(endpoint.service ? { service: endpoint.service } : {}) } : null
 }
 
-export function writeAgentRuntime(record: AgentRuntime): void {
-  fs.mkdirSync(agentDir(record.agentId), { recursive: true, mode: 0o700 })
-  fs.writeFileSync(agentRuntimeFile(record.agentId), JSON.stringify(record, null, 2) + '\n', { mode: 0o600 })
-}
-
-/** The definitions of an agent's MCP file, by name; throws when the file is missing or broken. Values are never part of a message. */
-export function readAgentMcpDefinitions(agentId: string): Record<string, unknown> {
-  const file = agentMcpFile(agentId)
-  let parsed: { mcpServers?: unknown }
+/** Why what is named for a CLI can't run a session now; null when it can (or when nothing is named: its own folders). */
+function choiceProblem(use: AgentUse | null, provider: ProviderId, store: SubscriptionStore): string | null {
+  if (!use) return null
   try {
-    parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as { mcpServers?: unknown }
+    return useProblem(provider, CLI_LABEL[provider], use, (id) => store.get(id)?.cli === provider)
   } catch (err) {
-    throw new Error((err as NodeJS.ErrnoException).code === 'ENOENT' ? `its MCP file ${file} is missing` : `its MCP file ${file} cannot be read as JSON`)
+    return (err as Error).message
   }
-  const servers = parsed.mcpServers
-  if (!servers || typeof servers !== 'object' || Array.isArray(servers)) throw new Error(`its MCP file ${file} has no mcpServers object`)
-  return servers as Record<string, unknown>
 }
 
-/** The allowed servers out of the definitions; a name without a definition, or one that claims the brain's name, is an error. */
-export function allowedMcpServers(allowed: string[], definitions: Record<string, unknown>): Record<string, unknown> {
-  const servers: Record<string, unknown> = {}
-  for (const name of allowed) {
-    if (name === BRAIN_MCP_SERVER) throw new Error(`"${BRAIN_MCP_SERVER}" is the brain's server and cannot be listed`)
-    if (!(name in definitions)) throw new Error(`the allowed MCP server "${name}" has no definition in its MCP file`)
-    servers[name] = definitions[name]
-  }
-  return servers
+/**
+ * The runtime every space's sessions run in. Its kind says which:
+ *
+ *   'own'      the bound agent's own runtime (domain/agent-runtime.ts): its record, read at boot, and the files it
+ *              names, looked at before every launch. Its sessions run in the folder of the subscription the space
+ *              names per CLI (domain/subscription-folders.ts), the same for every agent on it; a CLI the space names
+ *              nothing for runs nowhere. The record's own folders are old folders: never run in.
+ *   'unbound'  a space without an agent of its own runtime: no folders, and every session refused with the reason
+ *              (the agent upgrade's, or that none is bound). There is no fallback to any other folder.
+ *
+ * The record and its files on disk are infrastructure/agent-records.ts and infrastructure/agent-folders.ts.
+ */
+export type SpaceRuntime = OwnSpaceRuntime | UnboundSpaceRuntime
+
+/** A space without an agent of its own runtime: no folders; `problem` says why nothing starts. */
+export interface UnboundSpaceRuntime extends FolderSet {
+  kind: 'unbound'
+  problem(provider: ProviderId): string
 }
 
-/** What a space with a runtime needs at boot and before every launch. */
-export interface SpaceRuntime extends SessionAgentRuntime {
+/** The unbound runtime of a space; `reason` is read on every call, so a reason given later is the one shown. */
+export function unboundSpaceRuntime(reason: () => string): UnboundSpaceRuntime {
+  return { kind: 'unbound', configDirs: {}, problem: () => reason() }
+}
+
+/** The bound agent's own runtime. */
+export interface OwnSpaceRuntime extends SessionAgentRuntime {
+  kind: 'own'
   /** The record, or null when it could not be read (then `problem` says why for every CLI). */
-  record: AgentRuntime | null
+  record: AgentRecord | null
+}
+
+/** Where a subscription's name is looked up by its id. */
+export interface SubscriptionNames { get(id: string): { name: string } | undefined }
+
+/** What a start in a space not signed in to its browser sign-in is told: the sign-in to do, and where. */
+export function signInHere(id: string | null | undefined, provider: ProviderId, store: SubscriptionNames): string {
+  let name: string | undefined
+  try {
+    name = id ? store.get(id)?.name : undefined
+  } catch {
+    name = undefined
+  }
+  return name
+    ? `Sign in to ${name} for this space in Settings › Subscriptions & APIs.`
+    : `${CLI_LABEL[provider]} is not signed in for this space. Sign in in Settings › Subscriptions & APIs.`
 }
 
 const stop = (agentId: string, why: string) => `Agent "${agentId}": ${why}. The session did not start; it never falls back to the shared config.`
@@ -116,31 +106,113 @@ const stop = (agentId: string, why: string) => `Agent "${agentId}": ${why}. The 
  * stays missing and the space's sessions say so. `bootProblem` is what the boot
  * found (a broken record, a skill or definition missing); the folder and the MCP
  * files are looked at again before every launch, since they can go at any time.
+ * `generated` names the file the cockpit writes into a CLI's folder with the MCP servers its sessions get
+ * (Claude Code: the space's mcp.json; Codex: config.toml; Qwen Code: settings.json).
+ * `spaceUse` names the subscription per CLI: every CLI runs in its subscription's folder; one it names none for runs
+ * nowhere, never in the agent's own folder (an old folder). `spaceRun` is what the space's sessions start with and may
+ * do (domain/space-run.ts); a space without its own yet (before the boot carried them) runs on its agent's, so a
+ * switch the agent had off is never turned on.
  */
-export function openSpaceRuntime(agentId: string, mcpConfig: (configDir: string) => string): SpaceRuntime {
-  let record: AgentRuntime | null = null
+export function openSpaceRuntime(
+  agentId: string,
+  generated: (provider: ProviderId, configDir: string) => string,
+  store: SubscriptionStore = subscriptionStore,
+  spaceUse?: SpaceUse,
+  spaceRun?: SpaceRun,
+): OwnSpaceRuntime {
+  let record: AgentRecord | null = null
   let bootProblem: string | null = null
   try {
     record = readAgentRuntime(agentId)
   } catch (err) {
     bootProblem = (err as Error).message
   }
-  const runtime: SpaceRuntime = {
+  /** The subscription the space names for this CLI; undefined when it names none, or one that is gone. */
+  function chosen(provider: ProviderId): Subscription | undefined {
+    const id = spaceUse?.[provider]
+    if (!id) return undefined
+    try {
+      const subscription = store.get(id)
+      return subscription?.cli === provider ? subscription : undefined
+    } catch {
+      return undefined
+    }
+  }
+  /** The subscription's folder for a CLI the space names one for (any kind); none else. */
+  function configDirFor(provider: ProviderId): string | undefined {
+    const subscription = chosen(provider)
+    return subscription ? subscriptionFolderOf(COCKPIT_HOME, subscription.id, provider) : undefined
+  }
+  const run = spaceRun ?? runOfRecord(record)
+  const runtime: OwnSpaceRuntime = {
+    kind: 'own',
     id: agentId,
     record,
-    configDirs: record ? Object.fromEntries(Object.entries(record.harnesses).map(([id, h]) => [id, h.configDir])) : {},
+    get configDirs() {
+      return Object.fromEntries(PROVIDER_IDS.flatMap((provider) => {
+        const dir = configDirFor(provider)
+        return dir ? [[provider, dir]] : []
+      }))
+    },
     tempDir: record?.tempDir ?? '',
-    chrome: record?.chrome === true,
+    chrome: run.chrome,
+    ask: run.ask,
+    start: run.start,
+    codex: { ...run.codex },
+    credential: (provider) => (spaceUse && configDirFor(provider) ? credentialOf(spaceUse, provider, store) : null),
     setProblem(why) { bootProblem = why },
     problem(provider) {
       if (bootProblem) return stop(agentId, bootProblem)
-      const configDir = record?.harnesses[provider]?.configDir
-      if (!configDir) return stop(agentId, `it has no config folder for ${provider}`)
-      if (!fs.existsSync(configDir)) return stop(agentId, `its config folder ${configDir} is missing`)
-      if (!fs.existsSync(agentMcpFile(agentId))) return stop(agentId, `its MCP file ${agentMcpFile(agentId)} is missing`)
-      if (!fs.existsSync(mcpConfig(configDir))) return stop(agentId, `its generated MCP file ${mcpConfig(configDir)} is missing; restart the cockpit to write it`)
+      // What is named per CLI: none, or a subscription that is gone, starts nothing.
+      if (!spaceUse?.[provider]) return stop(agentId, `it has no ${CLI_LABEL[provider]} subscription in this space; pick one in Settings › Subscriptions & APIs`)
+      const choice = choiceProblem(spaceUse, provider, store)?.replace('Settings › Agents', 'Settings › Subscriptions & APIs')
+      if (choice) return stop(agentId, choice)
+      // A CLI without a sign-in of its own (Qwen Code) runs on an API only.
+      if (!KINDS[provider].includes('own') && credentialOf(spaceUse, provider, store)?.kind !== 'api') {
+        return stop(agentId, `${CLI_LABEL[provider]} runs on an API only; pick one for this space in Settings › Subscriptions & APIs`)
+      }
+      const configDir = configDirFor(provider)
+      if (!configDir) return signInHere(spaceUse[provider], provider, store)
+      // A browser sign-in whose folder is not made yet: nobody signed in to it on this computer.
+      if (chosen(provider)?.kind === 'signin' && !isPresent(configDir)) return signInHere(spaceUse[provider], provider, store)
+      if (!isPresent(configDir)) return stop(agentId, `its config folder ${configDir} is missing`)
+      // Only a v1 record keeps MCP definitions of its own; a v2 record's tools are the space's plugins.
+      if (record?.version === 1 && !isPresent(agentMcpFile(agentId))) return stop(agentId, `its MCP file ${agentMcpFile(agentId)} is missing`)
+      const file = generated(provider, configDir)
+      if (!isPresent(file)) return stop(agentId, `its generated MCP file ${file} is missing; restart the cockpit to write it`)
       return null
     },
   }
   return runtime
+}
+
+/**
+ * A browser subscription's folder as the target of its sign-in: <home>/subscriptions/<sub>/<cli>-config, made when
+ * `create` asks for it (with its chat links). It is one folder per subscription on this computer, used by every agent
+ * and space on it, so one sign-in serves them all: no agent is part of the target, and nothing per agent is kept.
+ */
+export function subscriptionSignInTarget(account: { provider: ProviderId; id: string; create: boolean }): SignInTarget {
+  if (!SUBSCRIPTION_ID.test(account.id)) throw new Error('Invalid browser subscription id.')
+  if (account.create) subscriptionFolders(COCKPIT_HOME).ensureSubscriptionFolder(account.id, account.provider)
+  const folder = subscriptionFolderOf(COCKPIT_HOME, account.id, account.provider)
+  const accountFolder = isPresent(folder) ? folder : undefined
+  const configDirs: SessionAgentRuntime['configDirs'] = accountFolder ? { [account.provider]: accountFolder } : {}
+  let problem: string | null = null
+  const runtime: SessionAgentRuntime = {
+    id: account.id,
+    configDirs,
+    tempDir: '',
+    // A sign-in runs no session: nothing of what a session may do applies.
+    chrome: false,
+    credential: (provider) => (provider === account.provider && accountFolder ? { kind: 'own' } : null),
+    setProblem(why) { problem = why },
+    problem(provider) {
+      if (problem) return problem
+      if (provider !== account.provider) return `This subscription is for ${CLI_LABEL[account.provider]}, not ${CLI_LABEL[provider]}.`
+      if (!accountFolder) return `The folder of this subscription is not made yet: ${folder}.`
+      if (!isPresent(accountFolder)) return `The folder of this subscription is missing: ${accountFolder}.`
+      return null
+    },
+  }
+  return { runtime, subscription: account.id }
 }

@@ -18,6 +18,8 @@ export interface ProjectSession {
   lastActivity?: string;
   messageCount?: number;
   lastMessageAt?: string | null;
+  /** What the last agent reply is about, one line, read from the transcript by the host. */
+  lastReply?: string | null;
   model?: string | null;
   contextTokens?: number | null;
   isPinned?: boolean;
@@ -34,6 +36,8 @@ export interface ProjectSession {
   deskMain?: boolean;
   /** Started by another session. */
   worker?: boolean;
+  /** It works on its own: its task is handed to an agent, or a session or a job started it as a worker. An older host does not say. */
+  alone?: boolean;
   parentSessionId?: string | null;
   readAt?: string | null;
   /** A turn ended and nobody has seen the result. */
@@ -59,7 +63,7 @@ export interface ProjectSessionMeta {
 
 export type ProjectKind = 'brain' | 'folder';
 
-export type BrainProjectStatus = 'active' | 'paused' | 'archived';
+export type BrainProjectStatus = 'active' | 'paused' | 'done' | 'archived';
 
 export interface Project {
   projectId: string;
@@ -70,6 +74,8 @@ export interface Project {
   brainStatus?: BrainProjectStatus | null;
   /** Linked by the user / made by the cockpit / none yet. */
   folderKind?: 'user' | 'cockpit' | 'none';
+  /** A folder-only project of the user's: to be linked to a brain project or removed. */
+  linkable?: boolean;
   goal?: string | null;
   displayName: string;
   customName?: string | null;

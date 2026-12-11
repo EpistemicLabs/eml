@@ -1,0 +1,189 @@
+import { describe, it, expect, beforeEach } from 'vitest'
+import { AgentError, createAgents, type AgentBrainStore, type AgentRecords, type AgentSpace, type LiveAgents } from '../src/application/agents.js'
+import type { AgentRecord } from '../src/domain/agent-runtime.js'
+
+// The agents of a home as use cases (application/agents.ts): a new agent with its brain, its own folders, its v2
+// record and its config entry, opened live; its switches and choices; a space moved to another agent (no file moves).
+// What a space runs on is picked per space (application/space-use.ts), never per agent.
+
+function fakes() {
+  const records = new Map<string, AgentRecord>()
+  const removed: string[] = []
+  const log: string[] = []
+  let failCreate = false
+  const store: AgentRecords = {
+    folderOf: (id) => `/home/agents/${id}`,
+    exists: (id) => records.has(id),
+    read: (id) => {
+      const record = records.get(id)
+      if (!record) throw new Error(`/home/agents/${id}/agent.json is missing`)
+      return record
+    },
+    create: (record) => {
+      if (failCreate) throw new Error('disk full')
+      records.set(record.agentId, record)
+      log.push(`create ${record.agentId}`)
+    },
+    write: (record) => { records.set(record.agentId, record); log.push(`write ${record.agentId}`) },
+    remove: (id) => { records.delete(id); removed.push(id) },
+  }
+  const agents = [{ id: 'juno', name: 'Juno', ownRuntime: true }, { id: 'old', name: 'Old', ownRuntime: false }]
+  let failProvision = false
+  const brains: AgentBrainStore & { forgotten: string[] } = {
+    forgotten: [],
+    taken: async () => [...agents.map((a) => a.id), 'alex'],
+    provision: async (agent) => {
+      if (failProvision) throw new Error('control.db locked')
+      agents.push({ ...agent, ownRuntime: true })
+      log.push(`provision ${agent.id}`)
+      return { brainId: `brain-${agent.id}`, token: `token-${agent.id}` }
+    },
+    forget: async (id) => { brains.forgotten.push(id); agents.splice(agents.findIndex((a) => a.id === id), 1) },
+    list: () => agents,
+  }
+  let failOpen = false
+  const live: LiveAgents & { opened: string[] } = {
+    opened: [],
+    open: (id, brain) => {
+      if (failOpen) throw new Error('prepare failed')
+      live.opened.push(`${id}:${brain.brainId}`)
+    },
+  }
+  const spaces = new Map<string, AgentSpace>([
+    ['life', { id: 'life', name: 'Life', agent: 'juno', ledgerKey: 'life', }],
+    ['work', { id: 'work', name: 'Work', agent: 'old', ledgerKey: 'work' }],
+  ])
+  const running = new Set<string>()
+  const bound: Array<[string, string]> = []
+  let failBind = false
+  const uses = createAgents({
+    records: store,
+    brains,
+    live,
+    spaces: {
+      get: (id) => spaces.get(id),
+      running: (id) => running.has(id),
+      bind: async (id, agent) => {
+        if (failBind) throw new Error('config unwritable')
+        bound.push([id, agent])
+        const space = spaces.get(id)
+        if (space) space.agent = agent
+      },
+    },
+    slugify: (name) => name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''),
+  })
+  records.set('juno', { version: 2, agentId: 'juno', login: 'home', use: { claude: 'own', codex: 'own', qwen: 'sub-qwen01' }, start: 'claude', ask: true, codex: { sandboxNetwork: false, reasoningEffort: 'default' }, skills: 'all', chrome: true, tempDir: '/home/agents/juno/tmp', harnesses: { claude: { configDir: '/home/agents/juno/claude-config' } } })
+  return {
+    uses, records, removed, log, brains, live, spaces, running, bound,
+    failCreate: () => { failCreate = true }, failProvision: () => { failProvision = true }, failOpen: () => { failOpen = true }, failBind: () => { failBind = true },
+  }
+}
+
+const code = async (run: Promise<unknown>) => {
+  try { await run } catch (err) { return err instanceof AgentError ? err.code : String(err) }
+  return null
+}
+
+describe('creating an agent', () => {
+  let f: ReturnType<typeof fakes>
+  beforeEach(() => { f = fakes() })
+
+  it('makes its folders and v2 record, its brain with the runtime marked in the config, and opens it live', async () => {
+    expect(await f.uses.createAgent({ name: ' Kira ' })).toEqual({ id: 'kira', name: 'Kira' })
+    expect(f.records.get('kira')).toEqual({
+      version: 2, agentId: 'kira', login: 'home', skills: 'all', chrome: true, codex: { sandboxNetwork: false, reasoningEffort: 'default' }, tempDir: '/home/agents/kira/tmp',
+      // What its sessions run on, start with and may do is each space's: the record keeps the defaults, unread.
+      use: { claude: 'own', codex: 'own', qwen: null }, start: 'claude', ask: true,
+      harnesses: { claude: { configDir: '/home/agents/kira/claude-config' }, codex: { configDir: '/home/agents/kira/codex-config' }, qwen: { configDir: '/home/agents/kira/qwen-config' } },
+    })
+    // Folders and record first: what can be undone on the disk comes before the brain.
+    expect(f.log).toEqual(['create kira', 'provision kira'])
+    expect(f.live.opened).toEqual(['kira:brain-kira'])
+  })
+
+  it('refuses an id an agent, the human or a folder has, and makes nothing', async () => {
+    expect(await code(f.uses.createAgent({ name: 'Juno' }))).toBe('AGENT_EXISTS')
+    expect(await code(f.uses.createAgent({ name: 'Alex' }))).toBe('AGENT_EXISTS')
+    f.records.set('nova', f.records.get('juno') as AgentRecord)
+    expect(await code(f.uses.createAgent({ name: 'Nova' }))).toBe('AGENT_EXISTS')
+    expect(f.log).toEqual([])
+  })
+
+  it('refuses a name it cannot take', async () => {
+    expect(await code(f.uses.createAgent({ name: '' }))).toBe('INVALID_NAME')
+    expect(await code(f.uses.createAgent({ name: '!!!' }))).toBe('INVALID_NAME')
+    expect(await code(f.uses.createAgent({ name: 'x'.repeat(61) }))).toBe('INVALID_NAME')
+    expect(f.log).toEqual([])
+  })
+
+  it('takes its folders and record away again when the brain cannot be made', async () => {
+    f.failProvision()
+    await expect(f.uses.createAgent({ name: 'Kira' })).rejects.toThrow('control.db locked')
+    expect(f.records.has('kira')).toBe(false)
+    expect(f.removed).toEqual(['kira'])
+  })
+
+  it('takes the config entry, the folders and the record away again when it cannot be opened live', async () => {
+    f.failOpen()
+    await expect(f.uses.createAgent({ name: 'Kira' })).rejects.toThrow('prepare failed')
+    expect(f.brains.forgotten).toEqual(['kira'])
+    expect(f.records.has('kira')).toBe(false)
+  })
+
+  it('leaves nothing when its folders cannot be made', async () => {
+    f.failCreate()
+    await expect(f.uses.createAgent({ name: 'Kira' })).rejects.toThrow('disk full')
+    expect(f.removed).toEqual(['kira'])
+    expect(f.log).toEqual([])
+  })
+})
+
+describe('an agent\'s switches', () => {
+  let f: ReturnType<typeof fakes>
+  beforeEach(() => { f = fakes() })
+
+  it('says what the UI shows of an agent: its skills; never what its record keeps that is the space\'s now', async () => {
+    expect(await f.uses.details('juno')).toEqual({ ownRuntime: true, skills: 'all', problem: null })
+    // An agent without a runtime of its own: its spaces start nothing.
+    expect(await f.uses.details('old')).toEqual({ ownRuntime: false, skills: null, problem: null })
+    f.records.delete('juno')
+    expect(await f.uses.details('juno')).toEqual({ ownRuntime: true, skills: null, problem: '/home/agents/juno/agent.json is missing' })
+  })
+
+})
+
+describe('moving a space to another agent', () => {
+  let f: ReturnType<typeof fakes>
+  beforeEach(() => {
+    f = fakes()
+    // A second agent with a runtime of its own.
+    f.brains.list().push({ id: 'mira', name: 'Mira', ownRuntime: true })
+    f.records.set('mira', { ...(f.records.get('juno') as AgentRecord), agentId: 'mira', tempDir: '/home/agents/mira/tmp', harnesses: { claude: { configDir: '/home/agents/mira/claude-config' } } })
+  })
+
+  it('is refused while sessions run in the space', async () => {
+    f.running.add('life')
+    expect(await code(f.uses.moveSpaceToAgent('life', 'mira'))).toBe('SESSIONS_RUNNING')
+    expect(f.bound).toEqual([])
+  })
+
+  it('rebinds it, nothing else: its chats are in the shared chat folders of the subscriptions it runs on', async () => {
+    await f.uses.moveSpaceToAgent('life', 'mira')
+    expect(f.bound).toEqual([['life', 'mira']])
+    await f.uses.moveSpaceToAgent('life', 'old')
+    expect(f.bound).toEqual([['life', 'mira'], ['life', 'old']])
+  })
+
+  it('says so when the binding cannot be written', async () => {
+    f.failBind()
+    await expect(f.uses.moveSpaceToAgent('life', 'mira')).rejects.toThrow('config unwritable')
+    expect(f.bound).toEqual([])
+  })
+
+  it('does nothing for the agent it has, and refuses an unknown space or agent', async () => {
+    await f.uses.moveSpaceToAgent('life', 'juno')
+    expect(f.bound).toEqual([])
+    expect(await code(f.uses.moveSpaceToAgent('gone', 'juno'))).toBe('NO_SUCH_SPACE')
+    expect(await code(f.uses.moveSpaceToAgent('life', 'ghost'))).toBe('NO_SUCH_AGENT')
+  })
+})

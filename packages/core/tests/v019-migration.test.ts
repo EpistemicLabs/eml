@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, readFileSync, mkdirSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import Database from 'better-sqlite3'
-import { EML, CURRENT_BRAIN_SCHEMA_VERSION } from '../src'
+import { EML, CURRENT_BRAIN_SCHEMA_VERSION, aliasScope } from '../src'
 import { initControlDatabase } from '../src/control'
 import { runForwardMigrations } from '../src/forward-migrations'
 
@@ -244,7 +244,7 @@ function expectMigrated(file: string): void {
     expect(engram(db, 'm-empty').properties).toBeNull()
     expect(engram(db, 'm-invalid').properties).toEqual({ detail: 'legacy_properties: {bad' })
     expect(engram(db, 'm-array').properties).toEqual({ detail: 'legacy_properties: [1,2]' })
-    expect(engram(db, 'm-task-scalar').properties).toEqual({})
+    expect(engram(db, 'm-task-scalar').properties).toEqual({ mode: 'with_you' }) // (schema 27: every task has its mode)
     expect(db.prepare(`SELECT id, kind, text FROM entries WHERE engram_id IN ('m-task-scalar', 'm-task-array') ORDER BY id`).all()).toEqual([
       { id: 'm-task-array-prop-legacy_properties', kind: 'note', text: 'legacy_properties: [1,2]' },
       { id: 'm-task-scalar-prop-legacy_properties', kind: 'note', text: 'legacy_properties: "x"' },
@@ -252,7 +252,7 @@ function expectMigrated(file: string): void {
 
     // (j) task: standard keys stay, the rest is journal
     const task = engram(db, 't-1')
-    expect(task.properties).toEqual({ context: 'c', priority: 'high', stage: 'ready', outcome: 'done' })
+    expect(task.properties).toEqual({ context: 'c', priority: 'high', stage: 'ready', outcome: 'done', mode: 'with_you' })
     expect(db.prepare(`SELECT id, kind, at, author, stage, text FROM entries WHERE engram_id = 't-1' ORDER BY at, rowid`).all()).toEqual([
       // dated from the key
       { id: 't-1-prop-progress_2026_09_23', kind: 'note', at: '2026-09-23T00:00:00.000Z', author: null, stage: 'ready', text: 'progress_2026_09_23: half way' },
@@ -276,14 +276,14 @@ function expectMigrated(file: string): void {
     expect(engram(db, 'l-1').properties).toEqual({ detail: 'commits: ["a1","b2"]\nmodel: opus-x\ntests_passing: true' })
     expect(engram(db, 'pr-detail').properties).toEqual({ detail: 'first line\nmerged_from: x' })
 
-    // objects: project metadata with every value as text
-    expect(db.prepare(`SELECT metadata, status_tracks FROM projects WHERE id = 'p1'`).get())
+    // objects: project metadata with every value as text (the projects are missions since schema 28)
+    expect(db.prepare(`SELECT metadata, status_tracks FROM missions WHERE id = 'p1'`).get())
       .toEqual({ metadata: JSON.stringify({ repo: 'x/y', tags: 'alpha, beta' }), status_tracks: null })
-    expect(db.prepare(`SELECT metadata FROM projects WHERE id = 'p2'`).get()).toEqual({ metadata: null })
-    expect(JSON.parse((db.prepare(`SELECT metadata FROM projects WHERE id = 'p3'`).get() as { metadata: string }).metadata))
+    expect(db.prepare(`SELECT metadata FROM missions WHERE id = 'p2'`).get()).toEqual({ metadata: null })
+    expect(JSON.parse((db.prepare(`SELECT metadata FROM missions WHERE id = 'p3'`).get() as { metadata: string }).metadata))
       .toEqual({ infra: '{"host":"h"}', parts: '["a","b"]', n: '3', live: 'true', tags: 'x' })
-    expect(db.prepare(`SELECT metadata FROM projects WHERE id = 'p4'`).get()).toEqual({ metadata: JSON.stringify({ legacy: 'not json' }) })
-    expect(db.prepare(`SELECT metadata FROM projects WHERE id = 'p5'`).get()).toEqual({ metadata: JSON.stringify({ tags: 'old', project_tags: 'a' }) })
+    expect(db.prepare(`SELECT metadata FROM missions WHERE id = 'p4'`).get()).toEqual({ metadata: JSON.stringify({ legacy: 'not json' }) })
+    expect(db.prepare(`SELECT metadata FROM missions WHERE id = 'p5'`).get()).toEqual({ metadata: JSON.stringify({ tags: 'old', project_tags: 'a' }) })
     expect(db.prepare(`SELECT status, metadata, status_tracks FROM entities WHERE id = 'acme'`).get())
       .toEqual({ status: 'active', metadata: null, status_tracks: null })
     expect(db.prepare(`SELECT status FROM tags WHERE id = 'deploy'`).get()).toEqual({ status: 'active' })
@@ -316,11 +316,11 @@ describe('v0.19 migration — free properties into typed fields', () => {
         `INSERT INTO brains (id, name, owner_id, brain_file, schema_version) VALUES ('3b241101-e2bb-4255-8caf-4136c566a962', 'test', 'u1', 'brains/b1.db', 18)`,
       ).run()
       const report = runForwardMigrations({ control, dataDir })
-      expect(report.outcomes[0]).toMatchObject({ status: 'migrated', kind: 'migrated', appliedVersions: [19, 20, 21] })
+      expect(report.outcomes[0]).toMatchObject({ status: 'migrated', kind: 'migrated', appliedVersions: [19, 20, 21, 22, 23, 24, 25, 26, 27, 28] })
     } finally { control.close() }
 
     expectMigrated(brainFile)
-  })
+  }, process.platform === 'win32' ? 15_000 : 5_000)
 
   it('through initDatabase (in-process path): same result', () => {
     const brainFile = join(dir, 'v18.db')

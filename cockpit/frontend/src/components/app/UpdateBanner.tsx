@@ -9,7 +9,7 @@
 // brain is offline. An in-app update's success is not a strip but a dialog
 // over the page, with the notes of the releases it brought; closing it dismisses.
 import { useState } from 'react';
-import { ArrowUpCircle, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, FolderSearch, XCircle } from 'lucide-react';
+import { ArrowUpCircle, CheckCircle2, ChevronDown, ChevronRight, FolderSearch, XCircle } from 'lucide-react';
 
 import { useAppUpdate } from '@/hooks/useAppUpdate';
 import { dismissUpdateStatus, failedUnresolved, useUpdateStatus, type MigrationReport } from '@/stores/useUpdateStatusStore';
@@ -64,6 +64,7 @@ export default function UpdateBanner() {
         <Banner
           tone="destructive"
           icon={XCircle}
+          dismissKey={`update-failed:${space?.id ?? ''}:${report.codeVersion ?? ''}:${report.from}:${failure}`}
           detail={report.error && `Reason: ${report.error}`}
           actions={
             <>
@@ -78,7 +79,7 @@ export default function UpdateBanner() {
             </>
           }
           below={open && (
-            <pre className="mt-2 max-h-60 overflow-auto rounded-md bg-background/70 p-2 font-mono text-[11px] text-foreground">
+            <pre className="mt-2 max-h-60 overflow-auto rounded-md bg-card p-2 font-code text-caption text-foreground">
               {JSON.stringify(report, null, 2)}
             </pre>
           )}
@@ -91,11 +92,11 @@ export default function UpdateBanner() {
         <Banner
           tone="info"
           icon={ArrowUpCircle}
+          dismissKey={`update-offer:${latest.version}`}
           busy={busy}
           detail={app.error}
           actions={app.phase === 'idle' && (
             <>
-              {latest.url && <BannerLink href={latest.url} icon={ExternalLink}>Release notes</BannerLink>}
               <BannerButton onClick={() => void app.apply(latest.version)}>Update</BannerButton>
             </>
           )}

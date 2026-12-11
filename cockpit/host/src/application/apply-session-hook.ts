@@ -1,12 +1,23 @@
 import type { ProviderRegistry } from '../infrastructure/providers/registry.js'
 import type { SessionLedger } from '../session-ledger.js'
 import type { TurnTracker } from '../turn-state.js'
-import { needsAnswer } from '../domain/session-attention.js'
 
 export interface SessionHookDeps {
   providers: ProviderRegistry
   ledger: SessionLedger
   turns: TurnTracker
+  /**
+   * A chat session's turn ended while subagents it started still run, and it asks nobody anything:
+   * they wake it again, so its done is not applied and it stays working. Whoever answers true ends
+   * the turn state itself once they are back (chat-bridge.ts holdTurnOpen).
+   */
+  waitsOnHelpers?: (sessionId: string) => boolean
+  /**
+   * The chat reports this session's turn state from its runtime's own turns (chat-bridge.ts reportsTurns): its hooks
+   * still bind the conversation and the folder, but their working and done are left out, or a turn the chat sends
+   * back would show done in between.
+   */
+  reportsTurns?: (sessionId: string) => boolean
 }
 
 /**
@@ -40,20 +51,14 @@ export function applySessionHook(deps: SessionHookDeps, namedSessionId: string |
   deps.ledger.bindProviderSession(sessionId, signal.providerSessionId)
   // Claude Code and Codex send the folder the agent works in with every hook: the Worktrees plugin's session ↔ worktree.
   if (typeof payload.cwd === 'string' && payload.cwd) deps.ledger.setWorkdir(sessionId, payload.cwd)
-  // A terminal process dies with the host without a word, so its hooks are all there is to go by.
+  if (deps.reportsTurns?.(sessionId)) return
+  // A process can die with the host without a word, so its hooks are all there is to go by.
   if (signal.state === 'working' || signal.state === 'done') deps.ledger.setTurnInFlight(sessionId, signal.state === 'working')
-  // A chat session's result comes from its own turn end (chat-bridge.ts); only a terminal has its hooks to go by.
-  const terminal = deps.ledger.get(sessionId)?.runtime === 'terminal'
+  // A session's result comes from its chat's turn end (chat-bridge.ts). A terminal fallback session has no turn
+  // routing: its hooks only move the turn state.
   if (signal.state === 'working') deps.ledger.setResult(sessionId, false)
-  else if (signal.state === 'done' && terminal) deps.ledger.setResult(sessionId, true)
-  // A prompt typed into a terminal is a new turn, as a chat message is (chat-bridge.ts sendMessage):
-  // whoever it waited for has answered, and an archived session is back in the lists.
-  if (signal.state === 'working' && terminal) {
-    deps.ledger.setAttention(sessionId, null)
-    deps.ledger.unarchive(sessionId)
-  }
-  // A session that said it needs an answer still does once its turn is over.
-  const attention = deps.ledger.get(sessionId)?.attention
-  const state = signal.state === 'done' && attention && needsAnswer(attention.kind) ? 'waiting' : signal.state
-  deps.turns.apply({ sessionId, state, settleMs: signal.settleMs })
+  // A turn that ends with a question for the user ends as done: its flag keeps it in Your turn,
+  // the desk dot clears once seen. Only a live prompt is waiting (decision desk-dot-until-seen).
+  const held = signal.state === 'done' && deps.waitsOnHelpers?.(sessionId) === true
+  if (!held) deps.turns.apply({ sessionId, state: signal.state, settleMs: signal.settleMs })
 }

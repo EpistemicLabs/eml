@@ -39,9 +39,41 @@ export const CURRENT_CONTROL_SCHEMA_VERSION = 1
  *   properties folded into the typed fields.
  * v0.20: the sync-ready write path — engrams.rev (revision counter).
  * v0.21: the local op log — op_log and op_snapshots, with the genesis.
+ * v0.22: the task system's task fields (depends_on, checkpoint, waiting_on, goal,
+ *   delegate) and display_title, the name a person reads; and the contract of a
+ *   shared brain — one document per schema (contract/document.ts); every command
+ *   refuses a key its call does not take. op_log.verdicts, local to the replica.
+ *   No state table changes.
+ * v0.23: task state — the runs table (one session on a task, written only by
+ *   the member it names) and the task fields delegation and waits, mirrored
+ *   with delegate/checkpoint and waiting_on (task-state.ts). Additive only.
+ * v0.24: a task holds its schedule — delegation.schedule is { crons?, at?, why?,
+ *   by_session?, time_zone?, paused?, ends_at? }: a list of repeating times and
+ *   at most one wake-up (task-state.ts). cron (one rule) and session (new ·
+ *   resume) are gone; the migration rewrites the stored schedules. A new agent
+ *   keeps the task's schedule. No state table changes.
+ * v0.25: asks and check-backs are separate — the schedule moves out of the
+ *   delegation into its own task field schedule, whose wake-up names who it is
+ *   for (by); a hand-over no longer touches it. A wait can be a do (the person's
+ *   own step) and carry a due date. The migration moves the stored schedules.
+ *   No state table changes.
+ * v0.26: a task can name the agent CLI its runs use — the task field provider
+ *   (claude · codex · qwen); absent, the cockpit's default. No state table
+ *   changes and no stored row changes.
+ * v0.27: a task's agent and mode — the task fields agent (one of its owner's
+ *   agents), mode (autonomous · with_you) and requested_at replace delegate and
+ *   delegation; setting autonomous makes the task ready for it in the same write
+ *   (task-state.ts settleTaskMode). The migration rewrites every task. No state
+ *   table changes.
+ * v0.28: missions and workspaces — the mission replaces the project (table
+ *   missions, scope mission.<id>, with mode, intent, kpi, milestones, agent,
+ *   autonomy, follows); workspaces and mission_workspaces hold the repos and
+ *   folders missions work in (their paths stay with each device's cockpit).
+ *   A new mission needs a goal (≤ 100 characters) and a KPI. A closed task
+ *   waits on nobody. The migration renames every project and its scope.
  * The brain migration runner (Phase A.5) brings brain files up to it.
  */
-export const CURRENT_BRAIN_SCHEMA_VERSION = 21
+export const CURRENT_BRAIN_SCHEMA_VERSION = 28
 
 /**
  * The oldest brain schema this release can migrate forward: brains at 12 or

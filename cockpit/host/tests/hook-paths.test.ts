@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
-import { lstatSync, mkdirSync, mkdtempSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { lstatSync, mkdirSync, mkdtempSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -10,7 +10,8 @@ import { join } from 'node:path'
  */
 
 // paths.ts reads the home at import time — set it before loading the modules.
-const home = mkdtempSync(join(tmpdir(), 'cockpit-hook-paths-test-'))
+// realpath: on macOS the temp dir is a link (/var → /private/var); stableAppPath compares real paths
+const home = realpathSync(mkdtempSync(join(tmpdir(), 'cockpit-hook-paths-test-')))
 process.env.EML_COCKPIT_HOME = home
 
 describe('hook paths', () => {
@@ -36,6 +37,8 @@ describe('hook paths', () => {
     expect(paths.stableAppPath('/somewhere/eml/packages/mcp-server/dist/cli.js')).toBe('/somewhere/eml/packages/mcp-server/dist/cli.js')
     expect(paths.stableAppPath(join(versions, 'not-a-version', 'x.js'))).toBe(join(versions, 'not-a-version', 'x.js'))
     expect(paths.stableAppPath(join(versions, '0.17.6'))).toBe(join(versions, '0.17.6'))
+    // A pre-release folder of the alpha line is an installed version too.
+    expect(paths.stableAppPath(join(versions, '0.22.0-alpha.1', 'node_modules', 'x.js'))).toBe(join(home, 'app', 'current', 'node_modules', 'x.js'))
   })
 
   it.skipIf(process.platform === 'win32')('keeps <home>/bin/node pointing at this host\'s node, and names it in the hook command', () => {

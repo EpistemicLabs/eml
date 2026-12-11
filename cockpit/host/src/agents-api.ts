@@ -1,5 +1,6 @@
 import type * as http from 'node:http'
-import type { AgentBrains } from './agents.js'
+import type { AgentBrain, AgentBrains } from './agents.js'
+import { AgentError, SET_PER_SPACE, SKILLS_PER_SPACE, type Agents } from './application/agents.js'
 import type { BrainSpaces } from './brain-space.js'
 import { readBrainInfo, revealBrainFile, type BrainInfo } from './brain-info.js'
 import { HANDLE, readCockpitConfig, updateCockpitConfig } from './config.js'
@@ -9,7 +10,20 @@ import { AGENT_BRAIN_ROUTES, isPageRoute, NOT_PASSED } from './page-brain-routes
 /**
  * The agents of this home for the UI (Settings › Agents, Settings › Spaces):
  *
- *   GET  /api/agents                     → { handle, agents: [{ id, name, brainId, spaces: [{ id, name }] }] }
+ *   GET  /api/agents                     → { handle, agents: [{ id, name, brainId, spaces: [{ id, name }], ownRuntime,
+ *                                          skills, problem }]
+ *                                          (application/agents.ts AgentDetails; null where the agent has no runtime
+ *                                          of its own, or no readable record)
+ *   POST /api/agents { name }            → 201 { agent }: a new agent with its own runtime on the usual
+ *                                          subscriptions, opened live; a body naming a login is refused
+ *   PATCH /api/agents/:id                → 409, always: an agent has no settings of its own. The code says where
+ *                                          the setting a body names is made:
+ *                                          SET_IN_SUBSCRIPTIONS  `use` or `login`: what sessions run on, in
+ *                                                                Settings › Subscriptions & APIs
+ *                                          SKILLS_PER_SPACE      `skills`: switched per space (/api/v1/skills,
+ *                                                                skills-api.ts)
+ *                                          SET_PER_SPACE         anything else: what a space's sessions start with
+ *                                                                and may do (PATCH /api/spaces/<id> { run })
  *   GET  /api/agents/:id/brain/<path>    → a read of that agent's brain, as /api/brain reads a space's
  *                                          (GET only: an agent writes its own identity in a session;
  *                                          the brain token stays in the host)
@@ -25,12 +39,40 @@ type ReadJson = (req: http.IncomingMessage) => Promise<Record<string, unknown>>
 export interface AgentsApiDeps {
   agents: AgentBrains
   spaces: BrainSpaces
+  /** The agents' use cases (application/agents.ts). */
+  admin: Pick<Agents, 'details' | 'createAgent'>
   /** Who is in a brain, by its token (brain-info.ts); tests pass a stand-in. */
   info?: (token: string) => Pick<BrainInfo, 'agents' | 'users'>
   reveal?: (file: string) => Promise<void>
 }
 
+/** What a body naming the subscriptions an agent runs on is told. */
+const SET_IN_SUBSCRIPTIONS = 'Choose subscriptions in Settings › Subscriptions & APIs.'
+
 const BRAIN_PREFIX = /^\/api\/agents\/([^/]+)\/brain(\/.*)?$/
+const AGENT_PATH = /^\/api\/agents\/([^/]+)$/
+
+/** HTTP status of a refusal of the agents' use cases; `inPath`: the route's path names the agent or space. */
+const AGENT_STATUS: Record<string, number> = {
+  INVALID_NAME: 400, INVALID_INPUT: 400, AGENT_EXISTS: 409,
+  NO_OWN_RUNTIME: 409, RECORD_V1: 409, RUNTIME_PROBLEM: 409, SESSIONS_RUNNING: 409,
+}
+
+/**
+ * A refusal of the agents' use cases as HTTP: what the route's path names is
+ * not there (404), what the body named is not there or can't be taken (400), or what it asked can't be done now
+ * (409). Anything else is the server's own failure (500, `fallback`).
+ */
+export function agentFailure(res: http.ServerResponse, json: Json, err: unknown, inPath: { agent?: boolean; space?: boolean }, fallback: string): void {
+  if (err instanceof AgentError) {
+    const status = (err.code === 'NO_SUCH_AGENT' && inPath.agent) || (err.code === 'NO_SUCH_SPACE' && inPath.space) ? 404
+      : err.code === 'NO_SUCH_AGENT' || err.code === 'NO_SUCH_SPACE' ? 400
+      : AGENT_STATUS[err.code] ?? 409
+    json(res, status, { error: { code: err.code, message: err.message } })
+    return
+  }
+  json(res, 500, { error: { code: fallback, message: (err as Error).message } })
+}
 
 export async function handleAgentsApi(
   req: http.IncomingMessage,
@@ -41,16 +83,48 @@ export async function handleAgentsApi(
   json: Json,
   readJson: ReadJson,
 ): Promise<boolean> {
+  const info = deps.info ?? readBrainInfo
+  const view = async (agent: AgentBrain, name?: string) => ({
+    id: agent.id,
+    name: name ?? info(agent.token).agents.find((a) => a.id === agent.id)?.name ?? agent.id,
+    brainId: agent.brainId,
+    spaces: deps.spaces.list().filter((s) => s.agent === agent.id).map((s) => ({ id: s.id, name: s.name })),
+    ...(await deps.admin.details(agent.id)),
+  })
+
   if (pathname === '/api/agents' && method === 'GET') {
     const config = await readCockpitConfig()
-    const info = deps.info ?? readBrainInfo
-    const agents = deps.agents.list().map((agent) => ({
-      id: agent.id,
-      name: info(agent.token).agents.find((a) => a.id === agent.id)?.name ?? agent.id,
-      brainId: agent.brainId,
-      spaces: deps.spaces.list().filter((s) => s.agent === agent.id).map((s) => ({ id: s.id, name: s.name })),
-    }))
+    const agents = await Promise.all(deps.agents.list().map((agent) => view(agent)))
     json(res, 200, { handle: config?.handle ?? null, name: homeHuman(config)?.name ?? null, agents })
+    return true
+  }
+
+  if (pathname === '/api/agents' && method === 'POST') {
+    const body = await readJson(req)
+    if (body.login !== undefined) {
+      json(res, 400, { error: { code: 'INVALID_INPUT', message: SET_IN_SUBSCRIPTIONS } })
+      return true
+    }
+    try {
+      const made = await deps.admin.createAgent({ name: body.name })
+      const agent = deps.agents.get(made.id)
+      if (!agent) throw new Error(`agent ${made.id} was made but is not open`)
+      json(res, 201, { agent: await view(agent, made.name) })
+    } catch (err) {
+      agentFailure(res, json, err, {}, 'AGENT_CREATE_FAILED')
+    }
+    return true
+  }
+
+  const one = AGENT_PATH.exec(pathname)
+  if (one && method === 'PATCH') {
+    const agent = deps.agents.get(decodeURIComponent(one[1]))
+    if (!agent) { json(res, 404, { error: { code: 'NO_SUCH_AGENT', message: 'No such agent' } }); return true }
+    const body = await readJson(req)
+    const error = body.use !== undefined || body.login !== undefined ? { code: 'SET_IN_SUBSCRIPTIONS', message: SET_IN_SUBSCRIPTIONS }
+      : body.skills !== undefined ? { code: 'SKILLS_PER_SPACE', message: SKILLS_PER_SPACE }
+      : { code: 'SET_PER_SPACE', message: SET_PER_SPACE }
+    json(res, 409, { error })
     return true
   }
 

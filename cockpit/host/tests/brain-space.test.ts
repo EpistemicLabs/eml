@@ -19,11 +19,15 @@ const HOOKS_URL = 'http://127.0.0.1:4318/hooks'
 
 
 
+import type { AgentProvider } from '../src/domain/agent-provider.js'
+
 describe('brain spaces', () => {
   let mods: {
     writeIsolationFiles: typeof import('../src/infrastructure/providers/claude/isolation.js')['writeIsolationFiles']
     openBrainSpace: typeof import('../src/brain-space.js')['openBrainSpace']
     BrainSpaces: typeof import('../src/brain-space.js')['BrainSpaces']
+    launchProblem: typeof import('../src/brain-space.js')['launchProblem']
+    refreshSignIns: typeof import('../src/brain-space.js')['refreshSignIns']
     writeCockpitConfig: typeof import('../src/config.js')['writeCockpitConfig']
     readCockpitConfig: typeof import('../src/config.js')['readCockpitConfig']
     shellLine: typeof import('../src/infrastructure/providers/shared.js')['shellLine']
@@ -69,9 +73,10 @@ describe('brain spaces', () => {
       },
     }), { mode: 0o600 })
 
-    const isolation = mods.writeIsolationFiles(HOOK_URL, HOOK_TOKEN)
+    const isolation = mods.writeIsolationFiles(HOOK_URL, HOOK_TOKEN, [mods.CONFIG_DIR])
 
-    expect(isolation.configDir).toBe(mods.CONFIG_DIR)
+    // Outside every Claude Code folder: the old home folder stays free for the migration's undo.
+    expect(isolation.turnHookConfig).toBe(join(home, 'hooks', 'claude-turn-hook.json'))
     expect(readFileSync(isolation.turnHookConfig, 'utf8')).toContain(HOOK_TOKEN)
     for (const file of legacy) expect(existsSync(file)).toBe(false)
     // The host's commands are gone, Claude Code's own settings and hooks stay, the mode is kept.
@@ -85,27 +90,27 @@ describe('brain spaces', () => {
 
     // A file holding nothing but the host's own writes goes entirely.
     writeFileSync(settings, JSON.stringify({ skipDangerousModePermissionPrompt: true, hooks: { SessionStart: [{ hooks: [emlCommand('session-start')] }] } }))
-    mods.writeIsolationFiles(HOOK_URL, HOOK_TOKEN)
+    mods.writeIsolationFiles(HOOK_URL, HOOK_TOKEN, [mods.CONFIG_DIR])
     expect(existsSync(settings)).toBe(false)
 
     // A settings.json Claude Code wrote itself is left untouched, byte for byte — so is one that is not JSON.
     for (const own of [JSON.stringify({ permissions: { allow: ['Bash(git status)'] }, hooks: { Stop: [{ hooks: [ownCommand] }] } }), 'null', '{ not json']) {
       writeFileSync(settings, own)
-      mods.writeIsolationFiles(HOOK_URL, HOOK_TOKEN)
+      mods.writeIsolationFiles(HOOK_URL, HOOK_TOKEN, [mods.CONFIG_DIR])
       expect(readFileSync(settings, 'utf8')).toBe(own)
     }
   })
 
   it('gives a space its own session files, owner-only, naming the host with the space\'s MCP token and never the brain token', () => {
-    const isolation = mods.writeIsolationFiles(HOOK_URL, HOOK_TOKEN)
+    const isolation = mods.writeIsolationFiles(HOOK_URL, HOOK_TOKEN, [])
     const space = mods.openBrainSpace({
       id: SPACE_ID, name: 'Main', agent: 'atlas', main: true, url: 'http://127.0.0.1:60000', token: TOKEN,
       turnHookConfig: isolation.turnHookConfig, mcpUrl: MCP_URL, hooksUrl: HOOKS_URL,
     })
     expect(space.agent).toBe('atlas')
 
-    expect(space.files.mcpConfig).toBe(join(mods.CONFIG_DIR, 'spaces', SPACE_ID, 'mcp.json'))
-    expect(space.files.settings).toBe(join(mods.CONFIG_DIR, 'spaces', SPACE_ID, 'settings.json'))
+    expect(space.files.mcpConfig).toBe(join(home, 'hooks', 'spaces', SPACE_ID, 'mcp.json'))
+    expect(space.files.settings).toBe(join(home, 'hooks', 'spaces', SPACE_ID, 'settings.json'))
     expect(space.files.emlConfig).toBe(join(mods.EML_HOOK_DIR, 'spaces', SPACE_ID, 'config'))
     for (const file of Object.values(space.files)) expectOwnerOnly(file)
 
@@ -131,9 +136,11 @@ describe('brain spaces', () => {
     expect(line(hooks.Stop[0].hooks[0])).toContain(quoted(isolation.turnHookConfig))
     // The project block: a second SessionStart command for every source (no matcher);
     // the reminder then drops its working-directory guess.
-    expect(hooks.SessionStart).toHaveLength(2)
+    expect(hooks.SessionStart).toHaveLength(3)
     expect(hooks.SessionStart[1].matcher).toBeUndefined()
-    expect(line(hooks.SessionStart[1].hooks[0])).toContain(`hook project-block --config ${quoted(space.files.emlConfig)}`)
+    expect(line(hooks.SessionStart[1].hooks[0])).toContain(`hook mission-block --config ${quoted(space.files.emlConfig)}`)
+    // The task system's hook (task-hook.ts): the host decides per space, so every space names it.
+    expect(line(hooks.SessionStart[2].hooks[0])).toContain('task-hook.js')
     expect(hooks.UserPromptSubmit).toHaveLength(2)
     // SendMessage asks the host first, and waits for the answer (send-message-hook.ts).
     expect(hooks.PreToolUse).toHaveLength(1)
@@ -150,7 +157,7 @@ describe('brain spaces', () => {
   })
 
   it('resolves a space by id and falls back to main', () => {
-    const isolation = mods.writeIsolationFiles(HOOK_URL, HOOK_TOKEN)
+    const isolation = mods.writeIsolationFiles(HOOK_URL, HOOK_TOKEN, [])
     const open = (id: string, name: string) => mods.openBrainSpace({
       id, name, agent: null, main: true, url: 'http://127.0.0.1:60000', token: TOKEN,
       turnHookConfig: isolation.turnHookConfig, mcpUrl: MCP_URL, hooksUrl: HOOKS_URL,
@@ -165,8 +172,53 @@ describe('brain spaces', () => {
     expect(spaces.resolve('no-such-space')).toBe(main)
   })
 
+  it('writes nothing into the home\'s old Claude folder: the turn-hook config and an unbound space\'s files live in hooks/', () => {
+    rmSync(mods.CONFIG_DIR, { recursive: true, force: true })
+    const isolation = mods.writeIsolationFiles(HOOK_URL, HOOK_TOKEN, [])
+    mods.openBrainSpace({
+      id: KEPT_ID, name: 'Kept', agent: null, main: false, url: 'http://127.0.0.1:60000', token: TOKEN,
+      turnHookConfig: isolation.turnHookConfig, mcpUrl: MCP_URL, hooksUrl: HOOKS_URL,
+    })
+    expect(existsSync(isolation.turnHookConfig)).toBe(true)
+    expect(existsSync(join(home, 'hooks', 'spaces', KEPT_ID, 'mcp.json'))).toBe(true)
+    // The migration's undo renames an account folder back into it: it must stay free.
+    expect(existsSync(mods.CONFIG_DIR)).toBe(false)
+  })
+
+  it('an unbound space starts nothing and says why: no folders, no login, no fallback', async () => {
+    const { sessionSpaceOf, spaceView } = await import('../src/brain-space.js')
+    const isolation = mods.writeIsolationFiles(HOOK_URL, HOOK_TOKEN, [])
+    const open = (upgrade: { reason: string; report: string | null } | null) => mods.openBrainSpace({
+      id: SPACE_ID, name: 'Main', agent: null, upgrade, main: true, url: 'http://127.0.0.1:60000', token: TOKEN,
+      turnHookConfig: isolation.turnHookConfig, mcpUrl: MCP_URL, hooksUrl: HOOKS_URL,
+    })
+    const unbound = open(null)
+    expect(unbound.runtime.kind).toBe('unbound')
+    expect(unbound.runtime.configDirs).toEqual({})
+    for (const cli of ['claude', 'codex', 'qwen'] as const) {
+      expect(mods.launchProblem(unbound, cli)).toBe('Bind an agent with its own runtime in Settings › Spaces.')
+    }
+    // A session gets no runtime, so no provider finds a folder for it.
+    expect(sessionSpaceOf(unbound).runtime).toBeNull()
+    expect(sessionSpaceOf(unbound)).not.toHaveProperty('login')
+    expect(spaceView(unbound)).toMatchObject({ problem: 'Bind an agent with its own runtime in Settings › Spaces.' })
+    expect(spaceView(unbound)).not.toHaveProperty('login')
+    expect(spaceView(unbound)).not.toHaveProperty('ownRuntime')
+    // The agent upgrade's reason, when it left the space unbound.
+    const upgraded = open({ reason: 'The agent upgrade could not bind this space: its brain is locked.', report: null })
+    expect(mods.launchProblem(upgraded, 'claude')).toBe('The agent upgrade could not bind this space: its brain is locked.')
+    expect(spaceView(upgraded).problem).toBe('The agent upgrade could not bind this space: its brain is locked.')
+    // A failed migration's reason, when the boot gives one; the agent upgrade's wins.
+    const failed = mods.openBrainSpace({
+      id: SPACE_ID, name: 'Main', agent: 'juno', main: true, url: 'http://127.0.0.1:60000', token: TOKEN, unboundReason: 'The move failed.',
+      turnHookConfig: isolation.turnHookConfig, mcpUrl: MCP_URL, hooksUrl: HOOKS_URL,
+    })
+    expect(mods.launchProblem(failed, 'claude')).toBe('The move failed.')
+    expect(spaceView(failed).problem).toBe('The move failed.')
+  })
+
   it('lets a pane start a session only in the space the ledger keeps it in, and names where it moved', () => {
-    const isolation = mods.writeIsolationFiles(HOOK_URL, HOOK_TOKEN)
+    const isolation = mods.writeIsolationFiles(HOOK_URL, HOOK_TOKEN, [])
     const open = (id: string, name: string, main: boolean) => mods.openBrainSpace({
       id, name, agent: null, main, url: 'http://127.0.0.1:60000', token: TOKEN,
       turnHookConfig: isolation.turnHookConfig, mcpUrl: MCP_URL, hooksUrl: HOOKS_URL,
@@ -187,7 +239,7 @@ describe('brain spaces', () => {
   })
 
   it('v0.21: a removed space leaves the registry, the config, and takes its session files and local state with it', async () => {
-    const isolation = mods.writeIsolationFiles(HOOK_URL, HOOK_TOKEN)
+    const isolation = mods.writeIsolationFiles(HOOK_URL, HOOK_TOKEN, [])
     const open = (id: string, name: string, main: boolean, token: string) => mods.openBrainSpace({
       id, name, agent: 'atlas', main, shared: !main, url: 'http://127.0.0.1:60000', token,
       turnHookConfig: isolation.turnHookConfig, mcpUrl: MCP_URL, hooksUrl: HOOKS_URL,
@@ -207,10 +259,70 @@ describe('brain spaces', () => {
 
     expect(spaces.list().map((s) => s.name)).toEqual(['Main', 'Kept'])
     expect((await mods.readCockpitConfig())?.spaces).toEqual([{ token: 'eml_kept', name: 'Kept', agent: 'atlas' }])
-    expect(existsSync(join(mods.CONFIG_DIR, 'spaces', GONE_ID))).toBe(false)
+    expect(existsSync(join(home, 'hooks', 'spaces', GONE_ID))).toBe(false)
     expect(existsSync(join(mods.EML_HOOK_DIR, 'spaces', GONE_ID))).toBe(false)
     expect(existsSync(stateDir)).toBe(false)
     for (const file of Object.values(kept.files)) expect(existsSync(file)).toBe(true)
     await expect(spaces.remove(main)).rejects.toThrow('the main space is not removed')
   })
+
+  it('runs the space in the subscription\'s folder after a switch, moves no chat, and keeps the selection on disk', async () => {
+    const { newAgentRecord } = await import('../src/domain/agent-runtime.js')
+    const { writeAgentRuntime } = await import('../src/infrastructure/agent-records.js')
+    const { subscriptionStore } = await import('../src/infrastructure/subscription-store.js')
+    const { hostSpaceUse } = await import('../src/space-use-host.js')
+    const browser = subscriptionStore.add({ cli: 'claude', kind: 'signin', name: 'Work', who: null, label: null }, {})
+    const record = newAgentRecord({ agentId: 'atlas', folder: join(home, 'agents', 'atlas'), skills: 'all' })
+    const accountFolder = join(home, 'subscriptions', browser.id, 'claude-config')
+    writeAgentRuntime(record)
+    const oldFolder = record.harnesses.claude!.configDir
+    const chat = join('projects', 'example', 'chat.jsonl')
+    mkdirSync(join(oldFolder, 'projects', 'example'), { recursive: true })
+    writeFileSync(join(oldFolder, chat), '{}')
+    await mods.writeCockpitConfig({ token: TOKEN, agent: 'atlas' })
+    const hook = mods.writeIsolationFiles(HOOK_URL, HOOK_TOKEN, [])
+    const space = mods.openBrainSpace({
+      id: SPACE_ID, name: 'Main', agent: 'atlas', ownRuntime: true, main: true,
+      url: 'http://127.0.0.1:60000', token: TOKEN,
+      turnHookConfig: hook.turnHookConfig, mcpUrl: MCP_URL, hooksUrl: HOOKS_URL,
+    })
+    const spaces = new mods.BrainSpaces(space)
+    const use = { claude: browser.id, codex: null, qwen: null }
+
+    // What Claude Code says of the agent's folder for Work.
+    let signedIn = true
+    const claude = { id: 'claude', label: 'Claude Code', auth: { signedIn: async () => signedIn, account: async () => null, invalidate: () => {} } } as unknown as AgentProvider
+    const providers = { get: (id: string) => (id === 'claude' ? claude : undefined) }
+    const spaceUse = hostSpaceUse({
+      spaces: () => spaces,
+      store: subscriptionStore,
+      providers,
+      ledger: { list: () => [{ sessionId: 'chat', provider: 'claude', providerSessionId: null }] },
+      running: () => false,
+      plugins: async () => ({ mcpServers: {}, outsideOn: [], projectOn: [], projectOff: [], problems: [] }),
+      log: () => {},
+    })
+
+    // While it switches, nothing starts in it: a pane, a chat, a worker or a task run is told why.
+    const during: Array<string | null> = []
+    spaces.onRebind((s) => { during.push(mods.launchProblem(s, 'claude')) })
+
+    await spaceUse.choose(space.id, use)
+    expect(during).toEqual(['This space is switching subscriptions; try again in a moment.'])
+    // No chat moved (the layout run shares the old folders' chats); the subscription's folder is made, with its chat links.
+    expect(readFileSync(join(oldFolder, chat), 'utf8')).toBe('{}')
+    expect(existsSync(join(accountFolder, 'projects'))).toBe(true)
+    expect((await mods.readCockpitConfig())?.mainUse).toEqual(use)
+    expect(space.runtime.configDirs.claude).toBe(accountFolder)
+    // Done: no intent was written, and the space is not locked.
+    expect(existsSync(join(home, 'space-switch.json'))).toBe(false)
+    expect(space.switching).toBe(false)
+    // The switch asked Claude Code about the folder of Work: signed in, so starts go through.
+    expect(mods.launchProblem(space, 'claude')).toBeNull()
+    // Signed out there (in a session, say): once the host asks again, every start says where to sign in.
+    signedIn = false
+    await mods.refreshSignIns([space], providers)
+    expect(mods.launchProblem(space, 'claude')).toBe('Sign in to Work for this space in Settings › Subscriptions & APIs.')
+  })
+
 })
