@@ -34,6 +34,7 @@ import { LimitsBadge } from './LimitsBadge';
 import { RestartButton } from './RestartButton';
 import { ToolServersPanel } from './ToolServersPanel';
 import { openNewTask, type SplitDone } from '@/lib/new-task';
+import { closeSearchWindow } from '@/components/search/openTask';
 import { CreatedMarker, MessageActions, OfferCard, SortCard, SplitMarker, type SplitMark } from './SplitParts';
 import { SortDialog } from './SortDialog';
 import { ChatSearch } from './ChatSearch';
@@ -944,6 +945,7 @@ export function ChatPane({
   const [announced, setAnnounced] = useState('');
   // The pane of a session a split started or went to: the one that shows it, else a new one.
   const openSplitSession = useCallback((id: string) => {
+    closeSearchWindow();
     const pane = paneHoldingSession(id);
     if (pane) activatePane(pane.id);
     else openInPane({ surface: 'session', projectId, sessionId: id });
@@ -978,6 +980,8 @@ export function ChatPane({
       // A task has one session at a time: onto a task that had its session, the brief went there and it opens.
       const toOpen = sessionToOpen(result);
       if (toOpen) openSplitSession(toOpen);
+      // A session of its own, with the user: its pane opens by itself, and nothing stays over it.
+      else if (!result.parked) closeSearchWindow();
       setAnnounced(`Split off ${result.title}${result.parked ? ', parked in Plan' : result.routed ? ', sent to the session the task already had' : ', opened in a new pane'}.`);
       // The new task and session show in the tasks card now, not at the next poll.
       window.dispatchEvent(new Event('cockpit:tasks'));

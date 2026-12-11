@@ -6,7 +6,7 @@ const fx = vi.hoisted(() => ({ told: [] as string[], refuse: false }));
 vi.mock('@/components/chat/ChatPane', () => ({ ChatPane: ({ composer }: { composer?: React.ReactNode }) => <div data-testid="chat-pane">{composer ?? <span>own input</span>}</div> }));
 vi.mock('@/components/main-content/view/subcomponents/MainContentTabSwitcher', () => ({ default: ({ groups }: { groups: string[] }) => <div data-testid="switcher">{groups.join(',')}</div> }));
 vi.mock('@/components/main-content/view/subcomponents/SessionStatusBar', () => ({ default: () => null }));
-vi.mock('@/components/command-palette/openTask', () => ({ tellOnDesk: (text: string) => { fx.told.push(text); } }));
+vi.mock('@/components/search/openTask', () => ({ tellOnDesk: (text: string) => { fx.told.push(text); } }));
 vi.mock('@/components/shell/view/TerminalPane', () => ({
   default: ({ onFallbackOff }: { onFallbackOff?: (message: string) => void }) => (
     <div data-testid="terminal"><button type="button" onClick={() => onFallbackOff?.('TERMINAL_FALLBACK_OFF')}>refuse</button></div>

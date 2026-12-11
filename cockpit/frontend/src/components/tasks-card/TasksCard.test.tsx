@@ -37,7 +37,7 @@ vi.mock('@/stores/useTopViewStore', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   setTopView: (view: string) => { live.panels.push(['view', view]); },
 }));
-vi.mock('@/components/command-palette/openTask', async (importOriginal) => ({
+vi.mock('@/components/search/openTask', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   tellOnDesk: (text: string) => { live.told.push(text); },
 }));
@@ -295,6 +295,6 @@ describe('the tasks card', () => {
     await screen.findByRole('tree', { name: 'EML UI/UX' });
     fireEvent.click(screen.getByRole('button', { name: /Open task…/ }));
     window.removeEventListener('cockpit:task-search', listener);
-    expect(seen).toEqual([{ project: null }]);
+    expect(seen).toEqual([{ filter: { kind: 'tasks' } }]);
   });
 });

@@ -5,7 +5,7 @@
 import { useRef, useState } from 'react';
 
 import { readSettings, writeSettings } from '@/components/settings/utils/settingsStorage';
-import { tellOnDesk, tellStartProblem } from '@/components/command-palette/openTask';
+import { tellOnDesk, tellStartProblem } from '@/components/search/openTask';
 import {
   dismissed, FEEDBACK_TASK_TITLE, likePromptDue, resolvedTasks, sendLike, startFeedbackTask, useAnswered, useReferral, type Referral,
 } from '@/lib/referral';

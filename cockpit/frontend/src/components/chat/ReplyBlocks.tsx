@@ -395,6 +395,7 @@ export function CommentEditor({ sessionId, quote, text, onDone }: {
         ref={box}
         value={text}
         placeholder="Your comment"
+        data-escape="within"
         rows={2}
         onChange={(event) => dispatchReply(sessionId, { type: 'typeEdit', text: event.target.value })}
         onKeyDown={onKeyDown}

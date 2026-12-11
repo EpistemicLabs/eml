@@ -585,8 +585,7 @@ default model and the models `GET /api/providers/models` lists (`application/cha
 default agent of Settings › Models. No agent is named in the picker: one the host reports with a chat shows up as it
 is. An agent that lists its models without a session says them itself (`AgentProvider.chatModels`: Codex asks a
 short-lived app-server for `model/list`, kept 30 minutes); for the others the host offers what their last chat
-reported (`chat-models.json`, `reported-models.ts`). An agent without a chat is not offered there (the command palette
-still starts one in the terminal); without any agent that has a chat, the launchers start a session as they did.
+reported (`chat-models.json`, `reported-models.ts`). An agent without a chat is not offered there; without any agent that has a chat, the launchers start a session as they did.
 
 Every plugin has a manifest, `plugin.json` (`host/src/domain/plugin-manifest.ts`): id, name, tier and
 its parts — `pane` (a built-in view), `mcp` (an MCP server, stdio or http, whose settings may name a

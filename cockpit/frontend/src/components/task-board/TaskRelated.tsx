@@ -3,7 +3,7 @@
 // title and state word, on one line; the open task is marked, every other row opens that task here.
 // Done branches stay hidden until Show done. A task alone (no parent, no origin, no sub-tasks) has no tree: it would
 // only repeat the title.
-import { useMemo, useState, type ReactElement } from 'react';
+import { useId, useMemo, useState, type ReactElement } from 'react';
 
 import { type Board, type BoardTask } from '@/lib/task-board';
 import { cn } from '@/lib/utils';
@@ -14,8 +14,6 @@ import { isDoneBranch, relatedOf, type RelatedNode, type RelatedTask } from '@/c
 
 /** A row's name is read out on every arrow key. */
 
-export const RELATED_LABEL_ID = 'task-related-label';
-
 export function TaskRelated({ task, board, onOpen, onAddStep }: {
   task: BoardTask;
   board: Pick<Board, 'tasks' | 'lineage'> & { closed?: Board['closed'] };
@@ -25,6 +23,8 @@ export function TaskRelated({ task, board, onOpen, onAddStep }: {
 }) {
   const related = useMemo(() => relatedOf(task, board), [task, board]);
   const [showDone, setShowDone] = useState(false);
+  // Two panels can show a task tree at once (the Inbox's and the search window's).
+  const labelId = useId();
   const root = related?.root ?? null;
   const hidden = useMemo(() => {
     let count = 0;
@@ -54,9 +54,9 @@ export function TaskRelated({ task, board, onOpen, onAddStep }: {
   };
 
   return (
-    <section aria-labelledby={RELATED_LABEL_ID} className="flex flex-col gap-1">
+    <section aria-labelledby={labelId} className="flex flex-col gap-1">
       <div className="flex items-center gap-2">
-        <h3 id={RELATED_LABEL_ID} className={LABEL}>Task tree</h3>
+        <h3 id={labelId} className={LABEL}>Task tree</h3>
         {related && <span className="ml-auto text-caption tabular-nums text-muted-foreground">{related.done} of {related.total} done</span>}
         {hidden > 0 || showDone ? (
           <button type="button" aria-pressed={showDone} className={cn(LINK, 'text-caption')} onClick={() => setShowDone((s) => !s)}>{showDone ? 'Hide done' : 'Show done'}</button>

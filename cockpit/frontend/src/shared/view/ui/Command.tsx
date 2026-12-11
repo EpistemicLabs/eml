@@ -16,8 +16,9 @@ export const Command = React.forwardRef<RefOf<typeof Cmdk>, PropsOf<typeof Cmdk>
 );
 Command.displayName = Cmdk.displayName;
 
-export const CommandInput = React.forwardRef<RefOf<typeof Cmdk.Input>, PropsOf<typeof Cmdk.Input>>(
-  function CommandInput({ className, ...rest }, ref) {
+/** `trailing`: what stands at the end of the input's row. */
+export const CommandInput = React.forwardRef<RefOf<typeof Cmdk.Input>, PropsOf<typeof Cmdk.Input> & { trailing?: React.ReactNode }>(
+  function CommandInput({ className, trailing, ...rest }, ref) {
     return (
       <div className="flex items-center border-b border-border px-3">
         <Search aria-hidden className="mr-2 size-3.5 shrink-0 text-muted-foreground" />
@@ -30,6 +31,7 @@ export const CommandInput = React.forwardRef<RefOf<typeof Cmdk.Input>, PropsOf<t
           )}
           {...rest}
         />
+        {trailing}
       </div>
     );
   },
@@ -41,7 +43,7 @@ export const CommandList = React.forwardRef<RefOf<typeof Cmdk.List>, PropsOf<typ
     return (
       <Cmdk.List
         ref={ref}
-        className={cn('max-h-(--size-command-list) overflow-x-hidden overflow-y-auto p-1.5', className)}
+        className={cn('overflow-x-hidden overflow-y-auto p-1.5', className)}
         {...rest}
       />
     );
@@ -77,7 +79,7 @@ export const CommandItem = React.forwardRef<RefOf<typeof Cmdk.Item>, PropsOf<typ
       <Cmdk.Item
         ref={ref}
         className={cn(
-          'relative flex min-h-(--target-comfortable) cursor-pointer items-center gap-3 rounded-lg px-3 py-1.5 text-body outline-none select-none',
+          'relative flex min-h-(--target-comfortable) max-md:min-h-(--target-touch) cursor-pointer items-center gap-3 rounded-lg px-3 py-1.5 text-body outline-none select-none',
           'data-[selected=true]:bg-(--color-v2-selected) data-[selected=true]:text-foreground',
           'data-[disabled=true]:pointer-events-none data-[disabled=true]:text-muted-foreground',
           className,

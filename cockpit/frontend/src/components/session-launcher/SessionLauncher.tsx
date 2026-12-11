@@ -1,12 +1,14 @@
 // The empty pane: a desk pane without a session. A new session starts from the New task window (note
 // new-task-window-change-list, section 3): its button opens the window with this desk and pane filled in, so a With you
-// session opens right here. Under it, the space's sessions to continue. Tokens v2; colour only for "waits for you".
-import { useSyncExternalStore } from 'react';
+// session opens right here. Under it, the space's sessions to continue: the newest few, the older ones once asked for.
+// Tokens v2; colour only for "waits for you".
+import { useState, useSyncExternalStore } from 'react';
 import { Plus } from 'lucide-react';
 
 import { useAllSessions } from '@/components/sidebar/useAllSessions';
 import { sessionDisplayName } from '@/components/sidebar/utils';
-import { Chip, FOCUS, LABEL, PRIMARY } from '@/shared/view/ui';
+import { Chip, FOCUS, LABEL, LINK, PRIMARY } from '@/shared/view/ui';
+import { count } from '@/lib/count';
 import { openNewTask } from '@/lib/new-task';
 import { readable, when } from '@/lib/task-board';
 import { cn } from '@/lib/utils';
@@ -26,13 +28,16 @@ export function SessionLauncher({ paneId }: { paneId: string }) {
   const deskSpace = desk?.spaceId ?? null;
   const space = spaces.find((s) => paneSpaceKey(s) === deskSpace);
   const now = Date.now();
+  const [olderShown, setOlderShown] = useState(false);
 
   const newTask = () => {
     const projectId = lastProjectOfDesk(paneId);
     openNewTask({ mode: 'with_me', paneId, ...(desk ? { deskId: desk.id } : {}), ...(space ? { spaceId: space.id } : {}), ...(projectId ? { projectId } : {}) });
   };
 
-  const continueList = space ? recentSessions(sessions ?? [], space.id, RECENT_SESSIONS) : [];
+  const ofSpace = space ? recentSessions(sessions ?? [], space.id, Infinity) : [];
+  const continueList = olderShown ? ofSpace : ofSpace.slice(0, RECENT_SESSIONS);
+  const older = ofSpace.length - continueList.length;
 
   return (
     <div className="flex h-full flex-col items-center overflow-y-auto bg-background px-5 pt-14 pb-8">
@@ -61,6 +66,9 @@ export function SessionLauncher({ paneId }: { paneId: string }) {
                 </button>
               ))}
             </div>
+            {older > 0 && (
+              <button type="button" onClick={() => setOlderShown(true)} className={cn(LINK, 'self-start')}>Show {count(older, 'older session')}</button>
+            )}
           </section>
         )}
       </div>

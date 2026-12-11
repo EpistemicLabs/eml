@@ -87,6 +87,28 @@ describe('the New task window', () => {
     expect(screen.getByLabelText('Due')).toBeTruthy();
   });
 
+  it('closes the search window when a With you session shows on a desk, and leaves it for Only create', async () => {
+    const closed = vi.fn();
+    window.addEventListener('cockpit:search-close', closed);
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/projects') return new Response(JSON.stringify({ projects: [{ projectId: 'bp-eml', displayName: 'EML UI/UX', brainProjectId: 'eml' }] }));
+      if (init?.method === 'POST') return new Response(JSON.stringify({ opId: 'op', state: 'pending', undoUntil: new Date(Date.now() + 8000).toISOString(), taskId: 'new', sessionId: 's-new' }), { status: 202 });
+      return new Response('{}', { status: 404 });
+    }));
+    open({ mode: 'only', text: 'Write it down' });
+    await missionIs('EML UI/UX');
+    await enabled('Create');
+    await act(async () => { fireEvent.click(button('Create')); });
+    expect(closed).not.toHaveBeenCalled();
+    cleanup();
+    open({ mode: 'with_me', text: 'Do it with me' });
+    await missionIs('EML UI/UX');
+    await enabled('Start');
+    await act(async () => { fireEvent.click(button('Start')); });
+    expect(closed).toHaveBeenCalledTimes(1);
+    window.removeEventListener('cockpit:search-close', closed);
+  });
+
   it('with text and mission (the Brain): Only create sends both', async () => {
     open({ text: 'Check this entry', projectId: 'bp-eml', mode: 'only' });
     await enabled('Create');

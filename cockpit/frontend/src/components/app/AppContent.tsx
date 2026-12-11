@@ -19,7 +19,7 @@ import BrainDashboard from '../brain/BrainDashboard';
 import { TaskBoard } from '../task-board/TaskBoard';
 import { taskSessionsKey, useTaskBoard } from '@/lib/task-board';
 import { loadTimeZone } from '@/lib/time-zone';
-import CommandPalette from '../command-palette/CommandPalette';
+import CommandPalette from '../search/CommandPalette';
 import Settings from '../settings/view/Settings';
 import { ProjectModals } from '../projects/ProjectModals';
 import { useProjectActions } from '../projects/useProjectActions';
@@ -36,12 +36,12 @@ import { useSeenResults } from './useSeenResults';
 import { usePushLinks } from './usePushLinks';
 import { api } from '@/utils/api';
 import { useCloseFallbacksWhenOff } from '@/lib/terminal-fallback';
-import { tellOnDesk } from '@/components/command-palette/openTask';
+import { tellOnDesk } from '@/components/search/openTask';
 import { spawnProblem } from '@/lib/spawn-problem';
 import { useDocumentTitle } from '@/hooks/useDocumentTitle';
 import { useNotesLiveSync } from '@/lib/notes';
 import { useTimeBeat } from '@/components/time-plugin/useTimeBeat';
-import type { Project, ProjectSession } from '@/types/app';
+import type { Project } from '@/types/app';
 
 import { NoDesk } from './NoDesk';
 import { PaneGridLayout } from './PaneGrid';
@@ -63,7 +63,7 @@ import { cn } from '@/lib/utils';
 import { useDrawerSwipe } from '@/hooks/useDrawerSwipe';
 import { useSoftKeyboardOpen } from '@/hooks/useSoftKeyboardOpen';
 import { APP_HEIGHT_VAR, useVisibleViewportHeight } from '@/hooks/useVisibleViewportHeight';
-import { OpenTaskToast } from '@/components/command-palette/OpenTaskToast';
+import { OpenTaskToast } from '@/components/search/OpenTaskToast';
 import { FileSlideOver } from '@/components/media/FileSlideOver';
 import { BrainPageHeader } from '@/components/brain/BrainPageHeader';
 import { TasksPageHeader } from '@/components/task-board/TasksPageHeader';
@@ -296,24 +296,6 @@ function AppContentInner() {
 
   // ── Sidebar handlers (drive the active pane) ────────────────────────
 
-  // The project a sidebar session belongs to. Callers tag it (__projectId);
-  // when that is missing, derive it from the projects list so a pane never
-  // stores projectId null for a session that plainly has a project
-  // (root of the "+ → Choose Your Project" bug).
-  const projectIdForSession = useCallback((session: ProjectSession): string | null => {
-    return session.__projectId || (findProjectOwningSession(projectsRef.current, session.id)?.projectId ?? null);
-  }, []);
-
-  // Every open goes through paneStore.openInPane (decision
-  // cockpit-pane-model): a session/note already in a pane is focused there —
-  // on its desk, in its view, leaving the Brain tab — never duplicated; else
-  // an empty active pane takes it; else it opens next to the active pane.
-  const handleSessionSelect = useCallback((session: ProjectSession) => {
-    const target = { surface: 'session' as const, projectId: projectIdForSession(session), sessionId: session.id };
-    if (session.__spaceKey !== undefined) paneStore.openSessionInSpace(session.__spaceKey, target);
-    else paneStore.openInPane(target);
-  }, [projectIdForSession]);
-
   // Project management (Plan) and its dialogs: here, so the launcher's "New project…" opens the
   // wizard from any view.
   const projectActions = useProjectActions({ onChanged: handleSidebarRefresh, onRemoved: handleProjectDelete });
@@ -457,17 +439,11 @@ function AppContentInner() {
       <OpenTaskToast />
       <FileSlideOver />
       <CommandPalette
-        projects={projects}
-        selectedProject={activePaneCtx.project}
-        onStartNewChat={handleNewSession}
         onOpenSettings={(tab) => openSettings(tab)}
         onShowView={(view) => {
           setTopView('desks');
           const active = paneStore.getActivePane();
           if (active) paneStore.setPaneView(active.id, view);
-        }}
-        onOpenSession={(sessionId, projectId) => {
-          handleSessionSelect({ id: sessionId, __projectId: projectId ?? undefined });
         }}
       />
     </div>

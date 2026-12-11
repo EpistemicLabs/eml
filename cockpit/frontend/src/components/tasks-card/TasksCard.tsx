@@ -16,7 +16,7 @@ import { BAND } from '@/components/task-board/parts';
 import { lineOf, TaskNodeContent } from '@/components/task-tree/TaskNodeContent';
 import { DoneRow } from '@/components/task-tree/DoneRow';
 import { Search } from 'lucide-react';
-import { openTaskSearch, tellOnDesk } from '@/components/command-palette/openTask';
+import { openTaskSearch, tellOnDesk } from '@/components/search/openTask';
 import { MOD } from '@/components/top-bar/shortcuts';
 import { openSessionInSpace, useActiveDesk, useActivePane, type DeskState } from '@/stores/usePaneStore';
 import { paneSpaceKey, useSpaces } from '@/stores/useSpaceStore';
@@ -168,10 +168,10 @@ function DeskTasksCard({ desk, projects: bySpace }: { desk: DeskState; projects:
   const openSession = (leaf: SessionLeaf) => {
     openSessionInSpace(spaceKeyOf(leaf.spaceId), { surface: 'session', projectId: leaf.projectId, sessionId: leaf.id });
   };
-  /** A closed task row: the task's panel on the Tasks screen, where Reopen is (as ⌘K opens a closed task). */
+  /** A closed task row: the task's panel on the Tasks screen, where Reopen is. */
   const openClosedTask = (node: TreeNode) => {
     const found = closedPages.flatMap((p) => p.data?.tasks ?? []).find((c) => c.id === node.id) ?? board?.closed?.find((c) => c.id === node.id);
-    if (!found) { tellOnDesk(`${node.title} is closed and older than what the board holds: find it with ${MOD}K Open task.`); return; }
+    if (!found) { tellOnDesk(`${node.title} is closed and older than what the board holds: find it in Search (${MOD}K).`); return; }
     requestTaskPanel(found.id, closedAsTask(found));
     setTopView('tasks');
   };
@@ -266,7 +266,7 @@ function DeskTasksCard({ desk, projects: bySpace }: { desk: DeskState; projects:
             {(() => {
               const more = moreOpenTasks(section, board?.tasks ?? []);
               return more > 0 && section.project ? (
-                <button type="button" onClick={() => openTaskSearch(section.project!.id)} className={cn('min-h-(--target-min) self-start rounded-md px-2 text-caption text-muted-foreground hover:text-foreground', FOCUS)}>
+                <button type="button" onClick={() => openTaskSearch(section.project!.id ? { spaceId: section.project!.spaceId, id: section.project!.id } : null)} className={cn('min-h-(--target-min) self-start rounded-md px-2 text-caption text-muted-foreground hover:text-foreground', FOCUS)}>
                   {more} more open task{more === 1 ? '' : 's'} in {section.title}
                 </button>
               ) : null;

@@ -1,56 +1,25 @@
-// The file slide-over (mockup v3): the file alone when its chat is on screen (a chip), wide with
-// the chat it comes from beside it when found with ⌘K. ← → and the tabs flip through the chat's
-// files, Esc closes, "Open as pane" pins the file to the desk (a file pane, kept with the layout).
+// The file slide-over (mockup v3): one file of the chat on screen, opened from its chip. ← → and the
+// tabs flip through the chat's files, Esc closes, "Open as pane" pins the file to the desk (a file
+// pane, kept with the layout).
 import { ChevronLeft, ChevronRight, PanelRight, X } from 'lucide-react';
 import { useEffect } from 'react';
 
-import { useAllSessions } from '@/components/sidebar/useAllSessions';
-import { SessionChat } from '@/components/ui/session-chat';
+import { closeSearchWindow } from '@/components/search/openTask';
 import { cn } from '@/lib/utils';
 import { Button, TAB } from '@/shared/view/ui';
 import { Sheet } from '@/shared/view/ui/Sheet';
 import { openInPane } from '@/stores/usePaneStore';
-import { paneSpaceKey, useSpaces } from '@/stores/useSpaceStore';
 
 import { formatSize, typeLabel } from './file-refs';
-import { closeMedia, showMediaAt, stepMedia, useMediaOpen, type SourceChat } from './files';
+import { closeMedia, showMediaAt, stepMedia, useMediaOpen } from './files';
 import { MediaView } from './MediaView';
 
 const TITLE_ID = 'media-title';
-/** The surface the source chat shows in (scroll and draft are kept per surface). */
-export const MEDIA_PANE_ID = 'media';
 
 /** Whether a key press belongs to a field (its arrows move the caret, not the file). */
 function typing(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   return target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || !!target.closest('.xterm');
-}
-
-function SourceChatPanel({ chat }: { chat: SourceChat }) {
-  const { sessions } = useAllSessions(true);
-  const spaces = useSpaces();
-  const session = sessions?.find((s) => s.id === chat.sessionId);
-  const space = spaces.find((s) => s.id === (session?.spaceId ?? chat.spaceId));
-  return (
-    <section aria-label="The chat this file comes from" className="flex min-h-0 min-w-(--size-media-chat) flex-2 flex-col overflow-hidden rounded-xl border border-border bg-card">
-      <header className="flex shrink-0 flex-col border-b border-border px-4 py-2">
-        <b className="truncate text-heading font-semibold">{chat.title}</b>
-        <span className="text-ui text-muted-foreground">the chat this file comes from</span>
-      </header>
-      {session ? (
-        <SessionChat
-          key={session.id}
-          paneId={MEDIA_PANE_ID}
-          projectId={session.__projectId ?? session.projectId ?? chat.projectId}
-          sessionId={session.id}
-          session={session}
-          spaceId={space ? paneSpaceKey(space) : null}
-        />
-      ) : (
-        <p className="m-auto p-6 text-center text-body text-muted-foreground">{sessions ? 'This chat is no longer in the list.' : 'Loading the chat…'}</p>
-      )}
-    </section>
-  );
 }
 
 export function FileSlideOver() {
@@ -71,16 +40,18 @@ export function FileSlideOver() {
   const pin = () => {
     if (!file) return;
     closeMedia();
-    openInPane({ surface: 'file', projectId: open?.chat?.projectId ?? null, filePath: file.path });
+    closeSearchWindow();
+    openInPane({ surface: 'file', projectId: null, filePath: file.path });
   };
 
   const many = (open?.files.length ?? 0) > 1;
   return (
     <Sheet
+      overDialog
       open={Boolean(open && file)}
       onClose={closeMedia}
       labelledBy={TITLE_ID}
-      className={cn('gap-0 p-0', open?.chat && 'max-w-(--container-sheet-wide)')}
+      className="gap-0 p-0"
     >
       {open && file && (
         <>
@@ -109,11 +80,8 @@ export function FileSlideOver() {
               ))}
             </div>
           )}
-          <div className={cn('flex min-h-0 flex-1 gap-3 p-4', open.chat ? 'max-lg:flex-col' : '')}>
-            <div className="flex min-h-0 min-w-0 flex-3 flex-col">
-              <MediaView file={file} />
-            </div>
-            {open.chat && <SourceChatPanel chat={open.chat} />}
+          <div className="flex min-h-0 flex-1 flex-col p-4">
+            <MediaView file={file} />
           </div>
         </>
       )}

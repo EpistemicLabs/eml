@@ -118,10 +118,7 @@
      table scrolls inside its own box. */
   --container-settings: 60rem;
   --container-sheet: 75rem;
-  /* The media viewer: the slide-over with the file's chat beside it, that chat's least width, a file
-     chip's widest, the CSV filter field and the least height of an image's stage. */
-  --container-sheet-wide: 82.5rem;
-  --size-media-chat: 22rem;
+  /* The media viewer: a file chip's widest, the CSV filter field and the least height of an image's stage. */
   --size-file-chip: 18rem;
   --size-media-filter: 14rem;
   --size-media-stage: 22rem;
@@ -247,8 +244,9 @@ html.dark {
   --width-hairline: 1px;
   /* A dialog sits in the middle of the viewport; the open animation ends on this same transform. */
   --transform-center: translate(-50%, -50%);
-  /* The command palette's result list: about eight rows before it scrolls. */
-  --size-command-list: 340px;
+  /* A window-sized dialog (DialogContent size="window"): the whole window but a margin around it. */
+  --size-window-width: calc(100vw - 2.5rem);
+  --size-window-height: calc(100dvh - 2.5rem);
   /* A tooltip's gap to what it explains. */
   --gap-tooltip: 6px;
   /* The shell's one gap: around the sidebar and the tasks card, and the task views' edges and columns. */

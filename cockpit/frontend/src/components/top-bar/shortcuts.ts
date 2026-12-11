@@ -2,7 +2,7 @@
 // shortcut is added here or nowhere. Also the bar order of the desks, which ⌘1–9 counts.
 import { useSyncExternalStore } from 'react';
 
-import { detectMac } from '@/components/command-palette/paletteSearch';
+import { detectMac } from '@/components/search/paletteSearch';
 import type { DeskState } from '@/stores/usePaneStore';
 import { paneSpaceKey, type SpaceInfo } from '@/stores/useSpaceStore';
 
