@@ -1,8 +1,6 @@
 import type * as http from 'node:http'
-import { CALLER_HEADER, type VerifiedCaller } from '@engramprotocol/mcp-server'
 import { ChatFileError, type ChatFileStore } from './chat-files.js'
-import type { SeenAssertions } from './chats-api.js'
-import { hostRoutesOf, PLUGIN_KEY_HEADER } from './domain/plugin-grants.js'
+import { checkPluginCallback, type PluginCallbackDeps } from './plugin-callback.js'
 
 /**
  * A file a plugin's own process stores for the session it serves, e.g. a Slack file the slack plugin downloaded
@@ -20,34 +18,22 @@ import { hostRoutesOf, PLUGIN_KEY_HEADER } from './domain/plugin-grants.js'
 
 type Json = (res: http.ServerResponse, status: number, payload: unknown) => void
 
-export interface SessionFilesApiDeps {
+export interface SessionFilesApiDeps extends PluginCallbackDeps {
   files: Pick<ChatFileStore, 'save' | 'resolve'>
-  /** The plugin a key belongs to (infrastructure/plugins/plugin-keys.ts), or null. */
-  pluginOf(key: string | undefined): string | null
-  /** Who an assertion for this plugin names, when it is valid (@engramprotocol/mcp-server verifyCaller). */
-  callerOf(assertion: string | undefined, pluginId: string): VerifiedCaller | null
-  /** The assertions already taken: shared with every route that takes them. */
-  seen: Pick<SeenAssertions, 'take'>
   /** Whether the ledger still puts the session in this space (plugin-caller.ts sessionInSpace). */
   sessionIn(sessionId: string, spaceId: string): boolean
 }
-
-const single = (value: string | string[] | undefined): string | undefined => (Array.isArray(value) ? value[0] : value)
 
 export async function handleSessionFilesApi(req: http.IncomingMessage, res: http.ServerResponse, deps: SessionFilesApiDeps, url: URL, method: string, json: Json): Promise<boolean> {
   if (url.pathname !== '/api/v1/session-files' || method !== 'POST') return false
   // A refusal drains the body, so the client reads a clean answer instead of a reset connection.
   const refuse = (status: number, code: string, message: string) => { req.resume(); json(res, status, { error: { code, message } }) }
-  const pluginId = deps.pluginOf(single(req.headers[PLUGIN_KEY_HEADER]))
-  const caller = pluginId && hostRoutesOf(pluginId) === 'session-files' ? deps.callerOf(single(req.headers[CALLER_HEADER]), pluginId) : null
-  if (!caller) {
-    refuse(403, 'FORBIDDEN', 'The plugin key or the caller assertion is missing, wrong or run out')
+  const checked = checkPluginCallback(req, deps, 'session-files')
+  if (!checked.ok) {
+    refuse(checked.status, checked.code, checked.message)
     return true
   }
-  if (!deps.seen.take(caller.jti, caller.expiresAt)) {
-    refuse(403, 'REPLAYED', 'This caller assertion was used already: each one serves one call')
-    return true
-  }
+  const { caller } = checked
   if (!deps.sessionIn(caller.sessionId, caller.space)) {
     refuse(403, 'UNKNOWN_SESSION', 'The cockpit does not know this session in this space')
     return true

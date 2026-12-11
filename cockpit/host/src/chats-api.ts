@@ -2,8 +2,7 @@ import type * as http from 'node:http'
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import type { ChatTools } from './application/chat-tools.js'
-import { hostRoutesOf, PLUGIN_KEY_HEADER } from './domain/plugin-grants.js'
-import { CALLER_HEADER, type VerifiedCaller } from '@engramprotocol/mcp-server'
+import { checkPluginCallback, type PluginCallbackDeps } from './plugin-callback.js'
 
 /**
  * The WhatsApp tools of a session, called by the whatsapp plugin's own process (plugins/whatsapp/mcp) with its
@@ -25,14 +24,8 @@ import { CALLER_HEADER, type VerifiedCaller } from '@engramprotocol/mcp-server'
 type Json = (res: http.ServerResponse, status: number, payload: unknown) => void
 type ReadJson = (req: http.IncomingMessage) => Promise<Record<string, unknown>>
 
-export interface ChatsApiDeps {
+export interface ChatsApiDeps extends PluginCallbackDeps {
   tools: Pick<ChatTools, 'send' | 'read' | 'contacts' | 'link'>
-  /** The plugin a key belongs to (infrastructure/plugins/plugin-keys.ts), or null. */
-  pluginOf(key: string | undefined): string | null
-  /** Who an assertion for this plugin names, when it is valid (infrastructure/plugins/caller-assertion.ts verifyCaller). */
-  callerOf(assertion: string | undefined, pluginId: string): VerifiedCaller | null
-  /** The assertions already taken. */
-  seen: Pick<SeenAssertions, 'take'>
   /** A new send id: the idempotency key of a send that names none. */
   newSendId(): string
 }
@@ -45,26 +38,6 @@ export function bridgeKey(sessionId: string, sendId: string): string {
   return createHash('sha256').update(JSON.stringify([sessionId, sendId])).digest('hex')
 }
 
-/**
- * The ids (jti) of the assertions already taken, each kept until its assertion runs out: a plugin hands on the
- * assertion of the one request it serves, so an assertion seen twice is a replay.
- */
-export class SeenAssertions {
-  private readonly taken = new Map<string, number>()
-
-  get size(): number {
-    return this.taken.size
-  }
-
-  /** True the first time an assertion comes, false after; ones run out are forgotten first. */
-  take(jti: string, expiresAt: number, now: number = Date.now()): boolean {
-    for (const [id, until] of this.taken) if (until <= now) this.taken.delete(id)
-    if (this.taken.has(jti)) return false
-    this.taken.set(jti, expiresAt)
-    return true
-  }
-}
-
 const chat = z.string().min(1).max(200)
 const schemas = {
   // The send id is opaque: kept exactly as given.
@@ -74,21 +47,15 @@ const schemas = {
   link: z.object({ chat }),
 }
 
-const single = (value: string | string[] | undefined): string | undefined => (Array.isArray(value) ? value[0] : value)
-
 export async function handleChatsApi(req: http.IncomingMessage, res: http.ServerResponse, deps: ChatsApiDeps, pathname: string, method: string, json: Json, readJson: ReadJson): Promise<boolean> {
   const tool = pathname.match(/^\/api\/v1\/chats\/(send|read|contacts|link)$/)?.[1]
   if (!tool || method !== 'POST') return false
-  const pluginId = deps.pluginOf(single(req.headers[PLUGIN_KEY_HEADER]))
-  const caller = pluginId && hostRoutesOf(pluginId) === 'chats' ? deps.callerOf(single(req.headers[CALLER_HEADER]), pluginId) : null
-  if (!caller) {
-    json(res, 403, { error: { code: 'FORBIDDEN', message: 'The plugin key or the caller assertion is missing, wrong or run out' } })
+  const checked = checkPluginCallback(req, deps, 'chats')
+  if (!checked.ok) {
+    json(res, checked.status, { error: { code: checked.code, message: checked.message } })
     return true
   }
-  if (!deps.seen.take(caller.jti, caller.expiresAt)) {
-    json(res, 403, { error: { code: 'REPLAYED', message: 'This caller assertion was used already: each one serves one call' } })
-    return true
-  }
+  const { caller } = checked
   const body = await readJson(req)
   const invalid = (issues: z.ZodError) => json(res, 400, { error: { code: 'INVALID_INPUT', message: issues.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`).join('; ') } })
   if (tool === 'send') {
