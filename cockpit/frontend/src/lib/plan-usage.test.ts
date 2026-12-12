@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { extraWords, resetWords, usageBanners, type SubscriptionUsage } from './plan-usage';
-import type { Subscription } from './subscriptions';
+import type { SpaceUse, Subscription } from './subscriptions';
 
 // The plan limits of the browser sign-ins (host GET /api/subscriptions/usage) as the page words them: when a window
 // resets, the extra usage, and which subscriptions the cockpit-wide banner speaks of.
@@ -28,8 +28,8 @@ describe('the extra usage', () => {
 
 const sub = (id: string, name: string, cli: 'claude' | 'codex' = 'claude'): Subscription =>
   ({ id, cli, kind: 'signin', name, label: null, who: null, removable: true, removalProblem: null });
-const NONE = { claude: null, codex: null, qwen: null };
-const space = (name: string, use: Partial<typeof NONE> & Record<string, string | null>) => ({ id: `${name}-id`, name, main: false, use: { ...NONE, ...use } });
+const NONE: SpaceUse = { claude: null, codex: null, qwen: null };
+const space = (name: string, use: Partial<SpaceUse>) => ({ id: `${name}-id`, name, main: false, use: { ...NONE, ...use } });
 const window = (over: Partial<SubscriptionUsage['windows'][number]>) => ({ key: 'seven_day', label: 'Week', usedPercent: 82, resetsAt: Date.parse('2026-12-16T19:00:00Z'), long: true, level: 'near' as const, ...over });
 const usage = (subscriptionId: string, windows: SubscriptionUsage['windows']): SubscriptionUsage => ({ subscriptionId, state: 'known', asOf: NOW, windows });
 
