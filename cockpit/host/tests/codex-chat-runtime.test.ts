@@ -994,6 +994,60 @@ describe('the Codex chat runtime, tool servers', () => {
   })
 })
 
+describe('the Codex chat runtime, plan limits', () => {
+  // An agent on its ChatGPT sign-in, or on an API.
+  const onCredential = (credential: SessionAgentRuntime['credential']): Partial<SessionRuntimeStart> =>
+    ({ space: { id: 'space', mcpToken: 't', files: { mcpConfig: '/m.json', settings: '/s.json', emlConfig: '/e' }, runtime: fakeOwnRuntime({ configDirs: { codex: '/codex-home' }, credential }) } })
+  const OWN = onCredential(() => ({ kind: 'own' }))
+  const API = onCredential(() => ({ kind: 'api', service: 'openai', baseUrl: 'https://api.openai.com/v1', model: '', apiKey: 'sk-test' }))
+  const GO = { usedPercent: 4, windowDurationMins: 43200, resetsAt: 1799054239 }
+  const usage = (events: RuntimeEvent[]) => events.filter((event) => event.kind === 'plan_usage')
+
+  it('reads the limits once as it starts on its ChatGPT sign-in, and reports them', async () => {
+    const { runtime, events, server } = start(OWN, (fake) => {
+      fake.answer('account/rateLimits/read', () => ({ ordinaryUsageAllowed: true, rateLimits: { limitId: 'codex', primary: GO, secondary: null, planType: 'go' } }))
+    })
+    await flush()
+    expect(server.requestsOf('account/rateLimits/read')).toEqual([{ excludeResetCreditDetails: true }])
+    expect(usage(events)).toEqual([{ kind: 'plan_usage', windows: [{ key: 'primary', minutes: 43200, model: null, usedPercent: 4, resetsAt: 1799054239_000 }] }])
+    await runtime.close()
+  })
+
+  it('reads nothing on an API, nor without a credential named', async () => {
+    const api = start(API)
+    await flush()
+    expect(methods(api.server)).not.toContain('account/rateLimits/read')
+    await api.runtime.close()
+    const plain = start()
+    await flush()
+    expect(methods(plain.server)).not.toContain('account/rateLimits/read')
+    await plain.runtime.close()
+  })
+
+  it('goes on as usual when the read is refused', async () => {
+    const { runtime, events, server } = start(OWN, (fake) => {
+      fake.answer('account/rateLimits/read', () => { throw new RefusedRequest(-32600, 'codex account authentication required to read rate limits') })
+    })
+    await flush()
+    expect(methods(server)).toContain('account/rateLimits/read')
+    expect(usage(events)).toEqual([])
+    expect(events.some((event) => event.kind === 'error')).toBe(false)
+    expect(kinds(events)).toEqual(['conversation', 'capabilities', 'commands', 'settings'])
+    await runtime.close()
+  })
+
+  it('reports each update, merged into what it knew', async () => {
+    const { runtime, events, server } = start(OWN, (fake) => {
+      fake.answer('account/rateLimits/read', () => ({ ordinaryUsageAllowed: true, rateLimits: { limitId: 'codex', primary: GO, secondary: null } }))
+    })
+    await flush()
+    server.notify('account/rateLimits/updated', { rateLimits: { limitId: 'codex', primary: { usedPercent: 7, windowDurationMins: null, resetsAt: null }, secondary: null } })
+    await flush()
+    expect(usage(events).at(-1)).toEqual({ kind: 'plan_usage', windows: [{ key: 'primary', minutes: 43200, model: null, usedPercent: 7, resetsAt: 1799054239_000 }] })
+    await runtime.close()
+  })
+})
+
 describe('the Codex chat runtime, a stored conversation', () => {
   // Recorded newest first; the runtime asks for the oldest first.
   const turns = [...(recorded('history.jsonl').find((line) => line.dir === 'in')?.msg.result as { data: Turn[] }).data].reverse()

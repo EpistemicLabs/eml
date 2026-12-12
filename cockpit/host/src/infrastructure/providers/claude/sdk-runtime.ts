@@ -8,6 +8,7 @@ import type {
 import { folderFor } from '../../../domain/folder-set.js'
 import { NO_FILE_RESTORE, type FileRestore } from '../../../domain/rewind.js'
 import { permissionModeOf } from './login.js'
+import { claudeEventWindows } from './plan-usage.js'
 import { CLAUDE_BIN } from './runtime.js'
 import { readRewindPoint } from './rewind-point.js'
 import { transcriptPathFor } from './session-summary.js'
@@ -310,8 +311,15 @@ export class ClaudeEventMapper {
       case 'assistant': return this.assistant(message)
       case 'user': return this.user(message)
       case 'result': return this.result(message)
+      case 'rate_limit_event': return this.rateLimits(message)
       default: return []
     }
+  }
+
+  /** The plan limits of the subscription the session runs on, in the domain's shape; nothing when the event names none. */
+  private rateLimits(message: Extract<SDKMessage, { type: 'rate_limit_event' }>): RuntimeEvent[] {
+    const windows = claudeEventWindows(message.rate_limit_info)
+    return windows.length > 0 ? [{ kind: 'plan_usage', windows }] : []
   }
 
   private system(message: Extract<SDKMessage, { type: 'system' }>): RuntimeEvent[] {
