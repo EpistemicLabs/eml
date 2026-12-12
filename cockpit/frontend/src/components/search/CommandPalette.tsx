@@ -320,8 +320,12 @@ export default function CommandPalette({ onOpenSettings, onShowView }: CommandPa
     showTaskSpace(task, spaces);
     pickSearchTask(task);
     setHighlight(taskValue(task));
-    // The cursor goes into its chat; not on a narrow screen, where the keyboard would cover it.
-    if (!narrow) replyFocus.current = window.setTimeout(reply.focus, REPLY_FOCUS_MS);
+    // The cursor goes into its chat; not on a narrow screen, where the keyboard would cover it. The search's focus on
+    // open is then void: its frame can still be pending on a slow machine and would take the cursor back.
+    if (!narrow) {
+      focusSearch.current = false;
+      replyFocus.current = window.setTimeout(reply.focus, REPLY_FOCUS_MS);
+    }
   };
   const pickFile = (file: RecentFile) => {
     window.clearTimeout(replyFocus.current);
