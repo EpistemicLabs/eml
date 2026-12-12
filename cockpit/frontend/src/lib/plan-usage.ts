@@ -6,7 +6,6 @@
 import { useEffect } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { clock, dayNumber, formatInZone, wallClock } from './time-zone';
 import type { SpaceUse, Subscription } from './subscriptions';
 
 /** A window as the host shows it: `usedPercent` whole, `resetsAt` epoch ms, `long` a week or longer. */
@@ -83,16 +82,6 @@ export function useRefreshPlanUsage() {
     mutationFn: () => readUsage({ method: 'POST' }, '/api/subscriptions/usage/refresh'),
     onSuccess: (usage) => { qc.setQueryData(planUsageKey, usage); },
   });
-}
-
-/**
- * When a window resets, as every point in time reads (lib/time-zone.ts formatWhen, decision ui-time-formats): "14:00"
- * today, else "16 Dec 19:00", with the year when it is not this one. In the user's zone.
- */
-export function resetWords(resetsAt: number, now: number, zone: string): string {
-  if (dayNumber(resetsAt, zone) === dayNumber(now, zone)) return clock(resetsAt, zone);
-  const sameYear = wallClock(resetsAt, zone).year === wallClock(now, zone).year;
-  return `${formatInZone(resetsAt, { day: 'numeric', month: 'short', ...(sameYear ? {} : { year: 'numeric' }) }, zone)} ${clock(resetsAt, zone)}`;
 }
 
 /** "Extra usage · €0.00 of €140.00 this month". */

@@ -3,8 +3,8 @@
 // meter under it; from 80 % the line is in the warning ink, and at the limit it says until when, in words. Quiet
 // lines say the extra usage of the month, how old a value is that is not fresh, that it is being read, or that there
 // is nothing to read. A setup-token or an API has no plan limits to show: nothing.
-import { useTimeZone } from '@/lib/time-zone';
-import { FRESH_MS, extraWords, resetWords, type SubscriptionUsage as Usage, type UsageWindowView } from '@/lib/plan-usage';
+import { formatWhen, useTimeZone } from '@/lib/time-zone';
+import { FRESH_MS, extraWords, type SubscriptionUsage as Usage, type UsageWindowView } from '@/lib/plan-usage';
 import type { Subscription } from '@/lib/subscriptions';
 import { cn } from '@/lib/utils';
 import { HUE } from '@/shared/view/ui';
@@ -15,8 +15,8 @@ const QUIET = 'text-ui leading-4.5 text-(--color-v2-faint)';
 export const showsUsage = (sub: Pick<Subscription, 'kind' | 'cli'>): boolean => sub.kind === 'signin' && (sub.cli === 'claude' || sub.cli === 'codex');
 
 function windowLine(w: UsageWindowView, now: number, zone: string): string {
-  if (w.level === 'reached') return `${w.label} · Limit reached${w.resetsAt === null ? '' : ` until ${resetWords(w.resetsAt, now, zone)}`}`;
-  return `${w.label} · ${w.usedPercent} %${w.resetsAt === null ? '' : ` · resets ${resetWords(w.resetsAt, now, zone)}`}`;
+  if (w.level === 'reached') return `${w.label} · Limit reached${w.resetsAt === null ? '' : ` until ${formatWhen(w.resetsAt, now, zone)}`}`;
+  return `${w.label} · ${w.usedPercent} %${w.resetsAt === null ? '' : ` · resets ${formatWhen(w.resetsAt, now, zone)}`}`;
 }
 
 function UsageWindow({ window: w, now, zone }: { window: UsageWindowView; now: number; zone: string }) {
@@ -47,7 +47,7 @@ export default function SubscriptionUsage({ sub, usage, reading }: { sub: Subscr
   if (windows.length === 0 && reading && usage?.state !== 'unavailable') quiet = 'Reading usage…';
   else if (windows.length === 0 && usage?.state === 'unavailable') quiet = 'Usage not available';
   if (windows.length === 0 && !quiet) return null;
-  const stale = usage?.asOf != null && now - usage.asOf > FRESH_MS ? `as of ${resetWords(usage.asOf, now, zone)}` : null;
+  const stale = usage?.asOf != null && now - usage.asOf > FRESH_MS ? `as of ${formatWhen(usage.asOf, now, zone)}` : null;
   return (
     <div role="group" aria-label={`Plan usage of ${sub.name}`} className="max-w-80 space-y-1.5 pb-2.5">
       {windows.length > 0 && (

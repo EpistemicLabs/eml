@@ -6,17 +6,17 @@
 import { Gauge } from 'lucide-react';
 
 import { usePaletteOps } from '@/contexts/PaletteOpsContext';
-import { limitWords, resetWords, usageBanners, usePlanUsage, type UsageBanner as Shown } from '@/lib/plan-usage';
+import { limitWords, usageBanners, usePlanUsage, type UsageBanner as Shown } from '@/lib/plan-usage';
 import { namesInWords } from '@/lib/runtime-migration';
 import { useSubscriptions } from '@/lib/subscriptions';
-import { useTimeZone } from '@/lib/time-zone';
+import { formatWhen, useTimeZone } from '@/lib/time-zone';
 import { useSpaces } from '@/stores/useSpaceStore';
 import { Banner, BannerLink } from './Banner';
 
 function bannerText(banner: Shown, now: number, zone: string): string {
   const limit = limitWords(banner.window.label);
   const spaces = namesInWords(banner.spaces);
-  const resets = banner.window.resetsAt === null ? null : resetWords(banner.window.resetsAt, now, zone);
+  const resets = banner.window.resetsAt === null ? null : formatWhen(banner.window.resetsAt, now, zone);
   if (banner.level === 'reached') {
     return resets
       ? `${banner.name} has reached its ${limit} until ${resets}. Sessions in ${spaces} can't run until then.`

@@ -1,20 +1,18 @@
 import { describe, expect, it } from 'vitest';
 
-import { extraWords, resetWords, usageBanners, type SubscriptionUsage } from './plan-usage';
+import { extraWords, limitWords, usageBanners, type SubscriptionUsage } from './plan-usage';
 import type { SpaceUse, Subscription } from './subscriptions';
 
-// The plan limits of the browser sign-ins (host GET /api/subscriptions/usage) as the page words them: when a window
-// resets, the extra usage, and which subscriptions the cockpit-wide banner speaks of.
+// The plan limits of the browser sign-ins (host GET /api/subscriptions/usage) as the page words them: the extra usage,
+// a long window in a sentence, and which subscriptions the cockpit-wide banner speaks of.
 
 const NOW = Date.parse('2026-12-12T08:00:00Z');
 
-describe('when a window resets', () => {
-  it('is the time alone today, else the day and the time, in the user\'s zone', () => {
-    expect(resetWords(Date.parse('2026-12-12T14:00:00Z'), NOW, 'UTC')).toBe('14:00');
-    expect(resetWords(Date.parse('2026-12-16T19:00:00Z'), NOW, 'UTC')).toBe('16 Dec 19:00');
-    // 20:00 UTC is already tomorrow in Bangkok.
-    expect(resetWords(Date.parse('2026-12-12T20:00:00Z'), NOW, 'Asia/Bangkok')).toBe('13 Dec 03:00');
-    expect(resetWords(Date.parse('2027-01-05T09:00:00Z'), NOW, 'UTC')).toBe('5 Jan 2027 09:00');
+describe('a long window in a sentence', () => {
+  it('is its limit by its length, with the model a per-model one counts', () => {
+    expect(limitWords('Week')).toBe('weekly limit');
+    expect(limitWords('Month')).toBe('monthly limit');
+    expect(limitWords('Week · Opus')).toBe('weekly Opus limit');
   });
 });
 
