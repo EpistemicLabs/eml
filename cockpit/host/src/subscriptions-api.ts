@@ -22,8 +22,9 @@ import type { SetupTokenSignIn } from './infrastructure/providers/claude/setup-t
  *   DELETE /api/subscriptions/claude/sign-in/:attempt  → the attempt, cancelled
  *   GET    /api/subscriptions/usage                    → { usage: SubscriptionUsage[] }: the plan limits of each browser
  *                                                        sign-in as known (application/plan-usage.ts); starts nothing
- *   POST   /api/subscriptions/usage/refresh            → the same, after reading the sign-ins whose value is not fresh
- *                                                        (a POST: it starts processes). A read that fails is the state
+ *   POST   /api/subscriptions/usage/refresh            → the same, after reading the Claude Code sign-ins whose value is
+ *                                                        not fresh (a POST: it starts processes; Codex's usage comes
+ *                                                        from its sessions only). A read that fails is the state
  *                                                        'unavailable', never an error status
  *
  * A browser sign-in (Claude Code or Codex, kind signin) signs in once in its one folder on this computer, for every

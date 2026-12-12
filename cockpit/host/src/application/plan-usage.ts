@@ -7,9 +7,10 @@ import type { Subscription } from '../domain/subscription.js'
 
 /**
  * The plan limits of each browser sign-in (Settings › Subscriptions & APIs, the cockpit's usage banner;
- * domain/plan-usage.ts). Sessions report them as they run (record); for a sign-in no session reports, Settings asks
- * for an idle read (refreshIdle), one at a time. Codex is never started beside a Codex session on the same sign-in:
- * its refresh tokens are single-use, so two processes in one folder can sign each other out. Kept in memory only.
+ * domain/plan-usage.ts). Sessions report them as they run (record); for a Claude Code sign-in no session reported
+ * lately, Settings asks for an idle read (refreshIdle), one at a time. A Codex sign-in is never read: its usage comes
+ * from its sessions only, as the cockpit never starts a Codex process of its own in a sign-in's folder (its refresh
+ * tokens are single-use, so two processes in one folder can sign each other out). Kept in memory only.
  */
 
 /** How long a value counts as fresh: no idle read before, and Settings shows no "as of". */
@@ -42,9 +43,8 @@ export interface SubscriptionUsage {
 
 export interface PlanUsageDeps {
   subscriptions: { list(): ReadonlyArray<Pick<Subscription, 'id' | 'cli' | 'kind'>> }
-  readers: Partial<Record<ProviderId, PlanUsageReader>>
-  /** Whether a session of this CLI runs on the subscription now, in a pane or in the chat. */
-  sessionRunsOn: (cli: ProviderId, subscriptionId: string) => boolean
+  /** The idle read of a Claude Code sign-in: the only one there is (Codex's usage comes from its sessions). */
+  readers: { claude?: PlanUsageReader }
   now: () => number
 }
 
@@ -52,7 +52,7 @@ export interface PlanUsage {
   /** What a session on the subscription reported; ignored for one without plan limits or of another CLI. */
   record(subscriptionId: string | null, cli: ProviderId, windows: UsageWindow[]): void
   view(): SubscriptionUsage[]
-  /** Reads each sign-in whose value is not fresh, one at a time; a sign-in read already is not read twice. */
+  /** Reads each Claude Code sign-in whose value is not fresh, one at a time; a sign-in read already is not read twice. */
   refreshIdle(): Promise<void>
   /** Called when what the page shows changed; returns the unsubscribe. */
   onChange(listener: () => void): () => void
@@ -121,9 +121,8 @@ export function createPlanUsage(deps: PlanUsageDeps): PlanUsage {
   }
 
   const readNow = async (sub: Pick<Subscription, 'id' | 'cli'>): Promise<void> => {
-    const reader = deps.readers[sub.cli]
+    const reader = sub.cli === 'claude' ? deps.readers.claude : undefined
     if (!reader || fresh(sub.id)) return
-    if (sub.cli === 'codex' && deps.sessionRunsOn(sub.cli, sub.id)) return
     const started = deps.now()
     const reading = await reader(sub.id).catch(() => null)
     const last = known.get(sub.id)

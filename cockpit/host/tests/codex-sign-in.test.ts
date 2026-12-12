@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events'
 import { describe, expect, it, vi } from 'vitest'
 import type { AppServerProcess } from '../src/infrastructure/providers/codex/app-server-client.js'
-import { CodexSignIn, readCodexAccount, readCodexRateLimits } from '../src/infrastructure/providers/codex/account.js'
+import { CodexSignIn, readCodexAccount } from '../src/infrastructure/providers/codex/account.js'
 import type { SignInTarget } from '../src/domain/agent-provider.js'
 import { fakeOwnRuntime } from './helpers/space-runtime.js'
 
@@ -11,9 +11,7 @@ import { fakeOwnRuntime } from './helpers/space-runtime.js'
  * table per method. All codes and ids are made up.
  */
 
-type Answer = { result?: unknown; error?: { code: number; message: string } } | typeof SILENT
-/** A request the server never answers. */
-const SILENT = 'silent'
+type Answer = { result?: unknown; error?: { code: number; message: string } }
 
 class FakeServer extends EventEmitter {
   stdout = new EventEmitter()
@@ -27,7 +25,6 @@ class FakeServer extends EventEmitter {
         this.written.push(message)
         if (message.id === undefined || !message.method) continue
         const answer = this.answers[message.method] ?? { result: {} }
-        if (answer === SILENT) continue
         queueMicrotask(() => this.say({ id: message.id, ...answer }))
       }
     },
@@ -105,30 +102,6 @@ describe('readCodexAccount', () => {
     expect((await readCodexAccount(none.spawn)).signedIn).toBe(false)
     const own = server({ 'account/read': { result: { account: null, userId: null, requiresOpenaiAuth: false } } })
     expect((await readCodexAccount(own.spawn)).signedIn).toBe(true)
-  })
-})
-
-describe('readCodexRateLimits', () => {
-  it('reads the plan limits of the ChatGPT sign-in and closes its process', async () => {
-    const { spawn, servers } = server({ 'account/rateLimits/read': { result: {
-      ordinaryUsageAllowed: true, rateLimits: { limitId: 'codex', primary: { usedPercent: 4, windowDurationMins: 43200, resetsAt: 1799054239 }, secondary: null, planType: 'go' },
-    } } })
-    expect(await readCodexRateLimits(spawn)).toEqual({ windows: [{ key: 'primary', minutes: 43200, model: null, usedPercent: 4, resetsAt: 1799054239_000 }] })
-    expect(servers[0].methods()).toEqual(['initialize', 'initialized', 'account/rateLimits/read'])
-    expect(servers[0].written.find((m) => m.method === 'account/rateLimits/read')?.params).toEqual({ excludeResetCreditDetails: true })
-    expect(servers[0].closed).toBe(true)
-  })
-
-  it('is nothing for a folder without a ChatGPT sign-in (an API key)', async () => {
-    const { spawn, servers } = server({ 'account/rateLimits/read': { error: { code: -32600, message: 'codex account authentication required to read rate limits' } } })
-    expect(await readCodexRateLimits(spawn)).toBeNull()
-    expect(servers[0].closed).toBe(true)
-  })
-
-  it('is nothing when Codex does not answer in time, and its process is closed', async () => {
-    const { spawn, servers } = server({ 'account/rateLimits/read': SILENT })
-    expect(await readCodexRateLimits(spawn, 20)).toBeNull()
-    expect(servers[0].closed).toBe(true)
   })
 })
 

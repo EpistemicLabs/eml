@@ -491,8 +491,9 @@ What each agent's sessions run on, per agent CLI (`domain/subscription.ts`, deci
 - **Routes:** `GET`/`POST /api/subscriptions`, `PATCH`/`DELETE /api/subscriptions/:id`,
   `/api/subscriptions/claude/sign-in…` (the setup-token attempt), and `PATCH /api/spaces/:id {use}` or `{run}`.
 - **Plan usage** of each Claude Code and Codex browser sign-in (application/plan-usage.ts, in memory only):
-  `GET /api/subscriptions/usage`, `POST /api/subscriptions/usage/refresh` (idle reads, never Codex beside a Codex
-  session on the same sign-in), and `usage` on `/api/events` when it changed.
+  `GET /api/subscriptions/usage`, `POST /api/subscriptions/usage/refresh` (idle reads of the Claude Code sign-ins;
+  Codex's usage comes from its sessions only, never from a Codex process of the cockpit's own), and `usage` on
+  `/api/events` when it changed.
 
 ## Logins (gone)
 

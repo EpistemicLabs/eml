@@ -24,7 +24,6 @@ import { SetupTokenSignIn } from './infrastructure/providers/claude/setup-token.
 import { createPlanUsage } from './application/plan-usage.js'
 import { subscriptionFolderOf } from './domain/subscription-folders.js'
 import { readClaudePlanUsage } from './infrastructure/providers/claude/plan-usage-reader.js'
-import { readCodexRateLimits, spawnAccountServer } from './infrastructure/providers/codex/account.js'
 import { claudeTokenProfile } from './infrastructure/providers/claude/login.js'
 import { SessionLedger } from './session-ledger.js'
 import { readDefaultProvider } from './provider-settings.js'
@@ -1141,31 +1140,16 @@ async function main() {
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms).unref()),
   })
   const threadReader = new ReadThread({ taskOf: (sessionId) => ledger.get(sessionId)?.taskId ?? null, read: (taskId) => threadClient.read(taskId), confirm: (taskId, ids) => threadClient.confirm(taskId, ids), reportsTurns: (sessionId) => ledger.get(sessionId)?.runtime === 'sdk', log })
-  // The plan limits of each browser sign-in (application/plan-usage.ts): what sessions report, and idle reads in the
-  // sign-in's folder for Settings. A session of a CLI runs on a subscription when its space runs that CLI on it.
-  const sessionRunsOn = (cli: ProviderId, subscriptionId: string): boolean => spaces.list()
-    .filter((space) => space.use?.[cli] === subscriptionId)
-    .some((space) => ledger.list(undefined, space.ledgerKey)
-      .some((session) => session.provider === cli && (bridge.isRunning(session.sessionId) || chat.isRunning(session.sessionId))))
-  const signedInFolder = (subscriptionId: string, cli: ProviderId): string | null => {
-    const folder = subscriptionFolderOf(COCKPIT_HOME, subscriptionId, cli)
-    return fs.existsSync(folder) ? folder : null
-  }
+  // The plan limits of each browser sign-in (application/plan-usage.ts): what sessions report, and for Settings an
+  // idle read in a Claude Code sign-in's folder. Codex's come from its sessions only.
   const planUsage = createPlanUsage({
     subscriptions: subscriptionStore,
     readers: {
       claude: async (subscriptionId) => {
-        const folder = signedInFolder(subscriptionId, 'claude')
-        return folder ? readClaudePlanUsage(folder, baseAgentEnv()) : null
-      },
-      codex: async (subscriptionId) => {
-        const folder = signedInFolder(subscriptionId, 'codex')
-        // Right before Codex starts: never beside a Codex session on the same sign-in (its refresh tokens are single-use).
-        if (!folder || sessionRunsOn('codex', subscriptionId)) return null
-        return readCodexRateLimits(() => spawnAccountServer(folder))
+        const folder = subscriptionFolderOf(COCKPIT_HOME, subscriptionId, 'claude')
+        return fs.existsSync(folder) ? readClaudePlanUsage(folder, baseAgentEnv()) : null
       },
     },
-    sessionRunsOn,
     now: () => Date.now(),
   })
   const chat = new ChatBridge({

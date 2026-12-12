@@ -1,15 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import { createPlanUsage, FRESH_MS, type PlanUsageDeps, type PlanUsageReader } from '../src/application/plan-usage.js'
 import type { PlanUsageReading, UsageWindow } from '../src/domain/plan-usage.js'
-import type { ProviderId } from '../src/domain/agent-provider.js'
 
 /**
- * The plan limits per subscription (application/plan-usage.ts) with a clock, readers and sessions that are none:
- * what sessions report, what the idle reads add, and when the page hears of a change.
+ * The plan limits per subscription (application/plan-usage.ts) with a clock and a reader that are none: what sessions
+ * report, what the idle reads of Claude Code sign-ins add (Codex is never read: its usage comes from its sessions),
+ * and when the page hears of a change.
  */
 
 const SUBS = [
   { id: 'sub-claude1', cli: 'claude' as const, kind: 'signin' as const },
+  { id: 'sub-claude2', cli: 'claude' as const, kind: 'signin' as const },
   { id: 'sub-codex01', cli: 'codex' as const, kind: 'signin' as const },
   { id: 'sub-token01', cli: 'claude' as const, kind: 'token' as const },
   { id: 'sub-api0001', cli: 'codex' as const, kind: 'api' as const },
@@ -25,13 +26,12 @@ const month = (usedPercent: number): UsageWindow => ({ key: 'primary', minutes: 
 interface Fakes {
   clock: { now: number }
   reads: string[]
-  running: Set<string>
   answers: Map<string, PlanUsageReading | null>
   gate: { open: (() => void) | null; held: boolean }
 }
 
 function setup(over: Partial<PlanUsageDeps> = {}) {
-  const fakes: Fakes = { clock: { now: T0 }, reads: [], running: new Set(), answers: new Map(), gate: { open: null, held: false } }
+  const fakes: Fakes = { clock: { now: T0 }, reads: [], answers: new Map(), gate: { open: null, held: false } }
   const reader: PlanUsageReader = async (id) => {
     fakes.reads.push(id)
     if (fakes.gate.held) await new Promise<void>((resolve) => { fakes.gate.open = resolve })
@@ -39,8 +39,7 @@ function setup(over: Partial<PlanUsageDeps> = {}) {
   }
   const usage = createPlanUsage({
     subscriptions: { list: () => SUBS },
-    readers: { claude: reader, codex: reader },
-    sessionRunsOn: (cli: ProviderId, id: string) => fakes.running.has(`${cli}:${id}`),
+    readers: { claude: reader },
     now: () => fakes.clock.now,
     ...over,
   })
@@ -69,7 +68,7 @@ describe('what sessions report', () => {
     usage.record('sub-gone0001', 'claude', [five(1)])
     usage.record('sub-claude1', 'codex', [five(1)])
     usage.record(null, 'claude', [five(1)])
-    expect(usage.view().map((u) => u.subscriptionId)).toEqual(['sub-claude1', 'sub-codex01'])
+    expect(usage.view().map((u) => u.subscriptionId)).toEqual(['sub-claude1', 'sub-claude2', 'sub-codex01'])
     expect(usage.view().every((u) => u.state === 'unread' && u.windows.length === 0 && u.asOf === null)).toBe(true)
   })
 
@@ -95,33 +94,27 @@ describe('the idle reads', () => {
   it('read what is not fresh, and nothing that is', async () => {
     const { usage, fakes } = setup()
     fakes.answers.set('sub-claude1', { windows: [five(3)] })
-    fakes.answers.set('sub-codex01', { windows: [month(4)] })
+    fakes.answers.set('sub-claude2', { windows: [week(4)] })
     usage.record('sub-claude1', 'claude', [five(2)])
     fakes.clock.now = T0 + FRESH_MS - 1
     await usage.refreshIdle()
-    expect(fakes.reads).toEqual(['sub-codex01'])
-    expect(of(usage, 'sub-codex01')).toMatchObject({ state: 'known', asOf: T0 + FRESH_MS - 1, windows: [{ key: 'primary', label: 'Month', usedPercent: 4, long: true }] })
+    expect(fakes.reads).toEqual(['sub-claude2'])
+    expect(of(usage, 'sub-claude2')).toMatchObject({ state: 'known', asOf: T0 + FRESH_MS - 1, windows: [{ key: 'seven_day', label: 'Week', usedPercent: 4, long: true }] })
     fakes.clock.now = T0 + FRESH_MS
     await usage.refreshIdle()
-    expect(fakes.reads).toEqual(['sub-codex01', 'sub-claude1'])
+    expect(fakes.reads).toEqual(['sub-claude2', 'sub-claude1'])
     expect(of(usage, 'sub-claude1')?.windows[0].usedPercent).toBe(3)
   })
 
-  it('never start Codex beside a Codex session on the same sign-in: its last value stays', async () => {
+  it('never read a Codex sign-in: what its sessions reported stays, and one none reported stays unread', async () => {
     const { usage, fakes } = setup()
+    await usage.refreshIdle()
+    expect(of(usage, 'sub-codex01')).toMatchObject({ state: 'unread', asOf: null, windows: [] })
     usage.record('sub-codex01', 'codex', [month(20)])
     fakes.clock.now = T0 + 10 * FRESH_MS
-    fakes.running.add('codex:sub-codex01')
     await usage.refreshIdle()
     expect(fakes.reads).not.toContain('sub-codex01')
     expect(of(usage, 'sub-codex01')).toMatchObject({ state: 'known', asOf: T0, windows: [{ usedPercent: 20 }] })
-  })
-
-  it('read Claude Code beside a Claude session on the same sign-in', async () => {
-    const { usage, fakes } = setup()
-    fakes.running.add('claude:sub-claude1')
-    await usage.refreshIdle()
-    expect(fakes.reads).toContain('sub-claude1')
   })
 
   it('a read with nothing to say makes it unavailable, and keeps what was known', async () => {
@@ -130,7 +123,7 @@ describe('the idle reads', () => {
     fakes.clock.now = T0 + 2 * FRESH_MS
     await usage.refreshIdle()
     expect(of(usage, 'sub-claude1')).toMatchObject({ state: 'unavailable', asOf: T0, windows: [{ key: 'seven_day', usedPercent: 30 }] })
-    expect(of(usage, 'sub-codex01')).toMatchObject({ state: 'unavailable', asOf: null, windows: [] })
+    expect(of(usage, 'sub-claude2')).toMatchObject({ state: 'unavailable', asOf: null, windows: [] })
   })
 
   it('carry a plan\'s extra usage', async () => {
@@ -154,7 +147,7 @@ describe('the idle reads', () => {
       await new Promise((resolve) => setImmediate(resolve))
     }
     await Promise.all([first, second])
-    expect(fakes.reads).toEqual(['sub-claude1', 'sub-codex01'])
+    expect(fakes.reads).toEqual(['sub-claude1', 'sub-claude2'])
   })
 
   it('keep what a session reported while the read ran, and add only the windows it did not report', async () => {
@@ -184,7 +177,7 @@ describe('the idle reads', () => {
     fail = false
     fakes.clock.now = T0 + 2 * FRESH_MS
     await usage.refreshIdle()
-    expect(reads).toEqual(['sub-claude1', 'sub-claude1'])
+    expect(reads.filter((id) => id === 'sub-claude1')).toEqual(['sub-claude1', 'sub-claude1'])
     expect(of(usage, 'sub-claude1')).toMatchObject({ state: 'known', windows: [{ usedPercent: 4 }] })
   })
 
@@ -193,7 +186,7 @@ describe('the idle reads', () => {
     const { usage } = setup({ readers: { claude: failing } })
     await usage.refreshIdle()
     expect(of(usage, 'sub-claude1')?.state).toBe('unavailable')
-    // No reader for Codex: nothing changes.
+    // Codex is never read: nothing changes.
     expect(of(usage, 'sub-codex01')?.state).toBe('unread')
   })
 })
@@ -207,7 +200,8 @@ describe('the page hears', () => {
     fakes.answers.set('sub-claude1', { windows: [five(3)] })
     expect(() => usage.record('sub-codex01', 'codex', [month(1)])).not.toThrow()
     await usage.refreshIdle()
-    expect(heard).toBe(2)
+    // The Codex report, the first sign-in read, the second one with nothing to say.
+    expect(heard).toBe(3)
     fakes.clock.now = T0 + 2 * FRESH_MS
     fakes.answers.set('sub-claude1', { windows: [five(9)] })
     await usage.refreshIdle()
@@ -227,7 +221,7 @@ describe('the page hears', () => {
     expect(heard).toBe(2)
     usage.record('sub-claude1', 'claude', [five(13, T0 + 3 * HOUR)])
     expect(heard).toBe(3)
-    fakes.answers.set('sub-codex01', null)
+    fakes.answers.set('sub-claude2', null)
     await usage.refreshIdle()
     expect(heard).toBe(4)
     stop()
