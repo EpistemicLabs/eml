@@ -351,6 +351,22 @@ describe('the search window', () => {
     expect(dialog()).toBeTruthy();
   });
 
+  it('keeps the cursor in the picked task\'s chat when the window\'s first frame comes after the pick', async () => {
+    // A slow machine: the frame that puts the cursor in the search on open runs after the chat took it.
+    const { requestAnimationFrame: raf, cancelAnimationFrame: caf } = window;
+    window.requestAnimationFrame = (cb) => window.setTimeout(() => cb(performance.now()), 300);
+    window.cancelAnimationFrame = (id) => window.clearTimeout(id);
+    try {
+      mount();
+      pick('Phone close button');
+      await replyFocused();
+      await act(() => new Promise((done) => { window.setTimeout(done, 400); }));
+      expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Message s-phone' }));
+    } finally {
+      Object.assign(window, { requestAnimationFrame: raf, cancelAnimationFrame: caf });
+    }
+  });
+
   it('closes when an engram is opened from it, as its drawer lies under it', () => {
     const view = mount();
     pick('Phone close button');
