@@ -53,6 +53,7 @@ import { PhoneNavContext } from './phone-nav';
 import { SPACE_CHANGED_EVENT } from '@/stores/useSpaceStore';
 import { useQueryClient } from '@tanstack/react-query';
 import UpdateBanner from './UpdateBanner';
+import UsageBanner from './UsageBanner';
 import AgentUpgradeBanner from './AgentUpgradeBanner';
 import RuntimeMigrationBanner from './RuntimeMigrationBanner';
 import BrainHygieneBanner from './BrainHygieneBanner';
@@ -350,6 +351,7 @@ function AppContentInner() {
         {/* On a phone the top banner sits between the floating menu and close buttons. */}
         <div className={cn('peer', compact && 'pt-[env(safe-area-inset-top)] empty:hidden', compact && !ownHeader && '[&>:first-child]:mx-[calc(var(--inset-phone-nav)+--spacing(1))]')}>
           <UpdateBanner />
+          <UsageBanner />
           <AgentUpgradeBanner />
           <RuntimeMigrationBanner />
           <TeamBanner />
