@@ -7,6 +7,7 @@ import { SETTINGS_MAIN_TABS } from '../../constants/constants';
 import { showAddInSettings, showSubscriptionsAt } from '../../hooks/useAgents';
 import SubscriptionsTab from './SubscriptionsTab';
 import { loadSpaces } from '@/stores/useSpaceStore';
+import { setTimeZoneForTest } from '@/lib/time-zone';
 
 // Settings › Subscriptions & APIs: what the spaces' sessions run on, per CLI, with the spaces on each as chips; adding a
 // subscription (a browser sign-in by default, else a setup-token or an API) under a name the user gives; renaming one;
@@ -58,6 +59,9 @@ let providersNow: unknown[];
 /** The host's refusal of a sign-in's start, if any. */
 let signInRefusal: string | null;
 let spaceAnswers: Record<string, { status: number; body: unknown }>;
+/** The plan usage the host knows (GET /api/subscriptions/usage), and what a refresh answers; null: it never answers. */
+let usageNow: unknown[];
+let refreshed: unknown[] | null;
 
 beforeEach(() => {
   calls = [];
@@ -69,10 +73,17 @@ beforeEach(() => {
   signInRefusal = null;
   signedIn = new Set(['sub-lasse']);
   stateFailure = null;
+  usageNow = [];
+  refreshed = [];
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const method = init?.method ?? 'GET';
     calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : null });
+    if (url === '/api/subscriptions/usage' && method === 'GET') return Response.json({ usage: usageNow });
+    if (url === '/api/subscriptions/usage/refresh' && method === 'POST') {
+      if (refreshed === null) return new Promise<Response>(() => undefined);
+      return Response.json({ usage: refreshed });
+    }
     if (url === '/api/subscriptions/claude/sign-in' && method === 'POST') {
       return Response.json({ id: 'a1', state: 'waiting', url: 'https://claude.example/oauth', userCode: null, takesCode: true, error: null, suggestedName: null });
     }
@@ -807,7 +818,7 @@ describe('Settings › Subscriptions & APIs › adding a browser sign-in', () =>
     expect([...claude.querySelectorAll('[data-effect] p')].map((p) => p.textContent)).toEqual(['Main switches from Lasse Max to Lasse Pro.', 'Research starts running on Lasse Pro.']);
     fireEvent.click(within(claude).getByRole('button', { name: 'Back' }));
     expect((within(claude).getByRole('textbox', { name: 'Name' }) as HTMLInputElement).value).toBe('Lasse Pro');
-    expect(calls.some((c) => c.method === 'POST')).toBe(false);
+    expect(calls.some((c) => c.method === 'POST' && c.url !== '/api/subscriptions/usage/refresh')).toBe(false);
   });
 
   it('signs in once for spaces of one agent, and saves the switches only once that is done', async () => {
@@ -944,5 +955,90 @@ describe('Settings › Subscriptions & APIs › a sign-in that fails', () => {
     const problem = await within(row).findByText('Claude Code could not start the sign-in.');
     expect(line.contains(problem)).toBe(false);
     expect(line.compareDocumentPosition(problem) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+});
+
+describe('Settings › Subscriptions & APIs › plan usage', () => {
+  const NOW = Date.parse('2026-12-12T08:00:00Z');
+  const usageOf = async (name: string) => within((await screen.findByRole('list', { name: `Spaces on ${name}` })).closest('[data-subscription]') as HTMLElement);
+  const KNOWN = [
+    {
+      subscriptionId: 'sub-lasse', state: 'known', asOf: NOW - 5_000,
+      windows: [
+        { key: 'five_hour', label: '5 hours', usedPercent: 2, resetsAt: Date.parse('2026-12-12T14:00:00Z'), long: false, level: 'ok' },
+        { key: 'seven_day', label: 'Week', usedPercent: 100, resetsAt: Date.parse('2026-12-17T19:00:00Z'), long: true, level: 'reached' },
+      ],
+      extra: { used: 0, limit: 14000, currency: 'EUR', decimals: 2 },
+    },
+    { subscriptionId: 'sub-rp', state: 'unavailable', asOf: null, windows: [] },
+    {
+      subscriptionId: 'sub-gpt', state: 'known', asOf: Date.parse('2026-12-12T07:50:00Z'),
+      windows: [{ key: 'primary', label: 'Month', usedPercent: 84, resetsAt: Date.parse('2027-01-05T09:00:00Z'), long: true, level: 'near' }],
+    },
+  ];
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
+    setTimeZoneForTest('UTC');
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    setTimeZoneForTest(null);
+  });
+
+  it('reads the sign-ins once as the page opens', async () => {
+    await renderTab();
+    await waitFor(() => expect(calls.filter((c) => c.url === '/api/subscriptions/usage/refresh' && c.method === 'POST')).toHaveLength(1));
+  });
+
+  it('shows each window of a browser sign-in with how full it is, when it resets, and a meter', async () => {
+    refreshed = KNOWN;
+    await renderTab();
+    const lasse = await usageOf('Lasse Max');
+    expect(await lasse.findByText('5 hours · 2 % · resets 14:00')).toBeTruthy();
+    const meter = lasse.getByRole('meter', { name: '5 hours used' });
+    expect(meter.getAttribute('aria-valuenow')).toBe('2');
+    expect(lasse.getByText('Extra usage · €0.00 of €140.00 this month')).toBeTruthy();
+    // Fresh: no "as of".
+    expect(lasse.queryByText(/^as of/)).toBeNull();
+  });
+
+  it('says a reached limit in words, until when', async () => {
+    refreshed = KNOWN;
+    await renderTab();
+    const lasse = await usageOf('Lasse Max');
+    expect(await lasse.findByText('Week · Limit reached until 17 Dec 19:00')).toBeTruthy();
+    expect(lasse.getByRole('meter', { name: 'Week used' }).getAttribute('aria-valuenow')).toBe('100');
+  });
+
+  it('says how old a value is that is not fresh', async () => {
+    refreshed = KNOWN;
+    await renderTab();
+    const gpt = await usageOf('ChatGPT Plus');
+    expect(await gpt.findByText('Month · 84 % · resets 5 Jan 2027 09:00')).toBeTruthy();
+    expect(gpt.getByText('as of 07:50')).toBeTruthy();
+  });
+
+  it('says quietly when there is nothing to read, and while it reads', async () => {
+    refreshed = KNOWN;
+    await renderTab();
+    expect(await (await usageOf('Lasse rpvibat')).findByText('Usage not available')).toBeTruthy();
+    cleanup();
+    refreshed = null;
+    usageNow = [{ subscriptionId: 'sub-lasse', state: 'unread', asOf: null, windows: [] }];
+    await renderTab();
+    expect(await (await usageOf('Lasse Max')).findByText('Reading usage…')).toBeTruthy();
+  });
+
+  it('shows nothing of the kind under a setup-token or an API', async () => {
+    refreshed = KNOWN;
+    await renderTab();
+    await (await usageOf('Lasse Max')).findByText('5 hours · 2 % · resets 14:00');
+    for (const name of ['Work Max', 'Azure OpenAI · gpt-5-codex']) {
+      const row = await usageOf(name);
+      expect(row.queryByRole('meter')).toBeNull();
+      expect(row.queryByText(/Usage not available|Reading usage/)).toBeNull();
+    }
   });
 });
