@@ -7,6 +7,8 @@ import { CLAUDE_BIN } from './runtime.js'
 /**
  * The plan limits of a Claude Code sign-in while no session reports them: one Claude Code process in the
  * subscription's folder, asked for its usage and closed again. It sends no prompt, so it spends nothing of the plan.
+ * It starts from the environment a session starts from (the host passes it in: pty-bridge.ts baseAgentEnv), never the
+ * host's own: a key, token or endpoint in the host's shell would have it read another account than the folder's.
  *
  * The read is the SDK's experimental one: this is the only place that names it. A Claude Code without it, a refusal or
  * no answer in time is no reading (null), never an error.
@@ -23,10 +25,12 @@ export interface UsageQuery {
 
 export interface UsageQueryOptions {
   configDir: string
+  /** The whole environment of the process. */
+  env: Record<string, string>
 }
 
 /** A Claude Code process in the folder with no prompt, no tools, no settings and no session kept. */
-export function openUsageQuery({ configDir }: UsageQueryOptions): UsageQuery {
+export function openUsageQuery({ env }: UsageQueryOptions): UsageQuery {
   let release = () => {}
   const released = new Promise<void>((resolve) => { release = resolve })
   // A prompt stream that says nothing and ends with the read.
@@ -37,7 +41,7 @@ export function openUsageQuery({ configDir }: UsageQueryOptions): UsageQuery {
     prompt: nothing(),
     options: {
       cwd: tmpdir(),
-      env: { ...process.env, CLAUDE_CONFIG_DIR: configDir },
+      env,
       pathToClaudeCodeExecutable: CLAUDE_BIN,
       tools: [],
       persistSession: false,
@@ -54,12 +58,15 @@ export function openUsageQuery({ configDir }: UsageQueryOptions): UsageQuery {
   }
 }
 
-/** The plan limits of the sign-in in `configDir`; null when Claude Code has none to say or does not answer in time. */
-export async function readClaudePlanUsage(configDir: string, timeoutMs = READ_TIMEOUT_MS, open: (options: UsageQueryOptions) => UsageQuery = openUsageQuery): Promise<PlanUsageReading | null> {
+/**
+ * The plan limits of the sign-in in `configDir`, read by a process with `baseEnv` and the folder; null when Claude Code
+ * has none to say or does not answer in time.
+ */
+export async function readClaudePlanUsage(configDir: string, baseEnv: Record<string, string>, timeoutMs = READ_TIMEOUT_MS, open: (options: UsageQueryOptions) => UsageQuery = openUsageQuery): Promise<PlanUsageReading | null> {
   let timer: NodeJS.Timeout | undefined
   let usage: UsageQuery | null = null
   try {
-    usage = open({ configDir })
+    usage = open({ configDir, env: { ...baseEnv, CLAUDE_CONFIG_DIR: configDir } })
     const read = usage[USAGE_METHOD]
     if (!read) return null
     const timeout = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), timeoutMs) })

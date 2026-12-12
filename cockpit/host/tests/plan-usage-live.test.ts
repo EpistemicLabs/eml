@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { readClaudePlanUsage } from '../src/infrastructure/providers/claude/plan-usage-reader.js'
 import { readCodexRateLimits, spawnAccountServer } from '../src/infrastructure/providers/codex/account.js'
+import { baseAgentEnv } from '../src/pty-bridge.js'
 
 // The idle readers of the plan limits against the real agent CLIs, opt-in (never in CI): each reads the folder of a
 // browser sign-in named here and must find at least one window. They send no prompt and spend nothing of the plan.
@@ -12,7 +13,7 @@ const codexHome = process.env.EML_LIVE_USAGE_CODEX_HOME
 
 describe('the plan limits read from the real agent CLIs', () => {
   it.runIf(Boolean(claudeDir))('reads a Claude Code sign-in\'s windows', async () => {
-    const reading = await readClaudePlanUsage(claudeDir as string)
+    const reading = await readClaudePlanUsage(claudeDir as string, baseAgentEnv())
     expect(reading?.windows.length).toBeGreaterThan(0)
   }, 60_000)
 
