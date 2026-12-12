@@ -416,7 +416,7 @@ export class EngramStore {
       WHERE e.type = 'decision' AND e.status = 'active'
         AND coalesce(json_extract(e.properties, '$.binding'), 'standing') = 'standing'
         AND e.created_at < ?
-        AND NOT EXISTS (SELECT 1 FROM entries x WHERE x.engram_id = e.id AND x.kind = 'review' AND x.at >= ?)
+        AND NOT EXISTS (SELECT 1 FROM entries x WHERE x.object_kind = 'engram' AND x.object_id = e.id AND x.kind = 'review' AND x.at >= ?)
       GROUP BY e.id
       ORDER BY e.created_at ASC, e.ord ASC
     `).all(migrated.applied_at, migrated.applied_at) as Array<{ id: string, scope: string, title: string | null, type: string, task: string }>

@@ -1,6 +1,6 @@
 {
   "schema": 29,
-  "contract": "e9c718ee785c1192dceb65b85ef7de320dc9591b6efbd6d082e7f4ba27da9431",
+  "contract": "e9289203122abe8bde660fca16802881d45131bf5ccb17203579f6ca3e89e1c9",
   "document": {
     "calls": {
       "engram.confirm_review": {
@@ -167,6 +167,10 @@
       }
     },
     "enums": {
+      "decision_create_status": [
+        "active",
+        "proposed"
+      ],
       "detection_method": [
         "manual",
         "agent_declared",
@@ -243,7 +247,7 @@
       ]
     },
     "frozen_log": {
-      "state_hash": "8e56b40876477708b5de1c71d492dd7da4ac0a104abf666f84b084b8f4ba88f2"
+      "state_hash": "f45cf2608e081ff881c17a1db71ab9b496caedd4f74dc3bb36da670d810f8508"
     },
     "limits": {
       "learning_content_chars": 200,
@@ -780,6 +784,9 @@
     "schema": 29,
     "type_fields": {
       "decision": {
+        "agreed": {
+          "kind": "text"
+        },
         "alternatives": {
           "kind": "text[]",
           "required": true

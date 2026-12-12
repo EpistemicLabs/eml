@@ -281,5 +281,5 @@ function update(ctx: CommandContext, id: string, patch: EngramPatch): StoredEngr
 
 /** v0.29: the decision was written proposed (its journal's created change says so). */
 function beganProposed(ctx: CommandContext, id: string): boolean {
-  return ctx.db.prepare(`SELECT 1 FROM entries WHERE engram_id = ? AND kind = 'change' AND field = 'created' AND json_extract(to_value, '$.status') = 'proposed' LIMIT 1`).get(id) !== undefined
+  return ctx.db.prepare(`SELECT 1 FROM entries WHERE object_kind = 'engram' AND object_id = ? AND kind = 'change' AND field = 'created' AND json_extract(to_value, '$.status') = 'proposed' LIMIT 1`).get(id) !== undefined
 }
