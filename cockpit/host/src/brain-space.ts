@@ -15,7 +15,7 @@ import { codexConfigFile } from './infrastructure/providers/codex/index.js'
 import { qwenSettingsFile } from './infrastructure/providers/qwen/index.js'
 import type { SpacePluginFiles } from './application/space-plugins.js'
 import type { SkillOffLists } from './domain/space-skills.js'
-import { PROVIDER_IDS, type AgentProvider, type ProviderId, type SessionSpace } from './domain/agent-provider.js'
+import { PROVIDER_IDS, signInStateOf, type AgentProvider, type ProviderId, type SessionSpace } from './domain/agent-provider.js'
 import { subscriptionStore } from './infrastructure/subscription-store.js'
 import { DEFAULT_SPACE_COLOR, type SpaceColor } from './domain/space-color.js'
 import { chromeWorksOn } from './domain/subscription.js'
@@ -154,8 +154,7 @@ export async function signedInFor(space: Pick<BrainSpace, 'runtime'>, provider: 
   const credential = own.credential ? own.credential(provider.id) : { kind: 'own' as const }
   if (credential === null) return false
   if (credential.kind !== 'own') return true
-  const auth = provider.auth
-  const state = await (auth.signInState ? auth.signInState(own) : auth.signedIn(own)).catch(() => null)
+  const state = await signInStateOf(provider.auth, own)
   // A check that failed keeps what was known before.
   const folder = own.configDirs[provider.id]
   if (folder && state !== null) signInStates.set(signInKey(provider.id, folder), state)
