@@ -38,7 +38,7 @@ function migration(options: { failRecord?: boolean; failMoveOf?: string; oldRun?
     transcripts: {
       find: files.transcripts.find,
       move: (file, from, to) => {
-        if (options.failMoveOf && file.endsWith(options.failMoveOf)) throw new Error('EIO')
+        if (options.failMoveOf && path.basename(file) === options.failMoveOf) throw new Error('EIO')
         return files.transcripts.move(file, from, to)
       },
     },
@@ -96,7 +96,7 @@ describe('the runtime migration on real folders', () => {
     fs.renameSync(`${H}/home/claude/projects/-x`, `${H}/home/claude/projects/-y`)
     write(`${H}/home/claude/projects/-y/p1/subagent.jsonl`)
     const move: MigrationOp = { op: 'move-session', sessionId: 's1', provider: 'claude', providerSessionId: 'p1', from: `${H}/home/claude`, to: `${H}/work/claude` }
-    await migration({ failMoveOf: '/p1', oldRun: [move] }).atStart()
+    await migration({ failMoveOf: 'p1', oldRun: [move] }).atStart()
     // That run failed and was taken back: the chat is where it was, and nothing it made is left in the target.
     expect(fs.existsSync(`${H}/home/claude/projects/-y/p1.jsonl`)).toBe(true)
     expect(fs.existsSync(`${H}/home/claude/projects/-y/p1/subagent.jsonl`)).toBe(true)
