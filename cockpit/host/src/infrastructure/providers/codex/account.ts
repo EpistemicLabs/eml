@@ -4,7 +4,9 @@ import * as path from 'node:path'
 import type { AgentSignIn, SignInTarget, SignInAttempt } from '../../../domain/agent-provider.js'
 import { folderFor } from '../../../domain/folder-set.js'
 import { defaultSignInLog, expiredText, signInLine, signInTargetName, type SignInLog, type SignInOutcome } from '../sign-in-log.js'
+import type { PlanUsageReading } from '../../../domain/plan-usage.js'
 import { AppServerClient, type AppServerProcess } from './app-server-client.js'
+import { codexWindows, mergeSnapshot } from './plan-usage.js'
 import { codexRuntime } from './runtime.js'
 
 /**
@@ -112,6 +114,21 @@ export async function readCodexAccount(spawnServer: SpawnAccountServer, timeoutM
       plan: chatgpt?.planType ?? null,
     }
   })
+}
+
+/**
+ * The plan limits of the ChatGPT sign-in, from a process of its own (`account/rateLimits/read`); null when Codex has
+ * none to say (a folder on an API key: "authentication required"), refuses or does not answer in time.
+ */
+export async function readCodexRateLimits(spawnServer: SpawnAccountServer, timeoutMs = READ_TIMEOUT_MS): Promise<PlanUsageReading | null> {
+  try {
+    return await withAccountServer(spawnServer, timeoutMs, 'Codex did not say its plan limits.', async (client) => {
+      const answer = await client.request('account/rateLimits/read', { excludeResetCreditDetails: true }) as { rateLimits?: unknown } | null
+      return { windows: codexWindows(mergeSnapshot(null, answer?.rateLimits)) }
+    })
+  } catch {
+    return null
+  }
 }
 
 interface Running {
