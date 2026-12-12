@@ -157,6 +157,20 @@ describe('the idle reads', () => {
     expect(fakes.reads).toEqual(['sub-claude1', 'sub-codex01'])
   })
 
+  it('keep what a session reported while the read ran, and add only the windows it did not report', async () => {
+    const { usage, fakes } = setup()
+    fakes.gate.held = true
+    fakes.answers.set('sub-claude1', { windows: [five(10), week(30)] })
+    const reading = usage.refreshIdle()
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(fakes.reads).toEqual(['sub-claude1'])
+    usage.record('sub-claude1', 'claude', [five(50)])
+    fakes.gate.held = false
+    fakes.gate.open?.()
+    await reading
+    expect(of(usage, 'sub-claude1')?.windows.map((w) => [w.key, w.usedPercent])).toEqual([['five_hour', 50], ['seven_day', 30]])
+  })
+
   it('go on after a read that failed', async () => {
     let fail = true
     const reads: string[] = []

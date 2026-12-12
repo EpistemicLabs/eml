@@ -65,6 +65,8 @@ interface Known {
   at: number | null
   state: SubscriptionUsage['state']
   source: 'session' | 'read'
+  /** When a session last reported each window, by key: a read that started before it does not overwrite it. */
+  reported: Map<string, number>
 }
 
 const windowView = (w: UsageWindow): UsageWindowView => ({
@@ -122,15 +124,19 @@ export function createPlanUsage(deps: PlanUsageDeps): PlanUsage {
     const reader = deps.readers[sub.cli]
     if (!reader || fresh(sub.id)) return
     if (sub.cli === 'codex' && deps.sessionRunsOn(sub.cli, sub.id)) return
+    const started = deps.now()
     const reading = await reader(sub.id).catch(() => null)
     const last = known.get(sub.id)
+    const reported = last?.reported ?? new Map<string, number>()
     if (reading) {
+      // What a session reported while the read ran is newer than the read: only the other windows come from it.
+      const older = reading.windows.filter((w) => (reported.get(w.key) ?? -Infinity) < started)
       known.set(sub.id, {
-        windows: mergeWindows(last?.windows ?? [], reading.windows), at: deps.now(), state: 'known', source: 'read',
+        windows: mergeWindows(last?.windows ?? [], older), at: deps.now(), state: 'known', source: 'read', reported,
         ...(reading.extra ? { extra: reading.extra } : {}),
       })
     } else {
-      known.set(sub.id, { windows: last?.windows ?? [], at: last?.at ?? null, state: 'unavailable', source: last?.source ?? 'read', ...(last?.extra ? { extra: last.extra } : {}) })
+      known.set(sub.id, { windows: last?.windows ?? [], at: last?.at ?? null, state: 'unavailable', source: last?.source ?? 'read', reported, ...(last?.extra ? { extra: last.extra } : {}) })
     }
     changed()
   }
@@ -151,7 +157,10 @@ export function createPlanUsage(deps: PlanUsageDeps): PlanUsage {
       const sub = subscriptionId ? deps.subscriptions.list().find((s) => s.id === subscriptionId) : undefined
       if (!sub || sub.cli !== cli || !usageSupported(sub)) return
       const last = known.get(sub.id)
-      known.set(sub.id, { windows: mergeWindows(last?.windows ?? [], windows), at: deps.now(), state: 'known', source: 'session', ...(last?.extra ? { extra: last.extra } : {}) })
+      const at = deps.now()
+      const reported = new Map(last?.reported)
+      for (const w of windows) reported.set(w.key, at)
+      known.set(sub.id, { windows: mergeWindows(last?.windows ?? [], windows), at, state: 'known', source: 'session', reported, ...(last?.extra ? { extra: last.extra } : {}) })
       changed()
     },
     view,
