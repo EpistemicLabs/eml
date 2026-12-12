@@ -9,6 +9,7 @@ import { folderFor } from '../../../domain/folder-set.js'
 import { NO_FILE_RESTORE, type FileRestore } from '../../../domain/rewind.js'
 import { permissionModeOf } from './login.js'
 import { claudeEventWindows } from './plan-usage.js'
+import { readSessionUsage } from './session-usage.js'
 import { CLAUDE_BIN } from './runtime.js'
 import { readRewindPoint } from './rewind-point.js'
 import { transcriptPathFor } from './session-summary.js'
@@ -727,6 +728,24 @@ class ClaudeSdkRuntime implements SessionRuntime {
     })
     void this.pump()
     void this.announce()
+    void this.readUsage()
+  }
+
+  /**
+   * The plan limits of the sign-in the session runs on, read once as it starts, on its own Query and beside its work:
+   * nothing waits for it, and a failure is no one's concern. Only on a sign-in (`own`): a setup-token or an API has
+   * no plan limits to read. Its rate_limit_events keep them up to date after that.
+   */
+  private async readUsage(): Promise<void> {
+    if (this.request.space.runtime?.credential?.('claude')?.kind !== 'own') return
+    try {
+      await this.query.initializationResult()
+    } catch {
+      return
+    }
+    const reading = await readSessionUsage(this.query)
+    if (!reading || this.closing || (reading.windows.length === 0 && !reading.extra)) return
+    this.emit({ kind: 'plan_usage', windows: reading.windows, ...(reading.extra ? { extra: reading.extra } : {}) })
   }
 
   /** Which conversation the CLI runs: a new one, the stored one at its end, or the stored one at a rewind point. */
