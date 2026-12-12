@@ -9,7 +9,8 @@
 // under the group says so); a sign-in lost later is said under the chips, its Sign in the one filled button; one faint
 // line per group names the spaces without one. A space's page opens this one at a subscription's row or a CLI's group
 // (takeSubscriptionsTarget). The page never names an agent. One a space runs on can't be removed. Under a browser
-// sign-in of Claude Code or Codex, its plan limits (SubscriptionUsage.tsx), read once as the page opens.
+// sign-in of Claude Code or Codex, its plan limits (SubscriptionUsage.tsx); the Claude Code ones are read once as the
+// page opens, Codex's come from its sessions.
 import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Plus, TriangleAlert, X } from 'lucide-react';
@@ -560,7 +561,7 @@ export default function SubscriptionsTab() {
   const rows = useRef(new Map<string, HTMLElement>());
   const groups = useRef(new Map<SubscriptionCli, HTMLElement>());
   useEffect(() => { void loadSpaces(); }, []);
-  // Once as the page opens: the host reads the sign-ins no session reported lately.
+  // Once as the page opens: the host reads the Claude Code sign-ins no session reported lately.
   useEffect(() => {
     if (usageRead.current) return;
     usageRead.current = true;

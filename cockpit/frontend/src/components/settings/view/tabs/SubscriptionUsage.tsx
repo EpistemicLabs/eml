@@ -2,7 +2,8 @@
 // GET /api/subscriptions/usage, lib/plan-usage.ts). One line per window ("5 hours · 2 % · resets 14:00") with a thin
 // meter under it; from 80 % the line is in the warning ink, and at the limit it says until when, in words. Quiet
 // lines say the extra usage of the month, how old a value is that is not fresh, that it is being read, or that there
-// is nothing to read. A setup-token or an API has no plan limits to show: nothing.
+// is nothing to read. Codex's usage comes from its sessions only (the page never has it read): until one ran, a quiet
+// line says so. A setup-token or an API has no plan limits to show: nothing.
 import { formatWhen, useTimeZone } from '@/lib/time-zone';
 import { FRESH_MS, extraWords, type SubscriptionUsage as Usage, type UsageWindowView } from '@/lib/plan-usage';
 import type { Subscription } from '@/lib/subscriptions';
@@ -44,7 +45,8 @@ export default function SubscriptionUsage({ sub, usage, reading }: { sub: Subscr
   const now = Date.now();
   const windows = usage?.windows ?? [];
   let quiet: string | null = null;
-  if (windows.length === 0 && reading && usage?.state !== 'unavailable') quiet = 'Reading usage…';
+  if (windows.length === 0 && sub.cli === 'codex') quiet = 'Usage shows after a session ran';
+  else if (windows.length === 0 && reading && usage?.state !== 'unavailable') quiet = 'Reading usage…';
   else if (windows.length === 0 && usage?.state === 'unavailable') quiet = 'Usage not available';
   if (windows.length === 0 && !quiet) return null;
   const stale = usage?.asOf != null && now - usage.asOf > FRESH_MS ? `as of ${formatWhen(usage.asOf, now, zone)}` : null;

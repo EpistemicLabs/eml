@@ -1031,6 +1031,23 @@ describe('Settings › Subscriptions & APIs › plan usage', () => {
     expect((await (await usageOf('Lasse Max')).findByText('Reading usage…')).getAttribute('role')).toBe('status');
   });
 
+  it('says under a Codex sign-in no session reported yet that its usage shows after one ran', async () => {
+    const unread = { subscriptionId: 'sub-gpt', state: 'unread', asOf: null, windows: [] };
+    refreshed = [unread];
+    await renderTab();
+    const gpt = await usageOf('ChatGPT Plus');
+    expect(await gpt.findByText('Usage shows after a session ran')).toBeTruthy();
+    expect(gpt.queryByText(/Usage not available|Reading usage/)).toBeNull();
+    cleanup();
+    // Not while the page reads the Claude Code sign-ins either: Codex is never read.
+    refreshed = null;
+    usageNow = [unread];
+    await renderTab();
+    const reading = await usageOf('ChatGPT Plus');
+    expect(await reading.findByText('Usage shows after a session ran')).toBeTruthy();
+    expect(reading.queryByText('Reading usage…')).toBeNull();
+  });
+
   it('shows nothing of the kind under a setup-token or an API', async () => {
     refreshed = KNOWN;
     await renderTab();

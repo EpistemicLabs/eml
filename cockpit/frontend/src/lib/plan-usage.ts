@@ -1,6 +1,6 @@
 // The plan limits of the browser sign-ins of Claude Code and Codex (host GET /api/subscriptions/usage,
-// application/plan-usage.ts): per window how full it is and when it resets, as sessions report them and as idle reads
-// in Settings find them. Settings › Subscriptions & APIs shows them under each sign-in (SubscriptionUsage.tsx); the
+// application/plan-usage.ts): per window how full it is and when it resets, as sessions report them and, for Claude
+// Code only, as idle reads in Settings find them (Codex's come from its sessions only). Settings › Subscriptions & APIs shows them under each sign-in (SubscriptionUsage.tsx); the
 // cockpit-wide banner (UsageBanner.tsx) speaks of a week or longer near or at its limit, for a sign-in a space runs on.
 // The host says `usage` on /api/events when they changed (cockpit:usage); a window that resets reads again then.
 import { useEffect } from 'react';
@@ -75,7 +75,7 @@ export function usePlanUsage() {
   return query;
 }
 
-/** Reads the sign-ins whose value is not fresh (it starts a process per sign-in on the host, one at a time). */
+/** Reads the Claude Code sign-ins whose value is not fresh (a process per sign-in on the host, one at a time). */
 export function useRefreshPlanUsage() {
   const qc = useQueryClient();
   return useMutation({
