@@ -1,10 +1,10 @@
 // The plan limits of the browser sign-ins of Claude Code and Codex (host GET /api/subscriptions/usage,
-// application/plan-usage.ts): per window how full it is and when it resets, as sessions report them and, for Claude
-// Code only, as idle reads in Settings find them (Codex's come from its sessions only). Settings › Subscriptions & APIs shows them under each sign-in (SubscriptionUsage.tsx); the
-// cockpit-wide banner (UsageBanner.tsx) speaks of a week or longer near or at its limit, for a sign-in a space runs on.
+// application/plan-usage.ts): per window how full it is and when it resets, as sessions report them (each reads them
+// once as it starts, then hears every update); the page reads nothing itself. Settings › Subscriptions & APIs shows
+// them under each sign-in (SubscriptionUsage.tsx); the cockpit-wide banner (UsageBanner.tsx) speaks of a week or longer near or at its limit, for a sign-in a space runs on.
 // The host says `usage` on /api/events when they changed (cockpit:usage); a window that resets reads again then.
 import { useEffect } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 import type { SpaceUse, Subscription } from './subscriptions';
 
@@ -27,16 +27,15 @@ export interface ExtraUsage {
   decimals: number;
 }
 
-/** The plan limits of one browser sign-in: known (as of `asOf`), unavailable (the last read had nothing), unread. */
+/** The plan limits of one browser sign-in a session reported on, as of `asOf` (epoch ms). */
 export interface SubscriptionUsage {
   subscriptionId: string;
-  state: 'known' | 'unavailable' | 'unread';
-  asOf: number | null;
+  asOf: number;
   windows: UsageWindowView[];
   extra?: ExtraUsage;
 }
 
-/** How long a value counts as fresh: older, it says "as of" (the host's FRESH_MS). */
+/** How long a value counts as fresh: older, it says "as of". */
 export const FRESH_MS = 60_000;
 
 export const planUsageKey = ['plan-usage'] as const;
@@ -49,8 +48,8 @@ const usageOf = (body: unknown): SubscriptionUsage[] => {
   return Array.isArray(usage) ? (usage as SubscriptionUsage[]) : [];
 };
 
-async function readUsage(init?: RequestInit, path = '/api/subscriptions/usage'): Promise<SubscriptionUsage[]> {
-  const res = await fetch(path, init);
+async function readUsage(): Promise<SubscriptionUsage[]> {
+  const res = await fetch('/api/subscriptions/usage');
   if (!res.ok) throw new Error(`Request failed (${res.status})`);
   return usageOf(await res.json().catch(() => null));
 }
@@ -73,15 +72,6 @@ export function usePlanUsage() {
     return () => window.clearTimeout(timer);
   }, [earliest, qc]);
   return query;
-}
-
-/** Reads the Claude Code sign-ins whose value is not fresh (a process per sign-in on the host, one at a time). */
-export function useRefreshPlanUsage() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: () => readUsage({ method: 'POST' }, '/api/subscriptions/usage/refresh'),
-    onSuccess: (usage) => { qc.setQueryData(planUsageKey, usage); },
-  });
 }
 
 /** "Extra usage · €0.00 of €140.00 this month". */

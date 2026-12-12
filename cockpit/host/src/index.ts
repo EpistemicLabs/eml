@@ -22,14 +22,12 @@ import type { FolderSet } from './domain/folder-set.js'
 import { hostSpaceUse, settleHostSpaceSwitch } from './space-use-host.js'
 import { SetupTokenSignIn } from './infrastructure/providers/claude/setup-token.js'
 import { createPlanUsage } from './application/plan-usage.js'
-import { subscriptionFolderOf } from './domain/subscription-folders.js'
-import { readClaudePlanUsage } from './infrastructure/providers/claude/plan-usage-reader.js'
 import { claudeTokenProfile } from './infrastructure/providers/claude/login.js'
 import { SessionLedger } from './session-ledger.js'
 import { readDefaultProvider } from './provider-settings.js'
 import { readTerminalFallback } from './terminal-fallback.js'
 import { ReportedModels } from './reported-models.js'
-import { PtyBridge, baseAgentEnv } from './pty-bridge.js'
+import { PtyBridge } from './pty-bridge.js'
 import { chatCaller, pluginCaller, sessionInSpace } from './plugin-caller.js'
 import { addMcpForSession, refusedAdd } from './application/add-mcp-for-session.js'
 import { callerSigner, mcpRelay, onSignInRefused, pluginKeys, pluginRegistry, pluginStates, pluginStore, spacePlugins } from './plugins-api.js'
@@ -1140,18 +1138,8 @@ async function main() {
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms).unref()),
   })
   const threadReader = new ReadThread({ taskOf: (sessionId) => ledger.get(sessionId)?.taskId ?? null, read: (taskId) => threadClient.read(taskId), confirm: (taskId, ids) => threadClient.confirm(taskId, ids), reportsTurns: (sessionId) => ledger.get(sessionId)?.runtime === 'sdk', log })
-  // The plan limits of each browser sign-in (application/plan-usage.ts): what sessions report, and for Settings an
-  // idle read in a Claude Code sign-in's folder. Codex's come from its sessions only.
-  const planUsage = createPlanUsage({
-    subscriptions: subscriptionStore,
-    readers: {
-      claude: async (subscriptionId) => {
-        const folder = subscriptionFolderOf(COCKPIT_HOME, subscriptionId, 'claude')
-        return fs.existsSync(folder) ? readClaudePlanUsage(folder, baseAgentEnv()) : null
-      },
-    },
-    now: () => Date.now(),
-  })
+  // The plan limits of each browser sign-in (application/plan-usage.ts), as its sessions report them.
+  const planUsage = createPlanUsage({ subscriptions: subscriptionStore, now: () => Date.now() })
   const chat = new ChatBridge({
     cockpitMessages,
     chatFiles,

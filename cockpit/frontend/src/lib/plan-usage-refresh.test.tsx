@@ -10,7 +10,7 @@ import { usePlanUsage } from './plan-usage';
 /** A host whose usage has one window resetting at `resetsAt`; counts the reads. */
 function host(resetsAt: number | null) {
   const fetchMock = vi.fn(async (_url: string) => Response.json({
-    usage: [{ subscriptionId: 'sub-a', state: 'known', asOf: 0, windows: [{ key: 'five_hour', label: '5 hours', usedPercent: 2, resetsAt, long: false, level: 'ok' }] }],
+    usage: [{ subscriptionId: 'sub-a', asOf: 0, windows: [{ key: 'five_hour', label: '5 hours', usedPercent: 2, resetsAt, long: false, level: 'ok' }] }],
   }));
   vi.stubGlobal('fetch', fetchMock);
   return { reads: () => fetchMock.mock.calls.filter(([url]) => url === '/api/subscriptions/usage').length };

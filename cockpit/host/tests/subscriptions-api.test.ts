@@ -19,10 +19,9 @@ let base: string
 const attempt: SetupTokenAttempt = { id: 'a1', state: 'waiting', url: 'https://claude.ai/oauth/authorize?x', userCode: null, takesCode: true, error: null, suggestedName: null }
 const codes: string[] = []
 let held: string | null = null
-// The plan usage as the use case would show it, and how often an idle read was asked for.
-const USAGE: SubscriptionUsage[] = [{ subscriptionId: 'sub-signin01', state: 'known', asOf: 1, windows: [{ key: 'five_hour', label: '5 hours', usedPercent: 2, resetsAt: null, long: false, level: 'ok' }] }]
-let refreshes = 0
-const planUsage = { view: () => USAGE, refreshIdle: async () => { refreshes += 1 } }
+// The plan usage as the use case would show it.
+const USAGE: SubscriptionUsage[] = [{ subscriptionId: 'sub-signin01', asOf: 1, windows: [{ key: 'five_hour', label: '5 hours', usedPercent: 2, resetsAt: null, long: false, level: 'ok' }] }]
+const planUsage = { view: () => USAGE }
 
 beforeAll(async () => {
   const store = fileSubscriptionStore(join(mkdtempSync(join(tmpdir(), 'cockpit-subs-api-')), 'subscriptions.json'))
@@ -113,20 +112,15 @@ describe('the subscriptions API', () => {
 })
 
 describe('the plan usage of the subscriptions', () => {
-  it('lists it without reading anything', async () => {
-    const before = refreshes
+  it('lists it as the sessions reported it', async () => {
     const res = await send('GET', '/api/subscriptions/usage')
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({ usage: USAGE })
-    expect(refreshes).toBe(before)
   })
 
-  it('reads what is not fresh on a refresh, and answers with it', async () => {
-    const before = refreshes
-    const res = await send('POST', '/api/subscriptions/usage/refresh')
-    expect(res.status).toBe(200)
-    expect(await res.json()).toEqual({ usage: USAGE })
-    expect(refreshes).toBe(before + 1)
+  it('has nothing to refresh: the page reads nothing', async () => {
+    expect((await send('POST', '/api/subscriptions/usage')).status).toBe(405)
+    expect((await send('POST', '/api/subscriptions/usage/refresh')).status).toBe(405)
   })
 
   it('never takes "usage" for a subscription\'s id', async () => {
@@ -134,6 +128,5 @@ describe('the plan usage of the subscriptions', () => {
     expect(renamed.status).toBe(405)
     const removed = await send('DELETE', '/api/subscriptions/usage')
     expect(removed.status).toBe(405)
-    expect((await send('GET', '/api/subscriptions/usage/refresh')).status).toBe(405)
   })
 })

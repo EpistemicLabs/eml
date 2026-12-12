@@ -175,7 +175,7 @@ export interface HostDeps {
   /** Settings › Subscriptions & APIs (subscriptions-api.ts). */
   subscriptions: SubscriptionsApiDeps['subscriptions']
   setupToken: SubscriptionsApiDeps['setupToken']
-  /** The plan limits of each browser sign-in (application/plan-usage.ts): the routes, and `usage` on /api/events. */
+  /** The plan limits of each browser sign-in (application/plan-usage.ts): GET /api/subscriptions/usage, and `usage` on /api/events. */
   planUsage: SubscriptionsApiDeps['planUsage'] & Pick<PlanUsage, 'onChange'>
   agentAdmin: Pick<Agents, 'details' | 'createAgent' | 'moveSpaceToAgent'>
   /** The agent runtime migration (runtime-migration-api.ts). */

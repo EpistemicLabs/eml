@@ -21,11 +21,8 @@ import type { SetupTokenSignIn } from './infrastructure/providers/claude/setup-t
  *                                                        404 for an attempt no longer open, as GET and DELETE
  *   DELETE /api/subscriptions/claude/sign-in/:attempt  → the attempt, cancelled
  *   GET    /api/subscriptions/usage                    → { usage: SubscriptionUsage[] }: the plan limits of each browser
- *                                                        sign-in as known (application/plan-usage.ts); starts nothing
- *   POST   /api/subscriptions/usage/refresh            → the same, after reading the Claude Code sign-ins whose value is
- *                                                        not fresh (a POST: it starts processes; Codex's usage comes
- *                                                        from its sessions only). A read that fails is the state
- *                                                        'unavailable', never an error status
+ *                                                        sign-in as its sessions reported them (application/plan-usage.ts);
+ *                                                        reads nothing
  *
  * A browser sign-in (Claude Code or Codex, kind signin) signs in once in its one folder on this computer, for every
  * agent and space on it (GET/POST /api/providers/:cli/sign-in?subscription=, http.ts).
@@ -37,7 +34,7 @@ type ReadJson = (req: http.IncomingMessage) => Promise<Record<string, unknown>>
 export interface SubscriptionsApiDeps {
   subscriptions: Subscriptions
   setupToken: Pick<SetupTokenSignIn, 'start' | 'read' | 'submitCode' | 'cancel' | 'heldToken' | 'dropToken'>
-  planUsage: Pick<PlanUsage, 'view' | 'refreshIdle'>
+  planUsage: Pick<PlanUsage, 'view'>
 }
 
 /**
@@ -48,7 +45,7 @@ export const SIGN_IN_GONE = { error: { code: 'NOT_FOUND', message: 'This sign-in
 
 const STATUS: Record<string, number> = { INVALID_INPUT: 400, NO_SUCH_SUBSCRIPTION: 404, IN_USE: 409, FOLDER_BUSY: 409 }
 const ONE = /^\/api\/subscriptions\/([^/]+)$/
-const USAGE = /^\/api\/subscriptions\/usage(\/refresh)?$/
+const USAGE = '/api/subscriptions/usage'
 const SIGN_IN = /^\/api\/subscriptions\/claude\/sign-in(?:\/([^/]+)(?:\/(code))?)?$/
 
 function failure(res: http.ServerResponse, json: Json, err: unknown): void {
@@ -93,14 +90,9 @@ export async function handleSubscriptionsApi(
   }
 
   // Before the one subscription's routes: "usage" is no subscription's id.
-  const usage = USAGE.exec(pathname)
-  if (usage) {
-    const refresh = usage[1] !== undefined
-    if (!refresh && method === 'GET') json(res, 200, { usage: deps.planUsage.view() })
-    else if (refresh && method === 'POST') {
-      await deps.planUsage.refreshIdle()
-      json(res, 200, { usage: deps.planUsage.view() })
-    } else json(res, 405, { error: { code: 'METHOD_NOT_ALLOWED', message: 'Not a usage route' } })
+  if (pathname === USAGE) {
+    if (method === 'GET') json(res, 200, { usage: deps.planUsage.view() })
+    else json(res, 405, { error: { code: 'METHOD_NOT_ALLOWED', message: 'Not a usage route' } })
     return true
   }
 

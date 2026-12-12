@@ -9,14 +9,13 @@
 // under the group says so); a sign-in lost later is said under the chips, its Sign in the one filled button; one faint
 // line per group names the spaces without one. A space's page opens this one at a subscription's row or a CLI's group
 // (takeSubscriptionsTarget). The page never names an agent. One a space runs on can't be removed. Under a browser
-// sign-in of Claude Code or Codex, its plan limits (SubscriptionUsage.tsx); the Claude Code ones are read once as the
-// page opens, Codex's come from its sessions.
+// sign-in of Claude Code or Codex, its plan limits as its sessions reported them (SubscriptionUsage.tsx).
 import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Plus, TriangleAlert, X } from 'lucide-react';
 
 import AgentSignIn, { type SignInAttempt } from '@/components/sign-in/AgentSignIn';
-import { usePlanUsage, useRefreshPlanUsage, type SubscriptionUsage as Usage } from '@/lib/plan-usage';
+import { usePlanUsage, type SubscriptionUsage as Usage } from '@/lib/plan-usage';
 import { useSignInNeeds, type SignInNeed } from '@/lib/sign-in-needs';
 import { cn } from '@/lib/utils';
 import {
@@ -148,7 +147,7 @@ function RenameForm({ sub, subs, onClose }: { sub: Subscription; subs: Subscript
 const keptNote = (names: string[]): string =>
   `Some chat files of ${namesInWords(names)} stayed in the folder of ${names.length === 1 ? 'its' : 'their'} previous subscription, because the new one already had them.`;
 
-function SubscriptionRow({ sub, subs, spaces, needs, usage, reading, rowRef }: { sub: Subscription; subs: Subscription[]; spaces: SpaceInfo[]; needs: SignInNeed[]; usage: Usage | undefined; reading: boolean; rowRef?: (el: HTMLDivElement | null) => void }) {
+function SubscriptionRow({ sub, subs, spaces, needs, usage, rowRef }: { sub: Subscription; subs: Subscription[]; spaces: SpaceInfo[]; needs: SignInNeed[]; usage: Usage | undefined; rowRef?: (el: HTMLDivElement | null) => void }) {
   const remove = useRemoveSubscription();
   const refresh = useRefresh();
   const [asking, setAsking] = useState(false);
@@ -194,7 +193,7 @@ function SubscriptionRow({ sub, subs, spaces, needs, usage, reading, rowRef }: {
           >Remove</Button>
         )}
       </SettingsRow>
-      <SubscriptionUsage sub={sub} usage={usage} reading={reading} />
+      <SubscriptionUsage sub={sub} usage={usage} />
       {inUse && !sub.removable && (
         <div role="status" className="mb-2.5 flex flex-wrap items-center gap-2 rounded-lg bg-(--color-v2-band) px-3 py-2 text-ui text-foreground">
           <span className="min-w-0 flex-1">{stillUsed}</span>
@@ -551,8 +550,6 @@ export default function SubscriptionsTab() {
   const needs = useSignInNeeds();
   const codexMissing = useCodexMissing();
   const { data: usage } = usePlanUsage();
-  const refreshUsage = useRefreshPlanUsage();
-  const usageRead = useRef(false);
   const [adding, setAdding] = useState<Adding>(takeAddForSettings);
   // A browser sign-in being added: made for its sign-ins, shown once its flow is done.
   const [pending, setPending] = useState<string | null>(null);
@@ -561,12 +558,6 @@ export default function SubscriptionsTab() {
   const rows = useRef(new Map<string, HTMLElement>());
   const groups = useRef(new Map<SubscriptionCli, HTMLElement>());
   useEffect(() => { void loadSpaces(); }, []);
-  // Once as the page opens: the host reads the Claude Code sign-ins no session reported lately.
-  useEffect(() => {
-    if (usageRead.current) return;
-    usageRead.current = true;
-    refreshUsage.mutate();
-  }, [refreshUsage]);
   const loaded = !!subs;
   useEffect(() => {
     if (!loaded || !target) return;
@@ -594,7 +585,6 @@ export default function SubscriptionsTab() {
       spaces={spaces}
       needs={needs.filter((need) => need.subscription.id === sub.id)}
       usage={usage?.find((u) => u.subscriptionId === sub.id)}
-      reading={refreshUsage.isPending}
       rowRef={(el) => { if (el) rows.current.set(sub.id, el); else rows.current.delete(sub.id); }}
     />
   );

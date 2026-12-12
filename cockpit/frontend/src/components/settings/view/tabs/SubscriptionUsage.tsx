@@ -1,9 +1,9 @@
 // Settings › Subscriptions & APIs: the plan limits of a browser sign-in of Claude Code or Codex, under its row (host
 // GET /api/subscriptions/usage, lib/plan-usage.ts). One line per window ("5 hours · 2 % · resets 14:00") with a thin
 // meter under it; from 80 % the line is in the warning ink, and at the limit it says until when, in words. Quiet
-// lines say the extra usage of the month, how old a value is that is not fresh, that it is being read, or that there
-// is nothing to read. Codex's usage comes from its sessions only (the page never has it read): until one ran, a quiet
-// line says so. A setup-token or an API has no plan limits to show: nothing.
+// lines say the extra usage of the month and how old a value is that is not fresh. The usage comes from the sessions
+// only (each reads it as it starts): until one ran on the sign-in, a quiet line says so. A setup-token or an API has no
+// plan limits to show: nothing.
 import { formatWhen, useTimeZone } from '@/lib/time-zone';
 import { FRESH_MS, extraWords, type SubscriptionUsage as Usage, type UsageWindowView } from '@/lib/plan-usage';
 import type { Subscription } from '@/lib/subscriptions';
@@ -39,17 +39,12 @@ function UsageWindow({ window: w, now, zone }: { window: UsageWindowView; now: n
   );
 }
 
-export default function SubscriptionUsage({ sub, usage, reading }: { sub: Subscription; usage: Usage | undefined; /** An idle read runs. */ reading: boolean }) {
+export default function SubscriptionUsage({ sub, usage }: { sub: Subscription; usage: Usage | undefined }) {
   const { zone } = useTimeZone();
   if (!showsUsage(sub)) return null;
   const now = Date.now();
   const windows = usage?.windows ?? [];
-  let quiet: string | null = null;
-  if (windows.length === 0 && sub.cli === 'codex') quiet = 'Usage shows after a session ran';
-  else if (windows.length === 0 && reading && usage?.state !== 'unavailable') quiet = 'Reading usage…';
-  else if (windows.length === 0 && usage?.state === 'unavailable') quiet = 'Usage not available';
-  if (windows.length === 0 && !quiet) return null;
-  const stale = usage?.asOf != null && now - usage.asOf > FRESH_MS ? `as of ${formatWhen(usage.asOf, now, zone)}` : null;
+  const stale = usage && now - usage.asOf > FRESH_MS ? `as of ${formatWhen(usage.asOf, now, zone)}` : null;
   return (
     <div role="group" aria-label={`Plan usage of ${sub.name}`} className="max-w-80 space-y-1.5 pb-2.5">
       {windows.length > 0 && (
@@ -59,7 +54,7 @@ export default function SubscriptionUsage({ sub, usage, reading }: { sub: Subscr
       )}
       {usage?.extra && <p className={QUIET}>{extraWords(usage.extra)}</p>}
       {windows.length > 0 && stale && <p className={QUIET}>{stale}</p>}
-      {quiet && <p role="status" className={QUIET}>{quiet}</p>}
+      {windows.length === 0 && <p className={QUIET}>Usage shows after a session ran</p>}
     </div>
   );
 }

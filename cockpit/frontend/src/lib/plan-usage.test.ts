@@ -29,7 +29,7 @@ const sub = (id: string, name: string, cli: 'claude' | 'codex' = 'claude'): Subs
 const NONE: SpaceUse = { claude: null, codex: null, qwen: null };
 const space = (name: string, use: Partial<SpaceUse>) => ({ id: `${name}-id`, name, main: false, use: { ...NONE, ...use } });
 const window = (over: Partial<SubscriptionUsage['windows'][number]>) => ({ key: 'seven_day', label: 'Week', usedPercent: 82, resetsAt: Date.parse('2026-12-16T19:00:00Z'), long: true, level: 'near' as const, ...over });
-const usage = (subscriptionId: string, windows: SubscriptionUsage['windows']): SubscriptionUsage => ({ subscriptionId, state: 'known', asOf: NOW, windows });
+const usage = (subscriptionId: string, windows: SubscriptionUsage['windows']): SubscriptionUsage => ({ subscriptionId, asOf: NOW, windows });
 
 describe('the usage banners', () => {
   const SUBS = [sub('sub-a', 'Work Max'), sub('sub-b', 'Spare Pro'), sub('sub-c', 'ChatGPT Go', 'codex')];
