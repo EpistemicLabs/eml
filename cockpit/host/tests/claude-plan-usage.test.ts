@@ -57,8 +57,8 @@ const READ = {
     seven_day_sonnet: { utilization: 5, resets_at: null },
     seven_day_oauth_apps: { utilization: 90, resets_at: '2026-12-17T21:00:00+00:00' },
     some_codename_window: { utilization: 99, resets_at: '2026-12-17T21:00:00+00:00' },
+    extra_usage: { is_enabled: false, monthly_limit: 14000, used_credits: 0, utilization: 0, currency: 'EUR', decimal_places: 2, disabled_reason: 'out_of_credits', user_disabled: false },
   },
-  extra_usage: { is_enabled: false, monthly_limit: 14000, used_credits: 0, utilization: 0, currency: 'EUR', decimal_places: 2, disabled_reason: 'out_of_credits', user_disabled: false },
 }
 
 describe('the usage read', () => {
@@ -74,10 +74,11 @@ describe('the usage read', () => {
   })
 
   it('gives no extra usage without a monthly limit', () => {
-    expect(claudeReadWindows({ ...READ, extra_usage: { ...READ.extra_usage, monthly_limit: null } })).not.toHaveProperty('extra')
-    expect(claudeReadWindows({ ...READ, extra_usage: null })).not.toHaveProperty('extra')
-    const { extra_usage: _left, ...without } = READ
-    expect(claudeReadWindows(without)).not.toHaveProperty('extra')
+    const limits = READ.rate_limits
+    expect(claudeReadWindows({ ...READ, rate_limits: { ...limits, extra_usage: { ...limits.extra_usage, monthly_limit: null } } })).not.toHaveProperty('extra')
+    expect(claudeReadWindows({ ...READ, rate_limits: { ...limits, extra_usage: null } })).not.toHaveProperty('extra')
+    const { extra_usage: _left, ...without } = limits
+    expect(claudeReadWindows({ ...READ, rate_limits: without })).not.toHaveProperty('extra')
   })
 
   it('is nothing where the plan has no limits to read (a setup-token, an API)', () => {
