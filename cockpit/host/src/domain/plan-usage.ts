@@ -95,8 +95,3 @@ export function roundedPercent(percent: number): number {
   // The vendors' fractions (0.29 × 100) land a hair below the whole number they mean.
   return Math.floor(percent + 1e-6)
 }
-
-/** The long window the banner speaks about: the fullest; null when there is none. */
-export function worstLong(windows: readonly UsageWindow[]): UsageWindow | null {
-  return windows.filter(isLongWindow).reduce<UsageWindow | null>((worst, w) => (worst === null || w.usedPercent > worst.usedPercent ? w : worst), null)
-}

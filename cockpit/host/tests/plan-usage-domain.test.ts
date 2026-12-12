@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  isLongWindow, levelOf, mergeWindows, roundedPercent, settle, usageSupported, windowLabel, worstLong, type UsageWindow,
+  isLongWindow, levelOf, mergeWindows, roundedPercent, settle, usageSupported, windowLabel, type UsageWindow,
 } from '../src/domain/plan-usage.js'
 
 // The plan-limit windows of a subscription (domain/plan-usage.ts): labels, levels, merging and settling.
@@ -59,14 +59,6 @@ describe('the windows of a subscription', () => {
       window({ key: 'seven_day', minutes: 10080, usedPercent: 20 }),
       window({ key: 'seven_day_opus', minutes: 10080, model: 'Opus', usedPercent: 1 }),
     ])
-  })
-
-  it('the banner speaks about the fullest long window, never the 5-hour one', () => {
-    const five = window({ usedPercent: 100 })
-    const week = window({ key: 'seven_day', minutes: 10080, usedPercent: 60 })
-    const opus = window({ key: 'seven_day_opus', minutes: 10080, model: 'Opus', usedPercent: 85 })
-    expect(worstLong([five, week, opus])).toEqual(opus)
-    expect(worstLong([five])).toBeNull()
   })
 })
 
