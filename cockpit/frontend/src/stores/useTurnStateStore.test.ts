@@ -34,6 +34,18 @@ describe('the turn event stream', () => {
     window.removeEventListener('cockpit:tasks', onTasks);
   });
 
+  it('passes on that the plan limits of a subscription changed', () => {
+    vi.stubGlobal('EventSource', FakeEventSource);
+    const changes: Event[] = [];
+    const onUsage = (event: Event) => { changes.push(event); };
+    window.addEventListener('cockpit:usage', onUsage);
+    const disconnect = connectTurnEvents();
+    FakeEventSource.last!.send('usage', {});
+    expect(changes).toHaveLength(1);
+    disconnect();
+    window.removeEventListener('cockpit:usage', onUsage);
+  });
+
   it('keeps how many subagents a working session waits for, from the snapshot and from each change', () => {
     vi.stubGlobal('EventSource', FakeEventSource);
     const disconnect = connectTurnEvents();
