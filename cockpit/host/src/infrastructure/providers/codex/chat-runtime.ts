@@ -362,11 +362,11 @@ class CodexChatRuntime implements SessionRuntime {
     if (this.request.space.runtime?.credential?.('codex')?.kind !== 'own') return
     const read = await client.request('account/rateLimits/read', { excludeResetCreditDetails: true }).catch(() => null)
     if (read === null || typeof read !== 'object' || this.closing || this.exitReported) return
-    this.onLimits((read as { rateLimits?: unknown }).rateLimits)
+    this.onLimits((read as { rateLimits?: unknown }).rateLimits, 'read')
   }
 
-  private onLimits(sparse: unknown): void {
-    this.limits = mergeSnapshot(this.limits, sparse)
+  private onLimits(sparse: unknown, from: 'read' | 'update' = 'update'): void {
+    this.limits = mergeSnapshot(this.limits, sparse, from)
     const windows = codexWindows(this.limits)
     if (windows.length > 0) this.emit({ kind: 'plan_usage', windows })
   }

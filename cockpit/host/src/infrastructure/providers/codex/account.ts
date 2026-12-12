@@ -124,7 +124,7 @@ export async function readCodexRateLimits(spawnServer: SpawnAccountServer, timeo
   try {
     return await withAccountServer(spawnServer, timeoutMs, 'Codex did not say its plan limits.', async (client) => {
       const answer = await client.request('account/rateLimits/read', { excludeResetCreditDetails: true }) as { rateLimits?: unknown } | null
-      return { windows: codexWindows(mergeSnapshot(null, answer?.rateLimits)) }
+      return { windows: codexWindows(mergeSnapshot(null, answer?.rateLimits, 'read')) }
     })
   } catch {
     return null
