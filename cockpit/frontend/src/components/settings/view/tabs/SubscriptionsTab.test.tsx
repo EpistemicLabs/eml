@@ -44,6 +44,8 @@ const AGENTS = [
 ];
 /** The browser sign-ins signed in on this computer: one folder each, whatever agent or space runs on it. */
 let signedIn: Set<string>;
+/** The browser sign-ins Claude Code could not say about (the host answers signedIn: null). */
+let unsaid: Set<string>;
 /** The host's failure when the page asks whether a browser sign-in is signed in, if any. */
 let stateFailure: string | null;
 
@@ -71,6 +73,7 @@ beforeEach(() => {
   providersNow = [];
   signInRefusal = null;
   signedIn = new Set(['sub-lasse']);
+  unsaid = new Set();
   stateFailure = null;
   usageNow = [];
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -111,7 +114,7 @@ beforeEach(() => {
     if (url.includes('agent=')) return Response.json({ error: { code: 'INVALID_INPUT', message: 'No agent here.' } }, { status: 400 });
     const check = /^\/api\/providers\/(claude|codex)\/sign-in\?subscription=([^&]+)$/.exec(url);
     if (check && method === 'GET' && stateFailure) return Response.json({ error: { code: 'SIGN_IN_FAILED', message: stateFailure } }, { status: 400 });
-    if (check && method === 'GET') return Response.json({ signedIn: signedIn.has(check[2]) });
+    if (check && method === 'GET') return Response.json({ signedIn: unsaid.has(check[2]) ? null : signedIn.has(check[2]) });
     if (/^\/api\/providers\/(claude|codex)\/sign-in\?/.test(url) && method === 'POST') {
       if (signInRefusal) return Response.json({ error: { code: 'SIGN_IN_FAILED', message: signInRefusal } }, { status: 400 });
       return Response.json({ id: 'p1', state: 'waiting', url: 'https://claude.example/oauth', userCode: null, takesCode: true, error: null });
@@ -713,18 +716,32 @@ describe('Settings › Subscriptions & APIs › Add spaces', () => {
     expect(signInCalls('POST')).toEqual([]);
   });
 
-  it('says so when the sign-in state can\'t be read, and offers the sign-in, which switches the checked spaces', async () => {
-    stateFailure = 'Claude Code could not say.';
-    await renderTab();
-    const list = await openAdd('Lasse rpvibat');
-    fireEvent.click(box(list, 'Research'));
-    expect((await within(list).findByRole('alert')).textContent).toBe('Could not check whether Lasse rpvibat is signed in on this computer (Claude Code could not say). Sign in to use it here.');
-    expect(within(list).queryByRole('button', { name: /^(Use in|Switch) / })).toBeNull();
-    await act(async () => { fireEvent.click(within(list).getByRole('button', { name: 'Sign in to Lasse rpvibat' })); });
-    fireEvent.change(await within(list).findByLabelText('Code from the sign-in page'), { target: { value: 'code#1' } });
-    await act(async () => { fireEvent.click(within(list).getByRole('button', { name: 'Finish' })); });
-    await waitFor(() => expect(patches().map((p) => p.url)).toEqual(['/api/spaces/research-id']));
-  });
+  for (const [what, unreadable] of [
+    ['the check fails', () => { stateFailure = 'Claude Code could not say.'; }],
+    ['Claude Code could not say', () => { unsaid = new Set(['sub-rp']); }],
+  ] as const) {
+    it(`says it could not check when ${what}, offers to check again, not a sign-in, and switches once signed in`, async () => {
+      unreadable();
+      await renderTab();
+      const list = await openAdd('Lasse rpvibat');
+      fireEvent.click(box(list, 'Research'));
+      const line = await within(list).findByText('Could not check whether Lasse rpvibat is signed in on this computer.');
+      expect(line.closest('[role="status"]')).toBeTruthy();
+      expect(within(list).queryByRole('alert')).toBeNull();
+      expect(within(list).queryByRole('button', { name: 'Sign in to Lasse rpvibat' })).toBeNull();
+      expect(within(list).queryByText(/as soon as you finish/)).toBeNull();
+      for (const button of within(list).queryAllByRole('button', { name: /^(Use in|Switch) / })) expect((button as HTMLButtonElement).disabled).toBe(true);
+      // Checked again, now signed in: it switches with the button.
+      stateFailure = null;
+      unsaid = new Set();
+      const before = signInCalls('GET').filter((url) => url.includes('sub-rp')).length;
+      await act(async () => { fireEvent.click(within(list).getByRole('button', { name: 'Retry' })); });
+      await waitFor(() => expect(signInCalls('GET').filter((url) => url.includes('sub-rp')).length).toBe(before + 1));
+      await act(async () => { fireEvent.click(await within(list).findByRole('button', { name: 'Use in 1 space' })); });
+      await waitFor(() => expect(patches()).toEqual([{ url: '/api/spaces/research-id', method: 'PATCH', body: { use: { claude: 'sub-rp', codex: null, qwen: null } } }]));
+      expect(within(list).queryByText(/Could not check/)).toBeNull();
+    });
+  }
 
   it('says when chat files stayed in the folder of the previous subscription', async () => {
     spaceAnswers = { 'main-id': { status: 200, body: { space: {}, kept: 2 } } };
@@ -781,6 +798,37 @@ describe('Settings › Subscriptions & APIs › a sign-in missing', () => {
     await act(async () => { fireEvent.click(within(line).getByRole('button', { name: 'Sign in to Lasse rpvibat' })); });
     await waitFor(() => expect(calls.filter((c) => c.method === 'POST' && c.url.startsWith('/api/providers/claude/sign-in?')).map((c) => c.url)).toEqual(['/api/providers/claude/sign-in?subscription=sub-rp']));
   });
+});
+
+describe('Settings › Subscriptions & APIs › a sign-in that can\'t be checked', () => {
+  const row = async (sub: string) => (await screen.findByRole('list', { name: `Spaces on ${sub}` })).closest('[data-subscription]') as HTMLElement;
+
+  for (const [what, unreadable] of [
+    ['Claude Code could not say', () => { unsaid = new Set(['sub-rp']); }],
+    ['the check fails', () => { stateFailure = 'Claude Code could not say.'; }],
+  ] as const) {
+    it(`says it could not check when ${what}, with Retry, and asks for no sign-in`, async () => {
+      unreadable();
+      await renderTab();
+      const rp = await row('Lasse rpvibat');
+      const line = (await within(rp).findByText('Could not check whether Lasse rpvibat is signed in on this computer.')).closest('[role="status"]') as HTMLElement;
+      expect(line.querySelector('svg')).toBeNull();
+      expect(within(rp).queryByText(/can't start/)).toBeNull();
+      expect(within(rp).queryByRole('alert')).toBeNull();
+      expect(within(rp).queryByRole('button', { name: 'Sign in to Lasse rpvibat' })).toBeNull();
+      expect((await chip('Lasse rpvibat', 'Kevin')).textContent).toBe('Kevin');
+      // Checked again and signed in: the line goes.
+      unsaid = new Set();
+      stateFailure = null;
+      signedIn = new Set(['sub-lasse', 'sub-rp']);
+      const asked = () => calls.filter((c) => c.method === 'GET' && c.url === '/api/providers/claude/sign-in?subscription=sub-rp').length;
+      const before = asked();
+      await act(async () => { fireEvent.click(within(line).getByRole('button', { name: 'Retry' })); });
+      await waitFor(() => expect(asked()).toBe(before + 1));
+      await waitFor(() => expect(within(rp).queryByText(/Could not check/)).toBeNull());
+      expect(within(rp).queryByText(/can't start/)).toBeNull();
+    });
+  }
 });
 
 describe('Settings › Subscriptions & APIs › adding a browser sign-in', () => {

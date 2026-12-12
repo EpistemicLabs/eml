@@ -6,17 +6,18 @@
 // APIs. Each group has "Add" at the right of its heading, its form opening under it. A browser sign-in is added as one
 // flow (name, spaces, sign-in); the spaces on a subscription, their sign-ins and the Codex setup line are in
 // SubscriptionSpaces.tsx. A space is taken off on its chip, except from the tool it starts its sessions with (one line
-// under the group says so); a sign-in lost later is said under the chips, its Sign in the one filled button; one faint
-// line per group names the spaces without one. A space's page opens this one at a subscription's row or a CLI's group
-// (takeSubscriptionsTarget). The page never names an agent. One a space runs on can't be removed. Under a browser
-// sign-in of Claude Code or Codex, its plan limits as its sessions reported them (SubscriptionUsage.tsx).
+// under the group says so); a sign-in lost later is said under the chips, its Sign in the one filled button, and one
+// that could not be checked is said there too, quietly, with Retry; one faint line per group names the spaces without
+// one. A space's page opens this one at a subscription's row or a CLI's group (takeSubscriptionsTarget). The page never
+// names an agent. One a space runs on can't be removed. Under a browser sign-in of Claude Code or Codex, its plan
+// limits as its sessions reported them (SubscriptionUsage.tsx).
 import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Plus, TriangleAlert, X } from 'lucide-react';
 
 import AgentSignIn, { type SignInAttempt } from '@/components/sign-in/AgentSignIn';
 import { usePlanUsage, type SubscriptionUsage as Usage } from '@/lib/plan-usage';
-import { useSignInNeeds, type SignInNeed } from '@/lib/sign-in-needs';
+import { useSignInChecks, type SignInNeed, type SignInUnknown } from '@/lib/sign-in-needs';
 import { cn } from '@/lib/utils';
 import {
   CLI_NAMES, endpointHost, planLine, setSpaceSubscriptions, useAddSubscription,
@@ -33,7 +34,7 @@ import SettingsSegmented from '../SettingsSegmented';
 import QwenEndpointFields, { type QwenEndpointDraft } from './QwenEndpointFields';
 import SubscriptionUsage from './SubscriptionUsage';
 import {
-  AddSpaces, BrowserSignInFlow, CodexMissing, NameField, Problem, caseTwinHint, changeProblem, namesInWords, oldSignInProblem, useCodexMissing, useRefresh, withUse,
+  AddSpaces, BrowserSignInFlow, CodexMissing, NameField, Problem, SignInUnchecked, caseTwinHint, changeProblem, namesInWords, oldSignInProblem, useCodexMissing, useRefresh, withUse,
 } from './SubscriptionSpaces';
 
 const QUIET = 'py-2.5 text-ui leading-4.5 text-(--color-v2-faint)';
@@ -147,7 +148,10 @@ function RenameForm({ sub, subs, onClose }: { sub: Subscription; subs: Subscript
 const keptNote = (names: string[]): string =>
   `Some chat files of ${namesInWords(names)} stayed in the folder of ${names.length === 1 ? 'its' : 'their'} previous subscription, because the new one already had them.`;
 
-function SubscriptionRow({ sub, subs, spaces, needs, usage, rowRef }: { sub: Subscription; subs: Subscription[]; spaces: SpaceInfo[]; needs: SignInNeed[]; usage: Usage | undefined; rowRef?: (el: HTMLDivElement | null) => void }) {
+function SubscriptionRow({ sub, subs, spaces, needs, unknown, usage, rowRef }: {
+  sub: Subscription; subs: Subscription[]; spaces: SpaceInfo[]; needs: SignInNeed[]; unknown: SignInUnknown[]; usage: Usage | undefined;
+  rowRef?: (el: HTMLDivElement | null) => void;
+}) {
   const remove = useRemoveSubscription();
   const refresh = useRefresh();
   const [asking, setAsking] = useState(false);
@@ -213,6 +217,7 @@ function SubscriptionRow({ sub, subs, spaces, needs, usage, rowRef }: { sub: Sub
       )}
       <div className="space-y-2">
         {needs.map((need) => <SignInNeeded key={need.subscription.id} need={need} />)}
+        {unknown.map((entry) => <SignInUnchecked key={entry.subscription.id} name={entry.subscription.name} onRetry={entry.retry} checking={entry.checking} />)}
         <div className="flex flex-wrap items-center gap-2">
           {on.length > 0 ? (
             <ul role="list" aria-label={`Spaces on ${sub.name}`} className="contents">
@@ -547,7 +552,7 @@ const noneOf = (cli: SubscriptionCli) => (cli === 'qwen' ? 'Qwen Code API' : `${
 export default function SubscriptionsTab() {
   const { data: subs, isError } = useSubscriptions();
   const spaces = useSpaces();
-  const needs = useSignInNeeds();
+  const { needs, unknown } = useSignInChecks();
   const codexMissing = useCodexMissing();
   const { data: usage } = usePlanUsage();
   const [adding, setAdding] = useState<Adding>(takeAddForSettings);
@@ -584,6 +589,7 @@ export default function SubscriptionsTab() {
       subs={subs}
       spaces={spaces}
       needs={needs.filter((need) => need.subscription.id === sub.id)}
+      unknown={unknown.filter((entry) => entry.subscription.id === sub.id)}
       usage={usage?.find((u) => u.subscriptionId === sub.id)}
       rowRef={(el) => { if (el) rows.current.set(sub.id, el); else rows.current.delete(sub.id); }}
     />

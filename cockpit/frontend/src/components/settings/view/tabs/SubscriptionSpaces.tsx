@@ -10,7 +10,8 @@ import { TriangleAlert } from 'lucide-react';
 import AgentSignIn from '@/components/sign-in/AgentSignIn';
 import { useProviders, useRuntimeAction } from '@/lib/providers';
 import {
-  CLI_NAMES, HostError, browserSignInQuery, setSpaceSubscriptions, subscriptionsKey, useAddSubscription, useRemoveSubscription, useSubscriptions,
+  CLI_NAMES, HostError, browserSignInQuery, setSpaceSubscriptions, signInCheckOf, subscriptionsKey, useAddSubscription, useRemoveSubscription,
+  useSubscriptions,
   type SpaceUse, type Subscription, type SubscriptionCli,
 } from '@/lib/subscriptions';
 import { cn } from '@/lib/utils';
@@ -129,6 +130,19 @@ export function CodexMissing() {
 }
 
 /**
+ * A browser sign-in whose state is not known: the CLI could not say, or the check failed. Nothing is wrong that the
+ * user did, so it is a quiet line, not a warning, with a way to check again; no sign-in is offered for it.
+ */
+export function SignInUnchecked({ name, onRetry, checking }: { name: string; onRetry: () => void; checking: boolean }) {
+  return (
+    <div role="status" className="flex flex-wrap items-center gap-2 text-ui text-muted-foreground">
+      <span className="min-w-0">{`Could not check whether ${name} is signed in on this computer.`}</span>
+      <Button variant="outline" size="sm" loading={checking} onClick={onRetry}>Retry</Button>
+    </div>
+  );
+}
+
+/**
  * The one sign-in of a browser subscription, for the spaces that should run on it: what it is for, then the sign-in
  * steps; what goes wrong is said under it. While Codex is missing, its line instead.
  */
@@ -232,7 +246,7 @@ const useToggle = () => {
  * that space, which stays checked. On a browser sign-in its state is asked once, for the subscription (its one folder
  * serves every agent and space on it): signed in, every checked space switches with the button; not signed in, its one
  * sign-in is right here and every checked space switches as soon as that is done. A state that can't be read is said,
- * with the sign-in.
+ * with a way to check again: no sign-in is offered and nothing switches until it is known.
  */
 export function AddSpaces({ sub, onClose, onKept }: { sub: Pick<Subscription, 'id' | 'name' | 'cli' | 'kind'>; onClose: () => void; onKept: (names: string[]) => void }) {
   const refresh = useRefresh();
@@ -246,12 +260,12 @@ export function AddSpaces({ sub, onClose, onKept }: { sub: Pick<Subscription, 'i
   const [busy, setBusy] = useState(false);
   const picked = candidates.filter((space) => checked.has(space.id));
   const state = useQuery(browserSignInQuery(cli, browser ? sub.id : null));
-  const signedIn = state.data?.signedIn;
-  // A state that can't be read is said, and its sign-in offered: signing in again does no harm.
-  const unknown = browser && picked.length > 0 && state.isError;
-  const needsSignIn = browser && picked.length > 0 && (signedIn === false || state.isError);
+  const check = signInCheckOf(state);
+  const needsSignIn = browser && picked.length > 0 && check === 'signed-out';
+  // The CLI could not say, or the check failed: asking for a sign-in that may be there would mislead.
+  const unknown = browser && picked.length > 0 && check === 'unknown';
   // Until the sign-in state is known, nothing switches on a browser sign-in.
-  const ready = !browser || signedIn === true ? picked : [];
+  const ready = !browser || check === 'signed-in' ? picked : [];
 
   const switching = ready.some((space) => runsOnNow(space, cli, subs) !== null);
   const count = ready.length;
@@ -273,7 +287,7 @@ export function AddSpaces({ sub, onClose, onKept }: { sub: Pick<Subscription, 'i
     <div role="group" aria-label={`Add spaces to ${sub.name}`} className={cn(BOX, 'px-3 py-2.5 md:max-w-md')}>
       <p className="pb-1 text-ui text-muted-foreground">{`Which spaces should run on ${sub.name}?`}</p>
       <SpaceChoice cli={cli} name={sub.name} candidates={candidates} subs={subs} checked={checked} toggle={toggle} busy={busy} refused={refused} />
-      {unknown && <div className="pt-2.5"><Problem>{`Could not check whether ${sub.name} is signed in on this computer (${state.error.message.replace(/\.$/, '')}). Sign in to use it here.`}</Problem></div>}
+      {unknown && <div className="pt-2.5"><SignInUnchecked name={sub.name} onRetry={() => void state.refetch()} checking={state.isFetching} /></div>}
       {needsSignIn && (
         <div className="pt-2.5">
           <SignInBlock
