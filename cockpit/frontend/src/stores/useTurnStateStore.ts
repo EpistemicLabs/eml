@@ -160,8 +160,9 @@ export function connectTurnEvents(onSpawns?: (requests: SpawnRequest[]) => void)
   });
 
   source.addEventListener('snapshot', (message) => {
-    // A (re)connect: a change may have gone by while the stream was down, so the task board reloads too.
+    // A (re)connect: a change may have gone by while the stream was down, so the task board and the plan usage reload too.
     window.dispatchEvent(new CustomEvent('cockpit:tasks', { detail: { changes: [] } }));
+    window.dispatchEvent(new CustomEvent('cockpit:usage'));
     const events = JSON.parse((message as MessageEvent<string>).data) as TurnEvent[];
     const turns: Record<string, TurnInfo> = {};
     for (const { sessionId, ...info } of events) turns[sessionId] = turnInfo(info);

@@ -42,6 +42,9 @@ describe('the turn event stream', () => {
     const disconnect = connectTurnEvents();
     FakeEventSource.last!.send('usage', {});
     expect(changes).toHaveLength(1);
+    // A (re)connect: a change may have gone by while the stream was down.
+    FakeEventSource.last!.send('snapshot', []);
+    expect(changes).toHaveLength(2);
     disconnect();
     window.removeEventListener('cockpit:usage', onUsage);
   });
