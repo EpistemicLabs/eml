@@ -115,7 +115,7 @@ const REFUSAL_MS = 20
 /** Long enough for a rewind to have started its session again and taken it. */
 const rewound = () => new Promise((resolve) => setTimeout(resolve, REFUSAL_MS * 3))
 
-function setup(opts: { announce?: boolean; rewindPoint?: (messageId: string) => Promise<RewindPoint | null>; provider?: 'claude' | 'codex'; chatRuntime?: SessionRuntimeFactory; reportsTurns?: boolean; endTurnTool?: ChatContext['endTurnTool']; transcript?: boolean; history?: RuntimeEvent[] | (() => Promise<RuntimeEvent[]>); runtimeOf?: string; terminalRunning?: boolean; busy?: () => 'working' | 'waiting' | null; handoffBeforeStop?: (id: string) => string | null; turnDone?: ChatContext['turnDone']; worksAlone?: ChatContext['worksAlone']; turnContext?: ChatContext['turnContext']; turnWake?: ChatContext['turnWake']; agent?: string | null; tracker?: TurnTracker; zone?: string; modelsOffered?: ChatContext['modelsOffered']; handBacks?: ChatContext['handBacks']; taskReads?: ChatContext['taskReads']; journalNews?: ChatContext['journalNews']; forgetsUnseen?: boolean; stepsRead?: ChatContext['stepsRead']; presence?: ChatContext['presence']; answered?: ChatContext['answered']; sessionTemp?: ChatContext['sessionTemp']; rediscoverProjectServers?: ChatContext['rediscoverProjectServers']; onSessionEvent?: ChatContext['onSessionEvent']; launchEnv?: Record<string, string>; envOnly?: readonly string[]; sessionEnv?: Record<string, string>; ownRuntime?: false } = {}) {
+function setup(opts: { announce?: boolean; rewindPoint?: (messageId: string) => Promise<RewindPoint | null>; provider?: 'claude' | 'codex'; chatRuntime?: SessionRuntimeFactory; reportsTurns?: boolean; endTurnTool?: ChatContext['endTurnTool']; transcript?: boolean; history?: RuntimeEvent[] | (() => Promise<RuntimeEvent[]>); runtimeOf?: string; terminalRunning?: boolean; busy?: () => 'working' | 'waiting' | null; handoffBeforeStop?: (id: string) => string | null; turnDone?: ChatContext['turnDone']; worksAlone?: ChatContext['worksAlone']; turnContext?: ChatContext['turnContext']; turnWake?: ChatContext['turnWake']; agent?: string | null; tracker?: TurnTracker; zone?: string; modelsOffered?: ChatContext['modelsOffered']; handBacks?: ChatContext['handBacks']; taskReads?: ChatContext['taskReads']; journalNews?: ChatContext['journalNews']; forgetsUnseen?: boolean; stepsRead?: ChatContext['stepsRead']; presence?: ChatContext['presence']; answered?: ChatContext['answered']; sessionTemp?: ChatContext['sessionTemp']; rediscoverProjectServers?: ChatContext['rediscoverProjectServers']; onSessionEvent?: ChatContext['onSessionEvent']; onPlanUsage?: ChatContext['onPlanUsage']; use?: Record<string, string | null>; launchEnv?: Record<string, string>; envOnly?: readonly string[]; sessionEnv?: Record<string, string>; ownRuntime?: false } = {}) {
   const runtimes: FakeRuntime[] = []
   const factory: SessionRuntimeFactory = {
     workerMode: 'auto',
@@ -160,6 +160,7 @@ function setup(opts: { announce?: boolean; rewindPoint?: (messageId: string) => 
     files: { mcpConfig: '/m.json', settings: '/s.json', emlConfig: '/e' },
     registry: { get: () => ({ projectId: 'p1', path: '/work' }) },
     projects: { cached: () => [] },
+    ...(opts.use ? { use: opts.use } : {}),
   }, opts.ownRuntime === false ? null : own)
   const turns: Array<[string, string] | [string, string, number]> = []
   const helpers: number[] = []
@@ -225,6 +226,7 @@ function setup(opts: { announce?: boolean; rewindPoint?: (messageId: string) => 
     sessionTemp: opts.sessionTemp,
     rediscoverProjectServers: opts.rediscoverProjectServers,
     onSessionEvent: opts.onSessionEvent,
+    onPlanUsage: opts.onPlanUsage,
     readThread: async (id: string) => ({ text: `Answers of ${id}.`, isError: false }),
     // A fixed moment, so the times in these calls stay ahead of it.
     callTime: () => ({ now: Date.parse('2026-11-25T08:00:00Z'), zone: opts.zone ?? 'UTC' }),
@@ -2606,6 +2608,23 @@ describe('ChatBridge', () => {
     runtimes[0].emit({ kind: 'runtime_exit', expected: false })
     ws.client({ type: 'send', text: 'go on' })
     expect(runtimes[1].start).toMatchObject({ resume: true, conversationId: 'thread-1' })
+  })
+
+  it('hands the plan limits on with the subscription the session started on, and shows no view the event', async () => {
+    const reported: Array<[string | null, string, unknown, unknown]> = []
+    const use = { claude: 'sub-first1', codex: null, qwen: null }
+    const { bridge, runtimes } = setup({ use, onPlanUsage: (subscription, provider, windows, extra) => reported.push([subscription, provider, windows, extra]) })
+    const ws = connect(bridge)
+    await flush()
+    const before = ws.events().length
+    // The space switches meanwhile: what the session reports is still the subscription it started on.
+    use.claude = 'sub-second'
+    const windows = [{ key: 'five_hour', minutes: 300, model: null, usedPercent: 2, resetsAt: null }]
+    const extra = { used: 0, limit: 14000, currency: 'EUR', decimals: 2 }
+    runtimes[0].emit({ kind: 'plan_usage', windows })
+    runtimes[0].emit({ kind: 'plan_usage', windows, extra })
+    expect(reported).toEqual([['sub-first1', 'claude', windows, undefined], ['sub-first1', 'claude', windows, extra]])
+    expect(ws.events()).toHaveLength(before)
   })
 
   it('follows a cleared conversation: the next run resumes the new one', async () => {

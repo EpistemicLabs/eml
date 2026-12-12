@@ -1,4 +1,5 @@
 import type * as http from 'node:http'
+import type { PlanUsage } from './application/plan-usage.js'
 import { SubscriptionError, type Subscriptions } from './application/subscriptions.js'
 import type { SetupTokenSignIn } from './infrastructure/providers/claude/setup-token.js'
 
@@ -19,6 +20,9 @@ import type { SetupTokenSignIn } from './infrastructure/providers/claude/setup-t
  *                                                        host holds the token until the page names it (above);
  *                                                        404 for an attempt no longer open, as GET and DELETE
  *   DELETE /api/subscriptions/claude/sign-in/:attempt  → the attempt, cancelled
+ *   GET    /api/subscriptions/usage                    → { usage: SubscriptionUsage[] }: the plan limits of each browser
+ *                                                        sign-in as its sessions reported them (application/plan-usage.ts);
+ *                                                        reads nothing
  *
  * A browser sign-in (Claude Code or Codex, kind signin) signs in once in its one folder on this computer, for every
  * agent and space on it (GET/POST /api/providers/:cli/sign-in?subscription=, http.ts).
@@ -30,6 +34,7 @@ type ReadJson = (req: http.IncomingMessage) => Promise<Record<string, unknown>>
 export interface SubscriptionsApiDeps {
   subscriptions: Subscriptions
   setupToken: Pick<SetupTokenSignIn, 'start' | 'read' | 'submitCode' | 'cancel' | 'heldToken' | 'dropToken'>
+  planUsage: Pick<PlanUsage, 'view'>
 }
 
 /**
@@ -40,6 +45,7 @@ export const SIGN_IN_GONE = { error: { code: 'NOT_FOUND', message: 'This sign-in
 
 const STATUS: Record<string, number> = { INVALID_INPUT: 400, NO_SUCH_SUBSCRIPTION: 404, IN_USE: 409, FOLDER_BUSY: 409 }
 const ONE = /^\/api\/subscriptions\/([^/]+)$/
+const USAGE = '/api/subscriptions/usage'
 const SIGN_IN = /^\/api\/subscriptions\/claude\/sign-in(?:\/([^/]+)(?:\/(code))?)?$/
 
 function failure(res: http.ServerResponse, json: Json, err: unknown): void {
@@ -80,6 +86,13 @@ export async function handleSubscriptionsApi(
       return true
     }
     json(res, 405, { error: { code: 'METHOD_NOT_ALLOWED', message: 'Not a sign-in route' } })
+    return true
+  }
+
+  // Before the one subscription's routes: "usage" is no subscription's id.
+  if (pathname === USAGE) {
+    if (method === 'GET') json(res, 200, { usage: deps.planUsage.view() })
+    else json(res, 405, { error: { code: 'METHOD_NOT_ALLOWED', message: 'Not a usage route' } })
     return true
   }
 

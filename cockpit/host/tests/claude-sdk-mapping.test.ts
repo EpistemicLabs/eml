@@ -136,6 +136,22 @@ describe('ClaudeEventMapper', () => {
       .toEqual([{ kind: 'activity', state: 'waiting' }])
     expect(stateful.map(success).some((e) => e.kind === 'activity')).toBe(false)
   })
+
+  it('reports the plan limits a rate_limit_event names, and nothing when it names none', () => {
+    const mapper = new ClaudeEventMapper()
+    const event = (info: unknown) => sdk({ type: 'rate_limit_event', uuid: 'u', session_id: 's', rate_limit_info: info })
+    expect(mapper.map(event({
+      status: 'allowed', resetsAt: 1797058800, rateLimitType: 'five_hour',
+      unifiedWindows: { five_hour: { utilization: 0.02, resetsAt: 1797058800, status: 'allowed' }, seven_day: { utilization: 0.5, resetsAt: 1797541200, status: 'allowed' } },
+    }))).toEqual([{
+      kind: 'plan_usage',
+      windows: [
+        { key: 'five_hour', minutes: 300, model: null, usedPercent: 2, resetsAt: 1797058800_000 },
+        { key: 'seven_day', minutes: 10080, model: null, usedPercent: 50, resetsAt: 1797541200_000 },
+      ],
+    }])
+    expect(mapper.map(event({ status: 'allowed' }))).toEqual([])
+  })
 })
 
 describe('ClaudeEventMapper, shells', () => {

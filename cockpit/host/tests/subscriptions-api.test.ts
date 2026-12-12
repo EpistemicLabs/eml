@@ -8,6 +8,7 @@ import { handleSubscriptionsApi } from '../src/subscriptions-api.js'
 import { createSubscriptions } from '../src/application/subscriptions.js'
 import { fileSubscriptionStore } from '../src/infrastructure/subscription-store.js'
 import type { SetupTokenAttempt } from '../src/infrastructure/providers/claude/setup-token.js'
+import type { SubscriptionUsage } from '../src/application/plan-usage.js'
 
 // Settings › Subscriptions & APIs over HTTP: list, add, remove only when unused, a Claude Code subscription signed in
 // once through `claude setup-token`; no answer carries a token or a key.
@@ -18,6 +19,9 @@ let base: string
 const attempt: SetupTokenAttempt = { id: 'a1', state: 'waiting', url: 'https://claude.ai/oauth/authorize?x', userCode: null, takesCode: true, error: null, suggestedName: null }
 const codes: string[] = []
 let held: string | null = null
+// The plan usage as the use case would show it.
+const USAGE: SubscriptionUsage[] = [{ subscriptionId: 'sub-signin01', asOf: 1, windows: [{ key: 'five_hour', label: '5 hours', usedPercent: 2, resetsAt: null, long: false, level: 'ok' }] }]
+const planUsage = { view: () => USAGE }
 
 beforeAll(async () => {
   const store = fileSubscriptionStore(join(mkdtempSync(join(tmpdir(), 'cockpit-subs-api-')), 'subscriptions.json'))
@@ -38,7 +42,7 @@ beforeAll(async () => {
       for await (const c of r) raw += c
       return raw ? (JSON.parse(raw) as Record<string, unknown>) : {}
     }
-    void handleSubscriptionsApi(req, res, { subscriptions, setupToken }, url.pathname, req.method ?? 'GET', json, readJson).then((handled) => {
+    void handleSubscriptionsApi(req, res, { subscriptions, setupToken, planUsage }, url.pathname, req.method ?? 'GET', json, readJson).then((handled) => {
       if (!handled) { res.writeHead(404); res.end() }
     })
   })
@@ -104,5 +108,25 @@ describe('the subscriptions API', () => {
     expect(gone.status).toBe(404)
     expect(await gone.json()).toEqual({ error: { code: 'NOT_FOUND', message: 'This sign-in is no longer open.' } })
     expect(codes).toHaveLength(before)
+  })
+})
+
+describe('the plan usage of the subscriptions', () => {
+  it('lists it as the sessions reported it', async () => {
+    const res = await send('GET', '/api/subscriptions/usage')
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ usage: USAGE })
+  })
+
+  it('has nothing to refresh: the page reads nothing', async () => {
+    expect((await send('POST', '/api/subscriptions/usage')).status).toBe(405)
+    expect((await send('POST', '/api/subscriptions/usage/refresh')).status).toBe(405)
+  })
+
+  it('never takes "usage" for a subscription\'s id', async () => {
+    const renamed = await send('PATCH', '/api/subscriptions/usage', { name: 'x' })
+    expect(renamed.status).toBe(405)
+    const removed = await send('DELETE', '/api/subscriptions/usage')
+    expect(removed.status).toBe(405)
   })
 })

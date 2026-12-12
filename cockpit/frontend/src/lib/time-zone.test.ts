@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { browserTimeZone, chooseTimeZone, dayNumber, inputStamp, loadTimeZone, parseInZone, setTimeZoneForTest, userTimeZone, utcOffset, zoneLabel } from './time-zone';
+import { browserTimeZone, chooseTimeZone, dayNumber, formatWhen, inputStamp, loadTimeZone, parseInZone, setTimeZoneForTest, userTimeZone, utcOffset, zoneLabel } from './time-zone';
 
 /** A fake host for /api/jobs/time-zone: it keeps the zone as the host does (jobs-api.ts). */
 function host(saved: string | null) {
@@ -14,6 +14,18 @@ function host(saved: string | null) {
   });
   return { state, fetcher: fetcher as unknown as typeof fetch };
 }
+
+describe('a point in time', () => {
+  const NOW = Date.parse('2026-12-12T08:00:00Z');
+
+  it('is the time alone today, else the day and the time, in the zone given, from epoch ms too', () => {
+    expect(formatWhen(Date.parse('2026-12-12T14:00:00Z'), NOW, 'UTC')).toBe('14:00');
+    expect(formatWhen(Date.parse('2026-12-16T19:00:00Z'), NOW, 'UTC')).toBe('16 Dec 19:00');
+    // 20:00 UTC is already tomorrow in Bangkok.
+    expect(formatWhen(Date.parse('2026-12-12T20:00:00Z'), NOW, 'Asia/Bangkok')).toBe('13 Dec 03:00');
+    expect(formatWhen(Date.parse('2027-01-05T09:00:00Z'), NOW, 'UTC')).toBe('5 Jan 2027 09:00');
+  });
+});
 
 describe('the user\'s time zone', () => {
   afterEach(() => setTimeZoneForTest(null));

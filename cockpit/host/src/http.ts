@@ -93,6 +93,7 @@ import type { AgentBrains } from './agents.js'
 import { agentFailure, handleAgentsApi } from './agents-api.js'
 import { FirstRunError, type FirstRunSignIn } from './application/first-run-sign-in.js'
 import { handleSubscriptionsApi, SIGN_IN_GONE, type SubscriptionsApiDeps } from './subscriptions-api.js'
+import type { PlanUsage } from './application/plan-usage.js'
 import { handleRuntimeMigrationApi, type RuntimeMigrationApiDeps } from './runtime-migration-api.js'
 import { AgentError, type Agents } from './application/agents.js'
 import { handleAgentTempApi, type AgentTempApiDeps } from './agent-temp-api.js'
@@ -174,6 +175,8 @@ export interface HostDeps {
   /** Settings › Subscriptions & APIs (subscriptions-api.ts). */
   subscriptions: SubscriptionsApiDeps['subscriptions']
   setupToken: SubscriptionsApiDeps['setupToken']
+  /** The plan limits of each browser sign-in (application/plan-usage.ts): GET /api/subscriptions/usage, and `usage` on /api/events. */
+  planUsage: SubscriptionsApiDeps['planUsage'] & Pick<PlanUsage, 'onChange'>
   agentAdmin: Pick<Agents, 'details' | 'createAgent' | 'moveSpaceToAgent'>
   /** The agent runtime migration (runtime-migration-api.ts). */
   runtimeMigration?: RuntimeMigrationApiDeps['migration']
@@ -956,7 +959,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
   const [, resource, id] = parts
   if (await handleSpawnApi(req, res, { workers: deps.workers, place: deps.place, outsideToken: deps.outsideToken, deliver: deps.deliver, spawns: deps.spawns, spawnToken: deps.spawnToken, spaces: deps.spaces, ledger: deps.bridge.ledger, sessionNamed: deps.sessionNamed, ...deps.taskLease }, url.pathname, method, json, readJson)) return true
   // The subscriptions and APIs agents run on (subscriptions-api.ts).
-  if (await handleSubscriptionsApi(req, res, { subscriptions: deps.subscriptions, setupToken: deps.setupToken }, url.pathname, method, json, readJson)) return true
+  if (await handleSubscriptionsApi(req, res, { subscriptions: deps.subscriptions, setupToken: deps.setupToken, planUsage: deps.planUsage }, url.pathname, method, json, readJson)) return true
   // The home's agents and the agent upgrade's leftovers (agents-api.ts).
   if (await handleAgentsApi(req, res, { agents: deps.agents, spaces: deps.spaces, admin: deps.agentAdmin }, url.pathname, method, json, readJson)) return true
   if (deps.runtimeMigration && handleRuntimeMigrationApi(res, { migration: deps.runtimeMigration }, url.pathname, method, json)) return true
@@ -1581,6 +1584,8 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
       detachNotes.push(deps.spaces.onAdd(followNotes))
       // The task board moved: which tasks changed whose turn (application/task-board.ts).
       if (deps.tasks) detachNotes.push(deps.tasks.board.onChange((changes) => send('tasks', { changes })))
+      // The plan limits of a subscription changed: the page reads them again (GET /api/subscriptions/usage).
+      detachNotes.push(deps.planUsage.onChange(() => send('usage', {})))
       const keepAlive = setInterval(() => res.write(': keep-alive\n\n'), 25_000)
       req.on('close', () => {
         clearInterval(keepAlive)

@@ -73,11 +73,14 @@ export async function openAccountServer(spawnServer: SpawnAccountServer): Promis
   }
 }
 
-/** What Codex says of its sign-in, from a process of its own. */
-export async function readCodexAccount(spawnServer: SpawnAccountServer, timeoutMs = READ_TIMEOUT_MS, browser = false): Promise<CodexAccount> {
+/**
+ * One read's worth of an account server of its own: opened, `use`d, closed. The timeout covers the start and `use`
+ * together and rejects with `timeoutMessage`; a server that starts after it is closed once it does.
+ */
+async function withAccountServer<T>(spawnServer: SpawnAccountServer, timeoutMs: number, timeoutMessage: string, use: (client: AppServerClient) => Promise<T>): Promise<T> {
   let timer: NodeJS.Timeout | undefined
   const timeout = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => reject(new Error('Codex did not say whether it is signed in.')), timeoutMs)
+    timer = setTimeout(() => reject(new Error(timeoutMessage)), timeoutMs)
   })
   const opening = openAccountServer(spawnServer)
   let client: Awaited<typeof opening>
@@ -89,10 +92,17 @@ export async function readCodexAccount(spawnServer: SpawnAccountServer, timeoutM
     throw err
   }
   try {
-    const answer = await Promise.race([
-      client.request('account/read', { refreshToken: false }) as Promise<GetAccountResponse>,
-      timeout,
-    ])
+    return await Promise.race([use(client), timeout])
+  } finally {
+    clearTimeout(timer)
+    await client.close()
+  }
+}
+
+/** What Codex says of its sign-in, from a process of its own. */
+export async function readCodexAccount(spawnServer: SpawnAccountServer, timeoutMs = READ_TIMEOUT_MS, browser = false): Promise<CodexAccount> {
+  return withAccountServer(spawnServer, timeoutMs, 'Codex did not say whether it is signed in.', async (client) => {
+    const answer = await client.request('account/read', { refreshToken: false }) as GetAccountResponse
     const account = answer?.account ?? null
     const chatgpt = account?.type === 'chatgpt' ? account as Extract<Account, { type: 'chatgpt' }> : null
     return {
@@ -101,10 +111,7 @@ export async function readCodexAccount(spawnServer: SpawnAccountServer, timeoutM
       email: chatgpt?.email ?? null,
       plan: chatgpt?.planType ?? null,
     }
-  } finally {
-    clearTimeout(timer)
-    await client.close()
-  }
+  })
 }
 
 interface Running {

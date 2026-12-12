@@ -6,6 +6,7 @@ import type {
 } from './domain/session-runtime.js'
 import { COMMAND } from './domain/session-runtime.js'
 import { historyFrames } from './domain/history-frames.js'
+import type { ExtraUsage, UsageWindow } from './domain/plan-usage.js'
 import type { FeedbackDraft, FeedbackOutcome, LinkFolderRequest, TaskHoldRequest } from './domain/session-tools.js'
 import type { SessionHandoff } from './application/session-handoff.js'
 import type { SessionTemp } from './application/session-temp.js'
@@ -181,6 +182,8 @@ interface ChatEntry {
   sessionId: string
   /** The provider its view opened it with: what a session the ledger does not know yet starts with. */
   provider: ProviderId
+  /** The subscription its process started on (its space's choice then; a switch waits for the session to end); null: none. */
+  subscription?: string | null
   spaceId: string
   projectId: string
   projectPath: string
@@ -394,6 +397,8 @@ export interface ChatContext {
   endTurnTool?: (sessionId: string) => EndTurnAccess
   /** A chat of this provider offered these models (its capabilities): the launchers' picker offers them before a session runs (reported-models.ts). */
   modelsOffered?: (provider: ProviderId, models: ModelOption[]) => void
+  /** A session reported the plan limits of the subscription it started on (application/plan-usage.ts record). */
+  onPlanUsage?: (subscriptionId: string | null, provider: ProviderId, windows: UsageWindow[], extra?: ExtraUsage) => void
   /** How long a start at a rewind point waits for the agent CLI's refusal; absent: REWIND_REFUSAL_MS. */
   rewindRefusalMs?: number
 }
@@ -1254,6 +1259,7 @@ export class ChatBridge {
     }, launch)
     const stored = this.ctx.ledger.get(sessionId)
     entry.ownTurns = runtimes.reportsTurns === true
+    entry.subscription = space.use?.[provider.id] ?? null
     entry.forgetsUnseen = runtimes.forgetsUnseen === true
     this.emit(entry, { kind: 'process', state: 'starting' })
     entry.runtime = runtimes.start({
@@ -1552,6 +1558,10 @@ export class ChatBridge {
       case 'conversation':
         // The ledger's alone: resume and the stored conversation go by it, and no view reads it.
         this.ctx.ledger.bindProviderSession(entry.sessionId, event.conversationId)
+        return
+      case 'plan_usage':
+        // The usage's alone (Settings, the banner): no view or stored conversation shows it.
+        this.ctx.onPlanUsage?.(entry.subscription ?? null, entry.provider, event.windows, event.extra)
         return
       case 'rewind_refused':
         // For the rewind that waits for it; one that came later than that leaves the whole conversation. No view sees it.

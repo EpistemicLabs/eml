@@ -154,9 +154,15 @@ export function connectTurnEvents(onSpawns?: (requests: SpawnRequest[]) => void)
     window.dispatchEvent(new CustomEvent('cockpit:tasks', { detail: JSON.parse((message as MessageEvent<string>).data) }));
   });
 
+  // The plan limits of a subscription changed (host application/plan-usage.ts): lib/plan-usage.ts reads them again.
+  source.addEventListener('usage', () => {
+    window.dispatchEvent(new CustomEvent('cockpit:usage'));
+  });
+
   source.addEventListener('snapshot', (message) => {
-    // A (re)connect: a change may have gone by while the stream was down, so the task board reloads too.
+    // A (re)connect: a change may have gone by while the stream was down, so the task board and the plan usage reload too.
     window.dispatchEvent(new CustomEvent('cockpit:tasks', { detail: { changes: [] } }));
+    window.dispatchEvent(new CustomEvent('cockpit:usage'));
     const events = JSON.parse((message as MessageEvent<string>).data) as TurnEvent[];
     const turns: Record<string, TurnInfo> = {};
     for (const { sessionId, ...info } of events) turns[sessionId] = turnInfo(info);

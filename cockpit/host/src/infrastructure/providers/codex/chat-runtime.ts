@@ -13,6 +13,7 @@ import { tableHeaders, tableKey, tomlString } from './toml.js'
 import { codexSkillConfig } from './plugin-servers.js'
 import { folderFor } from '../../../domain/folder-set.js'
 import { CodexEventMapper, HIDDEN_INPUT_CLOSE, HIDDEN_INPUT_OPEN, historyEvents } from './event-mapper.js'
+import { codexWindows, mergeSnapshot, type CodexSnapshot } from './plan-usage.js'
 import {
   METHOD_NOT_FOUND, type ApprovalsReviewer, type AskForApproval, type InitializeParams, type McpServerStatus, type Model, type SandboxMode, type SandboxPolicy,
   type ThreadStartParams, type ThreadStartResponse,
@@ -186,6 +187,8 @@ class CodexChatRuntime implements SessionRuntime {
   /** Stopped meanwhile: the message that waited then does not run; one sent after the stop does. */
   private stopNext: { message: Queued | null } | null = null
   private starting: Promise<void> | null = null
+  /** The plan limits as Codex last said them: its updates are sparse and merge into this. */
+  private limits: CodexSnapshot | null = null
   private closing = false
   private exitReported = false
 
@@ -264,6 +267,7 @@ class CodexChatRuntime implements SessionRuntime {
     try {
       await client.request('initialize', { clientInfo: CLIENT })
       client.notify('initialized')
+      void this.readLimits(client)
       // Before the thread: an effort its model does not take is not passed on.
       const models = await client.request('model/list', {}).catch(() => ({ data: [] as Model[] }))
       const listed = Array.isArray(models.data) ? models.data : []
@@ -350,12 +354,30 @@ class CodexChatRuntime implements SessionRuntime {
     if (untrusted.length > 0) this.emit({ kind: 'notice', text: HOOKS_UNTRUSTED })
   }
 
+  /**
+   * The plan limits as the session starts, read once on its own server: Codex sends only updates after that. Only on
+   * its ChatGPT sign-in, the one that has them; a refusal leaves the session as it was.
+   */
+  private async readLimits(client: AppServerClient): Promise<void> {
+    if (this.request.space.runtime?.credential?.('codex')?.kind !== 'own') return
+    const read = await client.request('account/rateLimits/read', { excludeResetCreditDetails: true }).catch(() => null)
+    if (read === null || typeof read !== 'object' || this.closing || this.exitReported) return
+    this.onLimits((read as { rateLimits?: unknown }).rateLimits, 'read')
+  }
+
+  private onLimits(sparse: unknown, from: 'read' | 'update' = 'update'): void {
+    this.limits = mergeSnapshot(this.limits, sparse, from)
+    const windows = codexWindows(this.limits)
+    if (windows.length > 0) this.emit({ kind: 'plan_usage', windows })
+  }
+
   /** A model the chat lists, by its id or the model it stands for. */
   private modelOf(id: string | null): ModelOption | null {
     return id ? this.models.find((model) => model.id === id || model.resolved === id) ?? null : null
   }
 
   private onNotification(method: string, params: unknown): void {
+    if (method === 'account/rateLimits/updated') return this.onLimits((params as { rateLimits?: unknown } | null)?.rateLimits)
     // A subagent's thread has turns of its own: they are not the session's.
     const threadId = (params as { threadId?: unknown } | null)?.threadId
     const own = typeof threadId !== 'string' || !this.threadId || threadId === this.threadId
