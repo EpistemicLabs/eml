@@ -2611,17 +2611,19 @@ describe('ChatBridge', () => {
   })
 
   it('hands the plan limits on with the subscription the session started on, and shows no view the event', async () => {
-    const reported: Array<[string | null, string, unknown]> = []
+    const reported: Array<[string | null, string, unknown, unknown]> = []
     const use = { claude: 'sub-first1', codex: null, qwen: null }
-    const { bridge, runtimes } = setup({ use, onPlanUsage: (subscription, provider, windows) => reported.push([subscription, provider, windows]) })
+    const { bridge, runtimes } = setup({ use, onPlanUsage: (subscription, provider, windows, extra) => reported.push([subscription, provider, windows, extra]) })
     const ws = connect(bridge)
     await flush()
     const before = ws.events().length
     // The space switches meanwhile: what the session reports is still the subscription it started on.
     use.claude = 'sub-second'
     const windows = [{ key: 'five_hour', minutes: 300, model: null, usedPercent: 2, resetsAt: null }]
+    const extra = { used: 0, limit: 14000, currency: 'EUR', decimals: 2 }
     runtimes[0].emit({ kind: 'plan_usage', windows })
-    expect(reported).toEqual([['sub-first1', 'claude', windows]])
+    runtimes[0].emit({ kind: 'plan_usage', windows, extra })
+    expect(reported).toEqual([['sub-first1', 'claude', windows, undefined], ['sub-first1', 'claude', windows, extra]])
     expect(ws.events()).toHaveLength(before)
   })
 

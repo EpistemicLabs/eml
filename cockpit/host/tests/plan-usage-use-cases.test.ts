@@ -72,6 +72,16 @@ describe('what sessions report', () => {
     expect(usage.view().every((u) => u.state === 'unread' && u.windows.length === 0 && u.asOf === null)).toBe(true)
   })
 
+  it('keeps the extra usage a report carries, until a report carries another', () => {
+    const { usage } = setup()
+    const extra = { used: 250, limit: 14000, currency: 'EUR', decimals: 2 }
+    usage.record('sub-claude1', 'claude', [five(2)], extra)
+    usage.record('sub-claude1', 'claude', [five(3)])
+    expect(of(usage, 'sub-claude1')?.extra).toEqual(extra)
+    usage.record('sub-claude1', 'claude', [five(4)], { ...extra, used: 300 })
+    expect(of(usage, 'sub-claude1')?.extra?.used).toBe(300)
+  })
+
   it('merges into what was known: a window an update leaves out stays', () => {
     const { usage } = setup()
     usage.record('sub-claude1', 'claude', [five(12), week(40)])

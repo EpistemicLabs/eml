@@ -6,7 +6,7 @@ import type {
 } from './domain/session-runtime.js'
 import { COMMAND } from './domain/session-runtime.js'
 import { historyFrames } from './domain/history-frames.js'
-import type { UsageWindow } from './domain/plan-usage.js'
+import type { ExtraUsage, UsageWindow } from './domain/plan-usage.js'
 import type { FeedbackDraft, FeedbackOutcome, LinkFolderRequest, TaskHoldRequest } from './domain/session-tools.js'
 import type { SessionHandoff } from './application/session-handoff.js'
 import type { SessionTemp } from './application/session-temp.js'
@@ -398,7 +398,7 @@ export interface ChatContext {
   /** A chat of this provider offered these models (its capabilities): the launchers' picker offers them before a session runs (reported-models.ts). */
   modelsOffered?: (provider: ProviderId, models: ModelOption[]) => void
   /** A session reported the plan limits of the subscription it started on (application/plan-usage.ts record). */
-  onPlanUsage?: (subscriptionId: string | null, provider: ProviderId, windows: UsageWindow[]) => void
+  onPlanUsage?: (subscriptionId: string | null, provider: ProviderId, windows: UsageWindow[], extra?: ExtraUsage) => void
   /** How long a start at a rewind point waits for the agent CLI's refusal; absent: REWIND_REFUSAL_MS. */
   rewindRefusalMs?: number
 }
@@ -1561,7 +1561,7 @@ export class ChatBridge {
         return
       case 'plan_usage':
         // The usage's alone (Settings, the banner): no view or stored conversation shows it.
-        this.ctx.onPlanUsage?.(entry.subscription ?? null, entry.provider, event.windows)
+        this.ctx.onPlanUsage?.(entry.subscription ?? null, entry.provider, event.windows, event.extra)
         return
       case 'rewind_refused':
         // For the rewind that waits for it; one that came later than that leaves the whole conversation. No view sees it.

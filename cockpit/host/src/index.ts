@@ -1200,7 +1200,7 @@ async function main() {
     onSessionEvent: (sessionId, event) => { threadCapture.onEvent(sessionId, event); threadReader.onEvent(sessionId, event) },
     endTurnTool,
     modelsOffered: (provider, models) => reportedModels.remember(provider, models),
-    onPlanUsage: (subscriptionId, provider, windows) => planUsage.record(subscriptionId, provider, windows),
+    onPlanUsage: (subscriptionId, provider, windows, extra) => planUsage.record(subscriptionId, provider, windows, extra),
     terminalRuns: (sessionId): boolean => bridge.isRunning(sessionId),
     terminalBusy: (sessionId): 'working' | 'waiting' | null => {
       const turn = turns.get(sessionId)

@@ -4,7 +4,7 @@ import type { WorkerStatus } from './session-attention.js'
 import type { CheckFix, CheckTime, DerivedTurn, EndTurn, Missing } from './turn-end.js'
 import type { FeedbackDraft, FeedbackOutcome, LinkFolderRequest, TaskHoldRequest } from './session-tools.js'
 import type { FileRestore, RewindPoint } from './rewind.js'
-import type { UsageWindow } from './plan-usage.js'
+import type { ExtraUsage, UsageWindow } from './plan-usage.js'
 /**
  * A session driven through a structured harness instead of a terminal: the port
  * the chat view runs on. It says nothing about any one agent: an adapter
@@ -193,9 +193,10 @@ export type RuntimeEvent =
   | { kind: 'conversation'; conversationId: string }
   /**
    * How full the plan limits of the subscription the session runs on are, as its agent reported them
-   * (domain/plan-usage.ts). For the host alone: the bridge hands it on to the usage, and no view sees this event.
+   * (domain/plan-usage.ts), and what it spent beyond them this month when the agent says (`extra`). For the host
+   * alone: the bridge hands it on to the usage, and no view sees this event.
    */
-  | { kind: 'plan_usage'; windows: UsageWindow[] }
+  | { kind: 'plan_usage'; windows: UsageWindow[]; extra?: ExtraUsage }
   /**
    * The agent CLI refused to resume at the rewind it was started with (SessionRuntimeStart.rewind), and its process
    * ends: `detail` says why, in its words. For the bridge alone, which goes back to the whole conversation.

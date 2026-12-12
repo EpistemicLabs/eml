@@ -50,7 +50,7 @@ export interface PlanUsageDeps {
 
 export interface PlanUsage {
   /** What a session on the subscription reported; ignored for one without plan limits or of another CLI. */
-  record(subscriptionId: string | null, cli: ProviderId, windows: UsageWindow[]): void
+  record(subscriptionId: string | null, cli: ProviderId, windows: UsageWindow[], extra?: ExtraUsage): void
   view(): SubscriptionUsage[]
   /** Reads each Claude Code sign-in whose value is not fresh, one at a time; a sign-in read already is not read twice. */
   refreshIdle(): Promise<void>
@@ -152,14 +152,16 @@ export function createPlanUsage(deps: PlanUsageDeps): PlanUsage {
   }
 
   return {
-    record(subscriptionId, cli, windows) {
+    record(subscriptionId, cli, windows, extra) {
       const sub = subscriptionId ? deps.subscriptions.list().find((s) => s.id === subscriptionId) : undefined
       if (!sub || sub.cli !== cli || !usageSupported(sub)) return
       const last = known.get(sub.id)
       const at = deps.now()
       const reported = new Map(last?.reported)
       for (const w of windows) reported.set(w.key, at)
-      known.set(sub.id, { windows: mergeWindows(last?.windows ?? [], windows), at, state: 'known', source: 'session', reported, ...(last?.extra ? { extra: last.extra } : {}) })
+      // The extra usage is replaced only by a report that carries it.
+      const kept = extra ?? last?.extra
+      known.set(sub.id, { windows: mergeWindows(last?.windows ?? [], windows), at, state: 'known', source: 'session', reported, ...(kept ? { extra: kept } : {}) })
       changed()
     },
     view,
