@@ -492,7 +492,8 @@ What each agent's sessions run on, per agent CLI (`domain/subscription.ts`, deci
   `/api/subscriptions/claude/sign-in…` (the setup-token attempt), and `PATCH /api/spaces/:id {use}` or `{run}`.
 - **Plan usage** of each Claude Code and Codex browser sign-in (application/plan-usage.ts): each session reads it
   once as it starts, through its own process, then reports every update; the cockpit never starts a process for it.
-  `GET /api/subscriptions/usage` serves it, and `usage` on `/api/events` says when it changed.
+  The last values outlast a restart in `<home>/plan-usage.json` (0600). `GET /api/subscriptions/usage` serves them,
+  and `usage` on `/api/events` says when they changed.
 
 ## Logins (gone)
 

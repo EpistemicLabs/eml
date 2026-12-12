@@ -2,8 +2,8 @@ import type { ExtraUsage, PlanUsageReading, UsageWindow } from '../../../domain/
 
 /**
  * Claude Code's plan limits in the domain's shape (domain/plan-usage.ts), from what it sends: a session's
- * rate_limit_event, and the answer of the usage read (plan-usage-reader.ts). Tolerant of anything it is handed: it
- * reads only the documented fields, and a window it does not know the length of is left out.
+ * rate_limit_event, and the answer of the usage read a session makes as it starts (session-usage.ts). Tolerant of
+ * anything it is handed: it reads only the documented fields, and a window it does not know the length of is left out.
  *
  *   rate_limit_event  utilization 0–1, resetsAt in unix seconds; `unifiedWindows` (not in the SDK's types) names every
  *                     window, else the event names the one it is about (rateLimitType)
