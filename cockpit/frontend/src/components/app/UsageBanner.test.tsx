@@ -82,6 +82,29 @@ describe('UsageBanner', () => {
     expect(screen.getByText('ChatGPT Go has reached its monthly limit until 5 Jan 2027 09:00. Sessions in Main can\'t run until then.')).toBeTruthy();
   });
 
+  it('says of a per-model limit only that the model can\'t be used, not that the sessions can\'t run', async () => {
+    const opus = (usedPercent: number, level: 'near' | 'reached', resetsAt: number | null) =>
+      ({ key: 'seven_day_opus', label: 'Week · Opus', usedPercent, resetsAt, long: true, level });
+    usage = [{ subscriptionId: 'sub-max', state: 'known', asOf: NOW, windows: [opus(100, 'reached', Date.parse('2026-12-16T19:00:00Z'))] }];
+    await show();
+    expect(await screen.findByText('Work Max has reached its weekly Opus limit until 16 Dec 19:00. Opus can\'t be used in Main and Research until then.')).toBeTruthy();
+    cleanup();
+    usage = [{ subscriptionId: 'sub-max', state: 'known', asOf: NOW, windows: [opus(100, 'reached', null)] }];
+    await show();
+    expect(await screen.findByText('Work Max has reached its weekly Opus limit. Opus can\'t be used in Main and Research until it resets.')).toBeTruthy();
+  });
+
+  it('leaves out when it resets where that is not known', async () => {
+    const unknown = (usedPercent: number, level: 'near' | 'reached') => ({ ...week(usedPercent, level), resetsAt: null });
+    usage = [{ subscriptionId: 'sub-max', state: 'known', asOf: NOW, windows: [unknown(82, 'near')] }];
+    await show();
+    expect(await screen.findByText('Work Max has used 82 % of its weekly limit. Runs: Main and Research.')).toBeTruthy();
+    cleanup();
+    usage = [{ subscriptionId: 'sub-max', state: 'known', asOf: NOW, windows: [unknown(100, 'reached')] }];
+    await show();
+    expect(await screen.findByText('Work Max has reached its weekly limit. Sessions in Main and Research can\'t run until it resets.')).toBeTruthy();
+  });
+
   it('opens Settings › Subscriptions & APIs', async () => {
     usage = [{ subscriptionId: 'sub-max', state: 'known', asOf: NOW, windows: [week(90, 'near')] }];
     await show();

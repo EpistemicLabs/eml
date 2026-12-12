@@ -91,6 +91,9 @@ export function extraWords(extra: ExtraUsage): string {
   return `Extra usage · ${of(extra.used)} of ${of(extra.limit)} this month`;
 }
 
+/** The model a per-model window counts ("Week · Opus": Opus); null for one that counts every model. */
+export const modelOf = (label: string): string | null => label.split(' · ')[1] ?? null;
+
 /** What a long window is called in a sentence: "weekly limit", "monthly limit", "weekly Opus limit". */
 export function limitWords(label: string): string {
   const [length, model] = label.split(' · ');
