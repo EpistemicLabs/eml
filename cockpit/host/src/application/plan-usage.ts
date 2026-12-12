@@ -1,0 +1,157 @@
+import type { ProviderId } from '../domain/agent-provider.js'
+import {
+  isLongWindow, levelOf, mergeWindows, roundedPercent, settle, usageSupported, windowLabel,
+  type ExtraUsage, type PlanUsageReading, type UsageLevel, type UsageWindow,
+} from '../domain/plan-usage.js'
+import type { Subscription } from '../domain/subscription.js'
+
+/**
+ * The plan limits of each browser sign-in (Settings › Subscriptions & APIs, the cockpit's usage banner;
+ * domain/plan-usage.ts). Sessions report them as they run (record); for a sign-in no session reports, Settings asks
+ * for an idle read (refreshIdle), one at a time. Codex is never started beside a Codex session on the same sign-in:
+ * its refresh tokens are single-use, so two processes in one folder can sign each other out. Kept in memory only.
+ */
+
+/** How long a value counts as fresh: no idle read before, and Settings shows no "as of". */
+export const FRESH_MS = 60_000
+
+/** An idle read of a subscription's plan limits; null when there is nothing to read. */
+export type PlanUsageReader = (subscriptionId: string) => Promise<PlanUsageReading | null>
+
+/** A window as the page shows it. `usedPercent` whole, as shown; `long`: the banner speaks of it. */
+export interface UsageWindowView {
+  key: string
+  label: string
+  usedPercent: number
+  resetsAt: number | null
+  long: boolean
+  level: UsageLevel
+}
+
+/**
+ * The plan limits of one browser sign-in as the page shows them. `state`: known (`asOf` when, epoch ms), unavailable
+ * (the last read had nothing to say; older windows may stay), unread (nothing yet).
+ */
+export interface SubscriptionUsage {
+  subscriptionId: string
+  state: 'known' | 'unavailable' | 'unread'
+  asOf: number | null
+  windows: UsageWindowView[]
+  extra?: ExtraUsage
+}
+
+export interface PlanUsageDeps {
+  subscriptions: { list(): ReadonlyArray<Pick<Subscription, 'id' | 'cli' | 'kind'>> }
+  readers: Partial<Record<ProviderId, PlanUsageReader>>
+  /** Whether a session of this CLI runs on the subscription now, in a pane or in the chat. */
+  sessionRunsOn: (cli: ProviderId, subscriptionId: string) => boolean
+  now: () => number
+}
+
+export interface PlanUsage {
+  /** What a session on the subscription reported; ignored for one without plan limits or of another CLI. */
+  record(subscriptionId: string | null, cli: ProviderId, windows: UsageWindow[]): void
+  view(): SubscriptionUsage[]
+  /** Reads each sign-in whose value is not fresh, one at a time; a sign-in read already is not read twice. */
+  refreshIdle(): Promise<void>
+  /** Called when what the page shows changed; returns the unsubscribe. */
+  onChange(listener: () => void): () => void
+}
+
+interface Known {
+  windows: UsageWindow[]
+  extra?: ExtraUsage
+  /** When the windows were last reported or read; null: never. */
+  at: number | null
+  state: SubscriptionUsage['state']
+  source: 'session' | 'read'
+}
+
+const windowView = (w: UsageWindow): UsageWindowView => ({
+  key: w.key, label: windowLabel(w), usedPercent: roundedPercent(w.usedPercent), resetsAt: w.resetsAt, long: isLongWindow(w), level: levelOf(w.usedPercent),
+})
+
+/** What a change is told by: what the page shows, without the time it was read. */
+const shownOf = (views: SubscriptionUsage[]): string =>
+  JSON.stringify(views.map((u) => [u.subscriptionId, u.state, u.windows.map((w) => [w.key, w.usedPercent, w.resetsAt]), u.extra ?? null]))
+
+export function createPlanUsage(deps: PlanUsageDeps): PlanUsage {
+  const known = new Map<string, Known>()
+  const inFlight = new Map<string, Promise<void>>()
+  const listeners = new Set<() => void>()
+  // The reads in order: one runs at a time (a Claude Code read takes a process of its own).
+  let chain: Promise<void> = Promise.resolve()
+
+  const supported = () => deps.subscriptions.list().filter(usageSupported)
+
+  const view = (): SubscriptionUsage[] => {
+    const now = deps.now()
+    return supported().map((sub) => {
+      const entry = known.get(sub.id)
+      if (!entry) return { subscriptionId: sub.id, state: 'unread', asOf: null, windows: [] }
+      return {
+        subscriptionId: sub.id, state: entry.state, asOf: entry.at,
+        windows: settle(entry.windows, now).map(windowView),
+        ...(entry.extra ? { extra: entry.extra } : {}),
+      }
+    })
+  }
+
+  let shown = shownOf(view())
+  const changed = () => {
+    const now = shownOf(view())
+    if (now === shown) return
+    shown = now
+    for (const listener of listeners) listener()
+  }
+
+  const fresh = (id: string) => {
+    const at = known.get(id)?.at ?? null
+    return at !== null && deps.now() - at < FRESH_MS
+  }
+
+  const readNow = async (sub: Pick<Subscription, 'id' | 'cli'>): Promise<void> => {
+    const reader = deps.readers[sub.cli]
+    if (!reader || fresh(sub.id)) return
+    if (sub.cli === 'codex' && deps.sessionRunsOn(sub.cli, sub.id)) return
+    const reading = await reader(sub.id).catch(() => null)
+    const last = known.get(sub.id)
+    if (reading) {
+      known.set(sub.id, {
+        windows: mergeWindows(last?.windows ?? [], reading.windows), at: deps.now(), state: 'known', source: 'read',
+        ...(reading.extra ? { extra: reading.extra } : {}),
+      })
+    } else {
+      known.set(sub.id, { windows: last?.windows ?? [], at: last?.at ?? null, state: 'unavailable', source: last?.source ?? 'read', ...(last?.extra ? { extra: last.extra } : {}) })
+    }
+    changed()
+  }
+
+  const readOne = (sub: Pick<Subscription, 'id' | 'cli'>): Promise<void> => {
+    const running = inFlight.get(sub.id)
+    if (running) return running
+    const task = chain.then(() => readNow(sub))
+    chain = task
+    inFlight.set(sub.id, task)
+    void task.then(() => inFlight.delete(sub.id))
+    return task
+  }
+
+  return {
+    record(subscriptionId, cli, windows) {
+      const sub = subscriptionId ? deps.subscriptions.list().find((s) => s.id === subscriptionId) : undefined
+      if (!sub || sub.cli !== cli || !usageSupported(sub)) return
+      const last = known.get(sub.id)
+      known.set(sub.id, { windows: mergeWindows(last?.windows ?? [], windows), at: deps.now(), state: 'known', source: 'session', ...(last?.extra ? { extra: last.extra } : {}) })
+      changed()
+    },
+    view,
+    async refreshIdle() {
+      for (const sub of supported()) await readOne(sub)
+    },
+    onChange(listener) {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+  }
+}

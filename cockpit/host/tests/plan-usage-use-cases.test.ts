@@ -1,0 +1,190 @@
+import { describe, expect, it } from 'vitest'
+import { createPlanUsage, FRESH_MS, type PlanUsageDeps, type PlanUsageReader } from '../src/application/plan-usage.js'
+import type { PlanUsageReading, UsageWindow } from '../src/domain/plan-usage.js'
+import type { ProviderId } from '../src/domain/agent-provider.js'
+
+/**
+ * The plan limits per subscription (application/plan-usage.ts) with a clock, readers and sessions that are none:
+ * what sessions report, what the idle reads add, and when the page hears of a change.
+ */
+
+const SUBS = [
+  { id: 'sub-claude1', cli: 'claude' as const, kind: 'signin' as const },
+  { id: 'sub-codex01', cli: 'codex' as const, kind: 'signin' as const },
+  { id: 'sub-token01', cli: 'claude' as const, kind: 'token' as const },
+  { id: 'sub-api0001', cli: 'codex' as const, kind: 'api' as const },
+]
+
+const HOUR = 3_600_000
+const T0 = Date.parse('2026-12-12T08:00:00Z')
+
+const five = (usedPercent: number, resetsAt: number | null = T0 + 2 * HOUR): UsageWindow => ({ key: 'five_hour', minutes: 300, model: null, usedPercent, resetsAt })
+const week = (usedPercent: number, resetsAt: number | null = T0 + 72 * HOUR): UsageWindow => ({ key: 'seven_day', minutes: 10080, model: null, usedPercent, resetsAt })
+const month = (usedPercent: number): UsageWindow => ({ key: 'primary', minutes: 43200, model: null, usedPercent, resetsAt: T0 + 400 * HOUR })
+
+interface Fakes {
+  clock: { now: number }
+  reads: string[]
+  running: Set<string>
+  answers: Map<string, PlanUsageReading | null>
+  gate: { open: (() => void) | null; held: boolean }
+}
+
+function setup(over: Partial<PlanUsageDeps> = {}) {
+  const fakes: Fakes = { clock: { now: T0 }, reads: [], running: new Set(), answers: new Map(), gate: { open: null, held: false } }
+  const reader: PlanUsageReader = async (id) => {
+    fakes.reads.push(id)
+    if (fakes.gate.held) await new Promise<void>((resolve) => { fakes.gate.open = resolve })
+    return fakes.answers.has(id) ? fakes.answers.get(id) ?? null : null
+  }
+  const usage = createPlanUsage({
+    subscriptions: { list: () => SUBS },
+    readers: { claude: reader, codex: reader },
+    sessionRunsOn: (cli: ProviderId, id: string) => fakes.running.has(`${cli}:${id}`),
+    now: () => fakes.clock.now,
+    ...over,
+  })
+  return { usage, fakes }
+}
+
+const of = (usage: ReturnType<typeof setup>['usage'], id: string) => usage.view().find((u) => u.subscriptionId === id)
+
+describe('what sessions report', () => {
+  it('is kept per browser sign-in, and shown with its label, level and whether the banner speaks of it', () => {
+    const { usage } = setup()
+    usage.record('sub-claude1', 'claude', [five(12), week(85)])
+    expect(of(usage, 'sub-claude1')).toEqual({
+      subscriptionId: 'sub-claude1', state: 'known', asOf: T0,
+      windows: [
+        { key: 'five_hour', label: '5 hours', usedPercent: 12, resetsAt: T0 + 2 * HOUR, long: false, level: 'ok' },
+        { key: 'seven_day', label: 'Week', usedPercent: 85, resetsAt: T0 + 72 * HOUR, long: true, level: 'near' },
+      ],
+    })
+  })
+
+  it('is ignored for a setup-token, an API, an unknown subscription or another CLI\'s', () => {
+    const { usage } = setup()
+    usage.record('sub-token01', 'claude', [five(1)])
+    usage.record('sub-api0001', 'codex', [five(1)])
+    usage.record('sub-gone0001', 'claude', [five(1)])
+    usage.record('sub-claude1', 'codex', [five(1)])
+    usage.record(null, 'claude', [five(1)])
+    expect(usage.view().map((u) => u.subscriptionId)).toEqual(['sub-claude1', 'sub-codex01'])
+    expect(usage.view().every((u) => u.state === 'unread' && u.windows.length === 0 && u.asOf === null)).toBe(true)
+  })
+
+  it('merges into what was known: a window an update leaves out stays', () => {
+    const { usage } = setup()
+    usage.record('sub-claude1', 'claude', [five(12), week(40)])
+    usage.record('sub-claude1', 'claude', [five(30)])
+    expect(of(usage, 'sub-claude1')?.windows.map((w) => [w.key, w.usedPercent])).toEqual([['five_hour', 30], ['seven_day', 40]])
+  })
+
+  it('a window whose reset has passed shows empty', () => {
+    const { usage, fakes } = setup()
+    usage.record('sub-claude1', 'claude', [five(100), week(50)])
+    fakes.clock.now = T0 + 3 * HOUR
+    expect(of(usage, 'sub-claude1')?.windows).toEqual([
+      { key: 'five_hour', label: '5 hours', usedPercent: 0, resetsAt: null, long: false, level: 'ok' },
+      { key: 'seven_day', label: 'Week', usedPercent: 50, resetsAt: T0 + 72 * HOUR, long: true, level: 'ok' },
+    ])
+  })
+})
+
+describe('the idle reads', () => {
+  it('read what is not fresh, and nothing that is', async () => {
+    const { usage, fakes } = setup()
+    fakes.answers.set('sub-claude1', { windows: [five(3)] })
+    fakes.answers.set('sub-codex01', { windows: [month(4)] })
+    usage.record('sub-claude1', 'claude', [five(2)])
+    fakes.clock.now = T0 + FRESH_MS - 1
+    await usage.refreshIdle()
+    expect(fakes.reads).toEqual(['sub-codex01'])
+    expect(of(usage, 'sub-codex01')).toMatchObject({ state: 'known', asOf: T0 + FRESH_MS - 1, windows: [{ key: 'primary', label: 'Month', usedPercent: 4, long: true }] })
+    fakes.clock.now = T0 + FRESH_MS
+    await usage.refreshIdle()
+    expect(fakes.reads).toEqual(['sub-codex01', 'sub-claude1'])
+    expect(of(usage, 'sub-claude1')?.windows[0].usedPercent).toBe(3)
+  })
+
+  it('never start Codex beside a Codex session on the same sign-in: its last value stays', async () => {
+    const { usage, fakes } = setup()
+    usage.record('sub-codex01', 'codex', [month(20)])
+    fakes.clock.now = T0 + 10 * FRESH_MS
+    fakes.running.add('codex:sub-codex01')
+    await usage.refreshIdle()
+    expect(fakes.reads).not.toContain('sub-codex01')
+    expect(of(usage, 'sub-codex01')).toMatchObject({ state: 'known', asOf: T0, windows: [{ usedPercent: 20 }] })
+  })
+
+  it('read Claude Code beside a Claude session on the same sign-in', async () => {
+    const { usage, fakes } = setup()
+    fakes.running.add('claude:sub-claude1')
+    await usage.refreshIdle()
+    expect(fakes.reads).toContain('sub-claude1')
+  })
+
+  it('a read with nothing to say makes it unavailable, and keeps what was known', async () => {
+    const { usage, fakes } = setup()
+    usage.record('sub-claude1', 'claude', [week(30)])
+    fakes.clock.now = T0 + 2 * FRESH_MS
+    await usage.refreshIdle()
+    expect(of(usage, 'sub-claude1')).toMatchObject({ state: 'unavailable', asOf: T0, windows: [{ key: 'seven_day', usedPercent: 30 }] })
+    expect(of(usage, 'sub-codex01')).toMatchObject({ state: 'unavailable', asOf: null, windows: [] })
+  })
+
+  it('carry a plan\'s extra usage', async () => {
+    const { usage, fakes } = setup()
+    fakes.answers.set('sub-claude1', { windows: [five(1)], extra: { used: 250, limit: 14000, currency: 'EUR', decimals: 2 } })
+    await usage.refreshIdle()
+    expect(of(usage, 'sub-claude1')?.extra).toEqual({ used: 250, limit: 14000, currency: 'EUR', decimals: 2 })
+  })
+
+  it('run one at a time, and a sign-in read already is not read again', async () => {
+    const { usage, fakes } = setup()
+    fakes.gate.held = true
+    const first = usage.refreshIdle()
+    const second = usage.refreshIdle()
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(fakes.reads).toEqual(['sub-claude1'])
+    while (fakes.gate.open) {
+      const open = fakes.gate.open
+      fakes.gate.open = null
+      open()
+      await new Promise((resolve) => setImmediate(resolve))
+    }
+    await Promise.all([first, second])
+    expect(fakes.reads).toEqual(['sub-claude1', 'sub-codex01'])
+  })
+
+  it('a reader that fails is a read with nothing to say', async () => {
+    const failing: PlanUsageReader = async () => { throw new Error('gone') }
+    const { usage } = setup({ readers: { claude: failing } })
+    await usage.refreshIdle()
+    expect(of(usage, 'sub-claude1')?.state).toBe('unavailable')
+    // No reader for Codex: nothing changes.
+    expect(of(usage, 'sub-codex01')?.state).toBe('unread')
+  })
+})
+
+describe('the page hears', () => {
+  it('only of a change it would show', async () => {
+    const { usage, fakes } = setup()
+    let heard = 0
+    const stop = usage.onChange(() => { heard += 1 })
+    usage.record('sub-claude1', 'claude', [five(12.2)])
+    expect(heard).toBe(1)
+    usage.record('sub-claude1', 'claude', [five(12.7)])
+    expect(heard).toBe(1)
+    usage.record('sub-claude1', 'claude', [five(13)])
+    expect(heard).toBe(2)
+    usage.record('sub-claude1', 'claude', [five(13, T0 + 3 * HOUR)])
+    expect(heard).toBe(3)
+    fakes.answers.set('sub-codex01', null)
+    await usage.refreshIdle()
+    expect(heard).toBe(4)
+    stop()
+    usage.record('sub-claude1', 'claude', [five(50)])
+    expect(heard).toBe(4)
+  })
+})
