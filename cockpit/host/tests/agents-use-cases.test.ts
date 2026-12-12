@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest'
+import { normalize } from 'node:path'
 import { AgentError, createAgents, type AgentBrainStore, type AgentRecords, type AgentSpace, type LiveAgents } from '../src/application/agents.js'
 import type { AgentRecord } from '../src/domain/agent-runtime.js'
 
@@ -12,7 +13,7 @@ function fakes() {
   const log: string[] = []
   let failCreate = false
   const store: AgentRecords = {
-    folderOf: (id) => `/home/agents/${id}`,
+    folderOf: (id) => normalize(`/home/agents/${id}`),
     exists: (id) => records.has(id),
     read: (id) => {
       const record = records.get(id)
@@ -91,10 +92,10 @@ describe('creating an agent', () => {
   it('makes its folders and v2 record, its brain with the runtime marked in the config, and opens it live', async () => {
     expect(await f.uses.createAgent({ name: ' Kira ' })).toEqual({ id: 'kira', name: 'Kira' })
     expect(f.records.get('kira')).toEqual({
-      version: 2, agentId: 'kira', login: 'home', skills: 'all', chrome: true, codex: { sandboxNetwork: false, reasoningEffort: 'default' }, tempDir: '/home/agents/kira/tmp',
+      version: 2, agentId: 'kira', login: 'home', skills: 'all', chrome: true, codex: { sandboxNetwork: false, reasoningEffort: 'default' }, tempDir: normalize('/home/agents/kira/tmp'),
       // What its sessions run on, start with and may do is each space's: the record keeps the defaults, unread.
       use: { claude: 'own', codex: 'own', qwen: null }, start: 'claude', ask: true,
-      harnesses: { claude: { configDir: '/home/agents/kira/claude-config' }, codex: { configDir: '/home/agents/kira/codex-config' }, qwen: { configDir: '/home/agents/kira/qwen-config' } },
+      harnesses: { claude: { configDir: normalize('/home/agents/kira/claude-config') }, codex: { configDir: normalize('/home/agents/kira/codex-config') }, qwen: { configDir: normalize('/home/agents/kira/qwen-config') } },
     })
     // Folders and record first: what can be undone on the disk comes before the brain.
     expect(f.log).toEqual(['create kira', 'provision kira'])

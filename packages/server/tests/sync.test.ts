@@ -158,14 +158,14 @@ describe('a shared brain\'s sync', () => {
   })
 
   it('does not probe a connection that carries frames, and a probe\'s answer does not subscribe again', async () => {
-    const { sync, team, relay } = await connected({ probeMs: 60, probeTimeoutMs: 100 })
+    // A frame every 30 ms against a probe after 150 ms of silence: room for Windows, whose timers fire up to ~16 ms late.
+    const { sync, team, relay } = await connected({ probeMs: 150, probeTimeoutMs: 200 })
     for (let i = 0; i < 8; i++) {
       await new Promise(resolve => setTimeout(resolve, 30))
       relay.inject(team.write(team.owner, `t-busy-${i}`))
     }
     expect(relay.keysRequests).toBe(1)  // frames kept arriving: no probe
-    await new Promise(resolve => setTimeout(resolve, 250))  // silence: probes go out and are answered
-    expect(relay.keysRequests).toBeGreaterThanOrEqual(3)
+    await until(() => relay.keysRequests >= 3, 1500)  // silence: probes go out and are answered
     expect(relay.subscribes).toBe(1)
     expect(sync.state).toEqual({ kind: 'live' } satisfies SyncState)
   })

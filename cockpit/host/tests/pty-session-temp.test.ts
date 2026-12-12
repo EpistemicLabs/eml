@@ -28,8 +28,16 @@ const until = async (check: () => boolean) => {
   expect(check()).toBe(true)
 }
 
-afterEach(() => { for (const b of bridges.splice(0)) b.dispose() })
-afterAll(() => rmSync(home, { recursive: true, force: true }))
+const ended = (pid: number) => { try { process.kill(pid, 0); return false } catch { return true } }
+// The sessions run in the home: on Windows a folder stays in use until the processes in it have ended, so each
+// test waits for its killed sessions to be gone before the next starts and the home is removed.
+afterEach(async () => {
+  const done = bridges.splice(0)
+  const pids = done.flatMap((b) => [...b.processes().keys()])
+  for (const b of done) b.dispose()
+  await until(() => pids.every(ended))
+})
+afterAll(() => rmSync(home, { recursive: true, force: true, maxRetries: 10 }))
 
 const VARS = ['TMPDIR', 'TMP', 'TEMP', 'CLAUDE_CODE_TMPDIR', 'NODE_OPTIONS']
 // The agent's process as the terminal starts it: prints the variables it got, one a line, and the names of all of them.
@@ -106,19 +114,21 @@ describe('the PTY bridge and a session\'s own temp folder', () => {
 
 describe('the PTY bridge and a launch that names the environment it allows', () => {
   it('starts Qwen Code with only the names its launch allows: nothing of the host, nothing else the session gets', async () => {
-    const { QWEN_ENV } = await import('../src/infrastructure/providers/qwen/env.js')
+    // What Qwen Code's launch allows on this OS: on Windows also SystemRoot and the rest node needs to start.
+    const { qwenEnv } = await import('../src/infrastructure/providers/qwen/env.js')
+    const allowed = qwenEnv()
     process.env.RANDOM_PARENT_VAR = 'parent'
     process.env.OPENAI_API_KEY_FAKE = 'parent-key'
     try {
       const ws = start({
         launchEnv: { QWEN_HOME: '/agents/nova/qwen-config', OPENAI_API_KEY: 'endpoint-key', OPENAI_API_KEY_FAKE: 'launch-key', TMPDIR: '/agents/nova/tmp' },
         sessionEnv: { COCKPIT_URL: 'http://host', COCKPIT_SPAWN_TOKEN: 'spawn-token', RANDOM_PARENT_VAR: 'session' },
-        envOnly: QWEN_ENV,
+        envOnly: allowed,
       })
       await until(() => printed(ws, 'NAMES') !== null)
       const names = (printed(ws, 'NAMES') ?? '').split(',')
       // PWD is the terminal's own: node-pty sets it to the session's folder. macOS sets __CF_USER_TEXT_ENCODING in every process.
-      for (const name of names.filter((n) => n !== 'PWD' && n !== '__CF_USER_TEXT_ENCODING')) expect(QWEN_ENV).toContain(name)
+      for (const name of names.filter((n) => n !== 'PWD' && n !== '__CF_USER_TEXT_ENCODING')) expect(allowed).toContain(name)
       expect(names).toEqual(expect.arrayContaining(['QWEN_HOME', 'OPENAI_API_KEY', 'COCKPIT_URL', 'COCKPIT_SPAWN_TOKEN', 'COCKPIT_SESSION_ID', 'PATH', 'TMPDIR']))
       expect(names).not.toContain('RANDOM_PARENT_VAR')
       expect(names).not.toContain('OPENAI_API_KEY_FAKE')

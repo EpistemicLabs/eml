@@ -52,7 +52,8 @@ const errorText = (err: unknown) => (err as Error).message
 
 /**
  * A link's target as a plain path: Windows reads a junction back with the NT prefix (\\?\C:\…, \??\C:\…,
- * \\?\UNC\server\share\…), which no other path carries.
+ * \\?\UNC\server\share\…), which no other path carries. fs.mkdirSync with `recursive` gives the first folder it
+ * made back the same way.
  */
 export function plainLinkTarget(target: string): string {
   const prefix = /^(?:\\\\\?\\|\\\?\?\\)/.exec(target)

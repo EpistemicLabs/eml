@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest'
+import { normalize } from 'node:path'
 import {
   migrationReport,
   planRuntimeMigration,
@@ -21,15 +22,15 @@ import { planSpaceSubscriptions } from './helpers/alpha1-step-plan.js'
 // the runs alpha.1 left, which the tests below make with that planner.
 
 const H = '/h'
-const A = `${H}/agents`
-const homeLogin: HomeLogin = { id: 'home', label: 'My login', configDirs: { claude: `${H}/claude-config`, codex: `${H}/codex-config`, qwen: `${H}/qwen-config` }, signedIn: [] }
-const added = (id: string): HomeLogin => ({ id, label: id[0].toUpperCase() + id.slice(1), configDirs: { claude: `${H}/logins/${id}/claude-config`, codex: `${H}/logins/${id}/codex-config`, qwen: `${H}/logins/${id}/qwen-config` }, signedIn: ['claude'] })
+const A = normalize(`${H}/agents`)
+const homeLogin: HomeLogin = { id: 'home', label: 'My login', configDirs: { claude: normalize(`${H}/claude-config`), codex: normalize(`${H}/codex-config`), qwen: normalize(`${H}/qwen-config`) }, signedIn: [] }
+const added = (id: string): HomeLogin => ({ id, label: id[0].toUpperCase() + id.slice(1), configDirs: { claude: normalize(`${H}/logins/${id}/claude-config`), codex: normalize(`${H}/logins/${id}/codex-config`), qwen: normalize(`${H}/logins/${id}/qwen-config`) }, signedIn: ['claude'] })
 const agent = (id: string, record: AgentRecordV2 | null = null): HomeAgent => ({ id, name: id[0].toUpperCase() + id.slice(1), runtime: record !== null, record })
 const space = (id: string, agentId: string | null, extra: Partial<HomeSpace> = {}): HomeSpace => ({ id, name: id.toUpperCase(), main: false, agent: agentId, login: null, ...extra })
 const session = (sessionId: string, spaceId: string | null, extra: Partial<HomeSession> = {}): HomeSession => ({ sessionId, spaceId, provider: 'claude', providerSessionId: `p-${sessionId}`, loginId: null, ...extra })
 /** A record as 0.26/0.27 left it: the main folders under agents/<id>, running on their own sign-ins. */
-const record27 = (id: string, extra: Partial<AgentRecordV2> = {}): AgentRecordV2 => ({ ...newAgentRecord({ agentId: id, folder: `${A}/${id}`, skills: 'all', use: { claude: 'own', codex: 'own', qwen: null } }), ...extra })
-const accountDir = (id: string, sub: string, cli = 'claude') => `${A}/${id}/accounts/${sub}/${cli}-config`
+const record27 = (id: string, extra: Partial<AgentRecordV2> = {}): AgentRecordV2 => ({ ...newAgentRecord({ agentId: id, folder: normalize(`${A}/${id}`), skills: 'all', use: { claude: 'own', codex: 'own', qwen: null } }), ...extra })
+const accountDir = (id: string, sub: string, cli = 'claude') => normalize(`${A}/${id}/accounts/${sub}/${cli}-config`)
 const SINCE = '2026-12-09T00:00:00Z'
 
 function home(extra: Partial<MigrationHome>): MigrationHome {
@@ -66,19 +67,19 @@ describe('the sign-in move: plan', () => {
     const claude = subOf(plan, 'claude')
     const codex = subOf(plan, 'codex')
     expect(opsOf(plan, 'account-folder')).toEqual([
-      { op: 'account-folder', agent: 'ada', provider: 'claude', subscription: claude.id, from: `${A}/ada/claude-config`, to: accountDir('ada', claude.id) },
-      { op: 'account-folder', agent: 'ada', provider: 'codex', subscription: codex.id, from: `${A}/ada/codex-config`, to: accountDir('ada', codex.id, 'codex') },
+      { op: 'account-folder', agent: 'ada', provider: 'claude', subscription: claude.id, from: normalize(`${A}/ada/claude-config`), to: accountDir('ada', claude.id) },
+      { op: 'account-folder', agent: 'ada', provider: 'codex', subscription: codex.id, from: normalize(`${A}/ada/codex-config`), to: accountDir('ada', codex.id, 'codex') },
     ])
     expect(opsOf(plan, 'main-folder')).toEqual([
-      { op: 'main-folder', agent: 'ada', provider: 'claude', dir: `${A}/ada/claude-config`, account: accountDir('ada', claude.id) },
-      { op: 'main-folder', agent: 'ada', provider: 'codex', dir: `${A}/ada/codex-config`, account: accountDir('ada', codex.id, 'codex') },
+      { op: 'main-folder', agent: 'ada', provider: 'claude', dir: normalize(`${A}/ada/claude-config`), account: accountDir('ada', claude.id) },
+      { op: 'main-folder', agent: 'ada', provider: 'codex', dir: normalize(`${A}/ada/codex-config`), account: accountDir('ada', codex.id, 'codex') },
     ])
     expect(opsOf(plan, 'copy-config')).toEqual([
-      { op: 'copy-config', provider: 'claude', from: accountDir('ada', claude.id), to: `${A}/ada/claude-config` },
-      { op: 'copy-config', provider: 'codex', from: accountDir('ada', codex.id, 'codex'), to: `${A}/ada/codex-config` },
+      { op: 'copy-config', provider: 'claude', from: accountDir('ada', claude.id), to: normalize(`${A}/ada/claude-config`) },
+      { op: 'copy-config', provider: 'codex', from: accountDir('ada', codex.id, 'codex'), to: normalize(`${A}/ada/codex-config`) },
     ])
     expect(recordOf(plan, 'ada').accounts).toEqual({ claude: { [claude.id]: { configDir: accountDir('ada', claude.id) } }, codex: { [codex.id]: { configDir: accountDir('ada', codex.id, 'codex') } } })
-    expect(recordOf(plan, 'ada').harnesses.claude?.configDir).toBe(`${A}/ada/claude-config`)
+    expect(recordOf(plan, 'ada').harnesses.claude?.configDir).toBe(normalize(`${A}/ada/claude-config`))
     // Its chats went with the folder: nothing moves one by one.
     expect(opsOf(plan, 'move-session')).toEqual([])
     expect(opsOf(plan, 'space-use')[0].use).toEqual({ claude: claude.id, codex: codex.id, qwen: null })
@@ -86,8 +87,8 @@ describe('the sign-in move: plan', () => {
     const order = plan.ops.map((o) => o.op)
     expect(order).toEqual(['subscription', 'subscription', 'account-folder', 'account-folder', 'main-folder', 'main-folder', 'copy-config', 'copy-config', 'record', 'space-use'])
     expect(plan.accounts).toEqual([
-      { agent: 'ada', agentName: 'Ada', cli: 'claude', subscription: claude.id, name: claude.name, moved: true, from: `${A}/ada/claude-config`, to: accountDir('ada', claude.id), signInNeeded: false },
-      { agent: 'ada', agentName: 'Ada', cli: 'codex', subscription: codex.id, name: codex.name, moved: true, from: `${A}/ada/codex-config`, to: accountDir('ada', codex.id, 'codex'), signInNeeded: false },
+      { agent: 'ada', agentName: 'Ada', cli: 'claude', subscription: claude.id, name: claude.name, moved: true, from: normalize(`${A}/ada/claude-config`), to: accountDir('ada', claude.id), signInNeeded: false },
+      { agent: 'ada', agentName: 'Ada', cli: 'codex', subscription: codex.id, name: codex.name, moved: true, from: normalize(`${A}/ada/codex-config`), to: accountDir('ada', codex.id, 'codex'), signInNeeded: false },
     ])
   })
 
@@ -101,7 +102,7 @@ describe('the sign-in move: plan', () => {
     const plan = planSpaceSubscriptions(state, [token], (cli) => (cli === 'claude' ? signedIn('ada@example.com') : null), SINCE)
     const claude = subOf(plan, 'claude')
     expect(opsOf(plan, 'move-session')).toEqual([
-      { op: 'move-session', sessionId: 't1', spaceId: 't', provider: 'claude', providerSessionId: 'p-t1', loginId: null, from: accountDir('ada', claude.id), to: `${A}/ada/claude-config` },
+      { op: 'move-session', sessionId: 't1', spaceId: 't', provider: 'claude', providerSessionId: 'p-t1', loginId: null, from: accountDir('ada', claude.id), to: normalize(`${A}/ada/claude-config`) },
     ])
     expect(opsOf(plan, 'space-use').map((o) => o.space)).toEqual(['m'])
   })
@@ -124,9 +125,9 @@ describe('the sign-in move: plan', () => {
       [homeLogin.configDirs.claude, accountDir('ada', subs[0].id)],
       [work.configDirs.claude, accountDir('ada', subs[1].id)],
     ])
-    expect(opsOf(plan, 'main-folder')).toEqual([{ op: 'main-folder', agent: 'ada', provider: 'claude', dir: `${A}/ada/claude-config`, account: accountDir('ada', subs[0].id) }])
+    expect(opsOf(plan, 'main-folder')).toEqual([{ op: 'main-folder', agent: 'ada', provider: 'claude', dir: normalize(`${A}/ada/claude-config`), account: accountDir('ada', subs[0].id) }])
     const next = recordOf(plan, 'ada')
-    expect(next.harnesses.claude?.configDir).toBe(`${A}/ada/claude-config`)
+    expect(next.harnesses.claude?.configDir).toBe(normalize(`${A}/ada/claude-config`))
     expect(next.harnesses.codex?.configDir).toBe(homeLogin.configDirs.codex)
     expect(opsOf(plan, 'space-use').map((o) => [o.space, o.use.claude])).toEqual([['m', subs[0].id], ['w', subs[1].id]])
     // The work chat went with its login's folder.
@@ -152,7 +153,7 @@ describe('the sign-in move: plan', () => {
 
   it('the dev home an earlier build adopted in place: its account in the main folder is moved', () => {
     const sub: Subscription = { id: 'sub-devhome0001', cli: 'claude', kind: 'signin', name: 'Claude Max · me@example.com', label: 'Claude Max', who: 'me@example.com', since: SINCE }
-    const record = record27('ada', { accounts: { claude: { [sub.id]: { configDir: `${A}/ada/claude-config` } } } })
+    const record = record27('ada', { accounts: { claude: { [sub.id]: { configDir: normalize(`${A}/ada/claude-config`) } } } })
     const state = home({
       agents: [agent('ada', record)],
       spaces: [space('m', 'ada', { main: true, use: { claude: sub.id, codex: null, qwen: null } })],
@@ -162,7 +163,7 @@ describe('the sign-in move: plan', () => {
     const plan = planSpaceSubscriptions(state, [sub], (cli, dir) => { probes.push(`${cli} ${dir}`); return signedIn(null) }, SINCE)
     expect(probes).toEqual([])
     expect(opsOf(plan, 'subscription')).toEqual([])
-    expect(opsOf(plan, 'account-folder')).toEqual([{ op: 'account-folder', agent: 'ada', provider: 'claude', subscription: sub.id, from: `${A}/ada/claude-config`, to: accountDir('ada', sub.id) }])
+    expect(opsOf(plan, 'account-folder')).toEqual([{ op: 'account-folder', agent: 'ada', provider: 'claude', subscription: sub.id, from: normalize(`${A}/ada/claude-config`), to: accountDir('ada', sub.id) }])
     expect(opsOf(plan, 'main-folder')).toHaveLength(1)
     expect(recordOf(plan, 'ada').accounts?.claude).toEqual({ [sub.id]: { configDir: accountDir('ada', sub.id) } })
     expect(opsOf(plan, 'space-use')).toEqual([])
@@ -178,7 +179,7 @@ describe('the sign-in move: plan', () => {
     const plan = planSpaceSubscriptions({ ...state, existing: [accountDir('ada', sub.id)] }, [], (cli) => (cli === 'claude' ? probe() : null), SINCE)
     expect(opsOf(plan, 'account-folder')).toEqual([])
     expect(opsOf(plan, 'main-folder')).toEqual([])
-    expect(opsOf(plan, 'move-session')).toEqual([expect.objectContaining({ sessionId: 'c1', from: `${A}/ada/claude-config`, to: accountDir('ada', sub.id) })])
+    expect(opsOf(plan, 'move-session')).toEqual([expect.objectContaining({ sessionId: 'c1', from: normalize(`${A}/ada/claude-config`), to: accountDir('ada', sub.id) })])
     expect(recordOf(plan, 'ada').accounts?.claude).toEqual({ [sub.id]: { configDir: accountDir('ada', sub.id) } })
     expect(plan.notes.join(' ')).toContain('stays in its main folder')
     expect(plan.accounts?.[0]).toMatchObject({ moved: false })
@@ -254,8 +255,8 @@ describe('the sign-in move: plan', () => {
     expect(probes).toEqual([])
     expect(second.ops).toEqual([{
       op: 'space-use', space: 'x', use: { claude: null, codex: null, qwen: null },
-      before: { claude: `${A}/ada/claude-config`, codex: `${A}/ada/codex-config`, qwen: `${A}/ada/qwen-config` },
-      after: { claude: `${A}/ada/claude-config`, codex: `${A}/ada/codex-config`, qwen: `${A}/ada/qwen-config` },
+      before: { claude: normalize(`${A}/ada/claude-config`), codex: normalize(`${A}/ada/codex-config`), qwen: normalize(`${A}/ada/qwen-config`) },
+      after: { claude: normalize(`${A}/ada/claude-config`), codex: normalize(`${A}/ada/codex-config`), qwen: normalize(`${A}/ada/qwen-config`) },
     }])
     expect(second.accounts ?? []).toEqual([])
   })
