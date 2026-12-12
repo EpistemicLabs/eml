@@ -7,7 +7,7 @@ import type { ExtraUsage, PlanUsageReading, UsageWindow } from '../../../domain/
  *
  *   rate_limit_event  utilization 0–1, resetsAt in unix seconds; `unifiedWindows` (not in the SDK's types) names every
  *                     window, else the event names the one it is about (rateLimitType)
- *   usage read        utilization 0–100, resets_at an ISO time; extra_usage in the currency's minor units
+ *   usage read        utilization 0–100, resets_at an ISO time; rate_limits.extra_usage in the currency's minor units
  */
 
 /** The windows Claude Code names whose length is known, with the model a per-model one counts. */
@@ -68,6 +68,6 @@ export function claudeReadWindows(response: unknown): PlanUsageReading | null {
     const window = readWindow(key, limits[key])
     return window ? [window] : []
   })
-  const extra = extraOf(response.extra_usage)
+  const extra = extraOf(response.rate_limits.extra_usage)
   return extra ? { windows, extra } : { windows }
 }

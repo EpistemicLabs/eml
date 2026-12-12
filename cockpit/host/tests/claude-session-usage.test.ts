@@ -17,8 +17,11 @@ process.env.EML_COCKPIT_HOME = mkdtempSync(join(tmpdir(), 'cockpit-claude-sessio
 
 const READ = {
   rate_limits_available: true,
-  rate_limits: { five_hour: { utilization: 2, resets_at: null }, seven_day: { utilization: 41, resets_at: null } },
-  extra_usage: { is_enabled: false, monthly_limit: 14000, used_credits: 0, currency: 'EUR', decimal_places: 2 },
+  rate_limits: {
+    five_hour: { utilization: 2, resets_at: null },
+    seven_day: { utilization: 41, resets_at: null },
+    extra_usage: { is_enabled: false, monthly_limit: 14000, used_credits: 0, currency: 'EUR', decimal_places: 2 },
+  },
 }
 const WINDOWS = [
   { key: 'five_hour', minutes: 300, model: null, usedPercent: 2, resetsAt: null },
