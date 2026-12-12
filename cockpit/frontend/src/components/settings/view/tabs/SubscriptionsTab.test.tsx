@@ -1020,15 +1020,15 @@ describe('Settings › Subscriptions & APIs › plan usage', () => {
     expect(gpt.getByText('as of 07:50')).toBeTruthy();
   });
 
-  it('says quietly when there is nothing to read, and while it reads', async () => {
+  it('says quietly when there is nothing to read, and while it reads, announced as a status', async () => {
     refreshed = KNOWN;
     await renderTab();
-    expect(await (await usageOf('Lasse rpvibat')).findByText('Usage not available')).toBeTruthy();
+    expect((await (await usageOf('Lasse rpvibat')).findByText('Usage not available')).getAttribute('role')).toBe('status');
     cleanup();
     refreshed = null;
     usageNow = [{ subscriptionId: 'sub-lasse', state: 'unread', asOf: null, windows: [] }];
     await renderTab();
-    expect(await (await usageOf('Lasse Max')).findByText('Reading usage…')).toBeTruthy();
+    expect((await (await usageOf('Lasse Max')).findByText('Reading usage…')).getAttribute('role')).toBe('status');
   });
 
   it('shows nothing of the kind under a setup-token or an API', async () => {

@@ -57,7 +57,7 @@ export default function SubscriptionUsage({ sub, usage, reading }: { sub: Subscr
       )}
       {usage?.extra && <p className={QUIET}>{extraWords(usage.extra)}</p>}
       {windows.length > 0 && stale && <p className={QUIET}>{stale}</p>}
-      {quiet && <p className={QUIET}>{quiet}</p>}
+      {quiet && <p role="status" className={QUIET}>{quiet}</p>}
     </div>
   );
 }
