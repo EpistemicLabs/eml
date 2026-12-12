@@ -21,6 +21,10 @@ import { subscriptionFolders } from './infrastructure/subscription-folders.js'
 import type { FolderSet } from './domain/folder-set.js'
 import { hostSpaceUse, settleHostSpaceSwitch } from './space-use-host.js'
 import { SetupTokenSignIn } from './infrastructure/providers/claude/setup-token.js'
+import { createPlanUsage } from './application/plan-usage.js'
+import { subscriptionFolderOf } from './domain/subscription-folders.js'
+import { readClaudePlanUsage } from './infrastructure/providers/claude/plan-usage-reader.js'
+import { readCodexRateLimits, spawnAccountServer } from './infrastructure/providers/codex/account.js'
 import { claudeTokenProfile } from './infrastructure/providers/claude/login.js'
 import { SessionLedger } from './session-ledger.js'
 import { readDefaultProvider } from './provider-settings.js'
@@ -1137,6 +1141,33 @@ async function main() {
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms).unref()),
   })
   const threadReader = new ReadThread({ taskOf: (sessionId) => ledger.get(sessionId)?.taskId ?? null, read: (taskId) => threadClient.read(taskId), confirm: (taskId, ids) => threadClient.confirm(taskId, ids), reportsTurns: (sessionId) => ledger.get(sessionId)?.runtime === 'sdk', log })
+  // The plan limits of each browser sign-in (application/plan-usage.ts): what sessions report, and idle reads in the
+  // sign-in's folder for Settings. A session of a CLI runs on a subscription when its space runs that CLI on it.
+  const sessionRunsOn = (cli: ProviderId, subscriptionId: string): boolean => spaces.list()
+    .filter((space) => space.use?.[cli] === subscriptionId)
+    .some((space) => ledger.list(undefined, space.ledgerKey)
+      .some((session) => session.provider === cli && (bridge.isRunning(session.sessionId) || chat.isRunning(session.sessionId))))
+  const signedInFolder = (subscriptionId: string, cli: ProviderId): string | null => {
+    const folder = subscriptionFolderOf(COCKPIT_HOME, subscriptionId, cli)
+    return fs.existsSync(folder) ? folder : null
+  }
+  const planUsage = createPlanUsage({
+    subscriptions: subscriptionStore,
+    readers: {
+      claude: async (subscriptionId) => {
+        const folder = signedInFolder(subscriptionId, 'claude')
+        return folder ? readClaudePlanUsage(folder) : null
+      },
+      codex: async (subscriptionId) => {
+        const folder = signedInFolder(subscriptionId, 'codex')
+        // Right before Codex starts: never beside a Codex session on the same sign-in (its refresh tokens are single-use).
+        if (!folder || sessionRunsOn('codex', subscriptionId)) return null
+        return readCodexRateLimits(() => spawnAccountServer(folder))
+      },
+    },
+    sessionRunsOn,
+    now: () => Date.now(),
+  })
   const chat = new ChatBridge({
     cockpitMessages,
     chatFiles,
@@ -1185,6 +1216,7 @@ async function main() {
     onSessionEvent: (sessionId, event) => { threadCapture.onEvent(sessionId, event); threadReader.onEvent(sessionId, event) },
     endTurnTool,
     modelsOffered: (provider, models) => reportedModels.remember(provider, models),
+    onPlanUsage: (subscriptionId, provider, windows) => planUsage.record(subscriptionId, provider, windows),
     terminalRuns: (sessionId): boolean => bridge.isRunning(sessionId),
     terminalBusy: (sessionId): 'working' | 'waiting' | null => {
       const turn = turns.get(sessionId)
@@ -2000,7 +2032,7 @@ async function main() {
 
   const hostDeps: HostDeps =
     { accountGate, spaces, bridge, chat, chatFiles, turns, time, providers, reportedModels, memoryUnavailable: memory.unavailable,
-      agentTemp: { read: () => readAgentTempSettings(), write: (patch) => writeAgentTempSettings(patch), root: sessionTempRoot, cleanup: tempCleanup }, hookToken, turnHookConfig: CLAUDE_TURN_HOOK_CONFIG, spaceSkills, spaceUse, spawns, workers: startWorker, waitingLine: () => lineView.rows(), place: (request: SpawnRequest) => line.take(inLine(request)), spawnToken, outsideToken: loadMessageToken(MESSAGE_TOKEN_FILE), deliver, hygiene, agents, agentAdmin, subscriptions, setupToken, runtimeMigration, signedIn: afterSignIn, firstRun, brainMcp, mcpUrl, hooksUrl, cockpitMcp, sessionGone, sessionTask, sessionNamed, answered: (sessionId: string) => { void taskRouter.answered(sessionId) },
+      agentTemp: { read: () => readAgentTempSettings(), write: (patch) => writeAgentTempSettings(patch), root: sessionTempRoot, cleanup: tempCleanup }, hookToken, turnHookConfig: CLAUDE_TURN_HOOK_CONFIG, spaceSkills, spaceUse, spawns, workers: startWorker, waitingLine: () => lineView.rows(), place: (request: SpawnRequest) => line.take(inLine(request)), spawnToken, outsideToken: loadMessageToken(MESSAGE_TOKEN_FILE), deliver, hygiene, agents, agentAdmin, subscriptions, setupToken, planUsage, runtimeMigration, signedIn: afterSignIn, firstRun, brainMcp, mcpUrl, hooksUrl, cockpitMcp, sessionGone, sessionTask, sessionNamed, answered: (sessionId: string) => { void taskRouter.answered(sessionId) },
       taskLease: taskLease.spawn, runOperations, tasks: { board: taskBoard, commands: taskCommands, split: splitSession, brief: splitBrief, sort: sortSession, records: taskRecords, startOnTask },
       jobs: { tool: scheduleTool, zones: jobStore, spawnToken, callerOf: jobCaller },
       channelBridge: bridgeFiles(),
