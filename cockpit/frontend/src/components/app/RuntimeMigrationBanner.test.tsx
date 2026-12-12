@@ -28,6 +28,8 @@ let decisionRefusal: unknown;
 let decisionPending: boolean;
 /** The sign-in status URLs that answer signed in. */
 let signedIn: Set<string>;
+/** The sign-in status URLs the CLI could not say about (signedIn: null). */
+let unsaid: Set<string>;
 
 beforeEach(() => {
   window.localStorage.clear();
@@ -37,11 +39,12 @@ beforeEach(() => {
   decisionRefusal = null;
   decisionPending = false;
   signedIn = new Set();
+  unsaid = new Set();
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const method = init?.method ?? 'GET';
     calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : null });
-    if (url.startsWith('/api/providers/')) return Response.json({ signedIn: signedIn.has(url), account: null, expected: null });
+    if (url.startsWith('/api/providers/')) return Response.json({ signedIn: unsaid.has(url) ? null : signedIn.has(url), account: null, expected: null });
     if (url === '/api/runtime-migration/decision') {
       if (decisionPending) return new Promise<Response>(() => undefined);
       return decisionRefusal ? Response.json(decisionRefusal, { status: 409 }) : Response.json({ state: 'applied' });
@@ -160,6 +163,16 @@ describe('RuntimeMigrationBanner', () => {
       expect(await screen.findAllByRole('button', { name: /^Sign in to Claude Max/ })).toHaveLength(1);
     });
 
+    it('asks for no sign-in where the CLI could not say whether it is signed in', async () => {
+      answer = MOVED;
+      signedIn = new Set(['/api/providers/claude/sign-in?subscription=sub-nova', '/api/providers/codex/sign-in?subscription=sub-codex']);
+      unsaid = new Set(['/api/providers/claude/sign-in?subscription=sub-juno']);
+      await show();
+      await waitFor(() => expect(calls.some((c) => c.url === '/api/providers/claude/sign-in?subscription=sub-juno')).toBe(true));
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+      expect(screen.queryByText(/^Sign in once more to Claude/)).toBeNull();
+    });
+
     it('lists in its report what moved, from and to', async () => {
       answer = MOVED;
       await show();
@@ -195,6 +208,15 @@ describe('RuntimeMigrationBanner', () => {
       expect(screen.queryByText(/Work Max/)).toBeNull();
       expect(document.body.textContent).not.toMatch(/Juno|Nova|agent/i);
       expect(calls.some((c) => c.url.includes('subscription=sub-gpt') || c.url.includes('subscription=sub-token'))).toBe(false);
+    });
+
+    it('asks for no sign-in for a subscription the CLI could not say about', async () => {
+      answer = LAYOUT;
+      unsaid = new Set(['/api/providers/claude/sign-in?subscription=sub-max', '/api/providers/claude/sign-in?subscription=sub-pro']);
+      await show();
+      await waitFor(() => expect(calls.some((c) => c.url === '/api/providers/claude/sign-in?subscription=sub-max')).toBe(true));
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+      expect(screen.queryByText(/^Sign in once more to Claude/)).toBeNull();
     });
 
     it('lists every subscription folder in its report, and is dismissed once', async () => {

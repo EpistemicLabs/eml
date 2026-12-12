@@ -12,6 +12,7 @@ import { WebSocketServer } from 'ws'
 import { attachSpawnEvents, handleSpawnApi, routeDepsOf, type SpawnDeps } from './spawn-api.js'
 import { routeToTaskHolder, takenSince } from './application/task-lease.js'
 import { operationId, type RecentOperations } from './application/recent-operations.js'
+import { subscriptionSignInCheck } from './application/sign-in-check.js'
 import { handleJobsApi, type JobsApiDeps } from './jobs-api.js'
 import { handleTasksApi, type TasksApiDeps } from './tasks-api.js'
 import { handlePushApi, type PushApiDeps } from './push-api.js'
@@ -1457,11 +1458,8 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
           }
           const target = subscriptionSignInTarget({ provider: provider.id, id: subscriptionId, create: !action && method === 'POST' })
           if (!action && method === 'GET') {
-            const folders = target.runtime
-            const signedIn = Boolean(folders?.configDirs[provider.id]) && !!folders && await provider.auth.signedIn(folders)
-            // Who is signed in there, and who the subscription names: a sign-in to another account is shown, never blocked.
-            const account = signedIn && folders ? (await provider.auth.account(folders).catch(() => null))?.email ?? null : null
-            json(res, 200, { signedIn, account, expected: subscription.who })
+            // signedIn is null when the CLI could not say: the page then offers to check again, never a sign-in.
+            json(res, 200, await subscriptionSignInCheck(provider, target.runtime ?? null, subscription.who))
             return true
           }
           if (!target.runtime?.configDirs[provider.id]) {

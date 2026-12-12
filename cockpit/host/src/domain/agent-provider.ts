@@ -289,6 +289,14 @@ export interface AgentAuth {
 }
 
 /**
+ * What the CLI definitely says about the sign-in in the set's folder: true or false, or null when it could not say. A
+ * CLI without signInState answers definitely with signedIn; a check that fails could not say either.
+ */
+export function signInStateOf(auth: Pick<AgentAuth, 'signedIn' | 'signInState'>, folders: FolderSet): Promise<boolean | null> {
+  return (auth.signInState ? auth.signInState(folders) : auth.signedIn(folders)).catch(() => null)
+}
+
+/**
  * What a sign-in is for: a runtime, whose folder for the CLI it lands in. `subscription` names the browser subscription
  * whose folder it is (agent-runtime.ts subscriptionSignInTarget); absent: a space's runtime.
  */

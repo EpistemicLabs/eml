@@ -149,13 +149,27 @@ export function browserSignInQuery(cli: SubscriptionCli, subscription: string | 
   return {
     queryKey: ['browser-subscription-sign-in', cli, subscription] as const,
     enabled: !!subscription,
-    // account: who is signed in there; expected: who the subscription names (either null when unknown).
-    queryFn: () => request<{ signedIn: boolean; account?: string | null; expected?: string | null }>(
+    // signedIn: null when the CLI could not say; account: who is signed in there; expected: who the subscription names
+    // (either null when unknown).
+    queryFn: () => request<{ signedIn: boolean | null; account?: string | null; expected?: string | null }>(
       `/api/providers/${cli}/sign-in?subscription=${encodeURIComponent(subscription ?? '')}`,
     ),
     staleTime: 0,
     retry: false,
   };
+}
+
+/**
+ * What the page makes of a browser sign-in's check: still checking, signed in, not signed in (only then is a sign-in
+ * asked for), or unknown, when the CLI could not say or the check failed.
+ */
+export type SignInCheck = 'checking' | 'signed-in' | 'signed-out' | 'unknown';
+
+export function signInCheckOf(query: { data?: { signedIn: boolean | null }; isError: boolean; isPending: boolean }): SignInCheck {
+  if (query.isError) return 'unknown';
+  if (!query.data) return query.isPending ? 'checking' : 'unknown';
+  if (query.data.signedIn === null) return 'unknown';
+  return query.data.signedIn ? 'signed-in' : 'signed-out';
 }
 
 export function useBrowserSubscriptionSignIn(cli: SubscriptionCli, subscription: string | null) {

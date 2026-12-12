@@ -101,34 +101,56 @@ export function claudeApiEnv(api: { service?: ApiService; baseUrl: string; model
 
 // --- account (what Claude Code itself reports for a config dir) ---------------
 
-// Per config dir: an agent's main folder or one of its account folders.
-const accountCache = new Map<string, { at: number; value: ClaudeAccount | null }>()
+// Per config dir: an agent's main folder or one of its account folders. Only definite answers are kept: "could not say"
+// is asked again next time.
+const accountCache = new Map<string, { at: number; value: ClaudeAccount }>()
 const ACCOUNT_TTL_MS = 5000
+// Claude Code rewrites a folder's .claude.json in place while its sessions run, and a status read that lands in the
+// middle prints nothing and fails; a moment later it answers.
+const ACCOUNT_RETRY_MS = 300
 
 /** What `claude auth status` reports for a folder; null when Claude Code is missing or says something else. Never rejects. */
-export function readClaudeAccount(configDir: string): Promise<ClaudeAccount | null> {
+export async function readClaudeAccount(configDir: string): Promise<ClaudeAccount | null> {
   const cached = accountCache.get(configDir)
-  if (cached && Date.now() - cached.at < ACCOUNT_TTL_MS) return Promise.resolve(cached.value)
+  if (cached && Date.now() - cached.at < ACCOUNT_TTL_MS) return cached.value
+  const first = await askClaudeAccount(configDir)
+  let value = first.value
+  if (value === null && first.retry) {
+    await new Promise((resolve) => setTimeout(resolve, ACCOUNT_RETRY_MS))
+    value = (await askClaudeAccount(configDir)).value
+  }
+  if (value) accountCache.set(configDir, { at: Date.now(), value })
+  return value
+}
+
+/**
+ * One `claude auth status` for a folder: what it reported, or null when it did not say, with whether asking again may
+ * help (not when Claude Code is missing or the run timed out).
+ */
+function askClaudeAccount(configDir: string): Promise<{ value: ClaudeAccount | null; retry: boolean }> {
   const env: Record<string, string> = { CLAUDE_CONFIG_DIR: configDir, DISABLE_AUTOUPDATER: '1' }
   for (const key of ['PATH', 'HOME', 'USER', 'LOGNAME', 'TMPDIR', 'LANG']) {
     const value = process.env[key]
     if (value !== undefined) env[key] = value
   }
   return new Promise((resolve) => {
-    execFile(CLAUDE_BIN, ['auth', 'status'], { env, timeout: 10_000 }, (_err, stdout) => {
-      let value: ClaudeAccount | null = null
+    execFile(CLAUDE_BIN, ['auth', 'status'], { env, timeout: 10_000 }, (err, stdout) => {
       try {
         const parsed = JSON.parse(stdout) as Record<string, unknown>
         const str = (v: unknown) => (typeof v === 'string' && v ? v : null)
-        value = {
-          loggedIn: parsed.loggedIn === true,
-          authMethod: str(parsed.authMethod),
-          subscriptionType: str(parsed.subscriptionType),
-          email: str(parsed.email),
-        }
-      } catch { /* claude missing or unexpected output — status unknown */ }
-      accountCache.set(configDir, { at: Date.now(), value })
-      resolve(value)
+        resolve({
+          value: {
+            loggedIn: parsed.loggedIn === true,
+            authMethod: str(parsed.authMethod),
+            subscriptionType: str(parsed.subscriptionType),
+            email: str(parsed.email),
+          },
+          retry: false,
+        })
+      } catch {
+        // Claude Code missing, or output it does not understand: status unknown.
+        resolve({ value: null, retry: err?.code !== 'ENOENT' && !err?.killed })
+      }
     })
   })
 }

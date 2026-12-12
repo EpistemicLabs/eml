@@ -327,6 +327,41 @@ describe('Claude Code provider', () => {
       expect(await provider.auth.signInState?.(workRuntime)).toBeNull()
     })
 
+    it('asks once more when Claude Code could not say, and never keeps "could not say" as the answer', async () => {
+      if (process.platform === 'win32') return
+      const { CLAUDE_BIN } = await import('../src/infrastructure/providers/claude/runtime.js')
+      mkdirSync(dirname(CLAUDE_BIN), { recursive: true })
+      // Claude Code rewrites its .claude.json while sessions run: a status read in the middle prints nothing and fails.
+      const runs = join(home, 'auth-status-runs')
+      writeFileSync(CLAUDE_BIN, [
+        '#!/bin/sh',
+        `n=$(cat '${runs}' 2>/dev/null || echo 0)`,
+        `echo $((n + 1)) > '${runs}'`,
+        'if [ "$n" = 0 ]; then exit 1; fi',
+        'echo \'{"loggedIn":true}\'',
+      ].join('\n'), { mode: 0o755 })
+      try {
+        provider.auth.invalidate()
+        expect(await provider.auth.signInState?.(workRuntime)).toBe(true)
+        expect(readFileSync(runs, 'utf8').trim()).toBe('2')
+
+        // Still nothing it understands on the second ask: it could not say, and the next ask asks Claude Code again.
+        writeFileSync(CLAUDE_BIN, '#!/bin/sh\necho \'updating, try again\'\n', { mode: 0o755 })
+        provider.auth.invalidate()
+        expect(await provider.auth.signInState?.(workRuntime)).toBeNull()
+        writeFileSync(CLAUDE_BIN, '#!/bin/sh\necho \'{"loggedIn":true}\'\n', { mode: 0o755 })
+        expect(await provider.auth.signInState?.(workRuntime)).toBe(true)
+      } finally {
+        rmSync(CLAUDE_BIN, { force: true })
+        rmSync(runs, { force: true })
+        provider.auth.invalidate()
+      }
+      // Claude Code missing: asking again would not help, so it says so at once.
+      const started = Date.now()
+      expect(await provider.auth.signInState?.(workRuntime)).toBeNull()
+      expect(Date.now() - started).toBeLessThan(250)
+    })
+
     it('no session reads a transcript from a folder its record does not name', async () => {
       const { transcriptPathFor } = await import('../src/infrastructure/providers/claude/session-summary.js')
       // One conversation in the work agent's folder; the same id nowhere else.

@@ -6,7 +6,7 @@
 import { useState, type ReactNode } from 'react';
 import { TriangleAlert } from 'lucide-react';
 
-import { CLI_NAMES, useBrowserSubscriptionSignIn, useSubscriptions, type Subscription, type SubscriptionCli } from '@/lib/subscriptions';
+import { CLI_NAMES, signInCheckOf, useBrowserSubscriptionSignIn, useSubscriptions, type Subscription, type SubscriptionCli } from '@/lib/subscriptions';
 import { cn } from '@/lib/utils';
 import { DEFAULT_SPACE_RUN, setSpaceRun, type SpaceInfo, type SpaceRunChange } from '@/stores/useSpaceStore';
 import { Button, LINK, Select, Switch } from '@/shared/view/ui';
@@ -46,8 +46,8 @@ function stateOf(sub: Subscription): string {
 
 /** A browser sign-in a space runs on: its name and whether it is signed in on this computer, and Sign in or Change. */
 function SignInRow({ cli, space, sub, open }: { cli: 'claude' | 'codex'; space: SpaceInfo; sub: Subscription; open: (subscription?: string) => void }) {
-  const status = useBrowserSubscriptionSignIn(cli, sub.id);
-  if (status.isSuccess && !status.data.signedIn) {
+  const check = signInCheckOf(useBrowserSubscriptionSignIn(cli, sub.id));
+  if (check === 'signed-out') {
     return (
       <SettingsRow
         label={CLI_NAMES[cli]}
@@ -58,7 +58,8 @@ function SignInRow({ cli, space, sub, open }: { cli: 'claude' | 'codex'; space: 
       </SettingsRow>
     );
   }
-  const state = status.isPending ? 'checking sign-in…' : status.isError ? 'could not check sign-in' : 'signed in';
+  // The CLI could not say, or the check failed: not known, so no sign-in is asked for.
+  const state = check === 'checking' ? 'checking sign-in…' : check === 'unknown' ? 'could not check sign-in' : 'signed in';
   return (
     <SettingsRow label={CLI_NAMES[cli]} description={`${sub.name} · ${state}`} inline>
       <button type="button" className={LINK} aria-label={`Change ${CLI_NAMES[cli]} subscription of ${space.name}`} onClick={() => open(sub.id)}>Change</button>
