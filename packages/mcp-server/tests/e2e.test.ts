@@ -236,6 +236,21 @@ describe('eml-mcp-server E2E (built server + MCP client via stdio)', () => {
       expect(textOf(blank)).toContain('Invalid engram')
     })
 
+    it('eml_decide proposed=true writes a proposal; eml_update with agreed makes it active (v0.29)', async () => {
+      const r = await call('eml_decide', validDecideArgs({ scope: 'entity.bob', title: 'proposed-wrapper', proposed: true }))
+      expect(r.isError).toBeFalsy()
+      const p = jsonOf(r)
+      expect(p.status).toBe('proposed')
+      expect(textOf(await call('eml_recall', { query: 'proposed-wrapper' }))).toContain('decision (proposed)')
+      const noYes = await call('eml_update', { id: p.id, status: 'active' })
+      expect(noYes.isError).toBe(true)
+      expect(textOf(noYes)).toContain('agreed=')
+      const yes = await call('eml_update', { id: p.id, status: 'active', agreed: 'yes, go' })
+      expect(yes.isError).toBeFalsy()
+      expect(jsonOf(yes).status).toBe('active')
+      expect(jsonOf(yes).properties.agreed).toBe('yes, go')
+    })
+
     it('eml_list with a type filter finds the decision', async () => {
       expect(textOf(await call('eml_list', { type: 'decision', limit: 10 }))).toContain('mcp-wrapper')
     })

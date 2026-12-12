@@ -123,7 +123,8 @@ export function closeBoundItems(ctx: WriteContext, taskId: string, taskStatus: '
       entries.push(appendTaskChange(ctx, taskId, { field: 'bound_kept', to: { type: item.type, id: item.id, title: item.title ?? null } }))
       kept.push({ ...item })
     } else {
-      const status = item.type === 'decision' ? taskStatus : 'invalidated'
+      // a proposed decision never had the user's yes: it closes invalidated whatever the task's outcome
+      const status = item.type === 'decision' && item.status !== 'proposed' ? taskStatus : 'invalidated'
       db.prepare(`UPDATE engrams SET status = ?, updated_at = ? WHERE id = ?`).run(status, stamp.at, item.id)
       bumpRev(db, stamp, item.id)
       // the item's own journal says why it closed; a reopen of the task offers it back by this entry

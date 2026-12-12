@@ -104,9 +104,10 @@ describe('boot hard budget (opts.budget)', () => {
     try {
       const free = boot(eml, 'assistant', { systemRules: ALL_RULES })
       expect(free.markdown.length).toBeGreaterThan(14_000)
-      const r = boot(eml, 'assistant', { systemRules: ALL_RULES, budget: 10_000 })
-      expect(r.markdown.length).toBeLessThanOrEqual(10_000)
-      expect(r.budget).toMatchObject({ limit: 10_000, chars: r.markdown.length, left_out: 0, fits: true })
+      // the budget sits just above what this brain needs with every entry as title + id (the system rules count in it)
+      const r = boot(eml, 'assistant', { systemRules: ALL_RULES, budget: 10_500 })
+      expect(r.markdown.length).toBeLessThanOrEqual(10_500)
+      expect(r.budget).toMatchObject({ limit: 10_500, chars: r.markdown.length, left_out: 0, fits: true })
       expect(systemSection(r.markdown)).toBe(systemSection(free.markdown))
       // nothing cut mid-text: every body is whole or absent
       expect(r.markdown).not.toMatch(/…/)

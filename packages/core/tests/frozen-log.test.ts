@@ -60,6 +60,10 @@ function write(): Frozen {
   }
 
   const task = writes(eml).store(validTask({ scope: 'mission.q', title: 'tracked' }), juno)
+  // schema 29: a decision written proposed becomes active on the user's yes (agreed); one stays proposed
+  const accepted = writes(eml).store(validDecision({ scope: 'mission.q', title: 'proposed-then-agreed', status: 'proposed' }), juno)
+  eml.apply({ name: 'engram.update', input: { id: accepted.id, patch: { status: 'active', properties: { agreed: 'yes, do it' } } } }, juno)
+  const proposal = writes(eml).store(validDecision({ scope: 'mission.q', title: 'still-proposed', status: 'proposed' }), juno)
 
   const actor = juno.actor
   const tries: Array<[string, unknown]> = [
@@ -126,6 +130,12 @@ function write(): Frozen {
     ['object.create', { object: 'workspace', fields: { name: 'No kind' } }],
     ['object.update', { object: 'workspace', id: 'p-repo', patch: { missions: ['nowhere'] } }],
     ['task.track', { id: task.id, status: 'resolved', outcome: 'done', text: 'closed', waits: [{ id: 'w', who: 'ada' }] }],
+    // schema 29: a decision is created active or proposed; a proposal takes no agreed and no supersedes, and becomes active only with agreed
+    ['engram.create', validDecision({ scope: 'mission.q', title: 'planned-decision', status: 'planned' })],
+    ['engram.create', validDecision({ scope: 'mission.q', title: 'proposed-agreed', status: 'proposed', properties: { agreed: 'yes' } })],
+    ['engram.create', validDecision({ scope: 'mission.q', title: 'proposed-supersedes', status: 'proposed', supersedes: [decision.id] })],
+    ['engram.update', { id: proposal.id, patch: { status: 'active' } }],
+    ['engram.update', { id: proposal.id, patch: { properties: { agreed: 'yes' } } }],
     // schema 25: the schedule is the task's own field
     ['task.track', { id: task.id, schedule: { crons: ['0 8 * * *'], paused: 'yes' } }],
     ['task.track', { id: task.id, schedule: { at: '2026-11-20', by: ' ' } }],

@@ -94,6 +94,8 @@ export const TYPE_FIELDS: Record<EngramType, Record<string, FieldSpec>> = {
     rationale: text({ required: true }),
     alternatives: list({ required: true }),
     binding: oneOf(BINDINGS),
+    // v0.29: the user's yes to a proposed decision, verbatim where possible; set when it becomes active
+    agreed: text(),
     review_due_at: date(),
     detail: text(),
   },

@@ -13,7 +13,7 @@ import { MOVED_COLUMNS } from '../log/move'
 import { ISO_MS, ISO_DATE } from '../commands/engram-import'
 import { CALL_KEYS, LEARNING_CREATE_KEYS } from './calls'
 import {
-  RELATION_VERBS, DETECTION_METHODS, TASK_CREATE_STATUSES, UPDATE_STATUSES, TASK_TRACK_STATUSES,
+  RELATION_VERBS, DETECTION_METHODS, TASK_CREATE_STATUSES, DECISION_CREATE_STATUSES, UPDATE_STATUSES, TASK_TRACK_STATUSES,
   BRAIN_ID, HANDLE, SET_HASH, OBJECT_ID,
 } from './values'
 import { readFrozenLog } from './frozen'
@@ -54,6 +54,7 @@ export function contractDocument(): Json {
       object_kind: OBJECT_KINDS,
       origin: ORIGINS,
       task_create_status: TASK_CREATE_STATUSES,
+      decision_create_status: DECISION_CREATE_STATUSES,
       update_status: UPDATE_STATUSES,
       task_track_status: TASK_TRACK_STATUSES,
       relation: RELATION_VERBS,

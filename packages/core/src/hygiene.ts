@@ -509,6 +509,38 @@ const SCHEMA_28_CHECKS: readonly HygieneCheck[] = [
   },
 ]
 
+// --- Schema 29: a decision's reach (migration) -----------------------------------
+//
+// Schema 29 asks binding for reach, not durability (decision
+// decision-proposed-state-and-reach-binding): standing = a later task outside the
+// one it was taken in has to follow it; task = it only steers that task. Under the
+// old question ("does it still hold once the task is done?") most decisions taken
+// in a task went standing. Which of them only steered their task needs judgement,
+// so it is a check: each one is asked once; a review entry after the migration
+// (confirmed standing) or binding task takes it off the list.
+
+const SCHEMA_29_CHECKS: readonly HygieneCheck[] = [
+  {
+    id: 'decision-binding-reach',
+    kind: 'migration',
+    decides: 'agent',
+    since_schema: 29,
+    what:
+      'A decision taken in a task is standing only when a later task outside that one has to follow it (product ' +
+      'behavior, architecture, principles other work builds on). One that only steered its task (scope, order, ' +
+      'approach, how something there was built) is bound to the task (binding task) and closes with it.',
+    how:
+      'Read each decision and the task it was taken in (eml_get). Has a later task outside it to follow it? Yes → ' +
+      'confirm it: eml_update(id, review_note="reach: <which later work follows it>"). No, and its task is still ' +
+      'open → eml_update(id, binding=task). No, and its task is closed → eml_update(id, status=invalidated): it ' +
+      'ended with its task. Decide the clear cases yourself; ask the user only where you are unsure, in one list.',
+    detect(eml) {
+      return eml.engrams.standingTaskDecisionsUnreviewedSince(29)
+        .map(d => finding(d, `a standing decision taken in task ${d.task}, not yet checked for reach.`))
+    },
+  },
+]
+
 // --- Conflicts (recurring, conflict-detection phase 1) ------------------------
 //
 // The write-time scan (write/conflicts.ts) only sees the pair a fresh write
@@ -587,7 +619,7 @@ function conflictPairs(eml: EML, now: Date, subject: (e: EngramRow) => boolean =
         search: salient.join(' '),
         search_mode: 'or',
         scope,
-        statuses: ['active', 'planned'],
+        statuses: ['active', 'planned', 'proposed'],
         order_by: 'score',
         limit: CONFLICT_CANDIDATE_LIMIT,
         now: now.toISOString(),
@@ -657,6 +689,7 @@ export const HYGIENE_CHECKS: readonly HygieneCheck[] = [
   ...SCHEMA_22_CHECKS,
   ...SCHEMA_27_CHECKS,
   ...SCHEMA_28_CHECKS,
+  ...SCHEMA_29_CHECKS,
   ...SCHEMA_18_CHECKS.filter(c => c.kind === 'review'),
   ...TASK_CHECKS,
   ...LEARNING_CHECKS,

@@ -129,7 +129,7 @@ function recall(eml: EML, { query, limit }: { query: string, limit?: number }): 
     search_mode: 'or',
     limit: limit || 10,
     order_by: 'score',
-    statuses: ['active', 'planned'], // live knowledge and open work
+    statuses: ['active', 'planned', 'proposed'], // live knowledge, open work and proposed decisions
   })
   // Return ONLY the compact markdown (rendered in core). The full
   // engram array is intentionally NOT returned — callTool JSON-stringifies the whole

@@ -149,7 +149,7 @@ function trackTask(ctx: CommandContext, id: string, input: TrackTaskInput): Stor
       throw new Error(
         `Invalid engram: ${bound.length} ${bound.length > 1 ? 'items are' : 'item is'} bound to this task and close${bound.length > 1 ? '' : 's'} with it: ` +
         bound.map(b => `${b.type} ${b.title ?? '(no title)'} (${b.id})`).join('; ') + '. ' +
-        'Pass keep=[ids] for the ones that still hold once the task is done (they become standing; say why in text), or keep=[] to close them all.',
+        'Pass keep=[ids] for the ones a later task outside this one has to follow (they become standing; say why in text), or keep=[] to close them all.',
       )
     }
     const unknownKeep = (input.keep ?? []).filter(k => !bound.some(b => b.id === k))

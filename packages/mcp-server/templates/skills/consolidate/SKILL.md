@@ -34,10 +34,11 @@ too thin to write a candidate down correctly, not from start to end.
 ### 1. Gather new candidates
 Scan THIS session's conversation for store-worthy moments, grouped by type:
 - **decision** — a choice about what is being worked on, made between real
-  alternatives, with a rationale, relevant beyond this session. Needs ≥ 1
-  rejected alternative + rationale; if nothing was rejected, it isn't a
-  decision. Taken inside a task → write it with task_id and binding (standing
-  if it still holds once the task is done, task if it only governs the task).
+  alternatives, with a rationale. Needs ≥ 1 rejected alternative + rationale;
+  if nothing was rejected, it isn't a decision. Not yet the user's choice →
+  write it proposed (eml_decide proposed=true) and ask them. Taken inside a
+  task → write it with task_id and binding (standing if a later task outside
+  this one has to follow it, task if it only steers this task).
 - **status** — a scope's state that changed ("v1.2 shipped", "blocked on X").
 - **task** — open work: action items, loose ends, abandoned-but-real
   side-quests, and open questions (→ eml_create_task with a title,

@@ -315,9 +315,10 @@ export class EngramStore {
 
   /**
    * The decisions and notes bound to a task (binding task), by the edge their
-   * task_id drew. `statuses` defaults to active — the ones that close with it.
+   * task_id drew. `statuses` defaults to the open ones (active, and a proposed
+   * decision, v0.29) — the ones that close with it.
    */
-  boundItems(taskId: string, statuses: readonly EngramStatus[] = ['active']): BoundItem[] {
+  boundItems(taskId: string, statuses: readonly EngramStatus[] = ['active', 'proposed']): BoundItem[] {
     return this.db.prepare(`
       SELECT e.id, e.type, e.title, e.status FROM relations r
       JOIN engrams e ON e.id = r.source_id
@@ -399,6 +400,28 @@ export class EngramStore {
    * without a status filter. One query; the conflict sweep uses it for its
    * same-task thread test.
    */
+  /**
+   * v0.29: the active standing decisions taken in a task (a task edge) and written before
+   * the brain reached `schema`, without a review entry since then — the ones the
+   * reach question has not been asked of (hygiene check decision-binding-reach).
+   * Nothing before the migration row: a brain created at `schema` has none.
+   */
+  standingTaskDecisionsUnreviewedSince(schema: number): Array<{ id: string, scope: string, title: string | null, type: string, task: string }> {
+    const migrated = this.db.prepare('SELECT applied_at FROM _eml_migrations WHERE version = ?').get(schema) as { applied_at: string } | undefined
+    if (!migrated) return []
+    return this.db.prepare(`
+      SELECT e.id, e.scope, e.title, e.type, MIN(t.id) AS task FROM engrams e
+      JOIN relations r ON r.source_id = e.id AND r.relation = 'derived_from'
+      JOIN engrams t ON t.id = r.target_id AND t.type = 'task'
+      WHERE e.type = 'decision' AND e.status = 'active'
+        AND coalesce(json_extract(e.properties, '$.binding'), 'standing') = 'standing'
+        AND e.created_at < ?
+        AND NOT EXISTS (SELECT 1 FROM entries x WHERE x.object_kind = 'engram' AND x.object_id = e.id AND x.kind = 'review' AND x.at >= ?)
+      GROUP BY e.id
+      ORDER BY e.created_at ASC, e.ord ASC
+    `).all(migrated.applied_at, migrated.applied_at) as Array<{ id: string, scope: string, title: string | null, type: string, task: string }>
+  }
+
   taskBindings(scope: string): Array<{ id: string, task: string }> {
     return this.db.prepare(`
       SELECT e.id, t.id AS task FROM relations r

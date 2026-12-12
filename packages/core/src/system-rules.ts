@@ -84,7 +84,8 @@ export const SYSTEM_RULES: SystemRule[] = [
   {
     category: 'type-vocabulary',
     text:
-      'decision (eml_decide): a choice about what is being worked on, made between real alternatives, with a rationale, relevant beyond this session. Needs ≥ 1 rejected alternative. How something is built is a note.',
+      'decision (eml_decide): a choice about what is being worked on, made between real alternatives, with a rationale. Needs ≥ 1 rejected alternative. Not yet the user\'s choice → proposed, active on their yes. How something is built is a note.',
+    why: 'v0.29 (decision decision-proposed-state-and-reach-binding): proposals lived as notes titled "NOT decided", their state only in the title; a decision now takes a proposed state that the user\'s yes makes active.',
   },
   {
     category: 'type-vocabulary',
@@ -115,8 +116,8 @@ export const SYSTEM_RULES: SystemRule[] = [
   {
     category: 'type-routing',
     text:
-      'task as hub: a decision or plan made in a task → eml_decide / eml_note with task_id and binding; progress → eml_track_task, not a rewrite of the task.',
-    why: 'v0.19: eml_task_entry merged into eml_track_task; binding says whether the item closes with the task.',
+      'task as hub: a decision or plan made in a task → eml_decide / eml_note with task_id and binding (standing only if later tasks outside it must follow it); progress → eml_track_task, not a rewrite of the task.',
+    why: 'v0.29 (decision decision-proposed-state-and-reach-binding): asked "does it still hold once the task is done?", agents chose standing for 348 of 410 decisions, also for how-choices; binding now asks for reach, so what only steers one task closes with it.',
   },
   {
     category: 'type-routing',

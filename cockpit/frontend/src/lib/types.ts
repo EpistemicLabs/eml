@@ -14,6 +14,7 @@ export type EngramType =
 
 export type EngramStatus =
   | "planned"
+  | "proposed" // v0.29: a decision before the user's yes
   | "active"
   | "superseded"
   | "invalidated"

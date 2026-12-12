@@ -179,7 +179,7 @@ CREATE TABLE engrams (
 
   -- ============ Lifecycle ============
   status              TEXT NOT NULL DEFAULT 'active'
-                      CHECK(status IN ('planned','active','superseded','invalidated','resolved')),
+                      CHECK(status IN ('planned','proposed','active','superseded','invalidated','resolved')),
   significance        TEXT NOT NULL DEFAULT 'normal'
                       CHECK(significance IN ('critical','high','normal','low','trivial')),
 

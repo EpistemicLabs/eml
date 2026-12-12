@@ -27,10 +27,13 @@ export function registerDecideTool(server: McpServer, http: EmlApi): void {
       'stays relevant beyond this session. If there was nothing to reject, it isn\'t a decision.\n\n' +
       'NOT a decision: current state → eml_set_status · open work → eml_create_task · how something is built → ' +
       'eml_note · a way of working → eml_rule · speculation → skip.\n\n' +
-      'Taken while working on a task? Pass task_id and binding. binding = does the decision still constrain work ' +
-      'once the task is done? Yes → standing (product behavior, architecture, working principles). No, it only ' +
-      'governs how this task is done → task (scope, sequencing, approach, one-off measures); it closes with the ' +
-      'task. Without task_id a decision is always standing.\n\n' +
+      'Taken while working on a task? Pass task_id and binding. binding = does a later task outside this one have ' +
+      'to follow it? Yes → standing (product behavior, architecture, principles other work builds on). No, it only ' +
+      'steers this task → task (scope, order, approach, how something here is built); it closes with the task. ' +
+      'Without task_id a decision is always standing.\n\n' +
+      'Not yet the user\'s choice? Pass proposed=true: it is written as proposed and binds nothing. Ask the user; ' +
+      'on yes eml_update(id, status=active, agreed=their words), on no eml_update(id, status=invalidated). A ' +
+      'proposal does not go into a note titled "NOT decided".\n\n' +
       'Replaces an earlier decision? Pass its id in supersedes, don\'t duplicate. A small correction of the same ' +
       'decision → eml_update(content).',
     inputSchema: z.object({
@@ -40,14 +43,15 @@ export function registerDecideTool(server: McpServer, http: EmlApi): void {
       rationale: z.string().describe('Why this option won.'),
       alternatives: z.array(z.string()).min(1).describe('The options really considered and rejected, each a short phrase — at least one.'),
       task_id: taskId('The task this decision was taken in; linked and noted in its journal.'),
-      binding: z.enum(BINDINGS).optional().describe('Required with task_id: task · standing (see description).'),
-      supersedes: supersedes('Ids of decisions this one replaces.'),
+      binding: z.enum(BINDINGS).optional().describe('Required with task_id: standing (later tasks must follow it) · task (only this task).'),
+      proposed: z.boolean().optional().describe('true = not yet the user\'s choice: written as proposed, active only on their yes (see description).'),
+      supersedes: supersedes('Ids of decisions this one replaces; a proposed decision passes them with the yes.'),
       review_due_at: optIsoDate('ISO date, soft review reminder. Default 60 days; due ones come up in brain hygiene.'),
       detail: detail(),
       tags: tags(),
       subjects: subjects(),
     }).strict(),
-  }, async (args) => callTool(() => http.post('/engram/decision', body(args)), { prefix: writeBanner }))
+  }, async ({ proposed, ...args }) => callTool(() => http.post('/engram/decision', body({ ...args, status: proposed ? 'proposed' : undefined })), { prefix: writeBanner }))
 }
 
 export function registerSetStatusTool(server: McpServer, http: EmlApi): void {
@@ -126,8 +130,8 @@ export function registerNoteTool(server: McpServer, http: EmlApi): void {
       'Check first: a choice with rationale → eml_decide · open work → eml_create_task · a way of working → ' +
       'eml_rule · a lesson about how you work → eml_learning · a pointer to something outside → eml_reference · ' +
       'something that happened → eml_event.\n\n' +
-      'A task\'s plan or spec → pass task_id and binding (does the note still hold once the task is done? yes → ' +
-      'standing, no → task; it closes with the task). A later update of a still-valid note (e.g. the next research ' +
+      'A task\'s plan or spec → pass task_id and binding (does a later task outside this one have to build on it? ' +
+      'yes → standing, no → task; it closes with the task). A later update of a still-valid note (e.g. the next research ' +
       'round) → a new note with the same title, linked to the previous one with eml_relate (refines) to thread ' +
       'the series; the note itself is replaced → supersedes; a small correction → eml_update(content).\n\n' +
       'Cross-reference with [[title-or-id]] wikilinks instead of pasting ids; an id prefix of ≥ 8 chars works, ' +
@@ -137,7 +141,7 @@ export function registerNoteTool(server: McpServer, http: EmlApi): void {
       scope: scope(SCOPE_ANY),
       title: title(),
       task_id: taskId('The task this note belongs to; linked and noted in its journal.'),
-      binding: z.enum(BINDINGS).optional().describe('Required with task_id: task · standing (see description).'),
+      binding: z.enum(BINDINGS).optional().describe('Required with task_id: standing (later tasks must build on it) · task (only this task).'),
       supersedes: supersedes(),
       detail: detail(),
       tags: tags(),

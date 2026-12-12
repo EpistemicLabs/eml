@@ -16,7 +16,9 @@ export const ENGRAM_TYPES: readonly EngramType[] = [
   'decision', 'rule', 'profile', 'status', 'task', 'event', 'reference', 'note', 'learning',
 ]
 
-export type EngramStatus = 'planned' | 'active' | 'superseded' | 'invalidated' | 'resolved'
+// v0.29: proposed — a decision written before the user's yes; it binds nothing until
+// eml_update sets it active with agreed (decision decision-proposed-state-and-reach-binding).
+export type EngramStatus = 'planned' | 'proposed' | 'active' | 'superseded' | 'invalidated' | 'resolved'
 
 // v0.8 C9: brain hygiene review — default days until review_due_at for the
 // types that have no automatic lifecycle (decisions, rules, profiles).

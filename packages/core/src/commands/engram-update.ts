@@ -165,6 +165,14 @@ function update(ctx: CommandContext, id: string, patch: EngramPatch): StoredEngr
     assertTaskOpenForBinding(ctx, linked.id, type)
   }
   const newStatus = patch.status ?? existing.status
+  // v0.29: a proposed decision becomes active only on the user's yes, with their words in agreed —
+  // also after a no (invalidated), as long as it never had a yes
+  if (type === 'decision' && newStatus === 'active' && existing.status !== 'active' && isBlank(newProps.agreed as string | undefined) && beganProposed(ctx, id)) {
+    throw new Error(`Invalid engram: ${id} is a proposed decision — it becomes active on the user's yes: eml_update(status=active, agreed="their words").`)
+  }
+  if (type === 'decision' && existing.status === 'proposed' && fieldPatch.agreed !== undefined && newStatus !== 'active') {
+    throw new Error('Invalid engram: agreed records the user\'s yes — pass it with status=active.')
+  }
   // A task-bound item closed with its task comes back with the task: reopening the
   // task lists it to reactivate. Alone it is reactivated only as a standing item.
   if ((type === 'decision' || type === 'note') && newStatus === 'active' && existing.status !== 'active' && newProps.binding === 'task') {
@@ -269,4 +277,9 @@ function update(ctx: CommandContext, id: string, patch: EngramPatch): StoredEngr
     ...(wikilinks.unresolved.length > 0 ? { unresolved_links: wikilinks.unresolved } : {}),
     ...(type === 'learning' ? { learning: learningState(ctx.store.entries(id)) } : {}),
   }
+}
+
+/** v0.29: the decision was written proposed (its journal's created change says so). */
+function beganProposed(ctx: CommandContext, id: string): boolean {
+  return ctx.db.prepare(`SELECT 1 FROM entries WHERE object_kind = 'engram' AND object_id = ? AND kind = 'change' AND field = 'created' AND json_extract(to_value, '$.status') = 'proposed' LIMIT 1`).get(id) !== undefined
 }

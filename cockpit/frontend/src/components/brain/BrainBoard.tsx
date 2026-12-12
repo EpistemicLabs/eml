@@ -109,7 +109,7 @@ function scopeName(scope: string, names: Map<string, string>): string {
 
 function EntryCard({ engram, names, ids }: { engram: Engram; names: Map<string, string>; ids: string[] }) {
   const { hrefFor, setSource } = useEngramPanel();
-  const gone = engram.status !== 'active' && engram.status !== 'planned';
+  const gone = engram.status !== 'active' && engram.status !== 'planned' && engram.status !== 'proposed';
   return (
     <Link to={hrefFor(engram.id)} onClick={() => setSource(ids)}
       className={cn('flex w-full shrink-0 flex-col gap-0.5 rounded-lg border border-border bg-card px-2.5 py-2 text-left shadow-card hover:border-border-strong', gone && 'border-dashed', FOCUS)}>

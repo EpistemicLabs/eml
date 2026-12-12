@@ -32,7 +32,8 @@ export function renderRecallMarkdown(query: string, results: Engram[]): string {
   const lines = [`# EML Recall — "${query}"`, '', `_${results.length} engram(s)_`, '']
   for (const c of results) {
     // v0.19: significance is no longer written (all normal), so it is not shown.
-    const meta: string[] = [c.type]
+    // v0.29: a proposed decision is not decided yet — say so where it is found
+    const meta: string[] = [c.status === 'proposed' ? `${c.type} (proposed)` : c.type]
     if (c.scope) meta.push(c.scope)
     if (c.title) meta.push(c.title)
     lines.push(`- **[${meta.join(' | ')}]**`)

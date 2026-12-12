@@ -45,7 +45,7 @@ export function planSupersedes(ctx: WriteContext, oldIds: readonly string[], nex
       throw new Error(`Invalid engram: ${oldId} is a sub-task of this task — a task does not replace its own sub-task; close it with eml_track_task.`)
     }
     assertSupersedeTypes(oldId, old.type, next.type)
-    plan.set(oldId, old.status === 'active' || old.status === 'planned' ? 'replace' : 'edge')
+    plan.set(oldId, old.status === 'active' || old.status === 'planned' || old.status === 'proposed' ? 'replace' : 'edge')
   }
   return plan
 }
@@ -146,7 +146,7 @@ export function linkSupersede(ctx: WriteContext, newId: string, oldId: string, d
   const { db, stamp } = ctx
   db.prepare(`
     UPDATE engrams SET status = 'superseded', updated_at = ?
-    WHERE id = ? AND status IN ('active', 'planned')
+    WHERE id = ? AND status IN ('active', 'planned', 'proposed')
   `).run(stamp.at, oldId)
   bumpRev(db, stamp, oldId)
   insertRelation(ctx, { source_id: newId, target_id: oldId, relation: 'supersedes', detection_method: detection })
