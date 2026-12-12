@@ -99,10 +99,18 @@ export function createPlanUsage(deps: PlanUsageDeps): PlanUsage {
 
   let shown = shownOf(view())
   const changed = () => {
-    const now = shownOf(view())
+    let now: string
+    try {
+      now = shownOf(view())
+    } catch {
+      return
+    }
     if (now === shown) return
     shown = now
-    for (const listener of listeners) listener()
+    for (const listener of listeners) {
+      // A listener's failure is its own: the others still hear it, and the reads go on.
+      try { listener() } catch { /* its own */ }
+    }
   }
 
   const fresh = (id: string) => {
@@ -131,9 +139,10 @@ export function createPlanUsage(deps: PlanUsageDeps): PlanUsage {
     const running = inFlight.get(sub.id)
     if (running) return running
     const task = chain.then(() => readNow(sub))
-    chain = task
+    // A read that failed never holds up the ones after it.
+    chain = task.catch(() => {})
     inFlight.set(sub.id, task)
-    void task.then(() => inFlight.delete(sub.id))
+    void task.catch(() => {}).finally(() => { if (inFlight.get(sub.id) === task) inFlight.delete(sub.id) })
     return task
   }
 
@@ -147,7 +156,8 @@ export function createPlanUsage(deps: PlanUsageDeps): PlanUsage {
     },
     view,
     async refreshIdle() {
-      for (const sub of supported()) await readOne(sub)
+      // A read that fails leaves the sign-in as it was: nothing for the caller to handle.
+      for (const sub of supported()) await readOne(sub).catch(() => {})
     },
     onChange(listener) {
       listeners.add(listener)

@@ -157,6 +157,23 @@ describe('the idle reads', () => {
     expect(fakes.reads).toEqual(['sub-claude1', 'sub-codex01'])
   })
 
+  it('go on after a read that failed', async () => {
+    let fail = true
+    const reads: string[] = []
+    const flaky: PlanUsageReader = async (id) => {
+      reads.push(id)
+      if (fail) throw new Error('gone')
+      return { windows: [five(4)] }
+    }
+    const { usage, fakes } = setup({ readers: { claude: flaky } })
+    await usage.refreshIdle()
+    fail = false
+    fakes.clock.now = T0 + 2 * FRESH_MS
+    await usage.refreshIdle()
+    expect(reads).toEqual(['sub-claude1', 'sub-claude1'])
+    expect(of(usage, 'sub-claude1')).toMatchObject({ state: 'known', windows: [{ usedPercent: 4 }] })
+  })
+
   it('a reader that fails is a read with nothing to say', async () => {
     const failing: PlanUsageReader = async () => { throw new Error('gone') }
     const { usage } = setup({ readers: { claude: failing } })
@@ -168,6 +185,22 @@ describe('the idle reads', () => {
 })
 
 describe('the page hears', () => {
+  it('even when one listener throws: the others hear it, and the reads go on', async () => {
+    const { usage, fakes } = setup()
+    let heard = 0
+    usage.onChange(() => { throw new Error('a broken listener') })
+    usage.onChange(() => { heard += 1 })
+    fakes.answers.set('sub-claude1', { windows: [five(3)] })
+    expect(() => usage.record('sub-codex01', 'codex', [month(1)])).not.toThrow()
+    await usage.refreshIdle()
+    expect(heard).toBe(2)
+    fakes.clock.now = T0 + 2 * FRESH_MS
+    fakes.answers.set('sub-claude1', { windows: [five(9)] })
+    await usage.refreshIdle()
+    expect(fakes.reads.filter((id) => id === 'sub-claude1')).toHaveLength(2)
+    expect(of(usage, 'sub-claude1')?.windows[0].usedPercent).toBe(9)
+  })
+
   it('only of a change it would show', async () => {
     const { usage, fakes } = setup()
     let heard = 0
