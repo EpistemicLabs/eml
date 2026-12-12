@@ -241,6 +241,8 @@ describe('Settings › Spaces › what a space runs on and may do', () => {
   ];
   let opened: string[];
   let patched: unknown[];
+  /** What the host says about Qualimero's sign-in: null when Claude Code could not say. */
+  let waitSignedIn: boolean | null;
 
   /** The tab inside the Settings window, which opens another section on a link. */
   const renderInSettings = () =>
@@ -253,6 +255,7 @@ describe('Settings › Spaces › what a space runs on and may do', () => {
   beforeEach(async () => {
     opened = [];
     patched = [];
+    waitSignedIn = false;
     takeSubscriptionsTarget();
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
@@ -265,7 +268,7 @@ describe('Settings › Spaces › what a space runs on and may do', () => {
         : url === '/api/agents' ? { handle: 'alex', name: 'Alex', agents: AGENTS }
         : url === '/api/subscriptions' ? { subscriptions: [WORK, WAIT, TOKEN, QWEN] }
         : url.startsWith('/api/providers/claude/sign-in?subscription=sub-work') ? { signedIn: true }
-        : url.startsWith('/api/providers/claude/sign-in?subscription=sub-wait') ? { signedIn: false }
+        : url.startsWith('/api/providers/claude/sign-in?subscription=sub-wait') ? { signedIn: waitSignedIn }
         : url.startsWith('/api/brain-info') ? brainInfo(space)
         : url.startsWith('/api/brain-backups') ? { backups: [], backup: {} }
         : {};
@@ -324,6 +327,17 @@ describe('Settings › Spaces › what a space runs on and may do', () => {
     renderInSettings();
     await openSpace('Tokens');
     expect(await screen.findByText('Team token · setup-token, without Chrome and claude.ai connectors')).toBeTruthy();
+  });
+
+  it('marks nothing and asks for no sign-in where Claude Code could not say whether it is signed in', async () => {
+    waitSignedIn = null;
+    renderInSettings();
+    await openSpace('Waits');
+    const runsOn = await screen.findByRole('region', { name: 'Runs on' });
+    expect(await within(runsOn).findByText('Qualimero · could not check sign-in')).toBeTruthy();
+    expect(within(runsOn).queryByText(/not signed in|needs a sign-in/)).toBeNull();
+    expect(within(runsOn).queryByRole('button', { name: 'Sign in to Qualimero' })).toBeNull();
+    expect(within(screen.getByRole('tab', { name: /^Waits/ })).queryByRole('img')).toBeNull();
   });
 
   it('warns when the CLI its sessions start with has nothing to run on', async () => {

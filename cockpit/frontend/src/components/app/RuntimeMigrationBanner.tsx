@@ -10,7 +10,7 @@ import { Boxes, KeyRound } from 'lucide-react';
 import AgentSignIn from '@/components/sign-in/AgentSignIn';
 import { usePaletteOps } from '@/contexts/PaletteOpsContext';
 import { cliLabel, namesInWords, useRuntimeMigration, type MovedAccount, type RuntimeMigration, type SubscriptionFolder } from '@/lib/runtime-migration';
-import { useBrowserSubscriptionSignIn } from '@/lib/subscriptions';
+import { signInCheckOf, useBrowserSubscriptionSignIn } from '@/lib/subscriptions';
 import { cn } from '@/lib/utils';
 import { HUE } from '@/shared/view/ui';
 import { Banner, BannerLink } from './Banner';
@@ -169,11 +169,11 @@ function SubscriptionFolders({ migration }: { migration: RuntimeMigration }) {
   );
 }
 
-/** One subscription folder with a space on it, read live: nothing once signed in; else its sign-in. */
+/** One subscription folder with a space on it, read live: its sign-in only while the CLI says it is not signed in. */
 function SubscriptionSignIn({ sub }: { sub: SubscriptionFolder }) {
   const cli = sub.cli === 'codex' ? 'codex' : 'claude';
   const status = useBrowserSubscriptionSignIn(cli, sub.subscription);
-  if (!status.isSuccess || status.data.signedIn) return null;
+  if (signInCheckOf(status) !== 'signed-out') return null;
   return (
     <li className="flex flex-wrap items-center gap-x-3 gap-y-1 text-ui">
       <span className="min-w-0">
@@ -191,11 +191,11 @@ function SubscriptionSignIn({ sub }: { sub: SubscriptionFolder }) {
   );
 }
 
-/** One moved account's subscription, read live: nothing once signed in; else its one sign-in, for every agent on it. */
+/** One moved account's subscription, read live: its one sign-in, for every agent on it, only while the CLI says it is not signed in. */
 function AccountSignIn({ account }: { account: MovedAccount }) {
   const cli = account.cli === 'codex' ? 'codex' : 'claude';
   const status = useBrowserSubscriptionSignIn(cli, account.subscription);
-  if (!status.isSuccess || status.data.signedIn) return null;
+  if (signInCheckOf(status) !== 'signed-out') return null;
   return (
     <li className="flex flex-wrap items-center gap-x-3 gap-y-1 text-ui">
       <span className="min-w-0">
