@@ -138,7 +138,7 @@ describe('provenance.restamp', () => {
   it('turns the rows written as the agent\'s name into person via agent; rows with an agent or of other handles stay; rev does not move', () => {
     const asMotti = eml.env({ handle: 'motti', ingestion_method: 'mcp' })
     const t = eml.apply({ name: 'engram.create', input: validTask({ scope: 'agent.motti', title: 'legacy' }) }, asMotti)
-    eml.apply({ name: 'task.track', input: { id: t.id, text: 'progress' } }, asMotti)
+    eml.apply({ name: 'task.track', input: { id: t.id, text: 'progress', kind: 'progress', how: 'observed' } }, asMotti)
     const stamped = eml.apply({ name: 'engram.create', input: validNote({ scope: 'agent.motti', title: 'already' }) }, eml.env({ handle: 'dominik', agent: 'motti' }))
     const other = eml.apply({ name: 'engram.create', input: validNote({ scope: 'agent.motti', title: 'other' }) }, eml.env({ handle: 'argus' }))
     const revBefore = eml.engrams.get(t.id)!.rev

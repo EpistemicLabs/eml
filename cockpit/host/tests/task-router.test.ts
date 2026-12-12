@@ -72,7 +72,7 @@ function fakeBrain(task: Record<string, unknown>) {
     const at = '2026-11-17T09:00:00.000Z'
     const stamp = brain.session ? { session_id: brain.session } : {}
     if (typeof body.text === 'string') task.entries = [...((task.entries ?? []) as unknown[]), { id: `n${task.rev as number}`, kind: 'note', at, text: body.text, ...stamp }]
-    if ('waits' in body) task.entries = [...((task.entries ?? []) as unknown[]), { kind: 'change', at, text: `waits → ${((body.waits ?? []) as Array<Record<string, string>>).map((w) => `${w.who} · ${w.kind}`).join(', ') || 'none'}` }]
+    if ('waits' in body) task.entries = [...((task.entries ?? []) as unknown[]), { kind: 'change', at, field: 'waits', to: ((body.waits ?? []) as Array<Record<string, string>>).map((w) => ({ who: w.who, kind: w.kind ?? null })), text: `waits → ${((body.waits ?? []) as Array<Record<string, string>>).map((w) => `${w.who} · ${w.kind}`).join(', ') || 'none'}` }]
     task.rev = (task.rev as number) + 1
   }
   return Object.assign(brain, { write })
@@ -277,7 +277,9 @@ describe('task router', () => {
       await r.turnEnded('s-c', HANDOFF, call)
       await r.turnEnded('s-c', HANDOFF, call)
       expect(brain.posts).toEqual([{ path: '/task/t-c/track', body: {
-        text: '### Handoff\nResult: Mail sent to Acme\nChecked: the address\nDecided: no reminder\nAsk: [outside:Acme] answer the mail\nCheck: 2026-11-27T10:00 · look for the answer',
+        text: 'Result: Mail sent to Acme\nChecked: the address\nDecided: no reminder\nAsk: [outside:Acme] answer the mail\nCheck: 2026-11-27T10:00 · look for the answer',
+        kind: 'handoff',
+        data: { result: 'Mail sent to Acme', checked: 'the address', decided: 'no reminder', ask: '[outside:Acme] answer the mail', check: '2026-11-27T10:00 · look for the answer' },
         waits: [wait({ who: 'Acme', kind: 'outside', why: 'answer the mail' })],
       } }])
     })
@@ -285,7 +287,7 @@ describe('task router', () => {
     it('writes an older call\'s next into the journal as the check it stands for', async () => {
       const { brain, r } = called()
       await r.turnEnded('s-c', '', { result: 'Mail sent to Acme', check: { when: '2026-11-27T10:00', why: '' } })
-      expect(brain.posts).toEqual([{ path: '/task/t-c/track', body: { text: '### Handoff\nResult: Mail sent to Acme\nCheck: 2026-11-27T10:00' } }])
+      expect(brain.posts).toEqual([{ path: '/task/t-c/track', body: { text: 'Result: Mail sent to Acme\nCheck: 2026-11-27T10:00', kind: 'handoff', data: { result: 'Mail sent to Acme', check: '2026-11-27T10:00' } } }])
     })
 
     it('a call replaces the wait of the session\'s last call and keeps another session\'s', async () => {
@@ -315,7 +317,7 @@ describe('task router', () => {
 
     it('reads whether the journal ends with a note: the waits bookkeeping after it does not count, any other entry does', () => {
       const note = (text: string) => ({ kind: 'note', at: '2026-11-17T09:00:00.000Z', text })
-      const change = (text: string) => ({ kind: 'change', at: '2026-11-17T09:00:00.000Z', text })
+      const change = (text: string) => ({ kind: 'change', at: '2026-11-17T09:00:00.000Z', text, field: text.startsWith('waits') ? 'waits' : text.startsWith('waiting on') ? 'waiting_on' : 'status' })
       expect(router.journalEndsWith({ entries: [note('a'), change('waits → lara · question'), change('waits → none'), change('waiting on lara → nobody')] }, 'a')).toBe(true)
       expect(router.journalEndsWith({ entries: [note('a'), change('reopened (active)')] }, 'a')).toBe(false)
       expect(router.journalEndsWith({ entries: [note('a'), change('waits → none'), note('b')] }, 'a')).toBe(false)
@@ -354,7 +356,7 @@ describe('task router', () => {
       const notes = () => ((brain.task.entries ?? []) as Array<{ kind: string }>).filter((e) => e.kind === 'note')
       const call = { result: 'Draft ready', questions: ['Send it today?'] }
       await r.turnEnded('s-c', '', call)
-      brain.task.entries = [...((brain.task.entries ?? []) as unknown[]), { kind: 'change', at: '2026-11-17T09:00:00.000Z', text: 'reopened (active)' }]
+      brain.task.entries = [...((brain.task.entries ?? []) as unknown[]), { kind: 'change', at: '2026-11-17T09:00:00.000Z', text: 'reopened (active)', field: 'reopened' }]
       await r.answered('s-c')
       await r.turnEnded('s-c', '', call)
       expect(notes()).toHaveLength(2)
@@ -470,8 +472,8 @@ describe('task router', () => {
       ledger.recordSpawn('s-b', null, 'bp-eml', 'claude', false, 't-b')
       const block = `### Handoff\nResult: Draft ready\n${next}`
       await r.turnEnded('s-b', `Done.\n\n${block}`)
-      // The journal keeps the block as the session wrote it.
-      expect(brain.posts[0].body.text).toBe(block)
+      // The journal keeps the block's lines as the session wrote them; the entry's kind says it is a handoff (v0.29).
+      expect(brain.posts[0].body).toMatchObject({ text: block.split('\n').slice(1).join('\n'), kind: 'handoff', data: { result: 'Draft ready' } })
       expect(waitsOfTask(brain)).toEqual(expected ? [{ id: 's-b', since: '2026-11-17T09:00:00.000Z', session_id: 's-b', ...expected }] : [])
     })
 
@@ -548,7 +550,7 @@ describe('task router', () => {
     ledger.recordSpawn('s2', null, 'bp-eml', 'claude', false, 't2')
     ledger.recordSpawn('s3', null, 'bp-eml', 'claude', false, 't2')
     await r.turnEnded('s3', '### Handoff\nResult: side work done')
-    expect(brain.posts.at(-1)!.body).toEqual({ text: '### Handoff\nResult: side work done' })
+    expect(brain.posts.at(-1)!.body).toEqual({ text: 'Result: side work done', kind: 'handoff', data: { result: 'side work done' } })
     await r.turnEnded('s2', '### Handoff\nResult: answered and finished')
     expect(brain.posts.at(-1)!.body.waits).toBeNull()
     expect(brain.task.properties).not.toHaveProperty('waiting_on')
@@ -598,7 +600,7 @@ describe('task router', () => {
   })
 
   it('ignores a status the session gave before the task was reopened; a newer one still routes', async () => {
-    const reopened = (at: string) => [{ kind: 'change', at: '2026-11-01T00:00:00.000Z', text: 'status active → resolved' }, { kind: 'change', at, text: 'reopened (active)' }]
+    const reopened = (at: string) => [{ kind: 'change', at: '2026-11-01T00:00:00.000Z', text: 'status active → resolved', field: 'closed' }, { kind: 'change', at, text: 'reopened (active)', field: 'reopened' }]
     const stale = setup({ id: 't-ro', status: 'active', properties: {}, entries: reopened(new Date(Date.now() + 60_000).toISOString()) })
     stale.ledger.recordSpawn('s-ro', null, 'bp-eml', 'claude', true, 't-ro')
     stale.ledger.setAttention('s-ro', { kind: 'review', reason: 'Old result' })
@@ -606,7 +608,7 @@ describe('task router', () => {
     expect(stale.brain.posts).toEqual([])
     // A handoff in this turn is new: it goes to the journal, but the old status puts no wait.
     await stale.r.turnEnded('s-ro', '### Handoff\nResult: reopened')
-    expect(stale.brain.posts).toEqual([{ path: '/task/t-ro/track', body: { text: '### Handoff\nResult: reopened' } }])
+    expect(stale.brain.posts).toEqual([{ path: '/task/t-ro/track', body: { text: 'Result: reopened', kind: 'handoff', data: { result: 'reopened' } } }])
 
     const fresh = setup({ id: 't-rn', status: 'active', properties: {}, entries: reopened('2026-11-02T00:00:00.000Z') })
     fresh.ledger.recordSpawn('s-rn', null, 'bp-eml', 'claude', true, 't-rn')
@@ -620,7 +622,7 @@ describe('task router', () => {
     ledger.recordSpawn('s-q', null, 'bp-eml', 'claude', true, 't-q')
     ledger.setAttention('s-q', { kind: 'done', reason: 'No reply yet; next check tomorrow 10:00' })
     await r.turnEnded('s-q', '### Handoff\nResult: No reply from Kim yet.\nNext: check again tomorrow 10:00 (job)')
-    expect(brain.posts[0].body).toEqual({ text: '### Handoff\nResult: No reply from Kim yet.\nNext: check again tomorrow 10:00 (job)' })
+    expect(brain.posts[0].body).toMatchObject({ text: 'Result: No reply from Kim yet.\nNext: check again tomorrow 10:00 (job)', kind: 'handoff' })
   })
 
   it('finishes a session that closed its task and asks nothing, and keeps one that still asks', async () => {

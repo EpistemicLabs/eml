@@ -1,6 +1,6 @@
 import { TYPE_REVIEW_DEFAULTS, TASK_OPEN_STATUSES, type Engram } from '../types'
 import { isBlank } from '../fields'
-import { appendEntry, bumpRev } from '../entries'
+import { appendEntry, bumpRev, noteInput } from '../entries'
 import { addDays } from '../env'
 import { propsOf } from '../write/context'
 import { CALL_KEYS, keyList, unknownFieldsText, unknownKeys } from '../contract/calls'
@@ -46,7 +46,7 @@ function confirmReview(ctx: CommandContext, id: string, text: string | undefined
     db.prepare(`UPDATE engrams SET updated_at = ? WHERE id = ?`).run(stamp.at, id)
     bumpRev(db, stamp, id)
     if (text && text.trim() !== '') {
-      appendEntry(db, id, { kind: 'note', text, stage: propsOf(ctx, id).stage as string ?? null }, stamp)
+      appendEntry(db, id, noteInput(stamp.actor.ingestion_method, { text, stage: propsOf(ctx, id).stage as string ?? null }), stamp)
     }
     return ctx.store.getRaw(id, stamp.at)
   }

@@ -33,7 +33,7 @@ interface Task extends TaskRelations {
   title?: string | null
   scope?: string
   updated_at?: string
-  entries?: Array<{ kind?: string; at?: string; text?: string | null }>
+  entries?: Array<{ kind?: string; at?: string; text?: string | null; note_kind?: string | null; data?: Record<string, unknown> | null }>
   properties?: { display_title?: string; outcome?: string; assignee_ids?: string[]; mode?: string; waits?: unknown; waiting_on?: unknown }
 }
 
@@ -126,7 +126,8 @@ export function createHandBacks(deps: HandBacksDeps): HandBacks {
     writing.add(row.id)
     try {
       const parent = await get(brain, row.parentId)
-      if (!(parent.entries ?? []).some((e) => (e.text ?? '').includes(`[hand-back ${row.id}]`))) await brain.post(`/task/${row.parentId}/track`, { text: journalEntry(row) })
+      // v0.29: the line is a hand_back entry that names its row (data.id); one from before 29 got its id in the migration
+      if (!(parent.entries ?? []).some((e) => e.note_kind === 'hand_back' && e.data?.id === row.id)) await brain.post(`/task/${row.parentId}/track`, { text: journalEntry(row), kind: 'hand_back', data: { id: row.id } })
       store.update([row.id], { journaledAt: iso() })
     } finally { writing.delete(row.id) }
   }

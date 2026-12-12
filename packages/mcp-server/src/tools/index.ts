@@ -9,7 +9,7 @@ import { registerGetTool } from './get'
 import { registerStatsTool } from './stats'
 import {
   registerDecideTool, registerSetStatusTool, registerCreateTaskTool, registerNoteTool, registerRuleTool,
-  registerEventTool, registerReferenceTool, registerLogTool, registerProfileTool,
+  registerEventTool, registerReferenceTool, registerProfileTool,
 } from './create'
 import { registerLearningTool } from './learning'
 import { registerTrackTaskTool } from './track-task'
@@ -52,7 +52,7 @@ function withAliasHint(server: McpServer): McpServer {
  *
  *   - Read (6): eml_boot, eml_recall, eml_show, eml_list, eml_get, eml_stats
  *   - Create (10): eml_decide, eml_set_status, eml_create_task, eml_note, eml_rule,
- *     eml_event, eml_reference, eml_log, eml_profile, eml_learning
+ *     eml_event, eml_reference, eml_profile, eml_learning
  *   - Change (3): eml_track_task, eml_update, eml_relate
  *   - Objects (3): eml_read_object, eml_create_object, eml_update_object
  *
@@ -73,7 +73,6 @@ export function registerAllTools(mcp: McpServer, http: EmlApi): void {
   registerRuleTool(server, http)
   registerEventTool(server, http)
   registerReferenceTool(server, http)
-  registerLogTool(server, http)
   registerProfileTool(server, http)
   registerLearningTool(server, http)
   registerTrackTaskTool(server, http)
@@ -87,7 +86,7 @@ export function registerAllTools(mcp: McpServer, http: EmlApi): void {
 export const TOOL_NAMES = [
   'eml_boot', 'eml_recall', 'eml_show', 'eml_list', 'eml_get', 'eml_stats',
   'eml_decide', 'eml_set_status', 'eml_create_task', 'eml_note', 'eml_rule',
-  'eml_event', 'eml_reference', 'eml_log', 'eml_profile', 'eml_learning',
+  'eml_event', 'eml_reference', 'eml_profile', 'eml_learning',
   'eml_track_task', 'eml_update', 'eml_relate',
   'eml_read_object', 'eml_create_object', 'eml_update_object',
 ] as const

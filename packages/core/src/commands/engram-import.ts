@@ -1,6 +1,6 @@
 import Database from 'better-sqlite3'
 import { currentSchemaSql } from '../database'
-import type { Entry } from '../entries'
+import type { EntryRow } from '../entries'
 import { insertEntryRow } from '../entries'
 import { scopeObject, validateScopePattern } from '../validate'
 import { insertEngramRow, insertRelationRow, type EngramRow, type RelationRow } from '../write/insert'
@@ -72,7 +72,13 @@ export const engramImport: CommandModule<EngramImportInput, EngramImportResult> 
       })
     }
     rows.engrams.forEach((row, i) => insert('engrams', i, row, () => insertEngramRow(ctx.db, row as unknown as EngramRow)))
-    rows.entries.forEach((row, i) => insert('entries', i, row, () => insertEntryRow(ctx.db, row as unknown as Entry)))
+    // v0.29: every journal line is this brain's from the import's op on (op_seq): the seq it had in the source names an
+    // op of another log. A carried mission's journal comes only with a mission this import creates.
+    rows.entries.forEach((row, i) => insert('entries', i, row, () => insertEntryRow(ctx.db, { ...(row as unknown as EntryRow), op_seq: ctx.stamp.seq })))
+    rows.mission_entries.forEach((row, i) => {
+      if (!created.missions.includes(row.object_id as string)) return
+      insert('mission_entries', i, row, () => insertEntryRow(ctx.db, { ...(row as unknown as EntryRow), op_seq: ctx.stamp.seq }))
+    })
     rows.relations.forEach((row, i) => insert('relations', i, row, () => {
       if (!insertRelationRow(ctx.db, row as unknown as RelationRow)) {
         throw new CommandError('CONFLICT', `engram.import refused: relation ${row.id} (${row.source_id} ${row.relation} ${row.target_id}) is already in this brain under another id.`)
@@ -137,7 +143,8 @@ function columnOf(table: MovedTable, column: string): { type: string, notnull: b
       db.exec(currentSchemaSql())
       schemaColumns = new Map()
       for (const t of Object.keys(MOVED_COLUMNS)) {
-        for (const c of db.prepare('SELECT name, type, "notnull" AS required FROM pragma_table_info(?)').all(t) as Array<{ name: string, type: string, required: number }>) {
+        // a mission's journal is carried apart from the set's (log/move.ts mission_entries); its rows are entries rows
+        for (const c of db.prepare('SELECT name, type, "notnull" AS required FROM pragma_table_info(?)').all(t === 'mission_entries' ? 'entries' : t) as Array<{ name: string, type: string, required: number }>) {
           schemaColumns.set(`${t}.${c.name}`, { type: c.type, notnull: c.required === 1 })
         }
       }
@@ -218,7 +225,16 @@ function checkLinks(rows: MovedRows): void {
   const outside = (what: string, id: unknown, set: Set<string>) => {
     if (!set.has(id as string)) invalid(`${what} ${String(id)} is not in the set`)
   }
-  for (const e of rows.entries) outside(`entry ${e.id} belongs to engram`, e.engram_id, engrams)
+  // v0.29: a line of the set's journals, and of the journals of the missions it carries
+  const missions = ids('missions')
+  for (const e of rows.entries) {
+    if (e.object_kind !== 'engram') invalid(`entry ${e.id} of rows.entries belongs to a ${String(e.object_kind)}, not an engram`)
+    outside(`entry ${e.id} belongs to engram`, e.object_id, engrams)
+  }
+  for (const e of rows.mission_entries) {
+    if (e.object_kind !== 'mission') invalid(`entry ${e.id} of rows.mission_entries belongs to a ${String(e.object_kind)}, not a mission`)
+    outside(`entry ${e.id} belongs to mission`, e.object_id, missions)
+  }
   const triples = new Set<string>()
   for (const r of rows.relations) {
     // an end in another brain (v0.21 cross-brain reference) is that brain's to have

@@ -5,7 +5,6 @@ import { JOB_LIMITS } from '../domain/job.js'
 import { runComingAt, type ScheduleFacts } from '../domain/task-schedule.js'
 import { waitKind } from '../domain/task-turn.js'
 import { childrenOf, type TaskRelations } from '../domain/task-relations.js'
-import { RUN_REVIEWED } from './task-commands.js'
 import { trackWaits, type WaitTask } from './task-waits.js'
 import { waitsBody, waitsOf, withoutReviewsOn, type Wait } from '../domain/task-waits.js'
 
@@ -38,9 +37,8 @@ export const ALL_DONE = 'All sub-tasks done'
 const CAME_BACK = `${ALL_DONE}: its last sub-task closed, so the task comes back to `
 /** The journal line of a close that the task's own check-back looks at. */
 const LEFT_TO_CHECK = `${ALL_DONE}: its last sub-task closed, and the task has a check-back of its own, so nobody is asked.`
-/** The same lines and ask as written before sub-tasks were called steps (until 0.28): journals and waits still hold them. */
-const CAME_BACK_BEFORE = 'All steps done: its last step closed, so the task comes back to '
-const LEFT_TO_CHECK_BEFORE = 'All steps done: its last step closed, and the task has a check-back of its own, so nobody is asked.'
+/** v0.29: the kinds the brain keeps these lines (and a reviewed run, task-commands.ts RUN_REVIEWED) under; a line from before 29 got its kind in the migration. */
+const ANSWERS = new Set(['came_back', 'left_to_check', 'reviewed'])
 /** Only steps closed this recently bring their main task back: an old main task is not dug up. */
 export const WINDOW_MS = 7 * 24 * 60 * 60 * 1000
 /** The wait this writes: one per main task. */
@@ -59,18 +57,21 @@ type Entry = NonNullable<WaitTask['entries']>[number]
 
 const PAGE = 200
 const OPEN = new Set(['planned', 'active'])
-/** The lines core writes as a task closes. */
-const CLOSED = /^(resolved|invalidated): /
-const REPLACED = /^superseded by /
+/** v0.29: the changes core writes as a task closes, is replaced or reopened (field, not words). */
+const isClose = (e: Entry) => e.field === 'closed'
+const isReplace = (e: Entry) => e.field === 'superseded_by'
+const isReopen = (e: Entry) => e.field === 'reopened'
+/** The waits a waits change left the task with: [{who, kind}] (core task-track; a migrated one the same). */
+const waitsTo = (e: Entry): Array<{ who?: string; kind?: string | null }> => (e.field === 'waits' && Array.isArray(e.to) ? e.to as Array<{ who?: string; kind?: string | null }> : [])
 
 const changes = (task: { entries?: Entry[] }): Entry[] => (task.entries ?? []).filter((e) => e.kind === 'change')
 
 /** When the step closed, by the line core writes as it closes: a later edit moves updated_at, not this. */
 export function closedAtOf(step: Step): string {
   const texts = changes(step)
-  const reopened = texts.map((e) => (e.text ?? '').startsWith('reopened (')).lastIndexOf(true)
-  const line = step.status === 'superseded' ? REPLACED : CLOSED
-  const close = texts.slice(reopened + 1).find((e) => line.test(e.text ?? ''))
+  const reopened = texts.map(isReopen).lastIndexOf(true)
+  const line = step.status === 'superseded' ? isReplace : isClose
+  const close = texts.slice(reopened + 1).find(line)
   return close?.at ?? step.updated_at ?? ''
 }
 
@@ -81,13 +82,12 @@ export function closedAtOf(step: Step): string {
 export function answeredSince(task: Pick<WaitTask, 'entries'>, owner: string, closedAt: string): boolean {
   let reviews = 0
   for (const e of task.entries ?? []) {
-    const text = e.text ?? ''
     const since = (e.at ?? '') >= closedAt
-    if (e.kind === 'note' && since && (text.startsWith(CAME_BACK) || text.startsWith(CAME_BACK_BEFORE) || text === LEFT_TO_CHECK || text === LEFT_TO_CHECK_BEFORE || text.startsWith(RUN_REVIEWED))) return true
+    if (e.kind === 'note' && since && ANSWERS.has(e.note_kind ?? '')) return true
     if (e.kind !== 'change') continue
-    if (since && CLOSED.test(text)) return true
-    if (!text.startsWith('waits → ')) continue
-    const now = text.slice('waits → '.length).split(', ').filter((w) => w === `${owner} · review`).length
+    if (since && isClose(e)) return true
+    if (e.field !== 'waits') continue
+    const now = waitsTo(e).filter((w) => w.who === owner && w.kind === 'review').length
     if (since && now > reviews) return true
     reviews = now
   }
@@ -107,9 +107,8 @@ function askedSince(task: Task, owner: string, closedAt: string, sessionId: stri
   if (waitsOf(task.properties).some(open)) return true
   let before = 0
   for (const e of changes(task)) {
-    const text = e.text ?? ''
-    if (!text.startsWith('waits → ')) continue
-    const now = text.slice('waits → '.length).split(', ').filter((w) => w.startsWith(`${owner} · `) && !w.startsWith(`${owner} · outside`)).length
+    if (e.field !== 'waits') continue
+    const now = waitsTo(e).filter((w) => w.who === owner && w.kind !== 'outside').length
     if ((e.at ?? '') >= closedAt && now > before) return true
     before = now
   }
@@ -214,11 +213,11 @@ export function createStepsDone(deps: StepsDoneDeps): StepsDone {
       answered = taken === 'yes' || (typeof taken === 'object' && askedSince(task, owner, closed.at, taken.unlessAskedBy))
       if (answered || taken === 'for_now') return null
       leftToCheck = runComingAt(task.properties?.schedule, deps.scheduleFacts(parentId), now, JOB_LIMITS.lateLimitMs) !== null
-      if (leftToCheck) return { text: LEFT_TO_CHECK }
+      if (leftToCheck) return { text: LEFT_TO_CHECK, kind: 'left_to_check' }
       const waits = waitsOf(task.properties)
       const held = waits.filter((w) => w.who === owner && waitKind(w) === 'review')
       const kept = withoutReviewsOn(waits, owner).filter((w) => w.id !== STEPS_DONE_WAIT)
-      return { ...waitsBody([...kept, stepsDoneWait(owner, held, new Date(now).toISOString())]), text: `${CAME_BACK}${owner} for review.` }
+      return { ...waitsBody([...kept, stepsDoneWait(owner, held, new Date(now).toISOString())]), text: `${CAME_BACK}${owner} for review.`, kind: 'came_back', data: { owner } }
     })
     if (patch) deps.log(`[steps-done] task ${parentId.slice(0, 8)}: all steps done, ${leftToCheck ? 'left to its own check-back' : 'back to its owner for review'}`)
     return answered || patch !== null

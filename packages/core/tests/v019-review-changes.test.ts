@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { EML, readObject, type Env } from '../src'
 import { renderBrainStateMarkdown } from '../src/render'
 import {
-  validDecision, validLog, validRule, writes, createObject,
+  validDecision, validRule, writes, createObject,
 } from './fixtures'
 import { hygieneCheck } from '../src/hygiene'
 
@@ -22,18 +22,12 @@ describe('v0.19 review changes', () => {
   })
   afterEach(() => { eml.close() })
 
-  describe('C1 eml_show: the last five logs, no decisions', () => {
-    it('lists the five newest logs and no decisions section', () => {
-      for (let i = 1; i <= 6; i++) {
-        writes(eml).store(validLog({ scope: 'mission.p', title: `session-${i}`, properties: { what: `what ${i}`, landed: 'l', next: `next ${i}` } }), ctx(`s${i}`))
-      }
+  describe('C1 eml_show: no decisions (v0.29: no session logs either)', () => {
+    it('lists no decisions section and no sessions', () => {
       writes(eml).store(validDecision({ scope: 'mission.p', title: 'some-choice' }), ctx())
       const state = eml.engrams.buildBrainState('mission.p')
-      expect(state.recent_logs).toHaveLength(5)
       const md = renderBrainStateMarkdown(state)
-      expect(md).toContain('## Recent sessions (last 5, newest first)')
-      expect(md).toContain('next: next 6')
-      expect(md).not.toContain('session-1 ')
+      expect(md).not.toContain('## Recent sessions')
       expect(md).not.toContain('## Decisions')
       expect(md).not.toContain('some-choice')
     })

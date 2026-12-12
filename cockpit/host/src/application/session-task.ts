@@ -66,6 +66,35 @@ interface Task extends OwnedTask {
   status: string
   properties?: { stage?: string; checkpoint?: string; depends_on?: string[]; goal?: string; agent?: string; mode?: string; display_title?: string; outcome?: string; waits?: unknown; waiting_on?: unknown; assignee_ids?: string[] }
   relations?: Array<{ relation: string; source_id: string; target_id: string }>
+  entries?: JournalLine[]
+}
+
+/** A line of the task's journal as the brain gives it (v0.29: a handoff with its kind and parts). */
+interface JournalLine { kind?: string; at?: string; text?: string | null; note_kind?: string | null; data?: Record<string, unknown> | null }
+
+/** The most a handoff written before its parts existed (schema 29) shows of its words. */
+const STANDING_MAX = 1200
+
+/**
+ * Where the task stands: its newest handoff (decision task-block-carries-task-standing) — result, failed, decided,
+ * whose move, next check; one written before schema 29 by its words. Empty without one.
+ */
+export function standingOf(task: Pick<Task, 'entries'>): string[] {
+  const handoff = (task.entries ?? []).filter((e) => e.kind === 'note' && e.note_kind === 'handoff').at(-1)
+  if (!handoff) return []
+  const when = handoff.at ? ` (${handoff.at.slice(0, 16).replace('T', ' ')} UTC)` : ''
+  const d = handoff.data
+  if (!d) {
+    const words = (handoff.text ?? '').trim()
+    return words ? [`Where it stands — its newest handoff${when}:`, words.length > STANDING_MAX ? `${words.slice(0, STANDING_MAX - 1)}…` : words] : []
+  }
+  const part = (label: string, v: unknown) => (typeof v === 'string' && v.trim() ? [`- ${label}: ${v.trim()}`] : [])
+  const list = (label: string, v: unknown) => (Array.isArray(v) && v.length > 0 ? [`- ${label}: ${v.map(String).join(' · ')}`] : [])
+  return [
+    `Where it stands — its newest handoff${when}:`,
+    ...part('Result', d.result), ...part('Failed', d.failed), ...part('Decided', d.decided),
+    ...part('Ask', d.ask), ...part('Check', d.check), ...list('Questions', d.questions),
+  ]
 }
 
 /**
@@ -86,7 +115,7 @@ export const SPLIT_RULES = [
  * How an agent hands out work (decision agents-start-tasks-not-sessions): never as a session of its own, always as a
  * task the runner starts. A session that already works on the task gets a message instead.
  */
-export const HAND_OUT_WORK_RULE = 'Handing out work: you never start a session; work for an agent is a task the runner starts. Part of this task\'s own work: a sub-task (eml_create_task with parent_id). Otherwise find the open task it belongs to (eml_list, eml_recall) and start its agent on it (eml_track_task with mode autonomous — it needs a goal and keeps or gets a checkpoint — or start=true when it is autonomous already, and in text what is new and what needs doing: the agent starts from the task and its journal); when there is none, create it in the customer\'s or topic\'s project (eml_create_task with mode autonomous, a goal, a checkpoint and a content that stands on its own). A session already works on that task: send it a message (SendMessage) instead.'
+export const HAND_OUT_WORK_RULE = 'Handing out work: you never start a session; work for an agent is a task the runner starts. Part of this task\'s own work: a sub-task (eml_create_task with parent_id). Otherwise find the open task it belongs to (eml_list, eml_recall) and start its agent on it (eml_track_task with mode autonomous — it needs a goal and keeps or gets a checkpoint — or start=true when it is autonomous already, and in text what is new and what needs doing, with its kind and how: the agent starts from the task and its journal); when there is none, create it in the customer\'s or topic\'s project (eml_create_task with mode autonomous, a goal, a checkpoint and a content that stands on its own). A session already works on that task: send it a message (SendMessage) instead.'
 
 export const WORKER_NEW_WORK_RULE = `- New work that is not part of this task: do not start it and do not create a task for it. ${NEW_WORK_AT_STOP}`
 
@@ -157,6 +186,7 @@ export function taskContext(task: Task, placeholder: boolean, turn: TurnParty, u
     task.properties?.goal
       ? `Goal: ${task.properties.goal}`
       : 'Goal: not set yet. Propose one checkable sentence for when this task is done and set it (eml_track_task goal).',
+    ...standingOf(task),
     ...(parent ? [`Sub-task of **${parent.properties?.display_title ?? parent.title ?? parent.id}** (${parent.id}).${parent.properties?.goal ? ` Parent goal: ${parent.properties.goal}` : ''}`] : []),
     ...steps,
     ...(task.properties?.display_title && !placeholder ? [] : [
@@ -182,7 +212,7 @@ export function taskContext(task: Task, placeholder: boolean, turn: TurnParty, u
     `- Closing: a task with autonomy level 1 or 2 (checkpoint before or after) you never close on your own. ${FOR_REVIEW[0].toUpperCase()}${FOR_REVIEW.slice(1)}; its owner closes it, or tells you explicitly in the chat to close it, and only then you do. Code work is ready for review only once it runs in the user's cockpit (merged, released and installed), not when its PR is open or merged. A task with autonomy level 3 (checkpoint none) you close yourself when it is done. A task with repeating times (a routine) no run closes, whatever its autonomy level: once its goal is reached, ${END_SCHEDULE_FIRST}; its owner closes it. A wake-up (a check-back) keeps no task open: it ends when the task closes.`,
     '- Outputs (texts, drafts, results) go into the brain only when the task asks for it.',
     `- ${COCKPIT_ROUTES}`,
-    '- When the work drifts from the task\'s name (the scope changed), rename it: eml_track_task display_title, with text saying why. The journal keeps the old name; the kebab title stays.',
+    '- When the work drifts from the task\'s name (the scope changed), rename it: eml_track_task display_title, with text saying why (and its kind and how). The journal keeps the old name; the kebab title stays.',
     ...(unattended ? [] : [
       '- New work the user brings up that is not part of this task: offer to split it off before you start on it, once per topic; do not create a task for it yourself. Call offer_split (name the open task it belongs to, if one exists); without it (the terminal fallback) ask in one line whether to split it off (the user does it from the chat). If they keep it here, carry on and do not offer it again.',
       '- Sub-tasks of this task\'s own work, and a task the user explicitly asks you to note, you create yourself; the chat shows each new task to the user with Undo.',

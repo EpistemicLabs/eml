@@ -5,7 +5,7 @@ import { join } from 'path'
 import Database from 'better-sqlite3'
 import { EML } from '../src'
 import {
-  validLog, writes,
+  validNote, writes,
 } from './fixtures'
 
 // v0.14 Cluster B — the subjects axis (the "heavy facet", spec §B.3): a registry
@@ -51,8 +51,7 @@ describe('v0.14 subjects', () => {
     expect(e.subjects).toEqual(['v0-14-planning'])
     expect(eml.engrams.getRaw(e.id)!.subjects).toEqual(['v0-14-planning'])
     expect(eml.engrams.query({ scope: 'mission.a' })[0].subjects).toEqual(['v0-14-planning'])
-    writes(eml).store(validLog({ scope: 'mission.a', content: 'session', subjects: ['v0-14-planning'] }))
-    expect(eml.missions.getBrainState('a')!.recent_logs[0].subjects).toEqual(['v0-14-planning'])
+    writes(eml).store(validNote({ scope: 'mission.a', content: 'session', subjects: ['v0-14-planning'] }))
   })
 
   it('rejects an unregistered subject — naming every unknown one — and writes nothing', () => {

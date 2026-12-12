@@ -78,6 +78,14 @@ function stats(file) {
       integrity: db.pragma('integrity_check', { simple: true }),
       fkViolations: db.pragma('foreign_key_check').length,
       comparableHash: stateHash(comparable(stateDump(db), db.prepare('SELECT MAX(version) AS v FROM _eml_migrations').get().v === 20)),
+      // schema 29: the journal's columns, keyed by object; every entry keeps its words and its place; the logs go into journals
+      entryRows: Object.fromEntries(db.prepare(`SELECT id, ${db.prepare(`SELECT 1 FROM pragma_table_info('entries') WHERE name = 'object_id'`).get() ? 'object_id' : 'engram_id'} AS owner, kind, at, text, ord FROM entries`).all().map(r => [r.id, r])),
+      entriesWithoutWriter: db.prepare(`SELECT 1 FROM pragma_table_info('entries') WHERE name = 'writer'`).get()
+        ? db.prepare('SELECT COUNT(*) AS n FROM entries WHERE writer IS NULL').get().n : null,
+      logs: db.prepare(`SELECT id, type, status, scope FROM engrams WHERE type = 'log'`).all(),
+      engramTypes: Object.fromEntries(db.prepare('SELECT id, type FROM engrams').all().map(r => [r.id, r.type])),
+      handoffsFromLogs: db.prepare(`SELECT 1 FROM pragma_table_info('entries') WHERE name = 'cause'`).get()
+        ? db.prepare(`SELECT id FROM entries WHERE cause = 'migration:29' AND note_kind = 'handoff'`).all().map(r => r.id) : [],
       sizes: sizes(db, file),
     }
   } finally { db.close() }
@@ -179,12 +187,41 @@ try {
   const after = stats(copy)
 
   const problems = []
-  for (const t of ROW_TABLES) if (before.rows[t] !== after.rows[t]) problems.push(`${t}: ${before.rows[t]} rows before, ${after.rows[t]} after`)
+  const step29 = after.schema >= 29 && before.schema < 29
+  // schema 29 moves the logs into journals: the engrams, entries, relations and memberships of the moved logs are counted below
+  for (const t of ROW_TABLES) {
+    if (step29 && ['engrams', 'entries', 'relations', 'engram_tags', 'engram_subjects'].includes(t)) continue
+    if (before.rows[t] !== after.rows[t]) problems.push(`${t}: ${before.rows[t]} rows before, ${after.rows[t]} after`)
+  }
   if (after.schema !== CURRENT_BRAIN_SCHEMA_VERSION) problems.push(`schema ${after.schema}, expected ${CURRENT_BRAIN_SCHEMA_VERSION}`)
   if (after.schema >= 28) {
     if ((after.scopes.project ?? 0) > 0) problems.push(`${after.scopes.project} engrams still in a project.<id> scope`)
-    const want = (before.scopes.project ?? 0) + (before.scopes.mission ?? 0)
+    // schema 29: a log in a mission scope that went into a journal is no engram any more
+    const movedInMissions = step29 ? before.logs.filter(l => /^(project|mission)\./.test(l.scope) && after.engramTypes[l.id] === undefined).length : 0
+    const want = (before.scopes.project ?? 0) + (before.scopes.mission ?? 0) - movedInMissions
     if ((after.scopes.mission ?? 0) !== want) problems.push(`${after.scopes.mission ?? 0} engrams in a mission scope, expected ${want}`)
+  }
+  if (step29) {
+    const logIds = new Set(before.logs.map(l => l.id))
+    const moved = before.logs.filter(l => after.engramTypes[l.id] === undefined).map(l => l.id)
+    const noted = before.logs.filter(l => after.engramTypes[l.id] === 'note').map(l => l.id)
+    if (moved.length + noted.length !== before.logs.length) problems.push(`${before.logs.length - moved.length - noted.length} logs neither in a journal nor a note`)
+    if (Object.values(after.engramTypes).includes('log')) problems.push('a log engram is left')
+    const handoffs = new Set(after.handoffsFromLogs)
+    const missing = moved.filter(id => !handoffs.has(id))
+    if (missing.length > 0) problems.push(`${missing.length} moved logs without their handoff entry (${missing.slice(0, 3).join(', ')})`)
+    if (after.rows.engrams !== before.rows.engrams - moved.length) problems.push(`engrams: ${before.rows.engrams} before, ${after.rows.engrams} after, ${moved.length} logs moved`)
+    // every entry from before keeps its words, time, place and owner, but a moved log's own lines, which go with it
+    let changed = 0
+    let lost = 0
+    for (const [id, row] of Object.entries(before.entryRows)) {
+      const now = after.entryRows[id]
+      if (!now) { if (!logIds.has(row.owner)) lost++; continue }
+      if (now.owner !== row.owner || now.kind !== row.kind || now.at !== row.at || now.text !== row.text || now.ord !== row.ord) changed++
+    }
+    if (changed > 0) problems.push(`${changed} entries changed their words, time, place or owner in the step to 29`)
+    if (lost > 0) problems.push(`${lost} entries lost in the step to 29`)
+    if (after.entriesWithoutWriter !== 0) problems.push(`${after.entriesWithoutWriter} entries without a writer`)
   }
   if (after.labels) problems.push('labels tables still there')
   if (after.expired > 0) problems.push(`${after.expired} engrams still expired`)
@@ -195,8 +232,12 @@ try {
   }
   const badDue = Object.entries(after.reviewDueAt).filter(([k]) => k !== 'iso-ms')
   if (badDue.length > 0) problems.push(`review_due_at: ${badDue.map(([k, n]) => `${n} ${k}`).join(', ')}`)
-  // type × status: only expired → invalidated may move
+  // type × status: only expired → invalidated may move; from 29 a log is gone (into a journal) or a note
   const moved = { ...before.byTypeStatus }
+  if (step29) {
+    for (const k of Object.keys(moved)) if (k.startsWith('log · ')) delete moved[k]
+    for (const l of before.logs) if (after.engramTypes[l.id] === 'note') moved[`note · ${l.status}`] = (moved[`note · ${l.status}`] ?? 0) + 1
+  }
   for (const [k, n] of Object.entries(moved)) {
     if (k.endsWith(' · expired')) {
       const inv = k.replace(' · expired', ' · invalidated')

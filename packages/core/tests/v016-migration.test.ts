@@ -72,7 +72,7 @@ function read(file: string) {
         : 'SELECT engram_id, theme_id FROM engram_themes ORDER BY engram_id').all(),
       // v0.19 turned task_entries into entries (task_id → engram_id)
       entries: db.prepare(v19
-        ? 'SELECT id, engram_id AS task_id, text FROM entries ORDER BY id'
+        ? 'SELECT id, object_id AS task_id, text FROM entries ORDER BY id'
         : 'SELECT id, task_id, text FROM task_entries ORDER BY id').all(),
     }
   } finally { db.close() }
@@ -170,7 +170,7 @@ describe('v0.16 migration — epistemic mode removed on a seeded v0.15 brain', (
         `INSERT INTO brains (id, name, owner_id, brain_file, schema_version) VALUES ('3b241101-e2bb-4255-8caf-4136c566a962', 'test', 'u1', 'brains/b1.db', 15)`,
       ).run()
       const report = runForwardMigrations({ control, dataDir })
-      expect(report.outcomes[0]).toMatchObject({ status: 'migrated', kind: 'migrated', appliedVersions: [16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28] })
+      expect(report.outcomes[0]).toMatchObject({ status: 'migrated', kind: 'migrated', appliedVersions: [16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29] })
       expect((control.prepare(`SELECT schema_version FROM brains WHERE id = '3b241101-e2bb-4255-8caf-4136c566a962'`).get() as { schema_version: number }).schema_version).toBe(CURRENT_BRAIN_SCHEMA_VERSION)
     } finally { control.close() }
 

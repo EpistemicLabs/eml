@@ -5,7 +5,7 @@ import { z } from 'zod'
 // being dropped silently, and the server checks the same fields again in core.
 
 export const ENGRAM_TYPES = [
-  'decision', 'rule', 'profile', 'status', 'task', 'event', 'log', 'reference', 'note', 'learning',
+  'decision', 'rule', 'profile', 'status', 'task', 'event', 'reference', 'note', 'learning',
 ] as const
 export const STAGES = ['ideation', 'planning', 'ready', 'implementation'] as const
 export const PRIORITIES = ['urgent', 'high', 'normal', 'low'] as const

@@ -4,8 +4,20 @@ import { NEWS_HEADER, newsLines, newsOf, newsRefusal, RUNNER_CONTINUED, RUNNER_S
 const ME = 'session-me'
 const zoned = (at: string) => `zoned(${at})`
 let next = 0
+/** v0.29: a change as the brain has it — its words and the field (and for a bound item its type) they render from. */
+const fieldOf = (text: string): Pick<JournalEntry, 'field' | 'to'> => {
+  const bound = /^(decision|note|event|reference) (?:taken|written|recorded): /.exec(text)
+  if (bound) return { field: 'bound', to: { type: bound[1] } }
+  const by: Array<[RegExp, string]> = [
+    [/^(?:resolved|invalidated): /, 'closed'], [/^reopened \(/, 'reopened'], [/^superseded by /, 'superseded_by'], [/^supersedes /, 'supersedes'],
+    [/^run /, 'run'], [/^waits → /, 'waits'], [/^waiting on /, 'waiting_on'], [/^start request/, 'start_request'], [/^created \(/, 'created'],
+  ]
+  const hit = by.find(([re]) => re.test(text))
+  return { field: hit ? hit[1] : text.split(' ', 1)[0] }
+}
 const entry = (text: string, over: Partial<JournalEntry> = {}): JournalEntry => ({
-  id: `e${++next}`, kind: 'change', at: `2026-12-10T10:${String(next % 60).padStart(2, '0')}:00.000Z`, author: 'lara', agent: 'atlas', session_id: 'session-other', text, ...over,
+  id: `e${++next}`, kind: 'change', at: `2026-12-10T10:${String(next % 60).padStart(2, '0')}:00.000Z`, author: 'lara', agent: 'atlas', session_id: 'session-other', text,
+  ...(over.kind === 'note' ? { note_kind: 'progress' } : fieldOf(text)), ...over,
 })
 const note = (text: string, over: Partial<JournalEntry> = {}) => entry(text, { kind: 'note', ...over })
 const shown = (e: JournalEntry) => newsOf([e], ME).length === 1
@@ -35,10 +47,16 @@ describe('which entries of a task\'s journal are news to a session', () => {
     expect(shown(entry(text))).toBe(false)
   })
 
-  it('the task runner\'s notes and the hand-back notes are left out', () => {
-    for (const text of [RUNNER_STARTED, RUNNER_CONTINUED, 'From sub-task Build (01JSTEP): closed: Done. [hand-back 0123456789abcdef]\n- fact: kept']) {
-      expect(shown(note(text))).toBe(false)
-    }
+  it('the task runner\'s notes and the hand-back notes are left out, by their kind (v0.29)', () => {
+    expect(shown(note(RUNNER_STARTED, { note_kind: 'started' }))).toBe(false)
+    expect(shown(note(RUNNER_CONTINUED, { note_kind: 'started' }))).toBe(false)
+    expect(shown(note('From sub-task Build (01JSTEP): closed: Done. [hand-back 0123456789abcdef]\n- fact: kept', { note_kind: 'hand_back' }))).toBe(false)
+  })
+
+  it('a change is read by its field, not its words (v0.29)', () => {
+    expect(shown(entry('anything at all', { field: 'goal' }))).toBe(true)
+    expect(shown(entry('status planned → active', { field: 'stage' }))).toBe(false)
+    expect(shown(entry('a change from before its fields', { field: null }))).toBe(false)
   })
 
   it('a note that only quotes a hand-back line below its first line is shown', () => {

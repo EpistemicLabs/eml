@@ -5,7 +5,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { initControlDatabase, provisionUser, type ProvisionResult, type EngramInput } from '@engramprotocol/core'
 import {
-  validDecision, validTask, validNote, validRule, validEvent, validLog, validReference, validProfile, validStatus,
+  validDecision, validTask, validNote, validRule, validEvent, validReference, validProfile, validStatus,
 } from '../../core/tests/fixtures'
 import { request, waitForReady, flat } from './http-helpers'
 
@@ -50,6 +50,31 @@ describe('v0.19 REST', () => {
     rmSync(tmpDir, { recursive: true, force: true })
   })
 
+  describe('the journal\'s writer (schema 29)', () => {
+    it('is stamped from the channel: MCP an agent, the page proxy a person, any other caller the cockpit', async () => {
+      const t = await create(validTask({ scope: 'global' }))
+      expect(t.status).toBe(201)
+      const id = t.body.id
+      expect((await post(`/task/${id}/track`, { text: 'from MCP', kind: 'progress', how: 'observed' }, MCP)).status).toBe(200)
+      expect((await post(`/task/${id}/track`, { text: 'from MCP without how', kind: 'progress' }, MCP)).status).toBe(400)
+      expect((await post(`/task/${id}/track`, { text: 'from the page' }, { 'X-EML-Ingestion': 'person' })).status).toBe(200)
+      expect((await post(`/task/${id}/track`, { text: 'from the host', kind: 'parked', data: { until: '2026-12-12' } })).status).toBe(200)
+      const notes = ((await get(`/engram/${id}`)).body.entries as Array<{ kind: string, writer: string, note_kind: string | null, how: string | null }>).filter(e => e.kind === 'note')
+      expect(notes.map(n => [n.writer, n.note_kind, n.how])).toEqual([['agent', 'progress', 'observed'], ['person', 'note', null], ['cockpit', 'parked', null]])
+    })
+
+    it('a mission\'s journal takes a note through POST /object/mission/:id/journal and comes with the mission', async () => {
+      expect((await post('/object/mission', { id: 'jm', name: 'JM', goal: 'g', kpi: { due: '2027-06-30' }, mode: 'grows' })).status).toBe(201)
+      const line = await post('/object/mission/jm/journal', { text: 'Result: done for today', kind: 'handoff', how: 'observed' }, MCP)
+      expect(line.status).toBe(201)
+      expect(line.body).toMatchObject({ object_kind: 'mission', object_id: 'jm', writer: 'agent', note_kind: 'handoff' })
+      expect(typeof line.body.op_seq).toBe('number')
+      expect((await post('/object/mission/jm/journal', { text: 'no how', kind: 'progress' }, MCP)).status).toBe(400)
+      const mission = (await get('/object/mission/jm')).body.object
+      expect(mission.journal.map((e: { field: string | null, note_kind: string | null }) => e.field ?? e.note_kind)).toEqual(['created', 'handoff'])
+    })
+  })
+
   describe('GET /head', () => {
     it('answers the newest seq, and holds ?after=&wait= until a write moves it', async () => {
       const now = await get('/head')
@@ -88,7 +113,7 @@ describe('v0.19 REST', () => {
   describe('POST /engram/:type', () => {
     it('creates every type except learning with its fields flat in the body', async () => {
       const inputs: EngramInput[] = [
-        validDecision(), validTask(), validNote(), validRule({ scope: 'agent.default' }), validEvent(), validLog(), validReference(),
+        validDecision(), validTask(), validNote(), validRule({ scope: 'agent.default' }), validEvent(), validReference(),
         validProfile(), validStatus(),
       ]
       for (const input of inputs) {
@@ -97,6 +122,8 @@ describe('v0.19 REST', () => {
         expect(r.body.type).toBe(input.type)
         for (const [k, v] of Object.entries(input.properties ?? {})) expect(r.body.properties[k], `${input.type}.${k}`).toEqual(v)
       }
+      // v0.29: a log is no type any more — a session's recap is a handoff in a journal
+      expect((await post('/engram/log', { scope: 'global', title: 'x', content: 'x' })).status).toBe(404)
       const learning = await post('/engram/learning', { scope: 'global', title: 'x', content: 'x', source: 'self', happened: 'x' })
       expect(learning.status).toBe(400)
       expect(learning.body.error).toMatch(/eml_learning/)
@@ -126,14 +153,6 @@ describe('v0.19 REST', () => {
       expect(direct.body).toMatchObject({ session_id: null, model: null, harness: null, ingestion_method: 'direct' })
     })
 
-    it('one log per session: a second log in the same session is a 400 naming the first', async () => {
-      const headers = { ...MCP, 'X-EML-Session': 'sess-log' }
-      const first = await create(validLog({ title: 'session-log-1' }), headers)
-      expect(first.status).toBe(201)
-      const second = await create(validLog({ title: 'session-log-2' }), headers)
-      expect(second.status).toBe(400)
-      expect(second.body.error).toContain(first.body.id)
-    })
 
     it('GET /list?session_id= and ?origin= filter', async () => {
       const l = await get('/list?session_id=sess-1')

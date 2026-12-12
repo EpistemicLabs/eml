@@ -1797,6 +1797,8 @@ async function proxyBrain(req: http.IncomingMessage, res: http.ServerResponse, d
   const headers: Record<string, string> = {
     Authorization: `Bearer ${space.token}`,
     Accept: 'application/json',
+    // v0.29: what the page writes is a person's own action — the brain stamps its journal lines as theirs (writer person)
+    'X-EML-Ingestion': 'person',
   }
   let body: Buffer | undefined
   if (method !== 'GET' && method !== 'HEAD') {

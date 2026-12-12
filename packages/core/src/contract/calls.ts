@@ -62,6 +62,7 @@ export const CALL_KEYS = {
     parent_id: 'value', scope: 'value', supersedes: 'value', tags: 'value', subjects: 'value',
     depends_on: 'value', checkpoint: 'value', waiting_on: 'value', goal: 'value', display_title: 'value',
     agent: 'value', mode: 'value', requested_at: 'value', start: 'value', schedule: 'value', waits: 'value', provider: 'value',
+    kind: 'value', how: 'value', data: 'map',
   },
   'learning.add_evidence': { id: 'value', ...EVIDENCE_KEYS, content: 'value' },
   'engram.confirm_review': { id: 'value', text: 'value' },
@@ -75,6 +76,7 @@ export const CALL_KEYS = {
   'engram.move_out': { ids: 'value', set_hash: 'value', drop_relations: 'value', target: { brain: 'value', op_id: 'value' } },
   'provenance.restamp': { from_handle: 'value', to_handle: 'value', agent: 'value' },
   'relation.move_end': { from_brain: 'value', to_brain: 'value', relations: 'value' },
+  'journal.append': { object: 'value', id: 'value', text: 'value', kind: 'value', how: 'value', data: 'map' },
 } as const satisfies Record<string, Keys>
 
 /** "unknown field x" / "unknown fields x, y" — the start every unknown-key answer shares. */

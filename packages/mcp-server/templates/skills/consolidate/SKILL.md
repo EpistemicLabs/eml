@@ -20,8 +20,8 @@ Only a new rule is a question — it needs the user's yes.
 ## When to invoke
 
 - The user says "consolidate", "wrap up", "update the brain".
-- At a handoff to a fresh session (log first, so the next session can dock on;
-  step 7 then hands over).
+- At a handoff to a fresh session (the handoff first, so the next session can
+  dock on; step 7 then hands over).
 - An EML hint asks for it (the session grew a lot, or the context was just
   compacted), or another skill runs it as a step (getting-started at its close).
 
@@ -45,7 +45,7 @@ Scan THIS session's conversation for store-worthy moments, grouped by type:
   stage (ideation → planning → ready → implementation), its decisions and plan
   linked via task_id, progress in its journal; closed with an outcome.
 - **entry** — progress on an existing task (what happened, what's next, a step
-  back) → eml_track_task with text on that task, not a content rewrite, not a
+  back) → eml_track_task with text (and its kind and how) on that task, not a content rewrite, not a
   new engram.
 - **learning** — the user corrected you or confirmed a non-obvious approach,
   turned down a proposal or redirected you, or you noticed a mistake or a hit
@@ -60,12 +60,12 @@ Scan THIS session's conversation for store-worthy moments, grouped by type:
 - **reference** — a pointer to an external system that exists now.
 - **note** — a thought worth keeping that lives in the brain (observation,
   synthesis, working thesis). Not a choice (decision), not a state (status).
-- **log** — the session narrative, one per session (eml_log): what (what this
-  session was about), landed (where it landed: results, decisions, links), next
-  (concrete next steps), open_threads (anything left dangling), content for the
-  longer story. The server renders them as the START HERE block the next
-  session docks on. Consolidated before in this session? Then update that log
-  (eml_update — the eml_log error names it) instead of writing a second one.
+- **handoff** — where the session leaves its work: result, what was decided,
+  whose move it is, when to look again. It is the newest entry of the task's
+  journal and what the next session starts from. In the cockpit the turn's end
+  writes it; elsewhere `eml_track_task` with text, kind handoff and how. A
+  session without a task writes it to its mission's journal (`eml_update_object`
+  object=mission with `note`, kind handoff).
 
 ### 2. Reconcile open tasks
 Load the **open** tasks (planned + active) for each scope the session touched
@@ -78,10 +78,10 @@ session:
   them) and pass keep=[ids that still hold] or keep=[]. A parent closes only
   once its sub-tasks are closed or moved.
 - Started this session → **ADVANCE** (status=active).
-- Progress worth keeping → **ENTRY** (eml_track_task with text).
-- Stage moved → **STAGE** (eml_track_task with stage and text).
+- Progress worth keeping → **ENTRY** (eml_track_task with text, kind progress and how).
+- Stage moved → **STAGE** (eml_track_task with stage, text, kind and how).
 - Newly blocked → set blockers; the status stays planned. Scope changed
-  materially → eml_track_task with content and text.
+  materially → eml_track_task with content, text, kind and how.
 - Untouched → leave it.
 
 Also look for ripe learnings (`eml_list type=learning state=ripe`): each is a
@@ -102,7 +102,7 @@ Never skip this step — duplication is the #1 failure mode of consolidation.
 ### 4. Classify
 Type-route and scope-route each candidate per the brain's system rules (scope
 follows the engram's *content*, not who reported it). One topic, one engram:
-never the same thing as decision + log + status. Drop anything that fails the
+never the same thing as decision + note + status. Drop anything that fails the
 "will this change a future action?" test, and anything whose type, scope or
 truth the session does not settle — that is a question for the user, not a
 write.
@@ -110,7 +110,7 @@ write.
 ### 5. Write
 Write every candidate with the create tool of its type (`eml_decide` /
 `eml_set_status` / `eml_create_task` / `eml_note` / `eml_event` /
-`eml_reference` / `eml_learning` / `eml_log`; decisions and plans from a task
+`eml_reference` / `eml_learning`; the handoff as above; decisions and plans from a task
 with `task_id` and `binding`; a replacement with `supersedes`), everything
 about an existing task with `eml_track_task`, and corrections of other engrams
 with `eml_update`. A new status supersedes the prior one by itself.
@@ -137,13 +137,13 @@ End with a short report and go on with what the user asked for:
 
 **undo** takes back one write of this run:
 - NEW, LEARNING new → `eml_update status=invalidated` (a new status: see below); a task you created →
-  `eml_track_task` status=invalidated, outcome "undone", text "undone", keep=[].
+  `eml_track_task` status=invalidated, outcome "undone", text "undone", kind correction, how decided, keep=[].
 - SUPERSEDE → invalidate the new engram; if the old one was open before this
   run, reactivate it (`eml_update status=active`).
 - a new status → set the previous state again (`eml_set_status`), so the scope
   keeps a current status.
 - RESOLVE, INVALIDATE, ADVANCE, STAGE → back to what it was before
-  (`eml_track_task` with status or stage and text "undone"); a reopen lists the
+  (`eml_track_task` with status or stage and text "undone", kind correction, how decided); a reopen lists the
   items that closed with the task — reactivate them.
 - ENTRY, `+ evidence` → a journal only grows; the entry stays. Say so.
 
@@ -164,15 +164,15 @@ session).
 
 - **In the EML cockpit** (`COCKPIT_SESSION_ID` is set): the next session is a
   task, never a session you start. When the next work is an open task, let its
-  agent work on it (`eml_track_task` with `mode: "autonomous"` — it needs a
+  agent work on it (`eml_track_task` with `mode: "autonomous"` and a text with its kind and how — it needs a
   goal and keeps its checkpoint, after when it has none — or `start: true` when
   it is autonomous already); otherwise create it (`eml_create_task` in the
   mission, a sub-task with `parent_id` when it belongs to this session's task, with
-  `mode: "autonomous"`, a `goal` and a `checkpoint`). Name the session log you just wrote in its text (track) or
-  content (create), so the new session starts with `eml_get` on it. The cockpit
+  `mode: "autonomous"`, a `goal` and a `checkpoint`). Say in its text (track) or
+  content (create) what the new session picks up; it starts from the task and its newest handoff. The cockpit
   starts the session.
 - **Elsewhere:** give the user a first prompt for the new session to paste,
-  naming the next task and the log.
+  naming the next task.
 
 Then end your turn with one line on where the work continues. Do not start the
 next task in this session.

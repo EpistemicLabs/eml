@@ -128,3 +128,15 @@ describe('HttpClient writeHeaders', () => {
     expect(await c.post('/engram/note', {})).toEqual({ ok: true })
   })
 })
+
+// v0.29 (brain schema 29): what the cockpit writes for a session carries the session but not the MCP channel, so the
+// brain stamps it as the cockpit's and not as the agent's (packages/core entries.ts writerOf).
+describe('Provenance.forSession channel', () => {
+  it('an agent\'s tool call is mcp; the cockpit writing for the session is not', async () => {
+    const agent = await Provenance.forSession('s1', async () => 'm').headers()
+    expect(agent).toMatchObject({ 'X-EML-Session': 's1', 'X-EML-Ingestion': 'mcp', 'X-EML-Model': 'm' })
+    const cockpit = await Provenance.forSession('s1', async () => 'm', 'cockpit').headers()
+    expect(cockpit).toMatchObject({ 'X-EML-Session': 's1', 'X-EML-Model': 'm' })
+    expect(cockpit['X-EML-Ingestion']).toBeUndefined()
+  })
+})

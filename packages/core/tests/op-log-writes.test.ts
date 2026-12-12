@@ -59,7 +59,7 @@ describe('writes through the op log', () => {
     write('object.create', { object: 'agent', fields: { id: 'juno', name: 'Juno' } })
     write('object.update', { object: 'mission', id: 'p', patch: { goal: 'ship' } })
     const t = write<{ id: string }>('engram.create', validTask({ scope: 'mission.p', title: 'hub', status: 'active', tags: ['ops'] }))
-    write('task.track', { id: t.id, text: 'progress' })
+    write('task.track', { id: t.id, text: 'progress', kind: 'progress', how: 'observed' })
     const d = write<{ id: string }>('engram.create', validDecision({ scope: 'mission.p', title: 'pick' }))
     write('engram.update', { id: d.id, patch: { content: 'picked again' } })
     write('object.create', { object: 'mission', fields: { goal: 'g', kpi: { due: '2027-06-30' }, mode: 'grows', id: 'q', name: 'Q' } })
@@ -81,6 +81,9 @@ describe('writes through the op log', () => {
     write('relation.create', { source_id: here.id, target_id: '2f8fad5b-d9cb-469f-a165-70867728950e', relation: 'refines', detection_method: 'manual', target_brain: ELSEWHERE })
     const reference = (raw(eml).prepare('SELECT id FROM relations WHERE target_brain = ?').get(ELSEWHERE) as { id: string }).id
     write('relation.move_end', { from_brain: ELSEWHERE, to_brain: '1f8fad5b-d9cb-469f-a165-70867728950e', relations: [reference] })
+    // v0.29: a line in a mission's journal, stamped with the seq of its op
+    const line = write<{ op_seq: number }>('journal.append', { object: 'mission', id: 'p', text: 'the mission moved on', kind: 'progress', how: 'observed' })
+    expect(line.op_seq).toBe(last(eml).seq)
     expect([...used].sort()).toEqual([...COMMAND_NAMES].sort())
     eml.close()
   })
@@ -92,7 +95,7 @@ describe('writes through the op log', () => {
     const entry = last(eml)
     const derived = new Set(Array.from({ length: 32 }, (_, n) => uuidv5(entry.op_id, String(n))))
     expect(derived.has(task.id)).toBe(true)
-    const entries = raw(eml).prepare('SELECT id, at FROM entries WHERE engram_id = ?').all(task.id) as Array<{ id: string, at: string }>
+    const entries = raw(eml).prepare('SELECT id, at FROM entries WHERE object_id = ?').all(task.id) as Array<{ id: string, at: string }>
     expect(entries.length).toBeGreaterThan(0)
     for (const e of entries) {
       expect(derived.has(e.id)).toBe(true)
@@ -209,7 +212,7 @@ describe('the agent that wrote (v0.21, decision provenance-agent-field)', () => 
     const { eml } = brain()
     const env = eml.env({ handle: 'juno', agent: 'pilot', ingestion_method: 'mcp' })
     const t = eml.apply({ name: 'engram.create', input: validTask({ title: 'hub' }) }, env)
-    eml.apply({ name: 'task.track', input: { id: t.id, text: 'progress' } }, env)
+    eml.apply({ name: 'task.track', input: { id: t.id, text: 'progress', kind: 'progress', how: 'observed' } }, env)
     expect(eml.engrams.get(t.id)).toMatchObject({ ingested_by: 'juno', agent: 'pilot' })
     const entries = eml.engrams.entries(t.id)
     expect(entries.length).toBeGreaterThan(0)

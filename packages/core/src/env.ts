@@ -24,6 +24,8 @@ export interface Env {
   /** A new id (UUID v4 by default). */
   newId(): string
   actor: Actor
+  /** v0.29: the seq of the op the write applies (log/apply-op.ts); absent for a write outside the log (a refusal's dry run). */
+  seq?: number
 }
 
 export type Clock = () => string
@@ -45,13 +47,15 @@ export interface Stamp {
   at: string
   newId(): string
   actor: Actor
+  /** v0.29: the seq of the op this write applies, stamped on every journal line; null outside the log. */
+  seq: number | null
   /** Engrams this write created (rev 1) and the ones whose rev it already bumped — one bump per engram per write. */
   created: Set<string>
   touched: Set<string>
 }
 
 export function beginWrite(env: Env): Stamp {
-  return { at: env.now(), newId: () => env.newId(), actor: env.actor, created: new Set(), touched: new Set() }
+  return { at: env.now(), newId: () => env.newId(), actor: env.actor, seq: env.seq ?? null, created: new Set(), touched: new Set() }
 }
 
 /** `iso` plus whole days, as ISO-8601 UTC with milliseconds. */

@@ -2,9 +2,10 @@ import { TASK_OPEN_STATUSES, type StoredEngram, type EngramStatus, type OpenSubt
 import { validateNoTemplateLeak } from '../validate'
 import { validateFields, normalizeAssignees, unknownFieldsError, isBlank } from '../fields'
 import { mirrorTaskState, settleTaskMode, applyPatch } from '../task-state'
-import { appendEntry, bumpRev, type Entry } from '../entries'
+import { appendEntry, bumpRev, noteInput, type Entry } from '../entries'
+import { scheduleText, type Change } from '../changes'
 import { reindexEngram } from '../write/insert'
-import { CLOSED_WITH_TASK, TRACK_TASK_KEYS, type TrackTaskInput } from '../engrams'
+import { TRACK_TASK_KEYS, type TrackTaskInput } from '../engrams'
 import { validateScope } from '../write/scope'
 import { planSupersedes, applySupersedes, liveSuccessorOf, assertNoLiveSuccessor } from '../write/supersede'
 import { normalizeAndValidateTags, normalizeAndValidateSubjects, tagsOf, subjectsOf, replaceEngramTags, replaceEngramSubjects, sameSet } from '../write/tags-subjects'
@@ -114,7 +115,11 @@ function trackTask(ctx: CommandContext, id: string, input: TrackTaskInput): Stor
 
   const stageChanged = input.stage !== undefined && (input.stage ?? undefined) !== old.stage
   const contentChanged = input.content !== undefined && input.content !== existing.content
-  const nothing = Object.keys(input).filter(k => k !== 'text' && (input as unknown as Record<string, unknown>)[k] !== undefined).length === 0
+  if (!text && (input.kind !== undefined || input.how !== undefined || input.data !== undefined)) {
+    throw new Error('Invalid engram: kind, how and data describe the note text writes — pass them with text.')
+  }
+  const NOTE_PARTS = ['text', 'kind', 'how', 'data']
+  const nothing = Object.keys(input).filter(k => !NOTE_PARTS.includes(k) && (input as unknown as Record<string, unknown>)[k] !== undefined).length === 0
   if (nothing && !text) throw new Error('Invalid engram: nothing to track — pass text (progress) or a field to change.')
   const needsText = stageChanged || closing || reopening || contentChanged
   if (needsText && !text) {
@@ -196,56 +201,58 @@ function trackTask(ctx: CommandContext, id: string, input: TrackTaskInput): Stor
   }
   if (contentChanged) wikilinks = materializeWikilinks(ctx, id, input.content!, input.scope ?? existing.scope)
 
-  if (text) written.push(appendEntry(db, id, { kind: 'note', text, stage: props.stage ?? null }, stamp))
-  const change = (t: string) => written.push(appendTaskChange(ctx, id, t))
-  const show = (v: unknown) => v === undefined || v === null ? 'none' : Array.isArray(v) ? (v.length ? v.join(', ') : 'none') : String(v)
+  if (text) written.push(appendEntry(db, id, noteInput(stamp.actor.ingestion_method, { text, kind: input.kind, how: input.how, data: input.data, stage: props.stage ?? null }), stamp))
+  const change = (c: Change) => written.push(appendTaskChange(ctx, id, c))
+  const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
   if (statusChanged) {
-    if (closing) change(`${newStatus}: ${input.outcome}`)
-    else if (reopening) change(`reopened (${newStatus})`)
-    else change(`status ${existing.status} → ${newStatus}`)
+    if (closing) change({ field: 'closed', from: existing.status, to: { status: newStatus, outcome: input.outcome } })
+    else if (reopening) change({ field: 'reopened', from: existing.status, to: newStatus })
+    else change({ field: 'status', from: existing.status, to: newStatus })
   }
-  if (stageChanged) change(`stage ${show(old.stage)} → ${show(input.stage)}`)
+  if (stageChanged) change({ field: 'stage', from: old.stage ?? null, to: input.stage ?? null })
   const scalarChange = (k: 'priority' | 'due_date' | 'provider') => {
-    if (input[k] !== undefined && (input[k] ?? undefined) !== old[k]) change(`${k} ${show(old[k])} → ${show(input[k])}`)
+    if (input[k] !== undefined && (input[k] ?? undefined) !== old[k]) change({ field: k, from: old[k] ?? null, to: input[k] ?? null })
   }
   scalarChange('priority')
   // v0.26: the agent CLI the task's runs use
   scalarChange('provider')
-  if (input.assignee_ids !== undefined && JSON.stringify(props.assignee_ids ?? []) !== JSON.stringify(old.assignee_ids ?? [])) {
-    change(`assignee_ids ${show(old.assignee_ids)} → ${show(props.assignee_ids)}`)
+  if (input.assignee_ids !== undefined && !same(props.assignee_ids ?? [], old.assignee_ids ?? [])) {
+    change({ field: 'assignee_ids', from: old.assignee_ids ?? null, to: props.assignee_ids ?? null })
   }
   scalarChange('due_date')
-  if (input.blockers !== undefined && JSON.stringify(input.blockers ?? []) !== JSON.stringify(old.blockers ?? [])) {
-    change(`blockers ${show(old.blockers)} → ${show(input.blockers)}`)
+  if (input.blockers !== undefined && !same(input.blockers ?? [], old.blockers ?? [])) {
+    change({ field: 'blockers', from: old.blockers ?? null, to: input.blockers ?? null })
   }
-  if (input.depends_on !== undefined && JSON.stringify(input.depends_on ?? []) !== JSON.stringify(old.depends_on ?? [])) {
-    change(`depends_on ${show(old.depends_on)} → ${show(input.depends_on)}`)
+  if (input.depends_on !== undefined && !same(input.depends_on ?? [], old.depends_on ?? [])) {
+    change({ field: 'depends_on', from: old.depends_on ?? null, to: input.depends_on ?? null })
   }
   // v0.23: the mirrored fields as they end up, whichever shape the call wrote (task-state.ts)
-  if (props.checkpoint !== old.checkpoint) change(`checkpoint ${show(old.checkpoint)} → ${show(props.checkpoint)}`)
-  if (JSON.stringify(props.waiting_on ?? null) !== JSON.stringify(old.waiting_on ?? null)) {
-    const who = (w: unknown) => (w && typeof w === 'object' ? `${(w as Record<string, string>).who ?? '?'} · ${(w as Record<string, string>).why ?? '?'}` : 'nobody')
-    change(`waiting on ${who(old.waiting_on)} → ${who(props.waiting_on)}`)
+  if (props.checkpoint !== old.checkpoint) change({ field: 'checkpoint', from: old.checkpoint ?? null, to: props.checkpoint ?? null })
+  if (!same(props.waiting_on, old.waiting_on)) {
+    const ref = (w: unknown) => (w && typeof w === 'object' ? { who: (w as Record<string, string>).who ?? null, why: (w as Record<string, string>).why ?? null } : null)
+    change({ field: 'waiting_on', from: ref(old.waiting_on), to: ref(props.waiting_on) })
   }
-  if (input.waits !== undefined && JSON.stringify(props.waits ?? null) !== JSON.stringify(old.waits ?? null)) {
+  if (input.waits !== undefined && !same(props.waits, old.waits)) {
     const waits = (props.waits ?? []) as Array<Record<string, string>>
-    change(`waits → ${waits.length > 0 ? waits.map(w => `${w.who} · ${w.kind ?? 'wait'}`).join(', ') : 'none'}`)
+    change({ field: 'waits', to: waits.map(w => ({ who: w.who, kind: w.kind ?? null })) })
   }
   // v0.27: the agent, the mode and the start request as they end up (task-state.ts settleTaskMode)
-  if (props.agent !== old.agent) change(`agent ${show(old.agent)} → ${show(props.agent)}`)
-  if ((props.mode ?? 'with_you') !== (old.mode ?? 'with_you')) change(`mode ${show(old.mode ?? 'with_you')} → ${show(props.mode)}`)
-  if (props.requested_at !== old.requested_at) change(props.requested_at !== undefined ? 'start requested' : 'start request cleared')
+  if (props.agent !== old.agent) change({ field: 'agent', from: old.agent ?? null, to: props.agent ?? null })
+  if ((props.mode ?? 'with_you') !== (old.mode ?? 'with_you')) change({ field: 'mode', from: old.mode ?? 'with_you', to: props.mode ?? null })
+  if (props.requested_at !== old.requested_at) change({ field: 'start_request', to: props.requested_at !== undefined })
   // v0.24: a schedule whose times stay as they are (only the wake-up's reason or session changed) reads the same and gets no entry
   // v0.25: the schedule is the task's own field; a new owner of the wake-up (by) is a change
   const wasSchedule = old.schedule as Record<string, unknown> | undefined
   const nowSchedule = props.schedule as Record<string, unknown> | undefined
-  if (scheduleText(wasSchedule) !== scheduleText(nowSchedule)) change(`schedule ${scheduleText(wasSchedule)} → ${scheduleText(nowSchedule)}`)
-  if (input.goal !== undefined && (input.goal ?? undefined) !== old.goal) change(input.goal === null ? 'goal cleared' : old.goal === undefined ? 'goal set' : 'goal changed')
-  if (input.intent !== undefined && (input.intent ?? undefined) !== old.intent) change(input.intent === null ? 'intent cleared' : old.intent === undefined ? 'intent set' : 'intent changed')
-  if (input.context !== undefined && (input.context ?? undefined) !== old.context) change('context changed')
-  if (contentChanged) change('content rewritten')
-  if (titleChanged) change(`title ${existing.title ?? 'none'} → ${input.title}`)
-  if (scopeChanged) change(`scope ${existing.scope} → ${input.scope}`)
+  if (scheduleText(wasSchedule) !== scheduleText(nowSchedule)) change({ field: 'schedule', from: scheduleOf(wasSchedule), to: scheduleOf(nowSchedule) })
+  // a long value is not copied: from and to say whether there was one (true) or not (null)
+  const has = (v: unknown) => v === undefined || v === null ? null : true
+  if (input.goal !== undefined && (input.goal ?? undefined) !== old.goal) change({ field: 'goal', from: has(old.goal), to: has(input.goal) })
+  if (input.intent !== undefined && (input.intent ?? undefined) !== old.intent) change({ field: 'intent', from: has(old.intent), to: has(input.intent) })
+  if (input.context !== undefined && (input.context ?? undefined) !== old.context) change({ field: 'context', from: has(old.context), to: has(input.context) })
+  if (contentChanged) change({ field: 'content', from: true, to: true })
+  if (titleChanged) change({ field: 'title', from: existing.title ?? null, to: input.title })
+  if (scopeChanged) change({ field: 'scope', from: existing.scope, to: input.scope })
   const replaced = applySupersedes(ctx, id, supersedePlan)
   superseded.push(...replaced.superseded)
   openSubtasks.push(...replaced.openSubtasks)
@@ -253,10 +260,10 @@ function trackTask(ctx: CommandContext, id: string, input: TrackTaskInput): Stor
   if (parentChanged) {
     if (currentParent !== undefined) db.prepare(`DELETE FROM relations WHERE source_id = ? AND relation = 'part_of'`).run(id)
     if (input.parent_id !== null) linkPartOf(ctx, id, input.parent_id!)
-    change(`parent ${currentParent ?? 'none'} → ${input.parent_id ?? 'none'}`)
+    change({ field: 'parent', from: currentParent ?? null, to: input.parent_id ?? null })
   }
-  if (tagsChange !== undefined) { replaceEngramTags(ctx, id, tagsChange); change(`tags → ${show(tagsChange)}`) }
-  if (subjectsChange !== undefined) { replaceEngramSubjects(ctx, id, subjectsChange); change(`subjects → ${show(subjectsChange)}`) }
+  if (tagsChange !== undefined) { replaceEngramTags(ctx, id, tagsChange); change({ field: 'tags', to: tagsChange }) }
+  if (subjectsChange !== undefined) { replaceEngramSubjects(ctx, id, subjectsChange); change({ field: 'subjects', to: subjectsChange }) }
 
   if (closing) {
     const r = closeBoundItems(ctx, id, newStatus as 'resolved' | 'invalidated', input.keep ?? [])
@@ -292,24 +299,19 @@ function trackTask(ctx: CommandContext, id: string, input: TrackTaskInput): Stor
  * last change entry is that close. One closed by hand never carries it.
  */
 function closedWithTask(ctx: CommandContext, taskId: string): BoundItem[] {
-  const marker = `${CLOSED_WITH_TASK} ${taskId}`
   return ctx.store.boundItems(taskId, ['resolved', 'invalidated']).filter(item => {
     if (liveSuccessorOf(ctx, item.id) !== undefined) return false  // replaced since: its successor holds
     const changes = ctx.store.entries(item.id, ['change'])
-    return changes[changes.length - 1]?.text === marker
+    const last = changes[changes.length - 1]
+    return last?.field === 'status' && last.cause === `with:${taskId}`
   })
 }
 
-/**
- * v0.24: a schedule as one journal word group — "crons <rule>; <rule> (<time zone>)",
- * "at <time>" and "ends <time>" as far as it has them, paused marked; "none" without one.
- * v0.25: the wake-up names who it is for ("at <time> by <handle>").
- */
-export function scheduleText(s: Record<string, unknown> | undefined): string {
-  if (!s) return 'none'
-  const parts: string[] = []
-  if (Array.isArray(s.crons) && s.crons.length > 0) parts.push(`crons ${s.crons.join('; ')}${s.time_zone ? ` (${String(s.time_zone)})` : ''}`)
-  if (s.at !== undefined) parts.push(`at ${String(s.at)}${s.by !== undefined ? ` by ${String(s.by)}` : ''}`)
-  if (s.ends_at !== undefined) parts.push(`ends ${String(s.ends_at)}`)
-  return `${parts.join(', ')}${s.paused === true ? ' (paused)' : ''}`
+/** A schedule as its change keeps it: the parts its journal words show (changes.ts scheduleText), nothing else. */
+function scheduleOf(s: Record<string, unknown> | undefined): Record<string, unknown> | null {
+  if (!s) return null
+  const keep = ['crons', 'time_zone', 'at', 'by', 'ends_at', 'paused'] as const
+  return Object.fromEntries(keep.filter(k => s[k] !== undefined).map(k => [k, s[k]]))
 }
+
+export { scheduleText } from '../changes'

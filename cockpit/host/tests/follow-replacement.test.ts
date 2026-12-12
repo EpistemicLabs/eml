@@ -266,7 +266,7 @@ describe('a session following its replaced task (host)', () => {
       ledger.recordSpawn('s1', null, 'bp-eml', 'claude', true, 'old')
       await r.turnEnded('s1', HANDOFF)
       expect(ledger.get('s1')!.taskId).toBe('new')
-      expect(brain.journal('new')).toEqual([expect.stringMatching(/moved here/), HANDOFF])
+      expect(brain.journal('new')).toEqual([expect.stringMatching(/moved here/), HANDOFF.split('\n').slice(1).join('\n')])
       expect(brain.journal('old')).toEqual([expect.stringMatching(/moved to task new/)])
       expect(finished).toEqual([])
     })
@@ -308,7 +308,7 @@ describe('a session following its replaced task (host)', () => {
       brain.down.clear()
       await r.turnEnded('s1', HANDOFF)
       expect(ledger.get('s1')!.taskId).toBe('new')
-      expect(brain.journal('new')).toEqual([expect.stringMatching(/moved here/), HANDOFF])
+      expect(brain.journal('new')).toEqual([expect.stringMatching(/moved here/), HANDOFF.split('\n').slice(1).join('\n')])
     })
 
     it('writes the hand-over to the replacing task when a request starting on it holds it, and finishes the session', async () => {
@@ -349,7 +349,7 @@ describe('a session following its replaced task (host)', () => {
       expect(putAway).toEqual(['holder'])
       expect(delivered).toEqual([])
       expect(ledger.get('s1')!.taskId).toBe('new')
-      expect(brain.journal('new')).toEqual([expect.stringMatching(/moved here/), HANDOFF])
+      expect(brain.journal('new')).toEqual([expect.stringMatching(/moved here/), HANDOFF.split('\n').slice(1).join('\n')])
       expect(finished).toEqual([])
     })
 

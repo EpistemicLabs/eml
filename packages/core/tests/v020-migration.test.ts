@@ -152,7 +152,7 @@ describe('v0.20 migration — schema 20 on a seeded v0.19 brain', () => {
       control.prepare(`INSERT INTO users (id, email) VALUES ('u1', 'a@b.de')`).run()
       control.prepare(`INSERT INTO brains (id, name, owner_id, brain_file, schema_version) VALUES ('3b241101-e2bb-4255-8caf-4136c566a962', 'test', 'u1', 'brains/b1.db', 19)`).run()
       const report = runForwardMigrations({ control, dataDir })
-      expect(report.outcomes[0]).toMatchObject({ status: 'migrated', kind: 'migrated', appliedVersions: [20, 21, 22, 23, 24, 25, 26, 27, 28] })
+      expect(report.outcomes[0]).toMatchObject({ status: 'migrated', kind: 'migrated', appliedVersions: [20, 21, 22, 23, 24, 25, 26, 27, 28, 29] })
     } finally { control.close() }
     expectMigrated(file, before)
   }, process.platform === 'win32' ? 15_000 : 5_000)

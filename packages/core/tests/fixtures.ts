@@ -130,7 +130,8 @@ export function writes(eml: EML) {
   return {
     store: (input: EngramInput, env?: Env): StoredEngram & Record<string, any> => run('engram.create', input, env),
     update: (id: string, patch: AnyFields, env?: Env): (StoredEngram & Record<string, any>) | null => orNull(() => run('engram.update', { id, patch }, env)),
-    trackTask: (id: string, input: AnyFields, env?: Env): (StoredEngram & Record<string, any>) | null => orNull(() => run('task.track', { ...input, id }, env)),
+    // v0.29: an agent's note names its kind and how it knows — a test that is not about them writes progress it observed
+    trackTask: (id: string, input: AnyFields, env?: Env): (StoredEngram & Record<string, any>) | null => orNull(() => run('task.track', { ...agentNote(input, env), id }, env)),
     confirmReview: (id: string, text?: string, env?: Env): any => orNull(() => run('engram.confirm_review', { id, ...(text !== undefined ? { text } : {}) }, env)),
     relate: (input: RelationInput, env?: Env): boolean => run('relation.create', input, env).created,
     learn: (input: LearnInput, env?: Env): LearnResult => {
@@ -177,6 +178,13 @@ export function updateObject(eml: EML, object: string, id: string, patch: AnyFie
  * several rows (supersede, part_of, task_id, bound items, wikilinks, tags,
  * subjects, objects).
  */
+/** v0.29: an agent's note (written through MCP) without kind or how gets progress · observed. */
+export function agentNote(input: AnyFields, env?: Env): AnyFields {
+  const agent = env?.actor.ingestion_method === 'mcp' || env?.actor.ingestion_method === 'hook'
+  if (!agent || typeof input.text !== 'string' || input.text.trim() === '' || input.kind === 'handoff') return input
+  return { kind: 'progress', how: 'observed', ...input }
+}
+
 export function writeEverything(eml: EML): void {
   const juno = eml.env({ handle: 'juno', session_id: 's1', model: 'm', harness: 'h', ingestion_method: 'mcp' })
   const ada = eml.env({ handle: 'ada', session_id: 's2', ingestion_method: 'direct' })
@@ -211,7 +219,8 @@ export function writeEverything(eml: EML): void {
   writes(eml).store(validProfile({ scope: 'user.ada', title: 'ada', properties: { core: true } }), juno)
   writes(eml).store(validProfile({ scope: 'user.ada', title: 'ada-2', properties: { core: true } }), juno)
   writes(eml).store(validEvent({ scope, title: 'shipped' }), juno)
-  const log = writes(eml).store(validLog({ scope, title: 'session' }), juno)
+  // v0.29: no log — a session's recap is a handoff in its task's or mission's journal
+  const log = writes(eml).store(validNote({ scope, title: 'session' }), juno)
   writes(eml).store(validReference({ scope, title: 'ref' }), juno)
 
   writes(eml).trackTask(child.id, { text: 'started', status: 'active', stage: 'implementation', tags: ['ops'] }, juno)
@@ -251,6 +260,15 @@ export function writeEverything(eml: EML): void {
   writes(eml).trackTask(child.id, { provider: 'qwen' }, juno)
   writes(eml).trackTask(child.id, { provider: null }, juno)
   writes(eml).trackTask(child.id, { mode: 'with_you', text: 'with its owner' }, ada)
+  // v0.29: an agent's note says its kind and how it knows; the cockpit's own lines have their kinds and parts; a handoff is the agent's
+  writes(eml).trackTask(successor.id, { text: 'the vendor said Friday', kind: 'blocker', how: 'told' }, juno)
+  writes(eml).trackTask(successor.id, { text: 'Parked by the owner until 2026-11-22.', kind: 'parked', data: { until: '2026-11-22' } }, ada)
+  writes(eml).trackTask(successor.id, { text: 'Result: the quote is in', kind: 'handoff', data: { result: 'the quote is in', checked: ['the mail arrived'], claimed: ['the price holds'] } }, ada)
+  writes(eml).trackTask(successor.id, { text: 'All sub-tasks done: its last sub-task closed, so the task comes back to ada for review.', kind: 'came_back', data: { owner: 'ada' } }, ada)
+  writes(eml).trackTask(successor.id, { text: 'I called the vendor myself.' }, eml.env({ handle: 'ada', ingestion_method: 'person' }))
+  // v0.29: a mission's and a workspace's journal: a session without a task leaves its handoff in its mission's
+  eml.apply({ name: 'journal.append', input: { object: 'mission', id: 'p', text: 'Result: the launch plan stands', kind: 'handoff', how: 'observed' } }, juno)
+  eml.apply({ name: 'journal.append', input: { object: 'workspace', id: 'p-repo', text: 'moved the repo to the new host' } }, eml.env({ handle: 'ada', ingestion_method: 'person' }))
   createObject(eml, 'run', { id: 'session-1', task_id: successor.id, member: 'juno', agent: 'juno', origin: 'runner', driver: 'agent' }, juno)
   updateObject(eml, 'run', 'session-1', { state: 'idle', result: 'Draft ready for review.' }, juno)
   updateObject(eml, 'run', 'session-1', { state: 'ended', end_reason: 'finished' }, juno)
@@ -259,7 +277,7 @@ export function writeEverything(eml: EML): void {
   createObject(eml, 'run', { id: 'session-2', task_id: successor.id, member: 'ada', origin: 'user', driver: 'human', state: 'idle', started_at: '2026-11-19T09:30:00.000Z' }, ada)
 
   writes(eml).update(note.id, { content: 'see [[kept]] again', tags: [], subjects: ['launch'] }, ada)
-  writes(eml).update(log.id, { properties: { next: 'go on' } }, ada)
+  writes(eml).update(log.id, { content: 'go on' }, ada)
   const decision = writes(eml).store(validDecision({ scope, title: 'standing-one' }), juno)
   writes(eml).update(decision.id, { review_note: 'still holds' }, juno)
   writes(eml).confirmReview(decision.id, 'confirmed again', ada)
@@ -383,12 +401,25 @@ export function before27<T extends Record<string, Array<Record<string, unknown>>
 }
 
 /**
+ * A state dump as it was before schema 29, for a brain migrated to it: schema 29 adds the journal's columns to
+ * entries (writer, note_kind, how, field, from_value, to_value, cause, data, op_seq), keys them by object (object_kind,
+ * object_id for engram_id) and keeps every old entry's text.
+ * Older migration tests compare checkpoints from before 29 with it.
+ */
+export function before29<T extends Record<string, Array<Record<string, unknown>>>>(dump: T): T {
+  if (!dump.entries || dump.entries.length === 0 || !('writer' in dump.entries[0])) return dump
+  const entries = dump.entries.map(({ writer: _w, note_kind: _k, how: _h, field: _f, from_value: _fv, to_value: _tv, cause: _c, data: _d, object_kind: _ok, object_id, op_seq: _os, ...row }) => ({ ...row, engram_id: object_id }))
+  return { ...dump, entries }
+}
+
+/**
  * A state dump as it was before schema 28, for a brain whose projects had no KPI in their metadata and whose
  * closed tasks waited on nobody: schema 28 turns the projects into missions (mode grows, description → intent),
  * renames project.<id> to mission.<id> and adds the workspace tables. Older migration tests compare checkpoints
  * from before 28 with it.
  */
-export function before28<T extends Record<string, Array<Record<string, unknown>>>>(dump: T): T {
+export function before28<T extends Record<string, Array<Record<string, unknown>>>>(dump29: T): T {
+  const dump = before29(dump29)
   if (!('missions' in dump)) return dump
   const { missions, workspaces: _w, mission_workspaces: _mw, ...rest } = dump as Record<string, Array<Record<string, unknown>>>
   const oldScope = (scope: unknown) => typeof scope === 'string' && scope.startsWith('mission.') ? `project.${scope.slice('mission.'.length)}` : scope

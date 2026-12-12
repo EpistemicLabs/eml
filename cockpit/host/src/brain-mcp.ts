@@ -104,15 +104,16 @@ export function sessionClient(space: BrainSpace, agent: AgentBrain, provenance?:
  * no agent bound.
  */
 export function sessionWriter(deps: Pick<BrainMcpDeps, 'agents' | 'spaces' | 'ledger' | 'providers'>, space: BrainSpace, sessionId: string): EmlApi | null {
-  const writer = writerFor(deps, space, sessionId)
+  // v0.29: what the cockpit writes for a session is the cockpit's (writer cockpit), stamped with the session
+  const writer = writerFor(deps, space, sessionId, 'cockpit')
   return 'refused' in writer ? null : writer.client
 }
 
 /** The EML API as a session of `space` writes to it, with the provenance its writes carry; a refusal when the space has no agent. */
-function writerFor(deps: Pick<BrainMcpDeps, 'agents' | 'spaces' | 'ledger' | 'providers'>, space: BrainSpace, sessionId: string): { client: EmlApi; provenance: Provenance } | Refusal {
+function writerFor(deps: Pick<BrainMcpDeps, 'agents' | 'spaces' | 'ledger' | 'providers'>, space: BrainSpace, sessionId: string, channel: 'mcp' | 'cockpit' = 'mcp'): { client: EmlApi; provenance: Provenance } | Refusal {
   const agent = boundAgent(deps, space)
   if ('refused' in agent) return agent
-  const provenance = Provenance.forSession(sessionId, async () => sessionModel(deps, sessionId))
+  const provenance = Provenance.forSession(sessionId, async () => sessionModel(deps, sessionId), channel)
   return { client: sessionClient(space, agent, provenance), provenance }
 }
 

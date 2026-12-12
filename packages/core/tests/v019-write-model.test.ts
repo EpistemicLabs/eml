@@ -5,7 +5,7 @@ import { join } from 'path'
 import { EML, readObject, type Env } from '../src'
 import { seedDefaultBrain } from '../src/default-brain'
 import {
-  validDecision, validTask, validNote, validEvent, validLog, validReference, validRule, validProfile, validStatus, writes, createObject, updateObject,
+  validDecision, validTask, validNote, validEvent, validReference, validRule, validProfile, validStatus, writes, createObject, updateObject,
 } from './fixtures'
 
 // v0.19 — the write model behind the 22-tool surface: strict fields per type,
@@ -62,7 +62,7 @@ describe('v0.19 write model', () => {
       expect(() => writes(eml).store({ type: 'rule', scope: 'agent.juno', title: 'r', content: 'Do X.', properties: { applies: 'always' } }))
         .toThrow('Invalid engram: a rule needs why. a rule needs agreed.')
       expect(() => writes(eml).store({ type: 'reference', scope: 'global', title: 'r', content: 'x' })).toThrow('a reference needs source.')
-      expect(() => writes(eml).store({ type: 'log', scope: 'global', title: 'l', content: 'x' })).toThrow('a log needs what.')
+      expect(() => writes(eml).store({ type: 'log', scope: 'global', title: 'l', content: 'x' })).toThrow('unknown type "log"')
     })
 
     it('stamps provenance from the context, never from input', () => {
@@ -260,19 +260,6 @@ describe('v0.19 write model', () => {
       expect(() => writes(eml).update(ev.id, { supersedes: [writes(eml).store(validNote()).id] })).toThrow(/an event does not supersede/)
     })
 
-    it('a log\'s START HERE fields and content are correctable from any session; a correction from another session is noted', () => {
-      const log = writes(eml).store(validLog({ content: 'the story' }), ctx('s1'))
-      const r = writes(eml).update(log.id, { properties: { next: 'next step 2' } }, ctx('s1'))!
-      expect(r.content).toContain('**NEXT:** next step 2')
-      expect(r.content.endsWith('the story')).toBe(true)
-      expect(eml.engrams.entries(log.id)).toEqual([])
-      const other = writes(eml).update(log.id, { properties: { landed: 'x' } }, ctx('s2'))!
-      expect(other.content).toContain('**WHERE WE LANDED:** x')
-      expect(eml.engrams.entries(log.id)).toMatchObject([{ kind: 'change', text: 'landed corrected from session s2', session_id: 's2' }])
-      const fixed = writes(eml).update(log.id, { content: 'the corrected story' }, ctx('s2'))!
-      expect(fixed.content).toContain('**NEXT:** next step 2')
-      expect(fixed.content.endsWith('the corrected story')).toBe(true)
-    })
 
     it('null clears an optional field, a required one cannot be cleared; the response carries the diff', () => {
       const d = writes(eml).store(validDecision({ properties: { detail: 'more', review_due_at: '2030-01-01' } }))
@@ -401,16 +388,6 @@ describe('v0.19 write model', () => {
     })
   })
 
-  describe('log', () => {
-    it('renders START HERE from the fields, then the narrative; one log per session', () => {
-      const log = writes(eml).store(validLog({ content: 'Longer story.', properties: { what: 'W', landed: 'L', next: 'N', open_threads: ['t1', 't2'] } }), ctx('s9'))
-      expect(log.content).toBe('## START HERE\n**WHAT:** W\n\n**WHERE WE LANDED:** L\n\n**NEXT:** N\n\n**OPEN THREADS:**\n- t1\n- t2\n\nLonger story.')
-      expect(() => writes(eml).store(validLog(), ctx('s9'))).toThrow(`Invalid engram: this session already has a log (${log.id} ${log.title})`)
-      expect(eml.engrams.sessionLog('s9')!.id).toBe(log.id)
-      expect(writes(eml).store(validLog(), ctx('s10')).type).toBe('log')
-      expect(writes(eml).store(validLog({ content: '' })).content).toBe('## START HERE\n**WHAT:** test what\n\n**WHERE WE LANDED:** test landed\n\n**NEXT:** test next')
-    })
-  })
 
   describe('learning', () => {
     const lesson = (over: Record<string, unknown> = {}, c = ctx()) =>

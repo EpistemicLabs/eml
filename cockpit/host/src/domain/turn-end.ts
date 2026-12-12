@@ -742,26 +742,88 @@ export function readCheckLine(value: string): Check | 'none' | null {
   return timed ? { when: timed[1], why: timed[2].trim() } : null
 }
 
-/** A call as the "### Handoff" block: what goes into the task's journal. */
-export function handoffBlock(call: EndTurn, ctx: Pick<TurnContext, 'owner' | 'user' | 'agent' | 'members'>): string {
-  const L = HANDOFF_LABELS
-  const verified = [call.checked && `${L.checked}: ${oneLine(call.checked)}`, call.claimed && `${L.claimed}: ${oneLine(call.claimed)}`].filter(Boolean).join(' · ')
+/**
+ * v0.29: a handoff's parts as the journal entry keeps them (its data): what the block's lines say, each as written. The
+ * brain keeps a handoff as the agent's entry, whoever carries it (core entries.ts writerOf).
+ */
+export interface HandoffParts {
+  result?: string
+  failed?: string
+  checked?: string
+  claimed?: string
+  decided?: string
+  for_parent?: string[]
+  ask?: string
+  check?: string
+  questions?: string[]
+}
+
+/** A call's parts for the journal. */
+export function handoffParts(call: EndTurn, ctx: Pick<TurnContext, 'owner' | 'user' | 'agent' | 'members'>): HandoffParts {
   const { ask, check } = askAndCheckOf(call, ctx)
   const askLine = ask && [`[${writtenWho(ask.who, ctx)}] ${oneLine(ask.what)}`.trim(), ask.kind, ask.due && `due ${ask.due}`].filter(Boolean).join(' · ')
   // The journal keeps the why the agent wrote; one the cockpit wrote for it (checkPrompt) says nothing new.
   const ownWhy = call.check && call.check !== 'none' ? call.check.why : ''
   const checkLine = check === 'none' ? 'none' : check ? [check.when, ownWhy && oneLine(ownWhy)].filter(Boolean).join(' · ') : null
+  return {
+    result: oneLine(call.result),
+    ...(call.failed ? { failed: oneLine(call.failed) } : {}),
+    ...(call.checked ? { checked: oneLine(call.checked) } : {}),
+    ...(call.claimed ? { claimed: oneLine(call.claimed) } : {}),
+    ...(call.decided ? { decided: oneLine(call.decided) } : {}),
+    ...(call.for_parent?.length ? { for_parent: call.for_parent.map((i) => `${i.kind}: ${i.text}${i.ref ? ` (${i.ref})` : ''}`) } : {}),
+    ...(askLine ? { ask: askLine } : {}),
+    ...(checkLine ? { check: checkLine } : {}),
+    ...(call.questions?.length ? { questions: call.questions.map((q) => `[${userOf(ctx)}] ${oneLine(q)}`) } : {}),
+  }
+}
+
+/** A handoff's parts as its lines (without the heading). */
+function partsLines(p: HandoffParts): string[] {
+  const L = HANDOFF_LABELS
+  const verified = [p.checked && `${L.checked}: ${p.checked}`, p.claimed && `${L.claimed}: ${p.claimed}`].filter(Boolean).join(' · ')
   return [
-    `### ${L.heading}`,
-    `${L.result}: ${oneLine(call.result)}`,
-    call.failed && `${L.failed}: ${oneLine(call.failed)}`,
+    p.result && `${L.result}: ${p.result}`,
+    p.failed && `${L.failed}: ${p.failed}`,
     verified,
-    call.decided && `${L.decided}: ${oneLine(call.decided)}`,
-    ...(call.for_parent ?? []).map((i) => `${L.forParent}: ${i.kind}: ${i.text}${i.ref ? ` (${i.ref})` : ''}`),
-    askLine && `${L.ask}: ${askLine}`,
-    checkLine && `${L.check}: ${checkLine}`,
-    ...(call.questions?.length ? [`${L.questions}:`, ...call.questions.map((q) => `- [${userOf(ctx)}] ${oneLine(q)}`)] : []),
-  ].filter(Boolean).join('\n')
+    p.decided && `${L.decided}: ${p.decided}`,
+    ...(p.for_parent ?? []).map((i) => `${L.forParent}: ${i}`),
+    p.ask && `${L.ask}: ${p.ask}`,
+    p.check && `${L.check}: ${p.check}`,
+    ...(p.questions?.length ? [`${L.questions}:`, ...p.questions.map((q) => `- ${q}`)] : []),
+  ].filter((l): l is string => !!l)
+}
+
+/** A call as the "### Handoff" block: what a session is handed (a replacement's holder) and what a session writes. */
+export function handoffBlock(call: EndTurn, ctx: Pick<TurnContext, 'owner' | 'user' | 'agent' | 'members'>): string {
+  return [`### ${HANDOFF_LABELS.heading}`, ...partsLines(handoffParts(call, ctx))].join('\n')
+}
+
+/** v0.29: the journal entry of a handoff: its kind, its parts and their lines, without the block's heading (the entry's kind says it). */
+export interface HandoffEntry { text: string; kind: 'handoff'; data: HandoffParts }
+
+/** The journal entry an end_turn call stands for. */
+export function handoffEntry(call: EndTurn, ctx: Pick<TurnContext, 'owner' | 'user' | 'agent' | 'members'>): HandoffEntry {
+  const data = handoffParts(call, ctx)
+  return { text: partsLines(data).join('\n'), kind: 'handoff', data }
+}
+
+/**
+ * The journal entry of a block a session wrote in its reply (a session without end_turn): its lines as written,
+ * without the heading, and the parts read from them; null when it says nothing.
+ */
+export function handoffEntryOf(handoff: { text: string; result: string | null; failed?: string | null; checked?: string | null; claimed?: string | null; decided?: string | null; forUser: string[] }): HandoffEntry | null {
+  const text = handoff.text.split('\n').slice(1).join('\n').trim()
+  if (!text) return null
+  const data: HandoffParts = {
+    ...(handoff.result ? { result: handoff.result } : {}),
+    ...(handoff.failed ? { failed: handoff.failed } : {}),
+    ...(handoff.checked ? { checked: handoff.checked } : {}),
+    ...(handoff.claimed ? { claimed: handoff.claimed } : {}),
+    ...(handoff.decided ? { decided: handoff.decided } : {}),
+    ...(handoff.forUser.length ? { questions: [...handoff.forUser] } : {}),
+  }
+  return { text, kind: 'handoff', data }
 }
 
 /**

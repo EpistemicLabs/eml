@@ -206,7 +206,7 @@ describe('boundItemsBanner', () => {
   it('reopen candidates that are sub-tasks get the track_task path', () => {
     const b = boundItemsBanner({ reopen_candidates: [item('c'), { id: 'd', type: 'task', title: 'child', status: 'invalidated' }] })!
     expect(b).toContain('reactivate the ones that hold again with eml_update(id, status=active):\n  • decision x · c')
-    expect(b).toContain('reopen the ones that are still work with eml_track_task(id, status=planned, text):\n  • task child · d')
+    expect(b).toContain('reopen the ones that are still work with eml_track_task(id, status=planned, text, kind, how):\n  • task child · d')
   })
 
   it('writeBanner puts the status line first and bound items last', () => {

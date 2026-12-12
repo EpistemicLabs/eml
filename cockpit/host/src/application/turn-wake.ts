@@ -141,7 +141,7 @@ export function createTurnWake(deps: TurnWakeDeps): TurnWake {
         return schedule
       }
       return scheduleAfterTurn(schedule, edit, { sessionId, agent, at, zone })
-    }, { text: (before, after, changed) => (changed ? turnWakeNote(before, after, agent, zone) : null), onlyWithChange: true })
+    }, { text: (before, after, changed) => (changed ? turnWakeNote(before, after, agent, zone) : null), onlyWithChange: true, kind: 'wake_up' })
     // After the schedule is on the task: the tools a new session of the task starts with are at most this session's.
     if (edit.kind === 'set' && open && written.schedule?.at && deps.records) {
       const narrowed = narrowRecordProfile(deps.records, { id: where.taskId, spaceId: where.spaceId ?? null }, { sessionId, toolProfile: where.toolProfile ?? null }, new Date(now()).toISOString())

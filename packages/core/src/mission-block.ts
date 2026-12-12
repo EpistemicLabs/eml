@@ -18,7 +18,6 @@ import { backlogLine } from './open-tasks'
 //   Status        — the active status: state, preview, next step.
 //   Open tasks    — the first TASKS_SHOWN by priority, title + preview; the rest
 //                   as a count, the backlog (open-tasks.ts) as a count of its own.
-//   Latest session — the newest log: title + id.
 //   Rules situational — title + trigger + id; eml_get when the trigger applies.
 //   Rules always  — in full, last, so they sit right before the prompt.
 //   Hints         — pending reviews, legacy entries, what gave way to the budget.
@@ -65,8 +64,6 @@ export interface MissionBlockBudgetReport {
   tasks_title_only: number
   /** Tasks moved from the list into the "more open tasks" count. */
   tasks_left_out: number
-  /** True when the latest-session line was left out. */
-  log_left_out: boolean
   /** Situational rules listed by title only (trigger dropped). */
   situational_title_only: number
   /** Always-rules listed by title only. */
@@ -124,7 +121,6 @@ export function missionBlock(eml: EML, missionId: string, opts: MissionBlockOpti
   const openTasks = state.open_tasks_total ?? 0
   const backlog = state.backlog_tasks ?? 0
   const tasks = (state.open_tasks as Row[]).slice(0, TASKS_SHOWN)
-  const log = state.recent_logs[0] as Row | undefined
   const pendingReviews = eml.engrams.query({ scope, review_due: true, limit: 10000 }).length
 
   const rules = missionScopeChain(eml, missionId).flatMap(rulesOf(eml))
@@ -160,7 +156,7 @@ export function missionBlock(eml: EML, missionId: string, opts: MissionBlockOpti
     return `- ${st}${previewText(s.content, SHOW_PREVIEW_CHARS)}${next} · ${s.id}`
   })
 
-  interface Shrink { tasksTitleOnly: number, tasksLeftOut: number, logLeftOut: boolean, titleOnly: Set<string>, leftOut: Set<string> }
+  interface Shrink { tasksTitleOnly: number, tasksLeftOut: number, titleOnly: Set<string>, leftOut: Set<string> }
 
   const assemble = (k: Shrink): string => {
     const lines = [...header]
@@ -178,7 +174,6 @@ export function missionBlock(eml: EML, missionId: string, opts: MissionBlockOpti
       lines.push('')
     }
 
-    if (log && !k.logLeftOut) lines.push('## Latest session', `- ${log.title ?? '(untitled)'} · ${log.id}`, '')
 
     const short = (r: Row) => legacy(r) || k.titleOnly.has(r.id)
     const sitShown = situational.filter(r => !k.leftOut.has(r.id))
@@ -206,7 +201,7 @@ export function missionBlock(eml: EML, missionId: string, opts: MissionBlockOpti
     if (legacyShown > 0) {
       hints.push(`- ${legacyShown} rules are in the old long format and listed by title only — eml_get <id> for the full text (always-rules among them stay binding).`)
     }
-    const overflow = k.tasksTitleOnly + k.tasksLeftOut + (k.logLeftOut ? 1 : 0)
+    const overflow = k.tasksTitleOnly + k.tasksLeftOut
       + [...k.titleOnly].filter(id => !k.leftOut.has(id)).length + k.leftOut.size
     if (overflow > 0) {
       hints.push(`- ${overflow} entries shortened or left out to fit the block's size budget — eml_show ${scope} for the full picture.`)
@@ -219,7 +214,7 @@ export function missionBlock(eml: EML, missionId: string, opts: MissionBlockOpti
   // previews (from the last task), tasks into the count, the log line, then
   // situational triggers (from the last), always-rules by title only (longest
   // first), and as a last resort rules left out in the same order.
-  const k: Shrink = { tasksTitleOnly: 0, tasksLeftOut: 0, logLeftOut: false, titleOnly: new Set(), leftOut: new Set() }
+  const k: Shrink = { tasksTitleOnly: 0, tasksLeftOut: 0, titleOnly: new Set(), leftOut: new Set() }
   let markdown = assemble(k)
   let report: MissionBlockBudgetReport | undefined
   if (opts.budget !== undefined) {
@@ -231,7 +226,6 @@ export function missionBlock(eml: EML, missionId: string, opts: MissionBlockOpti
     const steps: Array<() => void> = [
       ...tasks.map((_, i) => () => { k.tasksTitleOnly = i + 1 }),
       ...tasks.map((_, i) => () => { k.tasksLeftOut = i + 1; k.tasksTitleOnly = tasks.length - i - 1 }),
-      ...(log ? [() => { k.logLeftOut = true }] : []),
       ...ruleLadder.filter(r => !legacy(r)).map(r => () => { k.titleOnly.add(r.id) }),
       ...ruleLadder.map(r => () => { k.leftOut.add(r.id) }),
     ]
@@ -246,7 +240,6 @@ export function missionBlock(eml: EML, missionId: string, opts: MissionBlockOpti
       chars: markdown.length,
       tasks_title_only: k.tasksTitleOnly,
       tasks_left_out: k.tasksLeftOut,
-      log_left_out: k.logLeftOut,
       situational_title_only: titleOnlyOf(situational),
       always_title_only: titleOnlyOf(always),
       rules_left_out: k.leftOut.size,

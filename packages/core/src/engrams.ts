@@ -7,7 +7,7 @@ import {
 import { significanceWeight, recencyBoost } from './decay'
 import { TYPE_FIELDS } from './fields'
 import { CALL_KEYS } from './contract/calls'
-import { listEntries, type Entry, type EntryKind } from './entries'
+import { listEntries, listJournal, type Entry, type EntryKind, type ObjectRef } from './entries'
 import { learningState, type LearningState } from './learning'
 import { MissionStore } from './missions'
 import { UserStore } from './users'
@@ -22,7 +22,7 @@ import { OPEN_TASKS_IN_SCOPE_SQL, OPEN_TASKS_COUNT_SQL, BACKLOG_COUNT_SQL, inact
 // v0.9 Cluster 1: namespace concept removed entirely (Phase 1.3 code, Phase 1.4 DB).
 
 /** v0.19.1: the change entry on a bound item that closed with its task (followed by the task id). */
-export const CLOSED_WITH_TASK = 'closed with task'
+export { CLOSED_WITH_TASK } from './changes'
 
 /**
  * v0.14 Cluster C: parse `[[target]]` wikilinks out of engram content into a
@@ -220,6 +220,12 @@ export interface TrackTaskInput {
   provider?: string | null
   /** v0.23: everyone the task waits on ({ id, who, kind?, why?, since?, session_id?, snoozed_until?, due? }); waiting_on follows the most urgent; null or [] clears both. */
   waits?: Array<Record<string, string>> | null
+  /** v0.29: the kind of the note `text` writes (entries.ts AGENT_NOTE_KINDS for an agent, COCKPIT_NOTE_KINDS for the cockpit). */
+  kind?: string
+  /** v0.29: how an agent knows what `text` says (observed · inferred · told · decided); required on an agent's note. */
+  how?: string
+  /** v0.29: the note's parts (a handoff's result, checked, claimed …; a cockpit line's facts). */
+  data?: Record<string, unknown>
 }
 /** What a track takes besides the task's id and base_rev. */
 export const TRACK_TASK_KEYS: ReadonlySet<string> = new Set(Object.keys(CALL_KEYS['task.track']).filter(k => k !== 'id' && k !== 'base_rev'))
@@ -259,28 +265,11 @@ export function createInputKeys(type: EngramType): string[] {
   keys.push('tags', 'subjects')
   if (type === 'task') keys.push('status', 'parent_id')
   if (TASK_LINK_RELATION[type]) keys.push('task_id')
-  if (type !== 'status' && type !== 'event' && type !== 'log') keys.push('supersedes')
+  if (type !== 'status' && type !== 'event') keys.push('supersedes')
   if (type === 'rule') keys.push('from_learning')
   return keys.concat(Object.keys(TYPE_FIELDS[type]).filter(k => !(type === 'task' && k === 'outcome')))
 }
 
-/** A log's START HERE fields are all there (written by eml_log since v0.19). */
-export function hasStartHere(p: Record<string, unknown>): boolean {
-  return typeof p.what === 'string' && typeof p.landed === 'string' && typeof p.next === 'string'
-}
-
-/**
- * The content of a log: the START HERE block rendered from its fields, then the
- * longer narrative (if any). The next session docks on the block.
- */
-export function renderLogContent(p: Record<string, unknown>, narrative: string): string {
-  if (!hasStartHere(p)) return narrative
-  const threads = Array.isArray(p.open_threads) && p.open_threads.length > 0
-    ? `\n\n**OPEN THREADS:**\n${(p.open_threads as string[]).map(t => `- ${t}`).join('\n')}`
-    : ''
-  const block = `## START HERE\n**WHAT:** ${p.what}\n\n**WHERE WE LANDED:** ${p.landed}\n\n**NEXT:** ${p.next}${threads}`
-  return narrative && narrative.trim() !== '' ? `${block}\n\n${narrative}` : block
-}
 
 /**
  * v0.21: where a project went when a move archived it (log/move-engrams.ts writes
@@ -309,15 +298,6 @@ export class EngramStore {
     // review_due; a write takes a Stamp (its one time, ids, actor) from apply().
     protected env: Env = DEFAULT_ENV,
   ) {}
-
-  /** The active log written in this session, if any (eml_log is one per session). */
-  sessionLog(sessionId: string | null): Engram | null {
-    if (!sessionId) return null
-    const row = this.db.prepare(
-      `SELECT * FROM engrams WHERE type = 'log' AND session_id = ? AND status = 'active' ORDER BY created_at DESC, ord DESC LIMIT 1`,
-    ).get(sessionId) as any
-    return row ? this.rowToEngram(row) : null
-  }
 
   /** status_tracks of the scope's object (mission, entity); agent / user / global have none. */
   statusTracksOf(scope: string): { hasObject: boolean, value: string | null } {
@@ -665,6 +645,11 @@ export class EngramStore {
 
   /** How many engrams live in a scope (any type, any status) — object usage. */
   /** v0.20: an engram's revision counter, or undefined for an unknown id. */
+  /** v0.29: an object's journal (a mission's, a workspace's, an engram's), oldest first. */
+  journal(object: ObjectRef, kinds?: readonly EntryKind[]): Entry[] {
+    return listJournal(this.db, object, kinds)
+  }
+
   revOf(id: string): number | undefined {
     return (this.db.prepare('SELECT rev FROM engrams WHERE id = ?').get(id) as { rev: number } | undefined)?.rev
   }
@@ -702,7 +687,6 @@ export class EngramStore {
    *   - current_status: active status engrams in the scope (top 3 by updated_at DESC)
    *   - open_tasks: planned/active tasks in the scope, sorted by priority, due_date, last activity (limit 10)
    *   - recent_decisions: top 5 decisions by created_at DESC (not rendered by eml_show since v0.19)
-   *   - recent_logs: top 5 logs by created_at DESC
    *   - relations: relations where source or target is in the scope (limit 20)
    *
    * The caller checks itself whether the scope exists (e.g. a mission lookup
@@ -730,12 +714,6 @@ export class EngramStore {
       WHERE scope = ? AND type = 'decision'
       ORDER BY created_at DESC, ord DESC
       LIMIT 5
-    `, [scope])
-
-    const recent_logs = this.queryEngramsRaw(`
-      SELECT * FROM engrams
-      WHERE scope = ? AND type = 'log'
-      ORDER BY created_at DESC, ord DESC LIMIT 5
     `, [scope])
 
     // v0.10.5: active rules in scope — name-only in the dashboard render. (relations
@@ -770,7 +748,7 @@ export class EngramStore {
            WHERE mw.mission_id = ? AND w.status = 'active' ORDER BY w.name COLLATE NOCASE, w.id`).all(mission.id) as Array<{ id: string, name: string, repo_url: string | null }>)
       : []
     return {
-      scope, current_status, open_tasks, open_tasks_total, backlog_tasks, recent_decisions, recent_logs, rules, pending_reviews,
+      scope, current_status, open_tasks, open_tasks_total, backlog_tasks, recent_decisions, rules, pending_reviews,
       status_tracks: object?.status_tracks ?? null,
       metadata,
       moved: movedFrom(metadata),

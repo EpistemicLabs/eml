@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3'
+import { ENTRY_COLUMNS } from '../entries'
 import { CommandError } from '../commands/types'
 import { scopeObject } from '../validate'
 import { canonicalJson, sha256Hex } from '@engramprotocol/protocol/log'
@@ -47,7 +48,9 @@ export const MOVED_COLUMNS = {
   tags: ['id', 'name', 'description', 'status', 'created_at'],
   subjects: ['id', 'name', 'description', 'status', 'created_at', 'updated_at'],
   engrams: ['id', 'type', 'scope', 'title', 'content', 'status', 'significance', 'properties', 'origin', 'ingested_by', 'agent', 'ingestion_method', 'session_id', 'model', 'harness', 'created_at', 'updated_at', 'rev'],
-  entries: ['id', 'engram_id', 'kind', 'at', 'author', 'agent', 'session_id', 'model', 'stage', 'text', 'source', 'stance', 'quote', 'rule_id'],
+  entries: [...ENTRY_COLUMNS],
+  // v0.29: the journals of the missions the set carries — registry rows: a target takes them only with a mission it creates
+  mission_entries: [...ENTRY_COLUMNS],
   relations: ['id', 'source_id', 'target_id', 'relation', 'detection_method', 'strength', 'explanation', 'metadata', 'created_at', 'source_brain', 'target_brain'],
   engram_tags: ['engram_id', 'tag_id', 'created_at'],
   engram_subjects: ['engram_id', 'subject_id', 'created_at'],
@@ -113,12 +116,15 @@ export function exportSet(db: Database.Database, ids: readonly string[]): Export
     tags: all(`SELECT ${cols('tags')} FROM tags WHERE id IN (SELECT tag_id FROM engram_tags WHERE engram_id IN (${S})) ORDER BY id`, json),
     subjects: all(`SELECT ${cols('subjects')} FROM subjects WHERE id IN (SELECT subject_id FROM engram_subjects WHERE engram_id IN (${S})) ORDER BY id`, json),
     engrams,
-    entries: all(`SELECT ${cols('entries')} FROM entries WHERE engram_id IN (${S}) ORDER BY ord`, json),
+    entries: all(`SELECT ${cols('entries')} FROM entries WHERE object_kind = 'engram' AND object_id IN (${S}) ORDER BY ord`, json),
+    mission_entries: [],
     // a relation is the set's when every local end is in it; a remote end (source_brain/target_brain) rides with its local engram
     relations: all(`SELECT ${cols('relations')} FROM relations WHERE (source_id IN (${S}) OR source_brain IS NOT NULL) AND (target_id IN (${S}) OR target_brain IS NOT NULL) ORDER BY ord`, json, json),
     engram_tags: all(`SELECT ${cols('engram_tags')} FROM engram_tags WHERE engram_id IN (${S}) ORDER BY engram_id, tag_id`, json),
     engram_subjects: all(`SELECT ${cols('engram_subjects')} FROM engram_subjects WHERE engram_id IN (${S}) ORDER BY engram_id, subject_id`, json),
   }
+  rows.mission_entries = all(`SELECT ${cols('mission_entries')} FROM entries WHERE object_kind = 'mission' AND object_id IN (${S}) ORDER BY ord`,
+    JSON.stringify(rows.missions.map(m => m.id)))
   for (const table of ['entities', 'users', 'agents'] as const) {
     const objectIds = scopedIds(engrams, table)
     rows[table] = all(`SELECT ${cols(table)} FROM ${table} WHERE id IN (${S}) ORDER BY id`, JSON.stringify(objectIds))
@@ -132,8 +138,9 @@ export function exportSet(db: Database.Database, ids: readonly string[]): Export
     ORDER BY ord`).all(json, json, json, json) as CrossingRelation[]
   const external_refs = rows.entries
     .filter(e => e.rule_id !== null && !inSet.has(e.rule_id as string))
-    .map(e => ({ entry_id: e.id as string, engram_id: e.engram_id as string, rule_id: e.rule_id as string }))
-  const incoming_refs = db.prepare(`SELECT id AS entry_id, engram_id, rule_id FROM entries WHERE rule_id IN (${S}) AND engram_id NOT IN (${S}) ORDER BY ord`)
+    .map(e => ({ entry_id: e.id as string, engram_id: e.object_id as string, rule_id: e.rule_id as string }))
+  const incoming_refs = db.prepare(`SELECT id AS entry_id, object_id AS engram_id, rule_id FROM entries
+    WHERE rule_id IN (${S}) AND object_kind = 'engram' AND object_id NOT IN (${S}) ORDER BY ord`)
     .all(json, json) as ExternalRef[]
   return { rows, set_hash: setHash(rows), crossing, external_refs, incoming_refs }
 }
@@ -220,7 +227,7 @@ export function legacyAuthorship(db: Database.Database, ids: readonly string[]):
   const json = JSON.stringify(ids)
   const S = 'SELECT value FROM json_each(?)'
   const engrams = db.prepare(`SELECT ingested_by AS agent, COUNT(*) AS n FROM engrams WHERE id IN (${S}) AND ingested_by IN (SELECT id FROM agents) GROUP BY ingested_by`).all(json) as Array<{ agent: string, n: number }>
-  const entries = db.prepare(`SELECT author AS agent, COUNT(*) AS n FROM entries WHERE engram_id IN (${S}) AND author IN (SELECT id FROM agents) GROUP BY author`).all(json) as Array<{ agent: string, n: number }>
+  const entries = db.prepare(`SELECT author AS agent, COUNT(*) AS n FROM entries WHERE object_kind = 'engram' AND object_id IN (${S}) AND author IN (SELECT id FROM agents) GROUP BY author`).all(json) as Array<{ agent: string, n: number }>
   return {
     engrams: engrams.reduce((n, r) => n + r.n, 0),
     entries: entries.reduce((n, r) => n + r.n, 0),

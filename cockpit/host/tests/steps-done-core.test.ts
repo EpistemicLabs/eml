@@ -276,7 +276,7 @@ describe('all steps done on a real brain', () => {
     const w = world(); const a = w.task('step-a', w.p)
     w.track(w.p, { schedule: DAILY, waits: [review], text: 'asked' }); w.close(a); await w.check()
     expect(w.waits().map((x) => x.id)).toEqual(['s1'])
-    w.track(w.p, { waits: null, text: 'Run reviewed by the owner: looks good.' }); await w.check()
+    w.track(w.p, { waits: null, text: 'Run reviewed by the owner: looks good.', kind: 'reviewed' }); await w.check()
     w.clock.now += 2 * DAY; w.track(w.p, { schedule: null, text: 'ended' }); w.restart(); await w.check()
     expect([w.came(), w.waits()]).toEqual([0, []])
   })
@@ -302,7 +302,7 @@ describe('all steps done on a real brain', () => {
   it('an approval since the close is the answer, also when no tick came in between', async () => {
     const w = world(); const a = w.task('step-a', w.p)
     w.track(w.p, { schedule: DAILY, waits: [review], text: 'asked' }); w.close(a)
-    w.track(w.p, { waits: null, text: 'Run reviewed by the owner: looks good.' }); w.track(w.p, { schedule: null, text: 'ended' }); await w.check()
+    w.track(w.p, { waits: null, text: 'Run reviewed by the owner: looks good.', kind: 'reviewed' }); w.track(w.p, { schedule: null, text: 'ended' }); await w.check()
     expect([w.came(), left(w)]).toEqual([0, 0])
   })
 

@@ -65,7 +65,7 @@ export const engramMoveOut: CommandModule<EngramMoveOutInput, EngramMoveOutResul
     const S = 'SELECT value FROM json_each(?)'
     db.prepare(`DELETE FROM engram_tags WHERE engram_id IN (${S})`).run(json)
     db.prepare(`DELETE FROM engram_subjects WHERE engram_id IN (${S})`).run(json)
-    const entries = db.prepare(`DELETE FROM entries WHERE engram_id IN (${S})`).run(json).changes
+    const entries = db.prepare(`DELETE FROM entries WHERE object_kind = 'engram' AND object_id IN (${S})`).run(json).changes
     const relations = db.prepare(`DELETE FROM relations WHERE source_id IN (${S}) OR target_id IN (${S})`).run(json, json).changes
     db.prepare(`DELETE FROM engrams_fts WHERE id IN (${S})`).run(json)
     const engrams = db.prepare(`DELETE FROM engrams WHERE id IN (${S})`).run(json).changes

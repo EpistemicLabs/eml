@@ -73,11 +73,14 @@ function source() {
   return { eml, set, task, sub, bound, old, next, rule, learned: learned.engram, outside }
 }
 
+/** v0.29: a set's rows without the op each journal line names — the import's op in the target, its own op in the source. */
+const withoutSeq = (r: MovedRows) => ({ ...r, entries: r.entries.map(({ op_seq: _s, ...e }) => e), mission_entries: r.mission_entries.map(({ op_seq: _s, ...e }) => e) })
+
 describe('exportSet', () => {
   it('carries every stored column but ord', () => {
     const eml = brain('cols')
     for (const [table, cols] of Object.entries(MOVED_COLUMNS)) {
-      const stored = (raw(eml).prepare('SELECT name FROM pragma_table_info(?)').all(table) as Array<{ name: string }>).map(c => c.name).filter(c => c !== 'ord')
+      const stored = (raw(eml).prepare('SELECT name FROM pragma_table_info(?)').all(table === 'mission_entries' ? 'entries' : table) as Array<{ name: string }>).map(c => c.name).filter(c => c !== 'ord')
       expect([...cols].sort(), table).toEqual(stored.sort())
     }
     eml.close()
@@ -100,8 +103,9 @@ describe('exportSet', () => {
     expect(rows.relations.some(r => r.source_id === s.bound.id && r.target_id === s.task.id)).toBe(true)
     expect(rows.relations.some(r => r.relation === 'part_of' && r.source_id === s.sub.id && r.target_id === s.task.id)).toBe(true)
     expect(rows.relations.some(r => r.relation === 'supersedes' && r.source_id === s.next.id && r.target_id === s.old.id)).toBe(true)
-    // entries by ord, the journal with its authors
-    const ords = (raw(s.eml).prepare(`SELECT id FROM entries WHERE engram_id IN (SELECT value FROM json_each(?)) ORDER BY ord`).all(JSON.stringify(rows.engrams.map(e => e.id))) as Array<{ id: string }>).map(r => r.id)
+    // entries by ord, the journal with its authors; v0.29: the carried missions' journals apart
+    const ords = (raw(s.eml).prepare(`SELECT id FROM entries WHERE object_kind = 'engram' AND object_id IN (SELECT value FROM json_each(?)) ORDER BY ord`).all(JSON.stringify(rows.engrams.map(e => e.id))) as Array<{ id: string }>).map(r => r.id)
+    expect(rows.mission_entries.map(e => e.object_id)).toEqual(expect.arrayContaining(['root', 'p']))
     expect(rows.entries.map(e => e.id)).toEqual(ords)
     expect(rows.entries.some(e => e.author === 'ada' && e.text === 'finished')).toBe(true)
     // crossing relations both ways; the learning's rule stays as an external reference
@@ -182,15 +186,19 @@ describe('engram.import', () => {
     // free-text status_tracks and a date-only started_at go in as they are
     expect(target.missions.get('p')).toMatchObject({ status_tracks: 'the launch of P, in prose', started_at: '2026-03-15' })
 
-    // the target's export of the set is the source's, row for row
-    expect(exportSet(raw(target), s.set).rows).toEqual(set.rows)
+    // the target's export of the set is the source's, row for row — but every journal line names the import's op (v0.29)
+    const importSeq = (raw(target).prepare('SELECT MAX(seq) AS seq FROM op_log').get() as { seq: number }).seq
+    const exported = exportSet(raw(target), s.set).rows
+    expect([...exported.entries, ...exported.mission_entries].every(e => e.op_seq === importSeq)).toBe(true)
+    expect(withoutSeq(exported)).toEqual(withoutSeq(set.rows))
     // after the target's own rows, in source order
     expect(ids(target).slice(before.engrams)).toEqual(set.rows.engrams.map(e => e.id))
     // the journal reads the same, ties included
-    expect(listEntries(raw(target), s.task.id)).toEqual(listEntries(raw(s.eml), s.task.id))
-    expect(listEntries(raw(target), s.sub.id)).toEqual(listEntries(raw(s.eml), s.sub.id))
+    const lines = (db: Database.Database, id: string) => listEntries(db, id).map(({ op_seq: _s, ...e }) => e)
+    expect(lines(raw(target), s.task.id)).toEqual(lines(raw(s.eml), s.task.id))
+    expect(lines(raw(target), s.sub.id)).toEqual(lines(raw(s.eml), s.sub.id))
     // reads see it as the source did, but for its ord here and the crossing relation that stayed behind
-    const read = (eml: EML) => { const { ord: _ord, relations: _rel, ...rest } = eml.engrams.get(s.task.id) as any; return rest }
+    const read = (eml: EML) => { const { ord: _ord, relations: _rel, entries, ...rest } = eml.engrams.get(s.task.id) as any; return { ...rest, entries: entries.map(({ op_seq: _s, ...e }: any) => e) } }
     expect(read(target)).toEqual(read(s.eml))
     // the op: the mover's, with the source named
     const op = JSON.parse((raw(target).prepare('SELECT payload FROM op_log ORDER BY seq DESC LIMIT 1').get() as { payload: string }).payload)
@@ -296,7 +304,7 @@ describe('engram.import', () => {
     it('a project whose parent is neither carried nor in the target', () => {
       const s = source()
       const target = brain('target')
-      const err = attempt(target, edited(s, rows => { rows.missions = rows.missions.filter(p => p.id !== 'root') }))
+      const err = attempt(target, edited(s, rows => { rows.missions = rows.missions.filter(p => p.id !== 'root'); rows.mission_entries = rows.mission_entries.filter(e => e.object_id !== 'root') }))
       expect(err.code).toBe('CONFLICT')
       expect(err.message).toMatch(/mission p needs its parent root/)
       target.close(); s.eml.close()
@@ -381,7 +389,7 @@ describe('engram.move_out', () => {
     const inSet = '(SELECT value FROM json_each(?))'
     expect(count(s.eml, `engrams WHERE id IN ${inSet}`, json)).toBe(0)
     expect(count(s.eml, `engrams_fts WHERE id IN ${inSet}`, json)).toBe(0)
-    expect(count(s.eml, `entries WHERE engram_id IN ${inSet}`, json)).toBe(0)
+    expect(count(s.eml, `entries WHERE object_kind = 'engram' AND object_id IN ${inSet}`, json)).toBe(0)
     expect(count(s.eml, `engram_tags WHERE engram_id IN ${inSet}`, json)).toBe(0)
     expect(count(s.eml, `engram_subjects WHERE engram_id IN ${inSet}`, json)).toBe(0)
     expect(count(s.eml, `relations WHERE source_id IN ${inSet} OR target_id IN ${inSet}`, json, json)).toBe(0)
@@ -518,7 +526,7 @@ describe('moveEngrams', () => {
       created: { missions: ['root', 'p'], entities: [], users: [], agents: ['juno'], tags: ['ops'], subjects: ['launch'] },
       dropped_relations: set.crossing.map(r => r.id).sort(), external_refs: set.external_refs, incoming_refs: [], resumed: false,
     })
-    expect(exportSet(raw(to), s.set).rows).toEqual(set.rows)
+    expect(withoutSeq(exportSet(raw(to), s.set).rows)).toEqual(withoutSeq(set.rows))
     expect(count(s.eml, 'engrams WHERE id IN (SELECT value FROM json_each(?))', JSON.stringify(s.set))).toBe(0)
     // the backup is the source before the move, owner-only (Windows has no POSIX mode bits)
     if (process.platform !== 'win32') expect(statSync(backup).mode & 0o777).toBe(0o600)

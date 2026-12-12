@@ -888,7 +888,7 @@ describe('a task whose schedule is still on', () => {
     w.later(UNDO_WINDOW_MS + 1)
     await w.commands.tick()
     await w.commands.tick()
-    expect(w.posts).toEqual([{ path: '/task/daily/track', body: { waits: [question, outside], text: 'Run reviewed by the owner: looks good.' } }])
+    expect(w.posts).toEqual([{ path: '/task/daily/track', body: { waits: [question, outside], text: 'Run reviewed by the owner: looks good.', kind: 'reviewed' } }])
     expect(w.byId.get('daily')!.status).toBe('active')
     expect(w.store.get('op-r')!.state).toBe('applied')
   })
@@ -935,7 +935,7 @@ describe('a task whose schedule is still on', () => {
     await w.commands.submit({ opId: 'op-r', kind: 'review', spaceId: 'main', taskId: 'daily' })
     w.later(UNDO_WINDOW_MS + 1)
     await w.commands.tick()
-    expect(w.posts).toEqual([{ path: '/task/daily/track', body: { waits: null, text: 'Run reviewed by the owner: looks good.' } }])
+    expect(w.posts).toEqual([{ path: '/task/daily/track', body: { waits: null, text: 'Run reviewed by the owner: looks good.', kind: 'reviewed' } }])
   })
 
   it('whether it closes is decided when it is applied: a schedule on at either end of the undo window keeps the task open', async () => {
@@ -946,7 +946,7 @@ describe('a task whose schedule is still on', () => {
     ended.later(UNDO_WINDOW_MS + 1)
     await ended.commands.tick()
     expect(ended.byId.get('t1')!.status).toBe('active')
-    expect(ended.posts[0].body).toEqual({ waits: null, text: 'Run reviewed by the owner: looks good.' })
+    expect(ended.posts[0].body).toEqual({ waits: null, text: 'Run reviewed by the owner: looks good.', kind: 'reviewed' })
 
     // Not on when chosen, a schedule set inside the window: not closed either.
     const added = scheduledWorld([owned('t2', { waits: [review] }, 'active')])
@@ -955,7 +955,7 @@ describe('a task whose schedule is still on', () => {
     added.later(UNDO_WINDOW_MS + 1)
     await added.commands.tick()
     expect(added.byId.get('t2')!.status).toBe('active')
-    expect(added.posts[0].body).toEqual({ waits: null, text: 'Run reviewed by the owner: looks good.' })
+    expect(added.posts[0].body).toEqual({ waits: null, text: 'Run reviewed by the owner: looks good.', kind: 'reviewed' })
 
     // No schedule at all: Close as done closes it.
     const plain = scheduledWorld([owned('t3', { waits: [review] }, 'active')])
@@ -1360,7 +1360,7 @@ describe('a task with a wake-up alone', () => {
     expect(await w.commands.submit({ opId: 'op-r', kind: 'review', spaceId: 'main', taskId: 'daily' })).toMatchObject({ ok: true, command: { runOnly: true } })
     w.later(UNDO_WINDOW_MS + 1)
     await w.commands.tick()
-    expect(w.posts).toEqual([{ path: '/task/daily/track', body: { waits: [question], text: 'Run reviewed by the owner: looks good.' } }])
+    expect(w.posts).toEqual([{ path: '/task/daily/track', body: { waits: [question], text: 'Run reviewed by the owner: looks good.', kind: 'reviewed' } }])
     expect(w.byId.get('daily')!.status).toBe('active')
     expect(w.byId.get('daily')!.properties.schedule).toEqual(ROUTINE)
     expect(w.ended).toEqual([])
@@ -1643,7 +1643,7 @@ describe('the panel\'s buttons (release 1 of the new Inbox)', () => {
     const w = world([owned('t', { waits: [REVIEW], schedule: CHECK }, 'active')])
     await review(w, 't', { keepCheck: true })
     await passed(w)
-    expect(w.posts).toEqual([{ path: '/task/t/track', body: { waits: null, text: APPROVED_CHECK_STAYS } }])
+    expect(w.posts).toEqual([{ path: '/task/t/track', body: { waits: null, text: APPROVED_CHECK_STAYS, kind: 'reviewed' } }])
     expect(w.byId.get('t')).toMatchObject({ status: 'active', properties: { schedule: CHECK } })
   })
 

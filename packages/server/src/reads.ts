@@ -53,8 +53,22 @@ export function isResult(text: string): boolean {
   return (fence === -1 ? body : body.slice(0, fence)).some((line) => /^(?:[-*]\s+)?\**(?:Result|Failed)\**\s*:\**\s*\S/i.test(line))
 }
 
-/** The line core writes as a task closes or is replaced (steps-done.ts of the cockpit reads the same ones); a later edit of it writes others. */
-const CLOSED = /^(?:(?:resolved|invalidated): |superseded by )/
+/**
+ * v0.29: a journal note that is a handoff with a result or a failure: a handoff entry whose parts name one, or a
+ * handoff written before schema 29, whose block is read from its words (isResult).
+ */
+export function isResultEntry(e: { note_kind?: string | null, data?: Record<string, unknown> | null, text?: string | null }): boolean {
+  if (e.note_kind === 'handoff' && e.data) return [e.data.result, e.data.failed].some((v) => typeof v === 'string' && v.trim() !== '')
+  return isResult(e.text ?? '')
+}
+
+/** A note as a list carries it: its words and time; v0.29 a handoff with its kind and parts. */
+function noteRef(n: { text: string, at: string, note_kind?: string | null, data?: Record<string, unknown> | null }): { text: string, at: string, note_kind?: string, data?: Record<string, unknown> } {
+  return { text: n.text, at: n.at, ...(n.note_kind === 'handoff' && n.data ? { note_kind: 'handoff', data: n.data } : {}) }
+}
+
+/** v0.29: the change core writes as a task closes or is replaced (steps-done.ts of the cockpit reads the same ones). */
+const CLOSED_FIELDS = new Set(['closed', 'superseded_by'])
 
 /** GET /list: the query checked by the route, review_due already read from it. */
 function list(eml: EML, { q, reviewDue }: { q: Query, reviewDue: boolean | undefined }): ReadAnswer {
@@ -94,13 +108,13 @@ function list(eml: EML, { q, reviewDue }: { q: Query, reviewDue: boolean | undef
       const relations = q.with_parent === 'true' || q.with_origin === 'true' ? eml.engrams.relationsOf(e.id).filter((r) => r.source_id === e.id) : []
       const notes = q.with_latest_note === 'true' || q.with_latest_result === 'true' ? eml.engrams.entries(e.id, ['note']) : []
       const note = notes.at(-1)
-      const result = q.with_latest_result === 'true' ? notes.filter((n) => isResult(n.text ?? '')).at(-1) : undefined
+      const result = q.with_latest_result === 'true' ? notes.filter((n) => isResultEntry(n)).at(-1) : undefined
       return {
         ...e,
         ...(q.with_parent === 'true' ? { parent_id: relations.find((r) => r.relation === 'part_of')?.target_id ?? null } : {}),
         ...(q.with_origin === 'true' ? { origin_task_id: relations.find((r) => r.relation === 'derived_from' && r.target_engram?.type === 'task')?.target_id ?? null } : {}),
-        ...(q.with_latest_result === 'true' ? { latest_result: result ? { text: result.text, at: result.at } : null, closed_at: e.status === 'planned' || e.status === 'active' ? null : eml.engrams.entries(e.id, ['change']).filter((c) => CLOSED.test(c.text ?? '')).at(-1)?.at ?? null } : {}),
-        ...(q.with_latest_note === 'true' ? { latest_note: note ? { text: note.text, at: note.at } : null } : {}),
+        ...(q.with_latest_result === 'true' ? { latest_result: result ? noteRef(result) : null, closed_at: e.status === 'planned' || e.status === 'active' ? null : eml.engrams.entries(e.id, ['change']).filter((c) => CLOSED_FIELDS.has(c.field ?? '')).at(-1)?.at ?? null } : {}),
+        ...(q.with_latest_note === 'true' ? { latest_note: note ? noteRef(note) : null } : {}),
       }
     })
     return answer(200, { count: linked.length, engrams: linked })

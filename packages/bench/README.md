@@ -15,7 +15,7 @@ an older version.
    180 engrams, written with the hard cases on purpose — superseded decisions, an old and a new status
    per scope, newer notes that contradict older ones without superseding them, the same words in
    different projects, rules with and without a trigger, routine entries (weekly order numbers,
-   closed tasks, posts, session logs). It is written through the REST
+   closed tasks, posts, session notes). It is written through the REST
    API of a *base* version (default: the version under test) and aged, so recency ranks as in a real
    brain. A base older than the version under test measures the brain as a user has it after the
    update: the server migrates it at startup.

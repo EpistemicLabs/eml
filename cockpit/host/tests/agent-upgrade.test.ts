@@ -57,10 +57,10 @@ function legacyHome(dataDir: string) {
   m.apply({ name: 'object.create', input: { object: 'agent', fields: { id: 'argus', name: 'Argus' } } }, motti)
   m.apply({ name: 'object.create', input: { object: 'tag', fields: { name: 'ops' } } }, motti)
   const task = w({ type: 'task', scope: 'mission.demo', title: 'hub', content: 'the work', status: 'active' })
-  m.apply({ name: 'task.track', input: { id: task.id, text: 'went on' } }, motti)
+  m.apply({ name: 'task.track', input: { id: task.id, text: 'went on', kind: 'progress', how: 'observed' } }, motti)
   const learning = w({ type: 'learning', scope: 'agent.motti', title: 'ask-first', content: 'Ask before pushing.', tags: ['ops'], evidence: { source: 'user', happened: 'pushed unasked', quote: 'frag vorher' } })
   const profile = one(join(dataDir, main.brainFile), "SELECT id FROM engrams WHERE scope = 'agent.motti' AND type = 'profile'")
-  const log1 = w({ type: 'log', scope: 'mission.demo', title: 'session-1', content: 'x', properties: { what: 'w', landed: 'l', next: 'n' } })
+  const log1 = w({ type: 'note', scope: 'mission.demo', title: 'session-1', content: 'x' })  // v0.29: a note in place of the log type that went
   // crossing out: the learning refines the task; crossing in: the log relates to the persona; inner: the learning relates to a rule
   m.apply({ name: 'relation.create', input: { source_id: learning.id, target_id: task.id, relation: 'refines', detection_method: 'manual', explanation: 'came from the task' } }, motti)
   m.apply({ name: 'relation.create', input: { source_id: log1.id, target_id: profile.id, relation: 'related_to', detection_method: 'manual' } }, motti)
@@ -219,8 +219,8 @@ describe('agent upgrade', () => {
     ])
     expect(q(agentFile, "SELECT id FROM tags")).toEqual([{ id: 'ops' }])
     expect(q(agentFile, "SELECT engram_id, tag_id FROM engram_tags")).toEqual([{ engram_id: ids.learning, tag_id: 'ops' }])
-    expect(q(agentFile, 'SELECT COUNT(*) AS n FROM entries WHERE engram_id = ?', ids.learning)[0].n).toBeGreaterThan(0)
-    expect(q(agentFile, "SELECT author, agent FROM entries WHERE engram_id = ? AND kind = 'evidence'", ids.learning)).toEqual([{ author: 'dominik', agent: 'motti' }])
+    expect(q(agentFile, 'SELECT COUNT(*) AS n FROM entries WHERE object_id = ?', ids.learning)[0].n).toBeGreaterThan(0)
+    expect(q(agentFile, "SELECT author, agent FROM entries WHERE object_id = ? AND kind = 'evidence'", ids.learning)).toEqual([{ author: 'dominik', agent: 'motti' }])
 
     // Privat: the seeds again are superseded by Main's, user.motti became user.dominik, the variant rule waits for review.
     const privat = report.spaces[1]

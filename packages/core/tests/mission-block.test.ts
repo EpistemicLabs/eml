@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { EML, missionBlock, missionScopeChain, inheritedRules, renderBrainStateMarkdown } from '../src'
 import {
-  validDecision, validTask, validRule, validLog, writes,
+  validDecision, validTask, validRule, writes,
 } from './fixtures'
 
 // Legacy rules (written before the short format) cannot be stored through the
@@ -56,17 +56,16 @@ describe('missionBlock()', () => {
     expect(md).toContain('- KPI: none yet — brain hygiene asks its owner · mode grows')
   })
 
-  it('renders status, tasks, latest session, situational and always rules — in that order, no decisions', () => {
+  it('renders status, tasks, situational and always rules — in that order, no decisions (v0.29: no latest session)', () => {
     writes(eml).store({ type: 'status', scope: 'mission.app', content: 'v1 shipped', properties: { state: 'live', next_step: 'v2' } })
     task('build-thing', 'high')
-    writes(eml).store(validLog({ scope: 'mission.app', title: 'session-1', content: 'did things' }))
     rule('mission.app', 'when-deploying', 'situational')
     rule('mission.app', 'always-test', 'always')
     writes(eml).store(validDecision({ scope: 'mission.app', title: 'chose-x' }))
 
     const md = missionBlock(eml, 'app')!.markdown
     const order = ['## Status', '- [live] v1 shipped · next: v2', '## Open tasks (1)', '- [high·planned] build-thing — build-thing work',
-      '## Latest session', '- session-1 ·', '## Rules (situational', '- **when-deploying** when: when-deploying situation ·',
+      '## Rules (situational', '- **when-deploying** when: when-deploying situation ·',
       '## Rules (always)', '- **always-test** always-test body']
     let at = -1
     for (const part of order) {
@@ -141,20 +140,19 @@ describe('missionBlock()', () => {
     beforeEach(() => {
       writes(eml).store({ type: 'status', scope: 'mission.app', content: 'state of things', properties: { state: 'ok' } })
       for (let i = 0; i < 10; i++) task(`task-${i}`, 'normal', 'y'.repeat(200))
-      writes(eml).store(validLog({ scope: 'mission.app', title: 'session-log', content: 'log' }))
       for (let i = 0; i < 3; i++) rule('mission.app', `sit-${i}`, 'situational')
       for (let i = 0; i < 3; i++) rule('mission.app', `alw-${i}`, 'always', `${'z'.repeat(150 + i)}`)
     })
 
     it('reports an untouched block within budget', () => {
       const r = missionBlock(eml, 'app', { budget: 100_000 })!
-      expect(r.budget).toMatchObject({ fits: true, tasks_title_only: 0, tasks_left_out: 0, log_left_out: false, situational_title_only: 0, always_title_only: 0, rules_left_out: 0 })
+      expect(r.budget).toMatchObject({ fits: true, tasks_title_only: 0, tasks_left_out: 0, situational_title_only: 0, always_title_only: 0, rules_left_out: 0 })
       expect(r.markdown).not.toContain('## Hints')
     })
 
-    it('gives way in order: task previews, tasks, log, triggers, always-rules — never mid-text', () => {
+    it('gives way in order: task previews, tasks, triggers, always-rules — never mid-text', () => {
       const full = missionBlock(eml, 'app')!.markdown.length
-      let last = { tasks_title_only: 0, tasks_left_out: 0, log: 0, situational: 0, always: 0 }
+      let last = { tasks_title_only: 0, tasks_left_out: 0, situational: 0, always: 0 }
       let sawAlways = false
       let sawLeftOut = false
       for (let limit = full; limit > 300; limit -= 40) {
@@ -169,11 +167,10 @@ describe('missionBlock()', () => {
           if (r.markdown.includes(`alw-${i}** `)) expect(r.markdown).toContain(body)
         }
         expect(r.markdown).not.toMatch(/y{101}/)
-        const now = { tasks_title_only: b.tasks_title_only, tasks_left_out: b.tasks_left_out, log: b.log_left_out ? 1 : 0, situational: b.situational_title_only, always: b.always_title_only }
+        const now = { tasks_title_only: b.tasks_title_only, tasks_left_out: b.tasks_left_out, situational: b.situational_title_only, always: b.always_title_only }
         // A later stage only starts once the earlier ones are exhausted.
         if (now.tasks_left_out > 0) expect(now.tasks_title_only + now.tasks_left_out).toBe(10)
-        if (now.log > 0) expect(now.tasks_left_out).toBe(10)
-        if (now.situational > 0) expect(now.log).toBe(1)
+        if (now.situational > 0) expect(now.tasks_left_out).toBe(10)
         if (now.always > 0) expect(now.situational + b.rules_left_out).toBeGreaterThanOrEqual(3)
         expect(now.tasks_left_out).toBeGreaterThanOrEqual(last.tasks_left_out)
         sawAlways ||= now.always > 0

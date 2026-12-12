@@ -62,7 +62,8 @@ describe('deterministic writes', () => {
     const imported = new Set<string>()
     for (const { payload } of (eml as any).db.prepare(`SELECT payload FROM op_log WHERE json_extract(payload, '$.call') = 'engram.import'`).all() as Array<{ payload: string }>) {
       for (const [table, rows] of Object.entries(JSON.parse(payload).args.rows as Record<string, Array<Record<string, unknown>>>)) {
-        for (const row of rows) imported.add(rowKey(table, row))
+        // v0.29: a carried mission's journal is stored with the other journals
+        for (const row of rows) imported.add(rowKey(table === 'mission_entries' ? 'entries' : table, row))
       }
     }
     expect(imported.size).toBeGreaterThan(0)
@@ -102,7 +103,7 @@ describe('deterministic writes', () => {
     expect(new Set([
       ...closed.entries_written.map(e => e.at),
       ...stampedAt(`SELECT updated_at AS v FROM engrams WHERE id IN (?, ?)`, closes.id, stays.id),
-      ...stampedAt(`SELECT at AS v FROM entries WHERE engram_id IN (?, ?) AND at >= ?`, closes.id, stays.id, t),
+      ...stampedAt(`SELECT at AS v FROM entries WHERE object_id IN (?, ?) AND at >= ?`, closes.id, stays.id, t),
     ])).toEqual(new Set([t]))
     // kept as standing, its review clock starts at the same time
     expect(eml.engrams.get(stays.id)!.properties!.review_due_at).toBe(addDays(t, 60))

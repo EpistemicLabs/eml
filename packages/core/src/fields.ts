@@ -201,13 +201,6 @@ export const TYPE_FIELDS: Record<EngramType, Record<string, FieldSpec>> = {
     source_url: text(),
     detail: text(),
   },
-  log: {
-    what: text({ required: true }),
-    landed: text({ required: true }),
-    next: text({ required: true }),
-    open_threads: list(),
-    detail: text(),
-  },
   reference: {
     source: text({ required: true }),
     source_name: text(),

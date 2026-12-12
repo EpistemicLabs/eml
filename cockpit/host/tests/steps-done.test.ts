@@ -3,7 +3,7 @@ import { APPROVED_CHECK_STAYS } from '../src/application/task-commands.js'
 import { answeredSince, createStepsDone, stepsDoneWait } from '../src/application/steps-done.js'
 
 const NOW = Date.parse('2026-11-28T10:00:00Z')
-type T = { id: string; status: string; parent_id?: string | null; updated_at?: string; properties?: Record<string, unknown>; entries?: Array<{ kind: string; at: string; text: string }> }
+type T = { id: string; status: string; parent_id?: string | null; updated_at?: string; properties?: Record<string, unknown>; entries?: Array<{ kind: string; at: string; text: string; field?: string; to?: unknown; note_kind?: string; data?: Record<string, unknown> }> }
 
 function world(tasks: T[], opts: { working?: string[]; me?: string; unreadable?: string[]; onWrite?: () => void } = {}) {
   const posts: Array<{ path: string; body: Record<string, unknown> }> = []
@@ -30,7 +30,7 @@ function world(tasks: T[], opts: { working?: string[]; me?: string; unreadable?:
       posts.push({ path, body })
       const t = tasks.find((x) => x.id === decodeURIComponent(/^\/task\/([^/]+)\/track$/.exec(path)![1]))!
       t.properties = { ...t.properties, waits: body.waits }
-      t.entries = [...(t.entries ?? []), { kind: 'note', at: new Date(NOW).toISOString(), text: String(body.text) }]
+      t.entries = [...(t.entries ?? []), { kind: 'note', at: new Date(NOW).toISOString(), text: String(body.text), note_kind: body.kind as string | undefined, data: body.data as Record<string, unknown> | undefined }]
       return t
     },
   }
@@ -48,11 +48,13 @@ describe('all steps done', () => {
     expect(w.posts).toEqual([{ path: '/task/p/track', body: {
       waits: [{ id: 'steps-done', who: 'lara', kind: 'review', why: 'All sub-tasks done: review the result.', since: '2026-11-28T10:00:00.000Z' }],
       text: 'All sub-tasks done: its last sub-task closed, so the task comes back to lara for review.',
+      kind: 'came_back',
+      data: { owner: 'lara' },
     } }])
     await w.check()
     expect(w.posts).toHaveLength(1)
     // A restart forgets what it settled; the journal says it was done.
-    const again = world([parent({}, [{ kind: 'note', at: '2026-11-28T09:30:00.000Z', text: 'All sub-tasks done: its last sub-task closed, so the task comes back to lara for review.' }]), step('b', 'resolved')])
+    const again = world([parent({}, [{ kind: 'note', at: '2026-11-28T09:30:00.000Z', text: 'All sub-tasks done: its last sub-task closed, so the task comes back to lara for review.', note_kind: 'came_back' }]), step('b', 'resolved')])
     await again.check()
     expect(again.posts).toEqual([])
   })
@@ -70,7 +72,7 @@ describe('all steps done', () => {
     await open.check()
     const working = world([parent(), step('a', 'resolved')], { working: ['p'] })
     await working.check()
-    const asked = world([parent({ waits: [{ id: 's1', who: 'lara', kind: 'review', why: 'Review: x', since: '2026-11-28T09:30:00.000Z' }] }, [{ kind: 'change', at: '2026-11-28T09:30:00.000Z', text: 'waits → lara · review' }]), step('a', 'resolved')])
+    const asked = world([parent({ waits: [{ id: 's1', who: 'lara', kind: 'review', why: 'Review: x', since: '2026-11-28T09:30:00.000Z' }] }, [{ kind: 'change', at: '2026-11-28T09:30:00.000Z', text: 'waits → lara · review', field: 'waits', to: [{ who: 'lara', kind: 'review' }] }]), step('a', 'resolved')])
     await asked.check()
     const theirs = world([parent({ assignee_ids: ['dominik'] }), step('a', 'resolved')])
     await theirs.check(true)
@@ -112,8 +114,8 @@ describe('all steps done', () => {
 
   it('does not come back when a closed step is only edited later, also after a line in the words from before sub-tasks', async () => {
     // Written before sub-tasks were called that: journals still hold the old words.
-    const edited: T = { ...step('a', 'resolved', '2026-11-28T09:45:00.000Z'), entries: [{ kind: 'change', at: '2026-11-28T09:00:00.000Z', text: 'resolved: done' }] }
-    const w = world([parent({}, [{ kind: 'note', at: '2026-11-28T09:30:00.000Z', text: 'All steps done: its last step closed, so the task comes back to lara for review.' }]), edited])
+    const edited: T = { ...step('a', 'resolved', '2026-11-28T09:45:00.000Z'), entries: [{ kind: 'change', at: '2026-11-28T09:00:00.000Z', text: 'resolved: done', field: 'closed', to: { status: 'resolved', outcome: 'done' } }] }
+    const w = world([parent({}, [{ kind: 'note', at: '2026-11-28T09:30:00.000Z', text: 'All steps done: its last step closed, so the task comes back to lara for review.', note_kind: 'came_back' }]), edited])
     await w.check()
     expect(w.posts).toEqual([])
   })
@@ -164,7 +166,7 @@ describe('all steps done', () => {
 })
 
 it('a result approved with its check kept answers the close, as an approved run does', () => {
-  const entries = [{ kind: 'note', at: '2026-11-19T10:00:00Z', text: APPROVED_CHECK_STAYS }]
+  const entries = [{ kind: 'note', at: '2026-11-19T10:00:00Z', text: APPROVED_CHECK_STAYS, note_kind: 'reviewed' }]
   expect(answeredSince({ entries }, 'lara', '2026-11-19T09:00:00Z')).toBe(true)
   expect(answeredSince({ entries }, 'lara', '2026-11-19T11:00:00Z')).toBe(false)
 })

@@ -43,8 +43,10 @@ function nextLine(step: { who: string | null; what: string; when: string | null 
   return [who, what].filter(Boolean).join(': ') || null
 }
 
-export function statusLine(note: { text: string; at: string } | null | undefined): StatusLine | null {
+export function statusLine(note: { text: string; at: string; note_kind?: string; data?: { result?: string } } | null | undefined): StatusLine | null {
   if (!note?.text?.trim()) return null
+  // v0.29: a handoff entry's result is its part; one from before 29 is read from its words below
+  if (note.note_kind === 'handoff' && note.data?.result) return { now: firstSentence(note.data.result), next: null, at: note.at }
   // A note the cockpit wrote about the task's schedule is not where the task stands.
   if (MIRROR_NOTES.includes(note.text.trim())) return null
   const handoff = parseHandoff(note.text)

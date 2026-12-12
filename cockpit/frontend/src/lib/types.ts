@@ -8,7 +8,6 @@ export type EngramType =
   | "status"
   | "task"
   | "event"
-  | "log"
   | "reference"
   | "note"
   | "learning"; // v0.19
@@ -81,6 +80,12 @@ export interface Entry {
   model: string | null;
   stage: TaskStage | null;
   text: string;
+  /** v0.29: who wrote it — brain (a change it recorded), cockpit (its own lines), agent (an agent's claim), person (their own words). */
+  writer?: "brain" | "cockpit" | "agent" | "person";
+  /** v0.29: what a note is (progress, decision, blocker, handoff, correction; the cockpit's parked, wake_up …). */
+  note_kind?: string | null;
+  /** v0.29: how an agent knew what its note says. */
+  how?: "observed" | "inferred" | "told" | "decided" | null;
   source: "user" | "observed" | "self" | null;
   stance: "supports" | "contradicts" | "declined" | null;
   quote: string | null;
@@ -118,7 +123,6 @@ export const TYPE_FIELD_ORDER: Record<EngramType, readonly string[]> = {
   status: ["state", "next_step", "blockers", "detail"],
   task: ["intent", "context", "priority", "assignee_ids", "due_date", "blockers", "stage", "outcome", "checkpoint", "depends_on", "goal", "waiting_on", "waits"],
   event: ["occurred_at", "change_type", "source_url", "detail"],
-  log: ["what", "landed", "next", "open_threads", "detail"],
   reference: ["source", "source_name", "checked_at", "detail"],
   note: ["binding", "detail"],
   learning: [],
@@ -240,7 +244,6 @@ export interface ProjectBrainState {
   current_status: Engram[];
   open_tasks: Engram[];
   recent_decisions: Engram[];
-  recent_logs: Engram[];
   rules?: Engram[];
   relations?: Relation[];
 }

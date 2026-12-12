@@ -55,7 +55,7 @@ export async function recordEndTurn(deps: RecordEndTurnDeps, sessionId: string, 
   if (written.for_parent && !turn.ctx.step) throw new Error('for_parent is only for a sub-task of a main task, and this task is none: say it in result, or leave it out')
   // A closed task holds no wait, so nobody would be asked.
   if (turn.ctx.step && turn.task && !turn.task.open && (written.failed || written.questions?.length)) {
-    throw new Error('this task is closed, so nobody would see what you ask; reopen it (eml_track_task with status active and a text) and send the same call, or leave the question out')
+    throw new Error('this task is closed, so nobody would see what you ask; reopen it (eml_track_task with status active and a text, with its kind and how) and send the same call, or leave the question out')
   }
   // The moment the call is read, and the zone its check.when and a due with a time are read in.
   const time = deps.callTime?.() ?? { now: Date.now(), zone: Intl.DateTimeFormat().resolvedOptions().timeZone }

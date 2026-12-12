@@ -48,7 +48,6 @@ interface BlockBody {
     chars: number
     tasks_title_only: number
     tasks_left_out: number
-    log_left_out: boolean
     situational_title_only: number
     always_title_only: number
     rules_left_out: number
@@ -63,7 +62,6 @@ export function trimSummary(b: BlockBody['budget']): string {
   const parts = ([
     ['tasks_title_only', b.tasks_title_only],
     ['tasks_left_out', b.tasks_left_out],
-    ['log_left_out', b.log_left_out ? 1 : 0],
     ['situational', b.situational_title_only],
     ['always', b.always_title_only],
     ['rules_left_out', b.rules_left_out],

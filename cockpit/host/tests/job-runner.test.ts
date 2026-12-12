@@ -803,11 +803,13 @@ describe('deriving what is due', () => {
     })
 
     /** A runner whose brain gives the journal with a task: `before`, then the lines written. `lost`: every answer is lost. */
+    // the brain keeps a run limit's line as run_limit with the runs that were left (v0.29)
+    const asEntry = (text: string) => { const left = /^Was set to end after (\d+) more run/.exec(text); return left ? { kind: 'note', text, note_kind: 'run_limit', data: { left: Number(left[1]) } } : { kind: 'note', text } }
     const withJournal = (before: Array<{ kind: string; text: string }>, lost = false) => {
       const edit = world.deps().editSchedule
       return new JobRunner(world.deps({
         editSchedule: async (space, id, change, text) => {
-          const entries = [...before, ...world.edits.filter((e) => e.taskId === id && e.text).map((e) => ({ kind: 'note', text: e.text! }))]
+          const entries = [...before, ...world.edits.filter((e) => e.taskId === id && e.text).map((e) => asEntry(e.text!))]
           const had = world.edits.length
           await edit(space, id, (current, task) => change(current, { ...task, entries }), text)
           if (lost && world.edits.length > had) throw new Error('the answer was lost')
@@ -848,7 +850,7 @@ describe('deriving what is due', () => {
     it.each([
       ['another note', { kind: 'note', text: 'Started by the task runner.' }],
       ['a change entry with its text', { kind: 'change', text: LINE }],
-      ['the line of another limit', { kind: 'note', text: LINE.replace('2 more', '6 more') }],
+      ['the line of another limit', asEntry(LINE.replace('2 more', '6 more'))],
     ])('%s in the journal is not its line: it is written', async (_what, entry) => {
       world.task('routine', HOURLY)
       limit('routine', 3, 1)

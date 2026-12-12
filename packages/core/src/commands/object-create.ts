@@ -3,6 +3,8 @@ import { slugifyTag } from '../tags'
 import { slugifySubject } from '../subjects'
 import { createMission, createWorkspace, createEntity, createTag, updateTag, createSubject, updateSubject, createUser, createAgent, insertRunRow } from '../write/objects'
 import { appendTaskChange } from '../write/task-binding'
+import { appendJournal } from '../entries'
+import type { Change } from '../changes'
 import { isoTimestamp, isBlank } from '../fields'
 import { repoUrlProblem, repoKey } from '../workspaces'
 import type { MissionKpi, MissionMilestone } from '../types'
@@ -70,6 +72,7 @@ function createObject(ctx: CommandContext, object: unknown, input: Record<string
         started_at: input.started_at as string | undefined,
         status_tracks: input.status_tracks as string | undefined, metadata: input.metadata as Record<string, string> | undefined,
       })
+      objectJournal(ctx, 'mission', id, [{ field: 'created', to: { status: mission.status, mode: mission.mode } }])
       return { object: mission, created: true }
     }
     case 'workspace': {
@@ -82,6 +85,7 @@ function createObject(ctx: CommandContext, object: unknown, input: Record<string
         description: input.description as string | undefined, status: input.status as 'active' | undefined,
         missions: input.missions as string[] | undefined,
       })
+      objectJournal(ctx, 'workspace', id, [{ field: 'created', to: { status: workspace.status, kind: workspace.kind } }])
       return { object: workspace, created: true }
     }
     case 'entity': {
@@ -172,7 +176,7 @@ function createRun(ctx: CommandContext, input: Record<string, unknown>): Run {
     created_at: at, updated_at: at,
   }
   insertRunRow(ctx.db, run)
-  appendTaskChange(ctx, run.task_id, `run ${id} started (${run.origin}, ${run.driver}${run.agent ? `, ${run.agent}` : ''})${run.state === 'ended' ? ` and ended${run.end_reason ? ` (${run.end_reason})` : ''}` : ''}`)
+  appendTaskChange(ctx, run.task_id, { field: 'run', to: { id, event: 'started', origin: run.origin, driver: run.driver, agent: run.agent, ended: run.state === 'ended', end_reason: run.end_reason } })
   return ctx.eml.runs.get(id)!
 }
 
@@ -217,4 +221,21 @@ export function checkWorkspace(ctx: CommandContext, id: string, input: Record<st
     if (unknown.length > 0) problems.push(`missions: ${unknown.map(m => `"${m}"`).join(', ')} ${unknown.length > 1 ? 'do' : 'does'} not exist.`)
   }
   if (problems.length > 0) throw new Error(`Invalid object: ${problems.join(' ')}`)
+}
+
+/** Long fields of a mission or workspace: their change says only whether there is a value (the op holds the text). */
+const LONG_FIELDS = new Set(['goal', 'intent', 'description', 'status_tracks', 'metadata'])
+/** Fields its journal does not track: the time it was written, what is derived. */
+const UNTRACKED = new Set(['updated_at', 'created_at', 'engram_count', 'ended_at', 'workspaces'])
+
+/** v0.29: the changes a write made to a mission or a workspace, as lines of its journal (one per field, in the diff's order). */
+export function objectJournal(ctx: CommandContext, kind: 'mission' | 'workspace', id: string, changes: Change[]): void {
+  for (const change of changes) appendJournal(ctx.db, { kind, id }, { kind: 'change', change }, ctx.stamp)
+}
+
+/** A diff (objects.ts diffOf) as changes: long values as markers. */
+export function changesOfDiff(diff: Record<string, [unknown, unknown]>): Change[] {
+  const has = (v: unknown) => (v === undefined || v === null ? null : true)
+  return Object.entries(diff).filter(([k]) => !UNTRACKED.has(k)).map(([field, [from, to]]) =>
+    LONG_FIELDS.has(field) ? { field, from: has(from), to: has(to) } : { field, from: from ?? null, to: to ?? null })
 }

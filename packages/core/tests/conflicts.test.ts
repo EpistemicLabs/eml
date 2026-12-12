@@ -8,7 +8,7 @@ import {
   recordedDismissal,
 } from '../src'
 import {
-  validDecision, validLog, validTask, writes,
+  validDecision, validTask, writes,
 } from './fixtures'
 
 // v0.10.9 write-time conflict guardrail. Asserts the term-coverage gate at the
@@ -210,21 +210,6 @@ describe('conflict guardrail — store() integration', () => {
     expect(hit!.lineage).toBe(true)
   })
 
-  it('EXCLUDES log/event candidates: a heavily-overlapping log is never a supersede/merge target', () => {
-    writes(eml).store(validLog({
-      scope: 'mission.eml',
-      title: 'session-brand-work',
-      content: 'Brand name Engram Protocol, domain engramprotocol.io, canonical naming choice discussed.',
-    }))
-
-    const res = writes(eml).store(validDecision({
-      scope: 'mission.eml',
-      title: 'brand-rename',
-      content: 'Engram Protocol brand naming and domain choice canonical.',
-    }))
-
-    expect(res.potential_conflicts).toBeUndefined()
-  })
 
   it('CAPS at N=3 survivors even when more candidates clear the gate', () => {
     for (let i = 0; i < 5; i++) {
@@ -282,17 +267,4 @@ describe('conflict guardrail — store() integration', () => {
     expect([...covs]).toEqual([...covs].sort((a, b) => b - a))
   })
 
-  it('does not scan log/event WRITES (no potential_conflicts field for append-only types)', () => {
-    writes(eml).store(validDecision({
-      scope: 'mission.eml',
-      title: 'brand-and-domain',
-      content: 'Brand name Engram Protocol domain canonical naming choice.',
-    }))
-    const res = writes(eml).store(validLog({
-      scope: 'mission.eml',
-      title: 'session-recap',
-      content: 'Brand Engram Protocol domain canonical naming choice recap.',
-    }))
-    expect(res.potential_conflicts).toBeUndefined()
-  })
 })

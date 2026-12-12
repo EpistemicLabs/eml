@@ -166,7 +166,7 @@ export interface JobRunnerDeps {
    */
   sessionsOf(taskId: string): Array<{ sessionId: string; working: boolean; linked?: boolean; /** When its last turn ended, if that is known. */ turnEndedAt?: string | null }>
   /** Write an edit of the task's schedule to the brain, with a journal line (application/task-schedule-write.ts). */
-  editSchedule(space: RunnerSpace, taskId: string, edit: ScheduleEdit, text?: ScheduleWriteOptions['text']): Promise<void>
+  editSchedule(space: RunnerSpace, taskId: string, edit: ScheduleEdit, text?: ScheduleWriteOptions['text'], line?: Pick<ScheduleWriteOptions, 'kind' | 'data'>): Promise<void>
   /**
    * A person's wake-up fired (schedule.by names a person): a reminder. Adds a do wait for them with its reason, takes
    * the wake-up off the task and journals it, in one write (application/reminder.ts). Without it a person's wake-up
@@ -631,9 +631,10 @@ export class JobRunner {
     let said = false
     try {
       await this.deps.editSchedule(space, task.id, (current, read) => {
-        said = Boolean(read.entries?.some((entry) => entry.kind === 'note' && entry.text?.startsWith(gone)))
+        // v0.29: a run_limit line names the runs that were left; one from before 29 got them in the migration
+        said = Boolean(read.entries?.some((entry) => entry.kind === 'note' && entry.note_kind === 'run_limit' && entry.data?.left === left))
         return left === 0 ? setCrons(sameCrons(current), []) : sameCrons(current)
-      }, left === 0 ? RUNS_USED_UP : () => (said ? null : body))
+      }, left === 0 ? RUNS_USED_UP : () => (said ? null : body), left === 0 ? undefined : { kind: 'run_limit', data: { left } })
     } catch (err) {
       this.deps.log(`[jobs] ${tagOf(task.id)}: its run limit could not be taken off yet: ${(err as Error).message}`)
       return left === 0 ? 'holds' : 'none'

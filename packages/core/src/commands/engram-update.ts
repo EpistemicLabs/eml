@@ -3,10 +3,10 @@ import { validateFormat, validateNoTemplateLeak } from '../validate'
 import { TYPE_FIELDS, validateFields, normalizeTimestampFields, fieldProblem, unknownFieldsError, isBlank } from '../fields'
 import { appendEntry, bumpRev } from '../entries'
 import { reindexEngram } from '../write/insert'
-import { learningState, LEARNING_SHARPENED } from '../learning'
+import { learningState } from '../learning'
 import { addDays } from '../env'
 import { REVIEWABLE_TYPES } from '../review-due'
-import { renderLogContent, hasStartHere, UPDATE_PATCH_KEYS, LEARNING_CONTENT_MAX_CHARS, type EngramPatch } from '../engrams'
+import { UPDATE_PATCH_KEYS, LEARNING_CONTENT_MAX_CHARS, type EngramPatch } from '../engrams'
 import { validateScope } from '../write/scope'
 import { LEARNING_SCOPE, LEARNING_SCOPE_MESSAGE, PROFILE_SCOPE, PROFILE_SCOPE_MESSAGE, RULE_SCOPE, RULE_SCOPE_MESSAGE } from '../validate'
 import { planSupersedes, applySupersedes, successorOf, assertNoLiveSuccessor, activeCoreProfileIn, autoSupersedeCoreProfile } from '../write/supersede'
@@ -59,7 +59,6 @@ export const engramUpdate: CommandModule<EngramUpdateInput, StoredEngram> = {
  */
 function update(ctx: CommandContext, id: string, patch: EngramPatch): StoredEngram | null {
   const { db, stamp } = ctx
-  const actor = stamp.actor
   const existing = db.prepare('SELECT * FROM engrams WHERE id = ?').get(id) as any
   if (!existing) return null
   const type = existing.type as EngramType
@@ -132,18 +131,8 @@ function update(ctx: CommandContext, id: string, patch: EngramPatch): StoredEngr
       throw new Error(`Invalid engram: ${id} is ${existing.status} — a review confirms an active engram.`)
     }
   }
-  // A log's START HERE fields are correctable from any session; a correction
-  // from another session is noted on the log (decision v0.19-log-corrections-any-session).
-  let logCorrection: string | null = null
-  if (type === 'log') {
-    const own = !!actor.session_id && actor.session_id === existing.session_id
-    const startHere = ['what', 'landed', 'next', 'open_threads'].filter(k => fieldPatch[k] !== undefined)
-    if (startHere.length > 0 && !own) {
-      logCorrection = `${startHere.join(', ')} corrected from session ${actor.session_id ?? '(unknown)'}`
-    }
-  }
   if (patch.content !== undefined) {
-    if (isBlank(patch.content) && type !== 'log') throw new Error('Invalid engram: content must not be empty.')
+    if (isBlank(patch.content)) throw new Error('Invalid engram: content must not be empty.')
     validateNoTemplateLeak(patch.content)
   }
   if (patch.title !== undefined && patch.title !== null && isBlank(patch.title)) throw new Error('Invalid engram: title must not be empty.')
@@ -198,13 +187,7 @@ function update(ctx: CommandContext, id: string, patch: EngramPatch): StoredEngr
     || newProps.trigger !== oldProps.trigger || newProps.applies !== oldProps.applies
   if (formatTouched) validateFormat(type, patch.content ?? existing.content, newProps)
 
-  let newContent: string | undefined = patch.content
-  if (type === 'log' && (patch.content !== undefined || ['what', 'landed', 'next', 'open_threads'].some(k => fieldPatch[k] !== undefined))) {
-    // The START HERE block is rendered from the fields; the rest is the narrative.
-    const oldBlock = renderLogContent(oldProps, '')
-    const narrative = patch.content ?? (existing.content.startsWith(oldBlock) ? existing.content.slice(oldBlock.length).replace(/^\n+/, '') : existing.content)
-    newContent = hasStartHere(newProps) ? renderLogContent(newProps, narrative) : narrative
-  }
+  const newContent: string | undefined = patch.content
 
   // review: a substantive edit restarts it; review_note confirms it
   const reviewDays = TYPE_REVIEW_DEFAULTS[type]
@@ -266,13 +249,12 @@ function update(ctx: CommandContext, id: string, patch: EngramPatch): StoredEngr
   if (patch.review_note !== undefined) appendEntry(db, id, { kind: 'review', text: patch.review_note }, stamp)
   // a decision's or note's status change goes into its journal (a reopen of its task reads the last one)
   if ((type === 'decision' || type === 'note') && newStatus !== existing.status) {
-    appendEntry(db, id, { kind: 'change', text: `status ${existing.status} → ${newStatus}` }, stamp)
+    appendEntry(db, id, { kind: 'change', change: { field: 'status', from: existing.status, to: newStatus } }, stamp)
   }
   // the supersede is undone: its edge goes, so the engram can be superseded again
   if (reactivatesSuperseded) db.prepare(`DELETE FROM relations WHERE target_id = ? AND relation = 'supersedes'`).run(id)
-  if (logCorrection) appendEntry(db, id, { kind: 'change', text: logCorrection }, stamp)
   if (type === 'learning' && patch.content !== undefined && patch.content !== existing.content) {
-    appendEntry(db, id, { kind: 'change', text: LEARNING_SHARPENED }, stamp)
+    appendEntry(db, id, { kind: 'change', change: { field: 'sharpened' } }, stamp)
   }
 
   if (wikilinks.unresolved.length > 0) {

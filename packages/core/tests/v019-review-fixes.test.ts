@@ -314,7 +314,7 @@ describe('v0.19 review fixes', () => {
         const t = writes(eml).store(validTask({ title, scope: 'mission.p', properties: priority ? { priority } : {} }))
         if (!priority) raw.prepare(`UPDATE engrams SET properties = json_remove(properties, '$.priority') WHERE id = ?`).run(t.id)
         raw.prepare('UPDATE engrams SET updated_at = ? WHERE id = ?').run(at, t.id)
-        raw.prepare('UPDATE entries SET at = ? WHERE engram_id = ?').run(at, t.id)
+        raw.prepare('UPDATE entries SET at = ? WHERE object_id = ?').run(at, t.id)
         return t
       }
       // recent movement, so none of them is backlog

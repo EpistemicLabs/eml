@@ -7,7 +7,7 @@ import { EML, CURRENT_BRAIN_SCHEMA_VERSION, hygieneCheck, missionBlock } from '.
 import { applyMigration } from '../src/database'
 import { verify } from '../src/log/rebuild'
 import { stateDump, stateHash } from '../src/log/snapshot'
-import { validNote, writes } from './fixtures'
+import { before29, validNote, writes } from './fixtures'
 
 // Schema 28 (missions and workspaces; decision missions-replace-projects-with-workspaces):
 // every project becomes a mission with mode grows (description → intent,
@@ -69,8 +69,7 @@ describe('v0.28 migration — projects become missions', () => {
   })
 
   it('brings the brain to schema 28: projects is gone, missions and the workspace tables are there', () => {
-    expect(CURRENT_BRAIN_SCHEMA_VERSION).toBe(28)
-    expect((db.prepare('SELECT MAX(version) AS v FROM _eml_migrations').get() as { v: number }).v).toBe(28)
+    expect((db.prepare('SELECT MAX(version) AS v FROM _eml_migrations').get() as { v: number }).v).toBe(CURRENT_BRAIN_SCHEMA_VERSION)
     const tables = (db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('projects', 'missions', 'workspaces', 'mission_workspaces') ORDER BY name`).all() as Array<{ name: string }>).map(r => r.name)
     expect(tables).toEqual(['mission_workspaces', 'missions', 'workspaces'])
     expect(db.prepare('SELECT COUNT(*) AS n FROM workspaces').get()).toEqual({ n: 0 })
@@ -143,7 +142,7 @@ describe('v0.28 migration — projects become missions', () => {
     expect(db.prepare("SELECT name FROM sqlite_temp_master WHERE name LIKE 'm28_%'").all()).toEqual([])
     const log = db.prepare('SELECT seq, payload FROM op_log ORDER BY seq').all() as Array<{ seq: number, payload: string }>
     const payloads = log.map(e => JSON.parse(e.payload))
-    expect(payloads[payloads.length - 1]).toMatchObject({ schema: 28, call: 'brain.checkpoint', args: { state_hash: stateHash(stateDump(db)) } })
+    expect(payloads.find(p => p.schema === 28 && p.call === 'brain.checkpoint')).toMatchObject({ args: { state_hash: stateHash(before29(stateDump(db))) } })
     writes(eml).store(validNote({ scope: 'mission.eml', title: 'after-28' }), eml.env({ handle: 'lara' }))
     expect(verify(db)).toMatchObject({ ok: true, entries: log.length + 1 })
     expect(db.pragma('foreign_key_check')).toEqual([])

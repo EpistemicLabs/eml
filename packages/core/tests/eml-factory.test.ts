@@ -56,7 +56,7 @@ describe('EML.fromConnection', () => {
 
       writes(a).agents.store({ id: 'shared-agent', name: 'Shared' })
       // Engram via a, lookup via b
-      writes(a).store(validLog({ scope: `agent.shared-agent`, content: 'via instance a' }))
+      writes(a).store(validNote({ scope: `agent.shared-agent`, content: 'via instance a' }))
       const seenByB = b.engrams.query({})
       expect(seenByB).toHaveLength(1)
       expect(seenByB[0].content).toContain('via instance a')

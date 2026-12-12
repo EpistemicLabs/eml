@@ -283,7 +283,7 @@ export function createTaskRunner(deps: TaskRunnerDeps): TaskRunner {
       startedFor.set(step.id, requestOf(step))
       startedAt.set(step.id, Date.now())
       const writer = (continued && own ? deps.writer(space, own) : null) ?? brain
-      await writer.post(`/task/${step.id}/track`, { ...(step.status === 'planned' ? { status: 'active' } : {}), text: continued ? RUNNER_CONTINUED : RUNNER_STARTED })
+      await writer.post(`/task/${step.id}/track`, { ...(step.status === 'planned' ? { status: 'active' } : {}), text: continued ? RUNNER_CONTINUED : RUNNER_STARTED, kind: 'started' })
       started.set(group, started.get(group)! + 1)
       deps.log(`[runner] ${continued ? `continued step ${step.id.slice(0, 8)} in session ${own!.slice(0, 8)}` : `started step ${step.id.slice(0, 8)}`} (approval ${approvalOf(step)})`)
     }
