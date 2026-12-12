@@ -22,6 +22,7 @@ import type { FolderSet } from './domain/folder-set.js'
 import { hostSpaceUse, settleHostSpaceSwitch } from './space-use-host.js'
 import { SetupTokenSignIn } from './infrastructure/providers/claude/setup-token.js'
 import { createPlanUsage } from './application/plan-usage.js'
+import { filePlanUsageStore } from './infrastructure/plan-usage-store.js'
 import { claudeTokenProfile } from './infrastructure/providers/claude/login.js'
 import { SessionLedger } from './session-ledger.js'
 import { readDefaultProvider } from './provider-settings.js'
@@ -105,7 +106,7 @@ import { carrySpaceRuns } from './space-run-host.js'
 import { restoreAtBoot } from './skill-restore-host.js'
 import { unboundReasonOf } from './application/runtime-migration.js'
 import { runMigrateRuntimesCommand } from './runtime-migration-cli.js'
-import { WAITING_STARTS_FILE, BACKUPS_DIR, CHANNEL_BRIDGE_ACCOUNTS_FILE, CHAT_MODELS_FILE, CONFIG_DIR, DATA_DIR, JOBS_MIGRATION_REPORT_FILE, LIBRARY_DIR, PLUGINS_HOME, SKILLS_FILE } from './paths.js'
+import { WAITING_STARTS_FILE, BACKUPS_DIR, CHANNEL_BRIDGE_ACCOUNTS_FILE, CHAT_MODELS_FILE, PLAN_USAGE_FILE, CONFIG_DIR, DATA_DIR, JOBS_MIGRATION_REPORT_FILE, LIBRARY_DIR, PLUGINS_HOME, SKILLS_FILE } from './paths.js'
 import type { UpgradeState } from './brain-space.js'
 import { loadSharedFlags, sweepOrphanBrains } from './team-space.js'
 import { SpawnQueue } from './spawn-queue.js'
@@ -1139,7 +1140,7 @@ async function main() {
   })
   const threadReader = new ReadThread({ taskOf: (sessionId) => ledger.get(sessionId)?.taskId ?? null, read: (taskId) => threadClient.read(taskId), confirm: (taskId, ids) => threadClient.confirm(taskId, ids), reportsTurns: (sessionId) => ledger.get(sessionId)?.runtime === 'sdk', log })
   // The plan limits of each browser sign-in (application/plan-usage.ts), as its sessions report them.
-  const planUsage = createPlanUsage({ subscriptions: subscriptionStore, now: () => Date.now() })
+  const planUsage = createPlanUsage({ subscriptions: subscriptionStore, now: () => Date.now(), store: filePlanUsageStore(PLAN_USAGE_FILE) })
   const chat = new ChatBridge({
     cockpitMessages,
     chatFiles,

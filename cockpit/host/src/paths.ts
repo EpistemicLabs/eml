@@ -131,6 +131,8 @@ export const SUBSCRIPTIONS_FILE = path.join(COCKPIT_HOME, 'subscriptions.json')
 export const AGENTS_FILE = path.join(COCKPIT_HOME, 'agents.json')
 // The models each agent's last chat offered, for the launchers' picker (reported-models.ts).
 export const CHAT_MODELS_FILE = path.join(COCKPIT_HOME, 'chat-models.json')
+// The last plan limits each browser sign-in's sessions reported (infrastructure/plan-usage-store.ts). chmod 600.
+export const PLAN_USAGE_FILE = path.join(COCKPIT_HOME, 'plan-usage.json')
 // How much a session may hold: memory ceiling, idle stop, running cap (session-limits.ts).
 export const LIMITS_FILE = path.join(COCKPIT_HOME, 'limits.json')
 // Whether new sessions keep their temp files in a folder of their own, and how the cleanup treats them

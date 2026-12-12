@@ -9,7 +9,8 @@ import type { Subscription } from '../domain/subscription.js'
  * The plan limits of each browser sign-in (Settings › Subscriptions & APIs, the cockpit's usage banner;
  * domain/plan-usage.ts), as sessions report them: each reads them once as it starts, through its own process, then
  * reports every update (record). The cockpit never starts a process of its own for them, and the page reads nothing:
- * a sign-in no session ran on yet has nothing to show.
+ * a sign-in no session ran on yet has nothing to show. The last values are kept in a small file (PlanUsageStore), so
+ * they outlast a restart; a reset that passed meanwhile shows as passed (settle).
  */
 
 /** A window as the page shows it. `usedPercent` whole, as shown; `long`: the banner speaks of it. */
@@ -33,6 +34,8 @@ export interface SubscriptionUsage {
 export interface PlanUsageDeps {
   subscriptions: { list(): ReadonlyArray<Pick<Subscription, 'id' | 'cli' | 'kind'>> }
   now: () => number
+  /** Where the last values outlast a restart; absent: in memory only. */
+  store?: PlanUsageStore
 }
 
 export interface PlanUsage {
@@ -52,6 +55,13 @@ export interface KnownUsage {
   reported: Record<string, number>
 }
 
+/** Where the last values are kept (infrastructure/plan-usage-store.ts): by subscription id. */
+export interface PlanUsageStore {
+  /** What was kept; empty when nothing was, or it can't be read. */
+  load(): Record<string, KnownUsage>
+  save(all: Record<string, KnownUsage>): void
+}
+
 const windowView = (w: UsageWindow): UsageWindowView => ({
   key: w.key, label: windowLabel(w), usedPercent: roundedPercent(w.usedPercent), resetsAt: w.resetsAt, long: isLongWindow(w), level: levelOf(w.usedPercent),
 })
@@ -61,8 +71,18 @@ const shownOf = (views: SubscriptionUsage[]): string =>
   JSON.stringify(views.map((u) => [u.subscriptionId, u.windows.map((w) => [w.key, w.usedPercent, w.resetsAt]), u.extra ?? null]))
 
 export function createPlanUsage(deps: PlanUsageDeps): PlanUsage {
-  const known = new Map<string, KnownUsage>()
+  // What was kept before a restart, of the subscriptions that are still there.
+  const ids = new Set(deps.subscriptions.list().map((s) => s.id))
+  const known = new Map<string, KnownUsage>(Object.entries(deps.store?.load() ?? {}).filter(([id]) => ids.has(id)))
   const listeners = new Set<() => void>()
+
+  const save = () => {
+    if (!deps.store) return
+    const present = new Set(deps.subscriptions.list().map((s) => s.id))
+    try {
+      deps.store.save(Object.fromEntries([...known].filter(([id]) => present.has(id))))
+    } catch { /* kept in memory; the next report writes it again */ }
+  }
 
   const view = (): SubscriptionUsage[] => {
     const now = deps.now()
@@ -104,6 +124,7 @@ export function createPlanUsage(deps: PlanUsageDeps): PlanUsage {
       // The extra usage is replaced only by a report that carries it.
       const kept = extra ?? last?.extra
       known.set(sub.id, { windows: mergeWindows(last?.windows ?? [], windows), at, reported, ...(kept ? { extra: kept } : {}) })
+      save()
       changed()
     },
     view,
